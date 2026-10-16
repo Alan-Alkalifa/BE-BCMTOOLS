@@ -29,6 +29,11 @@ def create_app(overrides: dict | None = None) -> Flask:
     app.register_blueprint(auth_bp, url_prefix="/auth")
     app.register_blueprint(api_bp, url_prefix="/api")
 
+    if app.config["API_DOCS_ENABLED"]:
+        from .docs import docs_bp
+
+        app.register_blueprint(docs_bp, url_prefix="/api/docs")
+
     register_error_handlers(app)
     app.after_request(_security_headers)
 

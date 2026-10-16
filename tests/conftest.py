@@ -14,17 +14,23 @@ os.environ.update(
 )
 
 from app import create_app  # noqa: E402
+from app.extensions import db  # noqa: E402
 
 
 @pytest.fixture
 def app():
-    return create_app(
+    app = create_app(
         {
             "TESTING": True,
             "SESSION_TYPE": "cachelib",
             "SESSION_CACHELIB": SimpleCache(),
         }
     )
+    with app.app_context():
+        db.create_all()
+        yield app
+        db.session.remove()
+        db.drop_all()
 
 
 @pytest.fixture

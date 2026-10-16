@@ -74,7 +74,8 @@ backend/
 │   ├── api/               # /api blueprint, one module per domain
 │   │   ├── __init__.py    # api_bp; imports the route modules
 │   │   ├── health.py      # /api/health, /api/health/ready
-│   │   └── users.py       # /api/me
+│   │   └── users.py       # /api/me, /api/me/profile, /api/me/photo
+│   ├── docs/              # Swagger UI at /api/docs; openapi.yaml is the API spec
 │   ├── models/            # SQLAlchemy models (imported at startup for Alembic)
 │   ├── services/          # Business logic, independent of Flask request/session
 │   └── migrate.py         # Runs migrations under a MySQL lock (used at startup)
@@ -183,7 +184,7 @@ All configuration comes from environment variables, read once in `app/config.py`
 |---|---|---|---|
 | `APP_ENV` | No | `prod` | `local`, `dev`, `test` or `prod`. Default `local`. |
 | `SECRET_KEY` | Yes | (random 64 chars) | Signs the session cookie. Unique per environment. |
-| `PUBLIC_BASE_URL` | Yes | `https://bcm.example.co.id` | Public URL of the **frontend**. Used to build the OAuth redirect URI and the post-logout URL. No trailing slash. |
+| `PUBLIC_BASE_URL` | Yes | `https://bcm.example.co.id` | Public URL of the **frontend**. Used to build the OAuth redirect URI. No trailing slash. |
 | `DB_HOST` | Yes¹ | `bcm-mysql-prod.mysql.database.azure.com` | MySQL host. |
 | `DB_PORT` | No | `3306` | Default `3306`. |
 | `DB_NAME` | Yes¹ | `bcm` | Database name. |
@@ -197,6 +198,7 @@ All configuration comes from environment variables, read once in `app/config.py`
 | `ENTRA_CLIENT_SECRET` | Yes² | | Client secret of the app registration. |
 | `RUN_MIGRATIONS` | No | `true` | Run `alembic upgrade head` before starting the server. |
 | `WEB_CONCURRENCY` | No | `3` | Number of gunicorn workers. Default `3`. |
+| `API_DOCS_ENABLED` | No | `true` | Serve Swagger UI at `/api/docs/`. Default `true`, except `false` when `APP_ENV=prod`. |
 | `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Applies to the app and gunicorn. Default `INFO`. |
 | `APP_VERSION` | No | | Set at image build time to the git commit; returned by `/api/health`. |
 
@@ -205,7 +207,7 @@ All configuration comes from environment variables, read once in `app/config.py`
 Fixed settings worth knowing (in `config.py`):
 
 - Session lifetime: 8 hours. Cookie: `bcm_session`, `HttpOnly`, `SameSite=Lax`.
-- Graph scopes requested at sign-in: `User.Read`, `User.Read.All`, `GroupMember.Read.All`, `Mail.Send` (MSAL adds `openid`, `profile`, `offline_access`).
+- Graph scopes requested at sign-in: `User.Read`, `Mail.Send` (MSAL adds `openid`, `profile`, `offline_access`).
 
 Outbound HTTP (MSAL and Graph) honours the standard `HTTPS_PROXY` / `NO_PROXY` variables if the bank network requires an egress proxy.
 
@@ -238,13 +240,24 @@ Routes (all under `/auth`):
 |---|---|
 | `GET /auth/login?next=/path` | Starts sign-in. `next` must be a relative path (open redirects are rejected and fall back to `/`). |
 | `GET /auth/callback` | Completes sign-in. On failure redirects to `/login?error=signin_failed`. On success regenerates the session ID (prevents session fixation) and redirects to `next`. |
-| `GET /auth/logout` | Clears the session and redirects to Entra's logout, which returns the user to `/login`. |
+| `GET /auth/logout` | Signs out of BCM Tools only: clears the session (user and tokens) and redirects to `/login?signed_out=1`, where the frontend confirms the sign-out. The user stays signed in to their Microsoft account in the browser, so the next sign-in completes without a password prompt. |
 
 After sign-in the session holds:
 
 ```json
 { "id": "<Entra object id>", "name": "...", "email": "<UPN>", "roles": ["BCM.Admin"] }
 ```
+
+### Users table
+
+Every successful sign-in also upserts a row in `users` (keyed by the Entra object ID, `entra_oid`), in `app/services/users.py`:
+
+- From the ID token: `tenant_id`, `roles`.
+- From Graph `GET /me` (covered by `User.Read`): name, email, UPN, job title, department, company, office, employee ID, phones, preferred language as columns, and the whole returned profile (including address and hire date) in the `graph_profile` JSON column. The fields requested are `PROFILE_FIELDS`.
+- From Graph `GET /me/photos/240x240/$value` (falling back to `/me/photo/$value`, also covered by `User.Read`): the profile photo in `photo` (`MEDIUMBLOB`, loaded only when asked for) with `photo_content_type`. If the user has no photo it's cleared; if Graph fails, the previous photo is kept.
+- `last_login_at`, `created_at`, `updated_at`.
+
+If the Graph call fails, sign-in still succeeds and the row is filled from the ID token claims; the failure is logged as a warning.
 
 ### Protecting endpoints
 
@@ -300,9 +313,9 @@ All delegated. Configure on the app registration under *API permissions*:
 | Permission | Used for | Admin consent |
 |---|---|---|
 | `User.Read` | Sign-in, own profile | No |
-| `User.Read.All` | Read other users, manager, direct reports | **Yes** |
-| `GroupMember.Read.All` | Read group memberships | **Yes** |
 | `Mail.Send` | Send mail as the signed-in user | No |
+
+Neither needs admin consent. `GraphClient.get_user` for other users, `get_manager` and `get_direct_reports` need `User.Read.All` (admin consent); add it to `GRAPH_SCOPES` in `app/config.py` before using them.
 
 ### Limitation: no background jobs
 
@@ -315,19 +328,56 @@ Delegated permissions only work while a user is signed in. Scheduled jobs (e.g. 
 | `GET` | `/api/health` | None | `{"status": "ok", "version": "<git sha>"}` — liveness; used by the deploy pipeline to detect the new version |
 | `GET` | `/api/health/ready` | None | `{"status": "ready"}` — runs `SELECT 1` against MySQL; `500` if the database is unreachable |
 | `GET` | `/api/me` | Signed in | Current user (`id`, `name`, `email`, `roles`); `401` if not signed in |
+| `GET` | `/api/me/profile` | Signed in | The user's row from the `users` table (Microsoft profile from the last sign-in); `404` if none saved yet |
+| `GET` | `/api/me/photo` | Signed in | The user's profile photo saved at sign-in, with an `ETag` (`304` when unchanged); `404` if they have no photo |
 
 Every error response is JSON of the form `{"error": "<code>"}`: `unauthenticated` (401), `forbidden` (403), `not_found` (404), `method_not_allowed` (405), and so on, with `internal_server_error` (500) for unhandled exceptions (the traceback is logged, never returned). All responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
+
+### Swagger UI
+
+Interactive docs are at <http://localhost:3000/api/docs/> (open them through the frontend so "Try it out" sends your session cookie; sign in first at `/auth/login` to call protected endpoints). The spec is `app/docs/openapi.yaml`, served at `/api/docs/openapi.yaml`. Swagger UI's files come from the `swagger-ui-bundle` package, so no CDN is needed.
+
+Docs are off in `prod` by default (`API_DOCS_ENABLED`).
 
 ### Adding an endpoint
 
 1. Put HTTP handling in a route module under `app/api/` (e.g. `app/api/plans.py` using `api_bp`) and add it to the import in `app/api/__init__.py`.
 2. Put business logic in `app/services/`, without importing Flask's `request` or `session`, so it's easy to test.
 3. Protect it with `@login_required` or `@require_role(...)`.
-4. Add tests in `tests/`.
+4. Document it in `app/docs/openapi.yaml`. `tests/test_docs.py` fails if an `/api` or `/auth` route is missing from the spec.
+5. Add tests in `tests/`.
 
 ## Database and migrations
 
 Models use Flask-SQLAlchemy (`from app.extensions import db`). Schema changes are managed with Alembic through Flask-Migrate.
+
+### Connect with DBeaver (local)
+
+The Compose MySQL is published on the host at port `3307` (or `MYSQL_HOST_PORT`). Start it with `docker compose up -d`, then in DBeaver:
+
+1. *Database → New Database Connection → MySQL → Next*.
+2. *Main* tab:
+
+   | Field | Value |
+   |---|---|
+   | Server Host | `localhost` |
+   | Port | `3307` (or your `MYSQL_HOST_PORT`) |
+   | Database | `bcm` |
+   | Username / Password | `bcm` / `bcm` (admin: `root` / `root`) |
+
+3. *Driver properties* tab: set `allowPublicKeyRetrieval` = `true` and `useSSL` = `false` (MySQL 8.4 requires these for a non-TLS local connection).
+4. *Test Connection* (download the driver if prompted) → *Finish*.
+5. Browse *bcm → Databases → bcm → Tables*. `users` holds signed-in users (filled at sign-in); don't edit `alembic_version`.
+
+If another MySQL or MariaDB on your machine already uses the port, DBeaver connects to that server instead and fails with ``Access denied for user 'bcm'@'localhost'``. Check with:
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort 3307 | ForEach-Object { Get-Process -Id $_.OwningProcess }
+```
+
+If anything other than `com.docker.backend`/`wslrelay` is listed, pick a free port by adding `MYSQL_HOST_PORT=3308` to `.env`, run `docker compose up -d`, and use that port in DBeaver. The backend container is unaffected; it reaches MySQL on the internal Docker network.
+
+These credentials exist only in the local Compose stack. Azure MySQL is private (VNet only); connect to it from a machine inside the VNet with TLS required.
 
 ### Create a migration
 
@@ -516,9 +566,11 @@ The frontend and backend deploy independently, so at any moment production may r
 |---|---|
 | Container exits immediately with `set: Illegal option -` | `docker-entrypoint.sh` has Windows (CRLF) line endings. `.gitattributes` keeps files LF in git; if your editor converted it, re-save it with LF line endings. |
 | `ports are not available ... 3306` | A local MySQL already uses 3306. The stack defaults to host port 3307; override with `$env:MYSQL_HOST_PORT = "3308"`. |
+| DBeaver: ``Access denied for user 'bcm'@'localhost'`` | A local MySQL/MariaDB is listening on the same port, so DBeaver reached it instead of the container. Set `MYSQL_HOST_PORT=3308` in `.env`, `docker compose up -d`, and connect on 3308. See [Connect with DBeaver](#connect-with-dbeaver-local). |
+| DBeaver: `Public Key Retrieval is not allowed` | Set driver property `allowPublicKeyRetrieval=true` (and `useSSL=false`). |
 | `RuntimeError: Missing required environment variable: X` | Set `X`. In `dev`/`test`/`prod` the Entra variables are mandatory. |
 | Sign-in fails with `AADSTS50011` (redirect URI mismatch) | The app registration's redirect URI must exactly equal `PUBLIC_BASE_URL + /auth/callback`. |
-| Sign-in fails with `AADSTS65001` (consent required) | Admin consent hasn't been granted for `User.Read.All` / `GroupMember.Read.All`. |
+| Sign-in fails with `AADSTS65001` (consent required) | A requested scope needs admin consent that hasn't been granted (check `GRAPH_SCOPES` against *API permissions*). |
 | Redirected to `/login?error=signin_failed` | See the backend logs (`Sign-in failed: ...`). A common cause is opening the backend on port 8000 directly instead of through the frontend on 3000, so the session cookie doesn't match. |
 | Every API call returns 401 after sign-in in Azure | The cookie is `Secure`; the site must be served over HTTPS. Also check Redis is reachable (sessions live there). |
 | `/api/health/ready` returns 500 in Azure | MySQL unreachable or TLS misconfigured. Check `DB_SSL_CA`, the private DNS zone, and the firewall/VNet rules. |
