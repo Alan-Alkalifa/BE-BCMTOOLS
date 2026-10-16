@@ -1,0 +1,7 @@
+# Runs the production image against real MySQL and Redis:
+# docker compose -f compose.yaml -f compose.ci.yaml up -d --build --wait
+services:
+  backend:
+    build:
+      target: prod
+    volumes: !reset []

@@ -1,0 +1,64 @@
+# Local development with hot reload: `docker compose up`.
+# The frontend repo's dev server proxies /api and /auth to http://localhost:8000.
+name: bcm-backend
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: bcm
+      MYSQL_USER: bcm
+      MYSQL_PASSWORD: bcm
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "${MYSQL_HOST_PORT:-3307}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ubcm", "-pbcm"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      target: dev
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: local
+      SECRET_KEY: local-dev-secret
+      PUBLIC_BASE_URL: http://localhost:3000
+      DB_HOST: mysql
+      DB_NAME: bcm
+      DB_USER: bcm
+      DB_PASSWORD: bcm
+      REDIS_URL: redis://redis:6379/0
+      RUN_MIGRATIONS: "true"
+    volumes:
+      - .:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  mysql-data:
