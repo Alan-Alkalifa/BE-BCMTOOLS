@@ -6,7 +6,7 @@ from sqlalchemy import URL
 
 DEPLOYED_ENVS = {"dev", "test", "prod"}
 
-GRAPH_SCOPES = ["User.Read", "User.Read.All", "GroupMember.Read.All", "Mail.Send"]
+GRAPH_SCOPES = ["User.Read", "Mail.Send"]
 
 
 def _required(name: str) -> str:
@@ -43,6 +43,10 @@ def load_config() -> dict:
         "APP_ENV": app_env,
         "APP_VERSION": os.getenv("APP_VERSION", "dev"),
         "LOG_LEVEL": os.getenv("LOG_LEVEL", "INFO").upper(),
+        "API_DOCS_ENABLED": os.getenv(
+            "API_DOCS_ENABLED", "false" if app_env == "prod" else "true"
+        ).lower()
+        == "true",
         "SECRET_KEY": _required("SECRET_KEY"),
         "PUBLIC_BASE_URL": _required("PUBLIC_BASE_URL").rstrip("/"),
         "SQLALCHEMY_DATABASE_URI": _database_uri(),

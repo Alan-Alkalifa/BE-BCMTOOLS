@@ -1,0 +1,227 @@
+openapi: 3.0.3
+info:
+  title: BCM Tools API
+  version: 0.1.0
+  description: |
+    Backend API for BCM Tools.
+
+    **Authentication.** Sign in with Microsoft by opening [/auth/login](/auth/login) in this
+    browser tab (through the frontend URL, e.g. http://localhost:3000). The backend sets the
+    `bcm_session` cookie, which "Try it out" then sends automatically.
+
+    **Errors.** Every error response is JSON of the form `{"error": "<code>"}`.
+servers:
+  - url: /
+tags:
+  - name: Health
+  - name: Users
+  - name: Auth
+    description: Browser redirects, not JSON endpoints. Open them as pages rather than with "Try it out".
+
+paths:
+  /api/health:
+    get:
+      tags: [Health]
+      summary: Liveness check
+      responses:
+        "200":
+          description: The app is running.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, version]
+                properties:
+                  status: { type: string, example: ok }
+                  version: { type: string, description: "Git commit SHA, or `dev` locally.", example: dev }
+
+  /api/health/ready:
+    get:
+      tags: [Health]
+      summary: Readiness check (database reachable)
+      responses:
+        "200":
+          description: MySQL answered `SELECT 1`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, example: ready }
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/me:
+    get:
+      tags: [Users]
+      summary: Current signed-in user
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The user stored in the session at sign-in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  /api/me/profile:
+    get:
+      tags: [Users]
+      summary: Current user's Microsoft profile
+      description: The row saved in the `users` table at the last sign-in.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The stored profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No profile saved yet. Sign in again to create it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not_found }
+
+  /api/me/photo:
+    get:
+      tags: [Users]
+      summary: Current user's Microsoft profile photo
+      description: |
+        The photo saved at the last sign-in (240x240 when Microsoft has that size). Sent with an
+        `ETag` and `Cache-Control: private, no-cache`, so browsers revalidate cheaply with `304`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The photo.
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "304":
+          description: Not modified since the `If-None-Match` ETag.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: The user has no photo in Microsoft 365, or hasn't signed in since photos were added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not_found }
+
+  /auth/login:
+    get:
+      tags: [Auth]
+      summary: Start Microsoft sign-in
+      parameters:
+        - name: next
+          in: query
+          description: Relative path to return to after sign-in. Anything else falls back to `/`.
+          schema: { type: string, example: /plans }
+      responses:
+        "302":
+          description: Redirect to the Microsoft Entra ID sign-in page.
+
+  /auth/callback:
+    get:
+      tags: [Auth]
+      summary: Microsoft sign-in callback
+      description: Called by Microsoft Entra ID after sign-in. Not for direct use.
+      responses:
+        "302":
+          description: Redirect to `next` on success, or to `/login?error=signin_failed`.
+
+  /auth/logout:
+    get:
+      tags: [Auth]
+      summary: Sign out of BCM Tools
+      description: Clears the BCM Tools session only; the browser stays signed in to Microsoft.
+      responses:
+        "302":
+          description: Redirect to `/login?signed_out=1`.
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: bcm_session
+      description: Set by `/auth/callback` after Microsoft sign-in.
+
+  schemas:
+    User:
+      type: object
+      required: [id, name, email, roles]
+      properties:
+        id: { type: string, description: Entra ID object ID., example: 3f2b1c9e-0000-0000-0000-000000000000 }
+        name: { type: string, nullable: true, example: Alan Alkalifa }
+        email: { type: string, nullable: true, description: User principal name., example: alan@example.co.id }
+        roles:
+          type: array
+          items: { type: string }
+          example: [BCM.Admin]
+
+    Profile:
+      type: object
+      description: Empty fields mean the organisation hasn't filled them in Entra ID.
+      required: [id, roles, business_phones, graph_profile, has_photo]
+      properties:
+        id: { type: string, description: Entra ID object ID. }
+        display_name: { type: string, nullable: true, example: Alan Alkalifa }
+        given_name: { type: string, nullable: true, example: Alan }
+        surname: { type: string, nullable: true, example: Alkalifa }
+        email: { type: string, nullable: true, example: alan.alkalifa@example.co.id }
+        user_principal_name: { type: string, nullable: true, example: alan@example.co.id }
+        job_title: { type: string, nullable: true, example: Engineer }
+        department: { type: string, nullable: true, example: IT }
+        company_name: { type: string, nullable: true }
+        office_location: { type: string, nullable: true }
+        employee_id: { type: string, nullable: true }
+        mobile_phone: { type: string, nullable: true }
+        business_phones:
+          type: array
+          items: { type: string }
+        preferred_language: { type: string, nullable: true, example: en-US }
+        roles:
+          type: array
+          items: { type: string }
+        graph_profile:
+          type: object
+          additionalProperties: true
+          description: Full Microsoft Graph `/me` response from the last sign-in (city, country, hire date, ...).
+        has_photo: { type: boolean, description: "Whether `/api/me/photo` has a photo." }
+        last_login_at: { type: string, format: date-time, nullable: true, description: UTC. }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, example: unauthenticated }
+
+  responses:
+    Unauthenticated:
+      description: Not signed in, or the session expired.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: unauthenticated }
+    Forbidden:
+      description: Signed in, but missing a required app role.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: forbidden }
+    InternalError:
+      description: Unhandled server error. Details are in the server logs.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: internal_server_error }

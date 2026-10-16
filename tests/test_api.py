@@ -28,6 +28,19 @@ def test_me_returns_signed_in_user(client):
     assert response.json == USER
 
 
+def test_logout_clears_app_session_only(client):
+    with client.session_transaction() as session:
+        session["user"] = USER
+        session["token_cache"] = "{}"
+    response = client.get("/auth/logout")
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/login?signed_out=1"
+    with client.session_transaction() as session:
+        assert "user" not in session
+        assert "token_cache" not in session
+    assert client.get("/api/me").status_code == 401
+
+
 def test_require_role(app):
     @app.get("/api/admin-only")
     @require_role("BCM.Admin")

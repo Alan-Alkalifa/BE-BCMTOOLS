@@ -1,8 +1,9 @@
 from functools import wraps
-from urllib.parse import urlencode
 
 import msal
 from flask import Blueprint, abort, current_app, jsonify, redirect, request, session
+
+from .services import users
 
 auth_bp = Blueprint("auth", __name__)
 
@@ -71,6 +72,8 @@ def callback():
         return redirect("/login?error=signin_failed")
 
     claims = result["id_token_claims"]
+    token = result["access_token"]
+    users.upsert_from_sign_in(claims, users.fetch_profile(token), users.fetch_photo(token))
     current_app.session_interface.regenerate(session)
     session["user"] = {
         "id": claims["oid"],
@@ -85,10 +88,7 @@ def callback():
 @auth_bp.get("/logout")
 def logout():
     session.clear()
-    query = urlencode(
-        {"post_logout_redirect_uri": f"{current_app.config['PUBLIC_BASE_URL']}/login"}
-    )
-    return redirect(f"{_authority()}/oauth2/v2.0/logout?{query}")
+    return redirect("/login?signed_out=1")
 
 
 def get_graph_token() -> str:
