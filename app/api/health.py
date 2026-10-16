@@ -1,10 +1,8 @@
-from flask import Blueprint, current_app, jsonify, session
+from flask import current_app, jsonify
 from sqlalchemy import text
 
-from .auth import login_required
-from .extensions import db
-
-api_bp = Blueprint("api", __name__)
+from ..extensions import db
+from . import api_bp
 
 
 @api_bp.get("/health")
@@ -16,9 +14,3 @@ def health():
 def ready():
     db.session.execute(text("SELECT 1"))
     return jsonify(status="ready")
-
-
-@api_bp.get("/me")
-@login_required
-def me():
-    return jsonify(session["user"])

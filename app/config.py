@@ -42,6 +42,7 @@ def load_config() -> dict:
     return {
         "APP_ENV": app_env,
         "APP_VERSION": os.getenv("APP_VERSION", "dev"),
+        "LOG_LEVEL": os.getenv("LOG_LEVEL", "INFO").upper(),
         "SECRET_KEY": _required("SECRET_KEY"),
         "PUBLIC_BASE_URL": _required("PUBLIC_BASE_URL").rstrip("/"),
         "SQLALCHEMY_DATABASE_URI": _database_uri(),
