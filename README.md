@@ -64,14 +64,21 @@ Key design decisions:
 ```text
 backend/
 ├── app/
-│   ├── __init__.py        # create_app(): config, extensions, blueprints
+│   ├── __init__.py        # create_app(): config, logging, extensions, blueprints, error handlers
 │   ├── config.py          # Reads all settings from environment variables
 │   ├── extensions.py      # db, migrate, server_session singletons
+│   ├── log.py             # Logging to stdout, level from LOG_LEVEL
+│   ├── errors.py          # JSON error responses for every 4xx/5xx
 │   ├── auth.py            # /auth routes, token cache, login_required, require_role
 │   ├── graph.py           # GraphClient: retries, paging, user/manager/mail helpers
-│   ├── api.py             # /api routes (health, me)
+│   ├── api/               # /api blueprint, one module per domain
+│   │   ├── __init__.py    # api_bp; imports the route modules
+│   │   ├── health.py      # /api/health, /api/health/ready
+│   │   └── users.py       # /api/me
+│   ├── models/            # SQLAlchemy models (imported at startup for Alembic)
+│   ├── services/          # Business logic, independent of Flask request/session
 │   └── migrate.py         # Runs migrations under a MySQL lock (used at startup)
-├── migrations/            # Alembic environment and revision scripts
+├── migrations/            # Alembic environment; revisions in migrations/versions/
 ├── tests/                 # pytest suite (no MySQL/Redis/Graph needed)
 ├── .github/workflows/     # ci.yml, deploy.yml, deploy-env.yml
 ├── compose.yaml           # Local dev stack: MySQL, Redis, backend (hot reload)
@@ -190,6 +197,7 @@ All configuration comes from environment variables, read once in `app/config.py`
 | `ENTRA_CLIENT_SECRET` | Yes² | | Client secret of the app registration. |
 | `RUN_MIGRATIONS` | No | `true` | Run `alembic upgrade head` before starting the server. |
 | `WEB_CONCURRENCY` | No | `3` | Number of gunicorn workers. Default `3`. |
+| `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Applies to the app and gunicorn. Default `INFO`. |
 | `APP_VERSION` | No | | Set at image build time to the git commit; returned by `/api/health`. |
 
 ¹ Unless `DATABASE_URL` is set. ² In `dev`, `test` and `prod`.
@@ -243,12 +251,14 @@ After sign-in the session holds:
 ```python
 from app.auth import login_required, require_role
 
+
 @api_bp.get("/plans")
-@login_required                      # 401 if not signed in
+@login_required  # 401 if not signed in
 def list_plans(): ...
 
+
 @api_bp.delete("/plans/<int:plan_id>")
-@require_role("BCM.Admin")           # 401 if not signed in, 403 if role missing
+@require_role("BCM.Admin")  # 401 if not signed in, 403 if role missing
 def delete_plan(plan_id): ...
 ```
 
@@ -269,8 +279,8 @@ from app.graph import graph_client
 
 with graph_client() as graph:
     me = graph.get_user(session["user"]["id"])
-    manager = graph.get_manager(me["id"])          # None if the user has no manager
-    reports = graph.get_direct_reports(me["id"])   # follows @odata.nextLink paging
+    manager = graph.get_manager(me["id"])  # None if the user has no manager
+    reports = graph.get_direct_reports(me["id"])  # follows @odata.nextLink paging
     graph.send_mail(["someone@example.co.id"], "Subject", "<p>HTML body</p>")
 ```
 
@@ -306,12 +316,12 @@ Delegated permissions only work while a user is signed in. Scheduled jobs (e.g. 
 | `GET` | `/api/health/ready` | None | `{"status": "ready"}` — runs `SELECT 1` against MySQL; `500` if the database is unreachable |
 | `GET` | `/api/me` | Signed in | Current user (`id`, `name`, `email`, `roles`); `401` if not signed in |
 
-Error format for auth failures: `{"error": "unauthenticated"}` (401) and `{"error": "forbidden"}` (403).
+Every error response is JSON of the form `{"error": "<code>"}`: `unauthenticated` (401), `forbidden` (403), `not_found` (404), `method_not_allowed` (405), and so on, with `internal_server_error` (500) for unhandled exceptions (the traceback is logged, never returned). All responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
 
 ### Adding an endpoint
 
-1. Put HTTP handling in a blueprint (start in `app/api.py`; split into `app/api/<domain>.py` as it grows).
-2. Put business logic in plain functions or services that don't import Flask, so they're easy to test.
+1. Put HTTP handling in a route module under `app/api/` (e.g. `app/api/plans.py` using `api_bp`) and add it to the import in `app/api/__init__.py`.
+2. Put business logic in `app/services/`, without importing Flask's `request` or `session`, so it's easy to test.
 3. Protect it with `@login_required` or `@require_role(...)`.
 4. Add tests in `tests/`.
 
@@ -321,7 +331,7 @@ Models use Flask-SQLAlchemy (`from app.extensions import db`). Schema changes ar
 
 ### Create a migration
 
-1. Add or change a model, e.g. in `app/models.py`, and make sure it is imported when the app starts (import it in `app/__init__.py`).
+1. Add or change a model in `app/models/` (e.g. `app/models/plan.py`) and import that module in `app/models/__init__.py` so it is loaded at startup.
 2. Generate the revision against your local database:
 
    ```powershell
@@ -360,7 +370,12 @@ Test a signed-in request by writing to the session directly:
 ```python
 def test_something(client):
     with client.session_transaction() as session:
-        session["user"] = {"id": "u1", "name": "Test", "email": "t@example.com", "roles": ["BCM.Admin"]}
+        session["user"] = {
+            "id": "u1",
+            "name": "Test",
+            "email": "t@example.com",
+            "roles": ["BCM.Admin"],
+        }
     assert client.get("/api/me").status_code == 200
 ```
 

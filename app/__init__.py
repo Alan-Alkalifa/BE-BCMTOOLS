@@ -1,13 +1,18 @@
-from flask import Flask
+from flask import Flask, Response
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .config import load_config
+from .errors import register_error_handlers
 from .extensions import db, migrate, server_session
+from .log import configure_logging
 
 
 def create_app(overrides: dict | None = None) -> Flask:
+    config = load_config()
+    configure_logging(config["LOG_LEVEL"])
+
     app = Flask(__name__)
-    app.config.update(load_config())
+    app.config.update(config)
     if overrides:
         app.config.update(overrides)
 
@@ -17,10 +22,20 @@ def create_app(overrides: dict | None = None) -> Flask:
     migrate.init_app(app, db)
     server_session.init_app(app)
 
+    from . import models  # noqa: F401
     from .api import api_bp
     from .auth import auth_bp
 
     app.register_blueprint(auth_bp, url_prefix="/auth")
     app.register_blueprint(api_bp, url_prefix="/api")
 
+    register_error_handlers(app)
+    app.after_request(_security_headers)
+
     return app
+
+
+def _security_headers(response: Response) -> Response:
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Cache-Control", "no-store")
+    return response
