@@ -1,0 +1,511 @@
+# BCM Tools — Backend
+
+Flask API for BCM Tools. It signs users in with Microsoft Entra ID, calls Microsoft Graph on their behalf, and stores application data in MySQL.
+
+The companion frontend lives in a separate repository (`bcm-frontend`). In every environment the browser talks only to the frontend; the frontend's nginx forwards `/api/*` and `/auth/*` to this service, so the session cookie is always first-party and the backend is never exposed directly.
+
+---
+
+## Contents
+
+- [Tech stack](#tech-stack)
+- [Architecture](#architecture)
+- [Project structure](#project-structure)
+- [Getting started](#getting-started)
+- [Configuration](#configuration)
+- [Authentication](#authentication)
+- [Microsoft Graph](#microsoft-graph)
+- [API reference](#api-reference)
+- [Database and migrations](#database-and-migrations)
+- [Testing and linting](#testing-and-linting)
+- [Docker images](#docker-images)
+- [CI/CD](#cicd)
+- [Azure setup](#azure-setup)
+- [Compatibility with the frontend](#compatibility-with-the-frontend)
+- [Troubleshooting](#troubleshooting)
+
+---
+
+## Tech stack
+
+| Concern | Choice |
+|---|---|
+| Language | Python 3.12 |
+| Web framework | Flask 3 (app factory + blueprints) |
+| WSGI server | gunicorn 23 |
+| Auth | MSAL for Python (OAuth 2.0 authorization code flow with PKCE, confidential client) |
+| Sessions | Flask-Session 0.8, server-side in Redis |
+| ORM / migrations | SQLAlchemy 2, Flask-SQLAlchemy, Flask-Migrate (Alembic) |
+| Database | MySQL 8.4 (Azure Database for MySQL Flexible Server in Azure) |
+| Graph HTTP client | httpx |
+| Tests / lint | pytest, respx, ruff |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser --> FE["Frontend (nginx)"]
+    FE -->|"/api, /auth"| API["Flask (gunicorn)"]
+    API --> Redis[("Redis: sessions + MSAL token cache")]
+    API --> MySQL[("MySQL")]
+    API --> Entra["Entra ID"]
+    API --> Graph["Microsoft Graph"]
+```
+
+Key design decisions:
+
+- **Backend-for-frontend auth.** Access and refresh tokens never reach the browser. They live in the MSAL token cache, which is stored inside the server-side session in Redis. The browser only holds an `HttpOnly` session cookie (`bcm_session`).
+- **Delegated Graph permissions.** Graph is always called as the signed-in user. Emails are sent from that user's mailbox. There is no unattended/background Graph access (see [Microsoft Graph](#microsoft-graph)).
+- **Configuration from environment variables only.** The same image runs in every environment; Azure App Service supplies settings, with secrets as Key Vault references.
+- **Stateless app instances.** Sessions are in Redis, so you can run several instances behind a load balancer.
+
+## Project structure
+
+```text
+backend/
+├── app/
+│   ├── __init__.py        # create_app(): config, extensions, blueprints
+│   ├── config.py          # Reads all settings from environment variables
+│   ├── extensions.py      # db, migrate, server_session singletons
+│   ├── auth.py            # /auth routes, token cache, login_required, require_role
+│   ├── graph.py           # GraphClient: retries, paging, user/manager/mail helpers
+│   ├── api.py             # /api routes (health, me)
+│   └── migrate.py         # Runs migrations under a MySQL lock (used at startup)
+├── migrations/            # Alembic environment and revision scripts
+├── tests/                 # pytest suite (no MySQL/Redis/Graph needed)
+├── .github/workflows/     # ci.yml, deploy.yml, deploy-env.yml
+├── compose.yaml           # Local dev stack: MySQL, Redis, backend (hot reload)
+├── compose.ci.yaml        # Override: run the prod image instead of dev
+├── Dockerfile             # Targets: dev, prod
+├── docker-entrypoint.sh   # Optional migrations, then exec the command
+├── gunicorn.conf.py
+├── wsgi.py                # WSGI entry point (wsgi:app)
+├── requirements.txt       # Runtime dependencies
+├── requirements-dev.txt   # + pytest, respx, ruff
+└── pyproject.toml         # ruff and pytest configuration
+```
+
+## Getting started
+
+### Prerequisites
+
+- Docker Desktop (with Docker Compose v2.24 or newer)
+- An Entra ID app registration for local development (see [Azure setup](#app-registration-entra-id)) with redirect URI `http://localhost:3000/auth/callback`
+- Optional, for running outside Docker: Python 3.12+
+
+### 1. Configure Entra credentials
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Fill in `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` and `ENTRA_CLIENT_SECRET`. `.env` is git-ignored — never commit it.
+
+Everything else (database, Redis, secret key) is preset for local use in `compose.yaml`.
+
+### 2. Start the stack
+
+```powershell
+docker compose up --build
+```
+
+This starts:
+
+| Service | Host port | Notes |
+|---|---|---|
+| `backend` | 8000 | Flask dev server with auto-reload; source is bind-mounted |
+| `mysql` | 3307 | Host port is configurable with `MYSQL_HOST_PORT` (default 3307 avoids clashing with a locally installed MySQL on 3306) |
+| `redis` | — | Internal only |
+
+Migrations run automatically on startup (`RUN_MIGRATIONS=true`).
+
+Check it is up:
+
+```powershell
+curl.exe http://localhost:8000/api/health
+# {"status":"ok","version":"dev"}
+```
+
+### 3. Start the frontend
+
+Run `docker compose up` in the frontend repository and open <http://localhost:3000>. The frontend dev server proxies `/api` and `/auth` to `http://localhost:8000`.
+
+> Sign-in must go through `http://localhost:3000`, not port 8000: the redirect URI and the session cookie are both bound to the frontend origin (`PUBLIC_BASE_URL`).
+
+### Running without Docker
+
+You still need MySQL and Redis; the simplest option is to start only those from Compose.
+
+```powershell
+docker compose up -d mysql redis
+
+python -m venv .venv
+.\.venv\Scripts\pip install -r requirements-dev.txt
+
+$env:SECRET_KEY = "local-dev-secret"
+$env:PUBLIC_BASE_URL = "http://localhost:3000"
+$env:DB_HOST = "127.0.0.1"; $env:DB_PORT = "3307"
+$env:DB_NAME = "bcm"; $env:DB_USER = "bcm"; $env:DB_PASSWORD = "bcm"
+$env:REDIS_URL = "redis://127.0.0.1:6379/0"   # expose Redis first: add ports ["6379:6379"] to compose.yaml
+$env:ENTRA_TENANT_ID = "..."; $env:ENTRA_CLIENT_ID = "..."; $env:ENTRA_CLIENT_SECRET = "..."
+
+.\.venv\Scripts\flask --app wsgi db upgrade
+.\.venv\Scripts\flask --app wsgi run --port 8000 --debug
+```
+
+### Useful commands
+
+```powershell
+docker compose logs -f backend                         # follow logs
+docker compose exec backend flask db migrate -m "msg"  # create a migration
+docker compose exec backend pytest                     # run tests in the container
+docker compose down                                    # stop (keeps the MySQL volume)
+docker compose down -v                                 # stop and wipe the database
+```
+
+## Configuration
+
+All configuration comes from environment variables, read once in `app/config.py`.
+
+`APP_ENV` controls strictness:
+
+- `local` (default): Entra variables may be empty (the app starts, sign-in fails); session cookie is not `Secure` so it works over plain HTTP.
+- `dev`, `test`, `prod`: Entra variables are required (startup fails if missing) and the session cookie is `Secure`.
+
+| Variable | Required | Example | Description |
+|---|---|---|---|
+| `APP_ENV` | No | `prod` | `local`, `dev`, `test` or `prod`. Default `local`. |
+| `SECRET_KEY` | Yes | (random 64 chars) | Signs the session cookie. Unique per environment. |
+| `PUBLIC_BASE_URL` | Yes | `https://bcm.example.co.id` | Public URL of the **frontend**. Used to build the OAuth redirect URI and the post-logout URL. No trailing slash. |
+| `DB_HOST` | Yes¹ | `bcm-mysql-prod.mysql.database.azure.com` | MySQL host. |
+| `DB_PORT` | No | `3306` | Default `3306`. |
+| `DB_NAME` | Yes¹ | `bcm` | Database name. |
+| `DB_USER` | Yes¹ | `bcm_app` | Database user. |
+| `DB_PASSWORD` | Yes¹ | | Database password. |
+| `DB_SSL_CA` | Azure | `/etc/ssl/certs/ca-certificates.crt` | Enables TLS to MySQL using this CA bundle. Required for Azure MySQL (the image's system bundle includes the needed root). |
+| `DATABASE_URL` | No | `sqlite://` | Overrides all `DB_*` settings with a full SQLAlchemy URL. Used by tests. |
+| `REDIS_URL` | Yes | `rediss://:<key>@bcm-redis.redis.cache.windows.net:6380/0` | Session store. Use `rediss://` (TLS) in Azure. |
+| `ENTRA_TENANT_ID` | Yes² | | Directory (tenant) ID. |
+| `ENTRA_CLIENT_ID` | Yes² | | Application (client) ID of the app registration. |
+| `ENTRA_CLIENT_SECRET` | Yes² | | Client secret of the app registration. |
+| `RUN_MIGRATIONS` | No | `true` | Run `alembic upgrade head` before starting the server. |
+| `WEB_CONCURRENCY` | No | `3` | Number of gunicorn workers. Default `3`. |
+| `APP_VERSION` | No | | Set at image build time to the git commit; returned by `/api/health`. |
+
+¹ Unless `DATABASE_URL` is set. ² In `dev`, `test` and `prod`.
+
+Fixed settings worth knowing (in `config.py`):
+
+- Session lifetime: 8 hours. Cookie: `bcm_session`, `HttpOnly`, `SameSite=Lax`.
+- Graph scopes requested at sign-in: `User.Read`, `User.Read.All`, `GroupMember.Read.All`, `Mail.Send` (MSAL adds `openid`, `profile`, `offline_access`).
+
+Outbound HTTP (MSAL and Graph) honours the standard `HTTPS_PROXY` / `NO_PROXY` variables if the bank network requires an egress proxy.
+
+## Authentication
+
+### Sign-in flow
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant F as Frontend (nginx)
+    participant A as Flask
+    participant E as Entra ID
+    B->>F: GET /auth/login?next=/somewhere
+    F->>A: proxy
+    A->>A: create PKCE auth flow, store in session
+    A-->>B: 302 to Entra authorize URL
+    B->>E: sign in (MFA, conditional access)
+    E-->>B: 302 to PUBLIC_BASE_URL/auth/callback?code=...
+    B->>F: GET /auth/callback
+    F->>A: proxy
+    A->>E: exchange code for tokens
+    A->>A: regenerate session ID, store user + token cache in Redis
+    A-->>B: 302 to /somewhere, Set-Cookie bcm_session
+```
+
+Routes (all under `/auth`):
+
+| Route | Behaviour |
+|---|---|
+| `GET /auth/login?next=/path` | Starts sign-in. `next` must be a relative path (open redirects are rejected and fall back to `/`). |
+| `GET /auth/callback` | Completes sign-in. On failure redirects to `/login?error=signin_failed`. On success regenerates the session ID (prevents session fixation) and redirects to `next`. |
+| `GET /auth/logout` | Clears the session and redirects to Entra's logout, which returns the user to `/login`. |
+
+After sign-in the session holds:
+
+```json
+{ "id": "<Entra object id>", "name": "...", "email": "<UPN>", "roles": ["BCM.Admin"] }
+```
+
+### Protecting endpoints
+
+```python
+from app.auth import login_required, require_role
+
+@api_bp.get("/plans")
+@login_required                      # 401 if not signed in
+def list_plans(): ...
+
+@api_bp.delete("/plans/<int:plan_id>")
+@require_role("BCM.Admin")           # 401 if not signed in, 403 if role missing
+def delete_plan(plan_id): ...
+```
+
+`require_role` accepts several roles and passes if the user has **any** of them.
+
+### Roles
+
+Roles are **Entra app roles**, not database rows. Define them on the app registration (for example `BCM.Admin`, `BCM.Coordinator`, `BCM.Viewer`) and assign them to users or groups in *Enterprise applications → Users and groups*. They arrive in the ID token's `roles` claim at sign-in.
+
+Role changes take effect at the user's next sign-in.
+
+## Microsoft Graph
+
+`app/graph.py` wraps all Graph calls. Get a client for the current user inside a request:
+
+```python
+from app.graph import graph_client
+
+with graph_client() as graph:
+    me = graph.get_user(session["user"]["id"])
+    manager = graph.get_manager(me["id"])          # None if the user has no manager
+    reports = graph.get_direct_reports(me["id"])   # follows @odata.nextLink paging
+    graph.send_mail(["someone@example.co.id"], "Subject", "<p>HTML body</p>")
+```
+
+Behaviour built into `GraphClient`:
+
+- **Token handling.** `graph_client()` gets a token silently from the session's MSAL cache, refreshing it if needed. If that's impossible (session expired, consent revoked) the request aborts with `401` and the frontend sends the user back to sign in.
+- **Throttling.** Responses `429`, `503` and `504` are retried up to 3 times, honouring `Retry-After`.
+- **Paging.** `get_all(url)` follows `@odata.nextLink` and returns every item.
+- **Errors.** Other non-2xx responses raise `httpx.HTTPStatusError`.
+
+Use `graph.request(method, url, ...)` or `graph.get_all(url)` for endpoints without a helper.
+
+### Permissions
+
+All delegated. Configure on the app registration under *API permissions*:
+
+| Permission | Used for | Admin consent |
+|---|---|---|
+| `User.Read` | Sign-in, own profile | No |
+| `User.Read.All` | Read other users, manager, direct reports | **Yes** |
+| `GroupMember.Read.All` | Read group memberships | **Yes** |
+| `Mail.Send` | Send mail as the signed-in user | No |
+
+### Limitation: no background jobs
+
+Delegated permissions only work while a user is signed in. Scheduled jobs (e.g. a nightly directory sync, timed reminders) or sending from a shared mailbox need a separate app registration with **application** permissions, restricted with an Exchange application access policy. Keep Graph calls inside `graph.py` so that can be added later without touching business code.
+
+## API reference
+
+| Method | Path | Auth | Response |
+|---|---|---|---|
+| `GET` | `/api/health` | None | `{"status": "ok", "version": "<git sha>"}` — liveness; used by the deploy pipeline to detect the new version |
+| `GET` | `/api/health/ready` | None | `{"status": "ready"}` — runs `SELECT 1` against MySQL; `500` if the database is unreachable |
+| `GET` | `/api/me` | Signed in | Current user (`id`, `name`, `email`, `roles`); `401` if not signed in |
+
+Error format for auth failures: `{"error": "unauthenticated"}` (401) and `{"error": "forbidden"}` (403).
+
+### Adding an endpoint
+
+1. Put HTTP handling in a blueprint (start in `app/api.py`; split into `app/api/<domain>.py` as it grows).
+2. Put business logic in plain functions or services that don't import Flask, so they're easy to test.
+3. Protect it with `@login_required` or `@require_role(...)`.
+4. Add tests in `tests/`.
+
+## Database and migrations
+
+Models use Flask-SQLAlchemy (`from app.extensions import db`). Schema changes are managed with Alembic through Flask-Migrate.
+
+### Create a migration
+
+1. Add or change a model, e.g. in `app/models.py`, and make sure it is imported when the app starts (import it in `app/__init__.py`).
+2. Generate the revision against your local database:
+
+   ```powershell
+   docker compose exec backend flask db migrate -m "add plans table"
+   ```
+
+3. **Review the generated file** in `migrations/versions/`. Autogenerate misses some changes (renames, server defaults, some index changes).
+4. Apply it: `docker compose exec backend flask db upgrade` (or restart the container).
+5. Commit the revision with the model change.
+
+### How migrations run in Azure
+
+Each container runs `python -m app.migrate` on startup when `RUN_MIGRATIONS=true`. It takes a MySQL advisory lock (`GET_LOCK('bcm_migrations')`), so when several instances start at once only one applies migrations while the others wait (up to 5 minutes).
+
+Rules that follow from this:
+
+- Migrations run **before** the new code serves traffic, while old instances may still be running. Keep them **backward compatible** (expand first, contract in a later release): add nullable columns or columns with defaults; drop or rename only after no deployed code uses the old shape.
+- Avoid long-running data migrations at startup; they delay the container becoming healthy.
+
+## Testing and linting
+
+```powershell
+.\.venv\Scripts\pytest            # tests
+.\.venv\Scripts\ruff check .      # lint
+.\.venv\Scripts\ruff format .     # format (CI runs: ruff format --check .)
+```
+
+The test suite needs no external services:
+
+- Database: in-memory SQLite (`DATABASE_URL=sqlite://`).
+- Sessions: in-memory cachelib instead of Redis.
+- Graph: HTTP mocked with `respx`.
+
+Test a signed-in request by writing to the session directly:
+
+```python
+def test_something(client):
+    with client.session_transaction() as session:
+        session["user"] = {"id": "u1", "name": "Test", "email": "t@example.com", "roles": ["BCM.Admin"]}
+    assert client.get("/api/me").status_code == 200
+```
+
+## Docker images
+
+`Dockerfile` has two targets, both based on `python:3.12-slim` and running as the non-root user `appuser` (UID 10001):
+
+| Target | Command | Use |
+|---|---|---|
+| `dev` | `flask run --debug` on port 8000, with dev dependencies | Local development (`compose.yaml`), source bind-mounted |
+| `prod` | `gunicorn -c gunicorn.conf.py wsgi:app` on port 8000 | CI and Azure |
+
+Both use `docker-entrypoint.sh`, which runs migrations when `RUN_MIGRATIONS=true` and then `exec`s the command.
+
+Build and run the production image locally against MySQL and Redis (this is what CI does):
+
+```powershell
+docker compose -f compose.yaml -f compose.ci.yaml up -d --build --wait
+curl.exe http://localhost:8000/api/health/ready
+docker compose -f compose.yaml -f compose.ci.yaml down
+```
+
+Build with a version:
+
+```powershell
+docker build --target prod --build-arg APP_VERSION=$(git rev-parse HEAD) -t bcm-backend .
+```
+
+## CI/CD
+
+```mermaid
+flowchart LR
+    PR["Pull request"] --> CI["CI: lint, tests, prod image check"]
+    Main["Push to main"] --> CI2["CI"] --> Build["Build + push bcm-backend:SHA to ACR"]
+    Build --> Dev["Deploy dev"] --> Test["Deploy test (approval)"] --> Prod["Deploy prod (approval)"]
+```
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| `ci.yml` | Pull requests; called by `deploy.yml` | `ruff check`, `ruff format --check`, `pytest`; then starts the **prod** image with MySQL and Redis and checks `/api/health` and `/api/health/ready` |
+| `deploy.yml` | Push to `main`, manual | Runs CI, builds the image once, tagged with the commit SHA, pushes to ACR, then promotes the **same image** through `dev`, `test`, `prod` |
+| `deploy-env.yml` | Called per environment | Points the App Service at the new image, then polls `BACKEND_URL/api/health` until it reports the new SHA and checks readiness |
+
+Branching is trunk-based: short-lived feature branches, pull requests into `main`, protected `main`.
+
+### GitHub configuration
+
+Authentication to Azure uses OpenID Connect (federated credentials) — no Azure secrets are stored in GitHub.
+
+**Repository variables** (*Settings → Secrets and variables → Actions → Variables*):
+
+| Variable | Example | Purpose |
+|---|---|---|
+| `AZURE_TENANT_ID` | | Tenant of the deployment identity |
+| `AZURE_SUBSCRIPTION_ID` | | Subscription containing the resources |
+| `AZURE_CLIENT_ID` | | Identity used by the **build** job to push to ACR |
+| `ACR_NAME` | `bcmacr` | Container registry name (without `.azurecr.io`) |
+| `DEPLOY_RUNNER` | `bcm-vnet` | Label of the self-hosted runner inside the VNet. Leave empty to use `ubuntu-latest` (only works if ACR and App Service are reachable publicly) |
+
+**Environments** `dev`, `test`, `prod` (*Settings → Environments*), each with:
+
+| Variable | Example | Purpose |
+|---|---|---|
+| `AZURE_CLIENT_ID` | | Deployment identity for this environment (overrides the repository value) |
+| `BACKEND_APP_NAME` | `bcm-api-dev` | App Service name |
+| `BACKEND_URL` | `https://bcm-api-dev.azurewebsites.net` | Backend URL reachable **from the runner**, used for the post-deploy health check. Leave empty to skip the check |
+
+Protection rules: require reviewers on `test` and `prod`; restrict `prod` to the `main` branch.
+
+### Self-hosted runner
+
+Because the backend, ACR and MySQL sit behind private endpoints, GitHub-hosted runners can't reach them. Register a self-hosted runner (preferably at the organization level, so the frontend repository can share it) on a VM inside the VNet with Docker, Azure CLI and `curl` installed, and set `DEPLOY_RUNNER` to its label.
+
+## Azure setup
+
+Per environment (`dev`, `test`, `prod`):
+
+| Resource | Notes |
+|---|---|
+| App Service (Linux, container) | e.g. `bcm-api-<env>`. VNet integration for outbound; private endpoint for inbound; public access disabled. |
+| Azure Database for MySQL Flexible Server 8.x | Private access (VNet). TLS required. |
+| Azure Cache for Redis | Private endpoint; TLS port 6380. |
+| Key Vault | Holds `SECRET_KEY`, `DB_PASSWORD`, `ENTRA_CLIENT_SECRET`, Redis key. |
+| Application Insights | Optional, for logs and metrics. |
+
+Shared: one Azure Container Registry (private endpoint) for both repositories.
+
+### App Service settings
+
+| Setting | Value |
+|---|---|
+| `WEBSITES_PORT` | `8000` |
+| `APP_ENV` | `dev` / `test` / `prod` |
+| `PUBLIC_BASE_URL` | Frontend URL for that environment |
+| `RUN_MIGRATIONS` | `true` |
+| `DB_HOST`, `DB_NAME`, `DB_USER` | |
+| `DB_SSL_CA` | `/etc/ssl/certs/ca-certificates.crt` |
+| `SECRET_KEY`, `DB_PASSWORD`, `REDIS_URL`, `ENTRA_CLIENT_SECRET` | Key Vault references: `@Microsoft.KeyVault(SecretUri=https://<vault>.vault.azure.net/secrets/<name>/)` |
+| `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` | |
+
+Also:
+
+- Give the App Service a **managed identity** with *Key Vault Secrets User* on the vault and *AcrPull* on the registry, and enable "use managed identity for ACR pull" (`acrUseManagedIdentityCreds`).
+- Set the App Service **health check path** to `/api/health`.
+- Run at least 2 instances in `prod`.
+
+### App registration (Entra ID)
+
+Create one app registration per environment (plus one for local development):
+
+1. *Authentication → Web* redirect URI: `<PUBLIC_BASE_URL>/auth/callback` (local: `http://localhost:3000/auth/callback`). Front-channel logout URL is optional.
+2. *Certificates & secrets*: create a client secret; store it in Key Vault. Track its expiry.
+3. *API permissions*: add the delegated Graph permissions listed under [Permissions](#permissions) and **grant admin consent**.
+4. *App roles*: define roles such as `BCM.Admin`, `BCM.Coordinator`, `BCM.Viewer` (allowed member types: users/groups).
+5. *Enterprise applications → <app> → Users and groups*: assign groups to roles. Optionally set *Assignment required* so only assigned users can sign in.
+
+### Deployment identity (GitHub → Azure)
+
+For each environment create a user-assigned managed identity (or app registration) with a **federated credential**:
+
+- Issuer: `https://token.actions.githubusercontent.com`
+- Subject: `repo:<org>/<backend-repo>:environment:<env>` (and `repo:<org>/<backend-repo>:ref:refs/heads/main` for the build identity)
+- Audience: `api://AzureADTokenExchange`
+
+Grant it *AcrPush* on the registry (build identity) and *Website Contributor* on the App Service (environment identities). Put its client ID in the matching `AZURE_CLIENT_ID` variable.
+
+## Compatibility with the frontend
+
+The frontend and backend deploy independently, so at any moment production may run an older frontend with a newer backend, or the reverse.
+
+- Only add to the API: new endpoints, new optional fields. Don't rename or remove fields the deployed frontend uses.
+- Remove old fields/endpoints only after the frontend that stopped using them is in `prod`.
+- Database migrations follow the same expand-then-contract rule (see [Database and migrations](#database-and-migrations)).
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Container exits immediately with `set: Illegal option -` | `docker-entrypoint.sh` has Windows (CRLF) line endings. `.gitattributes` keeps files LF in git; if your editor converted it, re-save it with LF line endings. |
+| `ports are not available ... 3306` | A local MySQL already uses 3306. The stack defaults to host port 3307; override with `$env:MYSQL_HOST_PORT = "3308"`. |
+| `RuntimeError: Missing required environment variable: X` | Set `X`. In `dev`/`test`/`prod` the Entra variables are mandatory. |
+| Sign-in fails with `AADSTS50011` (redirect URI mismatch) | The app registration's redirect URI must exactly equal `PUBLIC_BASE_URL + /auth/callback`. |
+| Sign-in fails with `AADSTS65001` (consent required) | Admin consent hasn't been granted for `User.Read.All` / `GroupMember.Read.All`. |
+| Redirected to `/login?error=signin_failed` | See the backend logs (`Sign-in failed: ...`). A common cause is opening the backend on port 8000 directly instead of through the frontend on 3000, so the session cookie doesn't match. |
+| Every API call returns 401 after sign-in in Azure | The cookie is `Secure`; the site must be served over HTTPS. Also check Redis is reachable (sessions live there). |
+| `/api/health/ready` returns 500 in Azure | MySQL unreachable or TLS misconfigured. Check `DB_SSL_CA`, the private DNS zone, and the firewall/VNet rules. |
+| Graph returns 403 | Missing permission or consent for that endpoint, or the user lacks access to the resource. |
+| Roles missing in `/api/me` | The user isn't assigned an app role (directly or via group). Roles refresh at next sign-in. |
