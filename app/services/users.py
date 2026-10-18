@@ -58,10 +58,12 @@ def fetch_photo(access_token: str):
         return KEEP_PHOTO
 
 
+def get_by_oid(entra_oid: str) -> User | None:
+    return db.session.execute(db.select(User).filter_by(entra_oid=entra_oid)).scalar_one_or_none()
+
+
 def upsert_from_sign_in(claims: dict, profile: dict, photo=KEEP_PHOTO) -> User:
-    user = db.session.execute(
-        db.select(User).filter_by(entra_oid=claims["oid"])
-    ).scalar_one_or_none() or User(entra_oid=claims["oid"])
+    user = get_by_oid(claims["oid"]) or User(entra_oid=claims["oid"])
 
     user.tenant_id = claims.get("tid")
     user.user_principal_name = profile.get("userPrincipalName") or claims.get("preferred_username")

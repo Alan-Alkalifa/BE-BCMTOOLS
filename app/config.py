@@ -59,7 +59,7 @@ def load_config() -> dict:
         "SESSION_REDIS": redis.from_url(_required("REDIS_URL")),
         "SESSION_KEY_PREFIX": "bcm:session:",
         "SESSION_PERMANENT": True,
-        "PERMANENT_SESSION_LIFETIME": timedelta(hours=8),
+        "PERMANENT_SESSION_LIFETIME": timedelta(hours=1),
         "SESSION_COOKIE_NAME": "bcm_session",
         "SESSION_COOKIE_HTTPONLY": True,
         "SESSION_COOKIE_SAMESITE": "Lax",

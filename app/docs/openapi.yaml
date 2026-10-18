@@ -9,12 +9,18 @@ info:
     browser tab (through the frontend URL, e.g. http://localhost:3000). The backend sets the
     `bcm_session` cookie, which "Try it out" then sends automatically.
 
-    **Errors.** Every error response is JSON of the form `{"error": "<code>"}`.
+    **Errors.** Every error response is JSON of the form `{"error": "<code>"}`. Invalid input
+    returns `422` with `{"error": "validation_failed", "details": {"<field>": "<message>"}}`.
 servers:
   - url: /
 tags:
   - name: Health
   - name: Users
+  - name: SCCA
+    description: |
+      System Criticality Categorisation Assessment (SCCA Tools V4.2). Scores are fractions
+      (`0.84` = 84%). An assessment is a draft until all 18 questions are rated; until then its
+      scores are `null`.
   - name: Auth
     description: Browser redirects, not JSON endpoints. Open them as pages rather than with "Try it out".
 
@@ -51,6 +57,39 @@ paths:
                   status: { type: string, example: ready }
         "500":
           $ref: "#/components/responses/InternalError"
+
+  /api/users:
+    get:
+      tags: [Users]
+      summary: Search people who have signed in
+      description: Used to pick an application owner, IT support, or business stakeholder. Matches name, email, or department.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Up to 20 matching users.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        display_name: { type: string, nullable: true }
+                        email: { type: string, nullable: true }
+                        job_title: { type: string, nullable: true }
+                        department: { type: string, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
 
   /api/me:
     get:
@@ -116,6 +155,311 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: not_found }
+
+  /api/scca/formula:
+    get:
+      tags: [SCCA]
+      summary: Active formula version with its questions
+      description: Questions in form order, each with only the ratings it allows and the guidance text for each rating.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The active formula.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaFormula" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/NoFormula"
+
+  /api/scca/recovery-standards:
+    get:
+      tags: [SCCA]
+      summary: CIMBN Recovery Architecture Standard per category
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: One row per category, most critical first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        category: { $ref: "#/components/schemas/SccaCategory" }
+                        mtd: { type: string, nullable: true, example: "(0 - 4 jam)" }
+                        rto: { type: string, nullable: true, example: "(0 - 2 jam)" }
+                        uptime: { type: string, nullable: true, example: "99.5%" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/NoFormula"
+
+  /api/scca/calculate:
+    post:
+      tags: [SCCA]
+      summary: Preview a result without saving
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ratings]
+              additionalProperties: false
+              properties:
+                ratings:
+                  type: object
+                  description: Question code to rating.
+                  additionalProperties: { type: integer }
+                  example: { C1: 5, C2: 1, C3: 3, C4: 3, C5: 5, I1: 5, I2: 5, I3: 1, I4: 2, I5: 3, A1: 5, A2: 5, A3: 5, A4: 4, P1: 3, P2: 4, P3: 2, P4: 5 }
+      responses:
+        "200":
+          description: The result, or `null` while questions are missing.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result, missing]
+                properties:
+                  result:
+                    nullable: true
+                    allOf:
+                      - $ref: "#/components/schemas/SccaScores"
+                      - type: object
+                        properties:
+                          category: { $ref: "#/components/schemas/SccaCategory" }
+                  missing:
+                    type: array
+                    items: { type: string }
+                    description: Question codes without a rating.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "503":
+          $ref: "#/components/responses/NoFormula"
+
+  /api/scca/assessments:
+    get:
+      tags: [SCCA]
+      summary: List assessments
+      description: Most recently updated first.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: q
+          in: query
+          description: Part of the application name (case-insensitive).
+          schema: { type: string }
+        - name: category
+          in: query
+          description: Final category.
+          schema: { $ref: "#/components/schemas/SccaCategory" }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1, minimum: 1 }
+        - name: per_page
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: One page of assessments.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page, per_page, total, pages]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SccaAssessmentSummary" }
+                  page: { type: integer }
+                  per_page: { type: integer }
+                  total: { type: integer }
+                  pages: { type: integer }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [SCCA]
+      summary: Create an assessment
+      description: Uses the active formula version. Answers and interdependencies may be sent now or later.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/SccaAssessmentFields"
+                - type: object
+                  required: [application_name]
+                  properties:
+                    answers:
+                      type: array
+                      items: { $ref: "#/components/schemas/SccaAnswer" }
+                    interdependencies:
+                      type: array
+                      items: { $ref: "#/components/schemas/SccaInterdependencyInput" }
+      responses:
+        "201":
+          description: The created assessment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "503":
+          $ref: "#/components/responses/NoFormula"
+
+  /api/scca/assessments/{assessment_id}:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    get:
+      tags: [SCCA]
+      summary: Get an assessment
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The assessment with its answers and result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [SCCA]
+      summary: Update header, application details, override, recovery values and sign-offs
+      description: |
+        Only the fields sent are changed. `recovery_values` and `signoffs` replace the blocks with the
+        same `kind` / `role` and keep the others. Setting `override_type` to `null` removes the override.
+
+        Recovery values use the same fields and allowed values as the Recovery tab. Unused fields for a
+        block must be omitted or null. Gap warnings are informational and do not reject the save; changing
+        the current IT RTO refreshes stored interdependency gaps.
+
+        Override rules: an upgrade must pick a higher category than the computed one and a downgrade a
+        lower one; both need a `justification` and a CIM / MKK / RA reference (`cim_ref_no`).
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SccaAssessmentFields" }
+      responses:
+        "200":
+          description: The updated assessment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+    delete:
+      tags: [SCCA]
+      summary: Delete an assessment
+      description: Allowed for the creator and for users with the `BCM.Admin` app role.
+      security:
+        - sessionCookie: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/scca/assessments/{assessment_id}/answers:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    put:
+      tags: [SCCA]
+      summary: Save ratings and justifications, then recompute
+      description: |
+        Adds or replaces the listed answers; others are kept. Omitting `justification` keeps the
+        saved one. Each rating must be one the question allows (see `/api/scca/formula`).
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers]
+              additionalProperties: false
+              properties:
+                answers:
+                  type: array
+                  items: { $ref: "#/components/schemas/SccaAnswer" }
+      responses:
+        "200":
+          description: The assessment with the recomputed result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /api/scca/assessments/{assessment_id}/interdependencies:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    put:
+      tags: [SCCA]
+      summary: Replace the upstream and downstream systems
+      description: The list replaces all saved rows. `seq` is numbered per direction in the order sent.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [interdependencies]
+              additionalProperties: false
+              properties:
+                interdependencies:
+                  type: array
+                  items: { $ref: "#/components/schemas/SccaInterdependencyInput" }
+      responses:
+        "200":
+          description: The updated assessment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
 
   /auth/login:
     get:
@@ -206,7 +550,264 @@ components:
       properties:
         error: { type: string, example: unauthenticated }
 
+    ValidationError:
+      type: object
+      required: [error, details]
+      properties:
+        error: { type: string, example: validation_failed }
+        details:
+          type: object
+          additionalProperties: { type: string }
+          example: { answers.C1: "Rating 4 is not allowed; choose one of 1, 3, 5.", cim_ref_no: Required for a downgrade. }
+
+    SccaCategory:
+      type: string
+      enum: [Critical, Very Important, Important, Necessary, Other]
+
+    SccaFormula:
+      type: object
+      properties:
+        code: { type: string, example: V4.2 }
+        name: { type: string, example: SCCA Tools V4.2 for CIMB Niaga }
+        categories:
+          type: array
+          items: { $ref: "#/components/schemas/SccaCategory" }
+        questions:
+          type: array
+          items:
+            type: object
+            properties:
+              code: { type: string, example: C1 }
+              dimension: { type: string, enum: [C, I, A, P], description: "Confidentiality, Integrity, Availability, Potential Loss." }
+              component: { type: string }
+              label: { type: string }
+              question: { type: string }
+              options:
+                type: array
+                description: Allowed ratings, highest first.
+                items:
+                  type: object
+                  properties:
+                    rating: { type: integer, example: 5 }
+                    label: { type: string, example: 5.Critical }
+                    guidance: { type: string, nullable: true }
+        thresholds:
+          type: array
+          description: Minimum score per level, highest level first within each kind.
+          items:
+            type: object
+            properties:
+              kind: { type: string, enum: [CIA, POLOSS] }
+              level: { type: integer, example: 5 }
+              min_score: { type: number, example: 0.81 }
+        matrix:
+          type: array
+          description: Category per CIA level and Potential Loss level (25 cells), Potential Loss 5 first.
+          items:
+            type: object
+            properties:
+              cia_level: { type: integer, example: 5 }
+              poloss_level: { type: integer, example: 4 }
+              category: { $ref: "#/components/schemas/SccaCategory" }
+
+    SccaScores:
+      type: object
+      description: "`null` values until every question is rated."
+      properties:
+        confidentiality_score: { type: number, nullable: true, example: 0.88 }
+        confidentiality_weight_set: { type: string, nullable: true, example: "C:C1=5", description: "`C:TYPE0`, or `C:<code>=5` when that question is the first rated 5." }
+        integrity_score: { type: number, nullable: true, example: 0.64 }
+        availability_score: { type: number, nullable: true, example: 0.96 }
+        cia_score: { type: number, nullable: true, example: 0.84, description: 0.3 × C + 0.3 × I + 0.4 × A. }
+        cia_level: { type: integer, nullable: true, minimum: 1, maximum: 5, example: 5 }
+        poloss_score: { type: number, nullable: true, example: 0.7 }
+        poloss_weight_set: { type: string, nullable: true, example: "P:TYPE0", description: "`P:TYPE0`, or `P:P3=5` when Reputation is rated 5." }
+        poloss_level: { type: integer, nullable: true, minimum: 1, maximum: 5, example: 4 }
+
+    SccaAnswer:
+      type: object
+      required: [code, rating]
+      additionalProperties: false
+      properties:
+        code: { type: string, example: C1 }
+        rating: { type: integer, minimum: 1, maximum: 5, example: 5 }
+        justification: { type: string, nullable: true }
+
+    SccaInterdependencyInput:
+      type: object
+      required: [direction, system_name]
+      additionalProperties: false
+      properties:
+        direction: { type: string, enum: [upstream, downstream] }
+        system_name: { type: string, example: Core Banking }
+        criticality_category: { allOf: [{ $ref: "#/components/schemas/SccaCategory" }], nullable: true }
+        rto: { type: string, nullable: true, example: "2", description: "`NA` or 1 to 24 hours." }
+        rpo: { type: string, nullable: true, enum: [LDB, NA, LST] }
+        dr_capacity: { type: string, nullable: true, example: "100", description: Number from 0 to 100. }
+        processing_mode: { type: string, nullable: true, enum: [Online, Batch] }
+        dependency: { type: string, enum: [Full, Partial, "No"], nullable: true }
+        workaround: { type: string, nullable: true }
+        gaps:
+          type: string
+          nullable: true
+          description: Ignored on input. Recomputed from missing values, Partial workaround, and RTO vs current IT committed RTO.
+
+    SccaRecoveryValue:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      description: |
+        Only the fields used by that block may be set. Unused fields must be omitted or null.
+
+        - `current_it`: availability_sla, rto, rpo, ha, dr_capacity (0–100), instance_type
+        - `business`: availability_sla, mtd, rto, rpo, dr_capacity (0–100)
+        - `regulatory`: mtd, rto, rpo
+        - `cimbn_standard`: availability_sla, rto, rpo, ha, dr_capacity (0–100), dr_type
+        - `final`: availability_sla, mtd, rto, rpo, ha, dr_capacity (`100%`, `50% - 50%`, `NA`)
+      properties:
+        kind: { type: string, enum: [current_it, business, regulatory, cimbn_standard, final] }
+        availability_sla: { type: string, nullable: true, example: "99.5", description: Number from 0 to 100. }
+        mtd: { type: string, nullable: true, description: "`NA` or 1 to 24 hours." }
+        rto: { type: string, nullable: true, description: "`NA` or 1 to 24 hours." }
+        rpo: { type: string, nullable: true, enum: [LDB, NA, LST] }
+        ha:
+          type: string
+          nullable: true
+          enum: ["Yes (Prod)", "Active - Active", "Active - Passive", "No"]
+        dr_capacity: { type: string, nullable: true }
+        instance_type: { type: string, nullable: true, enum: [Shared, Different] }
+        dr_type: { type: string, nullable: true, enum: ["Hot DR", "Warm DR", "Cold DR"] }
+
+    SccaSignoff:
+      type: object
+      required: [role]
+      additionalProperties: false
+      properties:
+        role:
+          type: string
+          enum: [system_user_lead, it_support_pic, enterprise_architecture, service_level_mgmt, app_owner_d2, app_owner_d1, it_support_approval, bcm_acknowledgement]
+        name: { type: string, nullable: true }
+        designation: { type: string, nullable: true }
+        sub_dir: { type: string, nullable: true }
+
+    SccaAssessmentFields:
+      type: object
+      additionalProperties: false
+      properties:
+        ref_no: { type: string, readOnly: true, example: SCCA-2026-0001 }
+        application_code: { type: string, example: CCOMNI }
+        application_name: { type: string, example: CC Omni Channel }
+        assessment_reason:
+          type: string
+          enum: [new_application, annual_review, system_change]
+        due_date:
+          type: string
+          format: date
+          nullable: true
+          description: Two years after the assessment date. A system change may set an earlier date.
+        application_description: { type: string, nullable: true }
+        assessment_date: { type: string, format: date, nullable: true }
+        application_owner: { type: string, nullable: true }
+        it_support: { type: string, nullable: true }
+        business_stakeholders: { type: string, nullable: true }
+        assessor: { type: string, nullable: true }
+        country: { type: string, nullable: true, example: Indonesia }
+        vendor_name: { type: string, nullable: true }
+        deployment_model: { type: string, enum: [On-premise, Cloud, Hybrid], nullable: true }
+        customer_facing: { type: boolean, nullable: true }
+        business_days: { type: string, enum: [Mon-Fri, Mon-Sat, Mon-Sun], nullable: true }
+        business_hours: { type: string, enum: ["08-18", "08-21", "00-24"], nullable: true, description: "`00-24` is 24x7." }
+        override_type: { type: string, enum: [upgrade, downgrade], nullable: true }
+        override_category: { allOf: [{ $ref: "#/components/schemas/SccaCategory" }], nullable: true }
+        justification: { type: string, nullable: true, description: Justification, process workaround or remarks. Required for an upgrade or downgrade. }
+        cim_ref_no: { type: string, nullable: true, description: "CIM / MKK / RA reference. Required for an upgrade or downgrade." }
+        recovery_values:
+          type: array
+          items: { $ref: "#/components/schemas/SccaRecoveryValue" }
+        signoffs:
+          type: array
+          items: { $ref: "#/components/schemas/SccaSignoff" }
+
+    SccaAssessmentSummary:
+      type: object
+      properties:
+        id: { type: integer }
+        ref_no: { type: string, nullable: true, example: SCCA-2026-0001 }
+        application_code: { type: string, nullable: true }
+        application_name: { type: string }
+        assessment_reason: { type: string, enum: [new_application, annual_review, system_change], nullable: true }
+        due_date: { type: string, format: date, nullable: true, description: Renewal is due on this date. }
+        application_owner: { type: string, nullable: true }
+        assessment_date: { type: string, format: date, nullable: true }
+        computed_category: { allOf: [{ $ref: "#/components/schemas/SccaCategory" }], nullable: true }
+        final_category: { allOf: [{ $ref: "#/components/schemas/SccaCategory" }], nullable: true }
+        is_complete: { type: boolean, description: Every question is rated. }
+        created_by: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time }
+
+    SccaAssessment:
+      allOf:
+        - $ref: "#/components/schemas/SccaAssessmentFields"
+        - type: object
+          properties:
+            id: { type: integer }
+            can_delete: { type: boolean, description: Whether the signed-in user may delete it (creator or `BCM.Admin`). }
+            formula_version: { type: string, example: V4.2 }
+            answers:
+              type: array
+              items: { $ref: "#/components/schemas/SccaAnswer" }
+            missing_answers:
+              type: array
+              items: { type: string }
+            result:
+              allOf:
+                - $ref: "#/components/schemas/SccaScores"
+                - type: object
+                  properties:
+                    computed_category: { allOf: [{ $ref: "#/components/schemas/SccaCategory" }], nullable: true }
+                    final_category:
+                      allOf: [{ $ref: "#/components/schemas/SccaCategory" }]
+                      nullable: true
+                      description: The override category when there is an upgrade or downgrade, otherwise the computed one.
+                    calculated_at: { type: string, format: date-time, nullable: true }
+            interdependencies:
+              type: array
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/SccaInterdependencyInput"
+                  - type: object
+                    properties:
+                      seq: { type: integer }
+            created_by: { type: string, nullable: true }
+            updated_by: { type: string, nullable: true }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+
+  parameters:
+    AssessmentId:
+      name: assessment_id
+      in: path
+      required: true
+      schema: { type: integer }
+
   responses:
+    NotFound:
+      description: No such resource.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: not_found }
+    ValidationFailed:
+      description: The body is invalid. `details` maps each field to its problem.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ValidationError" }
+    NoFormula:
+      description: No active SCCA formula version. Run `flask db upgrade` to seed V4.2.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: service_unavailable }
     Unauthenticated:
       description: Not signed in, or the session expired.
       content:
