@@ -123,9 +123,12 @@ def interdependency_gaps(row: dict, committed_rto: str | None) -> str:
     if not (row.get("system_name") or "").strip():
         return ""
     gaps: list[str] = []
-    if not row.get("criticality_category") or not row.get("rto") or not row.get("rpo") or not (
-        row.get("dr_capacity") or ""
-    ).strip():
+    if (
+        not row.get("criticality_category")
+        or not row.get("rto")
+        or not row.get("rpo")
+        or not (row.get("dr_capacity") or "").strip()
+    ):
         gaps.append("Category, RTO, RPO or DR capacity is missing.")
     if row.get("dependency") == "Partial" and not (row.get("workaround") or "").strip():
         gaps.append("Partial dependency needs a workaround.")
@@ -154,8 +157,7 @@ def standard_gap_messages(
         )
     if _hour_exceeds(business.get("mtd"), standard.get("mtd")):
         gaps.append(
-            "Business MTD is outside the CIMBN standard for "
-            f"{category} ({standard.get('mtd')})."
+            f"Business MTD is outside the CIMBN standard for {category} ({standard.get('mtd')})."
         )
     floor = standard_uptime_floor(standard.get("uptime") or "")
     actual = first_number(it.get("availability_sla") or "")

@@ -410,7 +410,7 @@ def test_recovery_values_match_frontend_fields(signed_in):
                     ha="Active - Active",
                     dr_capacity="50% - 50%",
                 ),
-            ]
+            ],
         },
     ).json
     kinds = {row["kind"]: row for row in body["recovery_values"]}
@@ -474,7 +474,7 @@ def test_interdependency_gaps_use_committed_rto(signed_in):
                 }
             ]
         },
-        ).json
+    ).json
     gaps = body["interdependencies"][0]["gaps"]
     assert "RTO 12 h is longer than the committed RTO of 6 h." in gaps
 
@@ -487,9 +487,7 @@ def test_interdependency_gaps_use_committed_rto(signed_in):
     bad = signed_in.put(
         f"{url}/interdependencies",
         json={
-            "interdependencies": [
-                {"direction": "upstream", "system_name": "X", "rpo": "15 min"}
-            ]
+            "interdependencies": [{"direction": "upstream", "system_name": "X", "rpo": "15 min"}]
         },
     )
     assert bad.status_code == 422

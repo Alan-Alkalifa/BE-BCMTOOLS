@@ -81,6 +81,4 @@ def test_interdependency_gaps_match_frontend():
         "dependency": "Full",
         "workaround": "",
     }
-    assert "RTO 12 h is longer than the committed RTO of 6 h." in interdependency_gaps(
-        row, "6"
-    )
+    assert "RTO 12 h is longer than the committed RTO of 6 h." in interdependency_gaps(row, "6")
