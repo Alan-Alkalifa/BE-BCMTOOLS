@@ -16,6 +16,7 @@ The companion frontend lives in a separate repository (`bcm-frontend`). In every
 - [Authentication](#authentication)
 - [Microsoft Graph](#microsoft-graph)
 - [API reference](#api-reference)
+- [SCCA module](#scca-module)
 - [Database and migrations](#database-and-migrations)
 - [Testing and linting](#testing-and-linting)
 - [Docker images](#docker-images)
@@ -74,12 +75,16 @@ backend/
 │   ├── api/               # /api blueprint, one module per domain
 │   │   ├── __init__.py    # api_bp; imports the route modules
 │   │   ├── health.py      # /api/health, /api/health/ready
+│   │   ├── scca.py        # /api/scca/* (SCCA assessments)
 │   │   └── users.py       # /api/me, /api/me/profile, /api/me/photo
 │   ├── docs/              # Swagger UI at /api/docs; openapi.yaml is the API spec
 │   ├── models/            # SQLAlchemy models (imported at startup for Alembic)
+│   ├── schemas/           # Pydantic request bodies (invalid input → 422)
 │   ├── services/          # Business logic, independent of Flask request/session
+│   │   └── scca/          # calculator.py (pure scoring), formula.py, assessments.py
 │   └── migrate.py         # Runs migrations under a MySQL lock (used at startup)
 ├── migrations/            # Alembic environment; revisions in migrations/versions/
+│   └── data/              # Seed data loaded by data migrations (SCCA formula V4.2)
 ├── tests/                 # pytest suite (no MySQL/Redis/Graph needed)
 ├── .github/workflows/     # ci.yml, deploy.yml, deploy-env.yml
 ├── compose.yaml           # Local dev stack: MySQL, Redis, backend (hot reload)
@@ -330,8 +335,9 @@ Delegated permissions only work while a user is signed in. Scheduled jobs (e.g. 
 | `GET` | `/api/me` | Signed in | Current user (`id`, `name`, `email`, `roles`); `401` if not signed in |
 | `GET` | `/api/me/profile` | Signed in | The user's row from the `users` table (Microsoft profile from the last sign-in); `404` if none saved yet |
 | `GET` | `/api/me/photo` | Signed in | The user's profile photo saved at sign-in, with an `ETag` (`304` when unchanged); `404` if they have no photo |
+| | `/api/scca/*` | Signed in | SCCA assessments; see [SCCA module](#scca-module) |
 
-Every error response is JSON of the form `{"error": "<code>"}`: `unauthenticated` (401), `forbidden` (403), `not_found` (404), `method_not_allowed` (405), and so on, with `internal_server_error` (500) for unhandled exceptions (the traceback is logged, never returned). All responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
+Every error response is JSON of the form `{"error": "<code>"}`: `unauthenticated` (401), `forbidden` (403), `not_found` (404), `method_not_allowed` (405), and so on, with `internal_server_error` (500) for unhandled exceptions (the traceback is logged, never returned). Invalid request bodies return `422` with `{"error": "validation_failed", "details": {"<field>": "<message>"}}`. All responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
 
 ### Swagger UI
 
@@ -346,6 +352,55 @@ Docs are off in `prod` by default (`API_DOCS_ENABLED`).
 3. Protect it with `@login_required` or `@require_role(...)`.
 4. Document it in `app/docs/openapi.yaml`. `tests/test_docs.py` fails if an `/api` or `/auth` route is missing from the spec.
 5. Add tests in `tests/`.
+
+## SCCA module
+
+The System Criticality Categorisation Assessment reproduces the workbook *SCCA Tools V4.2 for CIMB Niaga*. Each assessment has the application header, 18 rated questions with justifications (`SCC_Rating`), upstream and downstream systems (`A3 Interdependency`), and the result with an optional upgrade/downgrade, application details, five recovery-value blocks and eight sign-off names (`SCC_Result`). Sign-offs are names only; there is no approval workflow yet.
+
+### Scoring
+
+The questions are Confidentiality C1–C5, Integrity I1–I5, Availability A1–A4 and Potential Loss P1–P4. Some only allow certain ratings (for example C1 allows 1, 3 and 5), exactly as the workbook's drop-downs do.
+
+1. Each question scores `rating / 5 × weight`, and a dimension's score is the sum of its questions.
+2. Confidentiality uses 0.2 per question, unless a question is rated 5: then the first such question (in order C1..C5) gets 0.70 and the others 0.075. Integrity uses 0.2 each and Availability 0.25 / 0.30 / 0.25 / 0.20.
+3. CIA score = 0.3 × C + 0.3 × I + 0.4 × A.
+4. Potential Loss uses 0.25 each, or 0.07 / 0.07 / 0.79 / 0.07 when P3 (Reputation) is rated 5.
+5. Levels: at least 0.81 is 5, 0.61 is 4, 0.41 is 3, 0.21 is 2, otherwise 1. The CIA score is rounded to 2 decimals first; the Potential Loss score is not (as in the workbook).
+6. The category comes from the CIA level × Potential Loss level matrix: Critical, Very Important, Important, Necessary or Other.
+7. The final category is the computed one, or the override category on an upgrade or downgrade. Both need a justification and a CIM / MKK / RA reference (`cim_ref_no`).
+
+Scores stay `null` until all 18 questions are rated. All arithmetic uses `Decimal`, so threshold comparisons are exact. `app/services/scca/calculator.py` is a pure function with no Flask or database code; `tests/test_scca_calculator.py` checks it against the workbook's sample (C 88%, I 64%, A 96%, CIA 84% level 5, Potential Loss 70% level 4, Critical) and every matrix cell.
+
+### Formula versions
+
+Questions, rating guidance, weights, thresholds, the matrix and the recovery standards are stored in `scca_formula_versions` and its child tables, not in code. The migration `7c2f5a1d9b30_seed_scca_formula_v4_2` loads V4.2 from `migrations/data/scca_formula_v4_2.json`, which was extracted from the workbook. Every assessment keeps the version it was created with, so a future V4.3 can be added with a new data migration and marked active without changing old results.
+
+### Tables
+
+| Table | Contents |
+|---|---|
+| `scca_assessments` | Header, application details, override, result snapshot, created/updated by |
+| `scca_answers` | One rating and justification per question |
+| `scca_interdependencies` | Upstream and downstream systems |
+| `scca_recovery_values` | `current_it`, `business`, `regulatory`, `cimbn_standard` and `final` blocks |
+| `scca_signoffs` | Name, designation and sub-directorate per sign-off role |
+
+### Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/scca/formula` | Active version's questions, allowed ratings and guidance (to render the form) |
+| `GET` | `/api/scca/recovery-standards` | CIMBN Recovery Architecture Standard per category |
+| `POST` | `/api/scca/calculate` | Preview a result from `{"ratings": {...}}` without saving |
+| `GET` | `/api/scca/assessments` | Paginated list; filters `q` (application name) and `category` (final) |
+| `POST` | `/api/scca/assessments` | Create; answers and interdependencies are optional |
+| `GET` | `/api/scca/assessments/{id}` | Full assessment and result |
+| `PUT` | `/api/scca/assessments/{id}` | Update header, details, override, recovery values, sign-offs (only fields sent) |
+| `PUT` | `/api/scca/assessments/{id}/answers` | Save ratings and justifications, then recompute |
+| `PUT` | `/api/scca/assessments/{id}/interdependencies` | Replace upstream and downstream systems |
+| `DELETE` | `/api/scca/assessments/{id}` | Creator or `BCM.Admin` only |
+
+Request and response fields are documented in Swagger UI.
 
 ## Database and migrations
 

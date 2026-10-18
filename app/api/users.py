@@ -3,13 +3,37 @@ from flask import jsonify, make_response, request, session
 from ..auth import login_required
 from ..extensions import db
 from ..models import User
+from ..services import users
 from . import api_bp
 
 
 def _current_user() -> User | None:
-    return db.session.execute(
-        db.select(User).filter_by(entra_oid=session["user"]["id"])
-    ).scalar_one_or_none()
+    return users.get_by_oid(session["user"]["id"])
+
+
+@api_bp.get("/users")
+@login_required
+def list_users():
+    term = request.args.get("q", "").strip()
+    query = db.select(User).order_by(User.display_name)
+    if term:
+        like = f"%{term}%"
+        query = query.where(
+            User.display_name.ilike(like) | User.email.ilike(like) | User.department.ilike(like)
+        )
+    rows = db.session.scalars(query.limit(20)).all()
+    return jsonify(
+        items=[
+            {
+                "id": user.id,
+                "display_name": user.display_name,
+                "email": user.email,
+                "job_title": user.job_title,
+                "department": user.department,
+            }
+            for user in rows
+        ]
+    )
 
 
 @api_bp.get("/me")

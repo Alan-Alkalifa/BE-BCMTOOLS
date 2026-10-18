@@ -10,3 +10,4 @@ msal>=1.31,<2
 httpx>=0.28,<1
 gunicorn>=23,<24
 swagger-ui-bundle>=1.1,<2
+pydantic>=2.9,<3

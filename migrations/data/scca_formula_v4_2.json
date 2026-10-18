@@ -1,0 +1,1033 @@
+{
+  "version": {
+    "code": "V4.2",
+    "name": "SCCA Tools V4.2 for CIMB Niaga"
+  },
+  "categories": [
+    "Critical",
+    "Very Important",
+    "Important",
+    "Necessary",
+    "Other"
+  ],
+  "questions": [
+    {
+      "dimension": "C",
+      "code": "C1",
+      "sort_order": 1,
+      "component": "Informasi Nasabah",
+      "label": "Customer Information",
+      "question": "Apakah tipe informasi atau dokumen yang disediakan, disimpan, atau diproses oleh sistem mengandung informasi yang terkait dengan nasabah? termasuk diantaranya mempertimbangkan Undang-Undang/ Regulasi Perlindungan Data Pribadi (UU PDP)\n\nNote: Jika point C1 ratingnya Critical maka point C5 dan P4 juga menjadi Critical",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Public\nTidak mengandung informasi terkait nasabah, namun:\n• Data publik adalah informasi yang terbuka untuk masyarakat umum dengan level keamanan informasi yang rendah.\n• Didefinisikan sebagai informasi yang tidak memiliki batasan aturan legal secara lokal maupun internasional dalam hal akses atau penggunaan data.\n• Data publik ini diperkenankan untuk diinformasikanbagi seluruh anggota di dalam Bank dan pihak eksternal terkait Bank.\n\nContoh:\n• Laporan Tahunan\n• Pernyataan publik\n• Newsletters\n• Surat Kabar\n• Majalah"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Proprietary /Internal Use Only (kepemilikan)\n• Jenis informasi ini hanya digunakan untuk kalangan terbatas dengan tujuan spesifik dimana aksesnya dijaga ketat dengan pertimbangan kepemilikan, etika, privasi\n• Informasiyang diperuntukan hanya untuk user dengan kewenangantertentu dan dilindungi aksesnya\n• Klasifikasi ini berlaku meskipun mungkin tidak ada undang-undang perdata yang membutuhkan perlindungan ini.\n• Keamanan atas informasi ini ketat (High)\n• Informasi nasabah yang dapat merupakan ringkasan atau kumpulan informasi yang tidak memungkinkan untuk dikaitkan dengan nasabah tertentu.\n\nContoh Informasi Internal Use:\n• Data nasabah tunggal di mana nasabah individu tidak dapat diidentifikasi (misalnya usia, alamat, dan sebagainya atau data demografis)\n• Tingkat pendapatan/income\n• Suku/ Ras\n• Minat/ Hobby"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Confidential\nMengandung informasi terkait nasabah, dimana:\n• Informasi Confidential adalah informasi yang dilindungi oleh hukum tertulis (statutes), regulasi, kebijakan Bank, atau kontrak perjanjian.\n• Informasi ini, jika dipaparkan kepada publik atau bahkan hanya disebarkan diantara personil /staffBank, dapat secara signifikan mengganggu operasional Bank dan dianggap kritikal bagi jalannya operasional.\n• Termasuk dalam Informasi yang dilindungi oleh Undang-Undang/ Regulasi Perlindungan Data Pribadi (UU PDP)\n• Informasi tersebut tidak boleh disalin atau dihapus dari kontrol operasional tanpa otoritas khusus.\n• Keamanan atas informasi ini ketat (Very High)\n\nContoh data Confidential termasuk:\n• Informasi Nasabah yang sensitive terkait bank, pengacara (solicitor), dan akuntan.\n• Nomor ID.\n• Nomor rekening bank atau informasi keuangan perorangan lainnya.\n• Lebih dari 2 atau 3 data informasi nasabah yang dapat mengidentifikasi individu\n• Transaksi Keuangan di bawah OJK"
+        }
+      ]
+    },
+    {
+      "dimension": "C",
+      "code": "C2",
+      "sort_order": 2,
+      "component": "Informasi organisasi",
+      "label": "Organisation Information",
+      "question": "Apakah tipe informasi atau data yang disimpan/ diproses sistem mengandung informasi yang terkait dengan kepemilikan rahasia dagang, harga, pendapatan, penjualan hak kepemilikian (divestiture), atau reorganisasi?",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Public\n• Informasi terbuka untuk Publik dengan level keamanan informasi yang rendah.\n• Didefinisikan sebagai informasi yang tidak memiliki batasan aturan legal secara lokal maupun internasional dalam hal akses atau penggunaan data.\n• Data publik ini diperkenankan untuk diinformasikan bagi seluruh anggota di dalam Bank dan pihak eksternal terkait Bank.\n• Tidak mengandung informasi terkait organisasi\n\nContoh:\n• Laporan Tahunan\n• Pernyataan publik / Press releases\n• Surat Kabar/ Newspapers\n• Newsletters; and\n• Majalah"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Proprietary/ Internal Use Only (kepemilikan)\n• Informasiyang diperuntukan hanya untuk user dengan kewenangantertentu.\n• Informasi yang harus terlindungi dari illegal akses, modifikasi, pengiriman data, penyimpanan, atau lainnya.\n• Klasifikasi ini tetap berlaku, walaupun tidak ada hukum tertulis yang mengatur.\n• Keamanan atas informasi ini ketat (High)\n\nContoh Informasi Internal Use:\n• Panduan User (KDPO, SOP, Juknis);\n• Instruksi Operasional;\n• Project Plan dan Desain;\n• Spesifikasi yang berisi cara kerja operasional Bank.\n• Kebijakan dan Prosedur\n• Memo Internal;\n• Laporan Project Internal;\n• Informasi dari partner Bank atau sponsor, yang sudah tidak memiliki perjanjian kerjasama (faktor etika);\n• Buku telepon internal Bank"
+        },
+        {
+          "rating": 4,
+          "label": "4.High",
+          "guidance": "Confidential\n• Informasi Confidential adalah informasi yang diatur oleh hukum tertulis (statutes), regulasi, kebijakan Bank, atau kontrak perjanjian.\n• Informasi ini,jika dipaparkan kepada publik atau bahkan hanya disebarkan diantara personil /staffBank, dapat secara signifikan mengganggu operasional Bank dan dianggap kritikal bagi jalannya operasional.\n• Informasi tersebut tidak boleh disalin atau dihapus dari kontrol operasional tanpa otoritas khusus.\n• Keamanan atas informasi ini sangat ketat (Very High)\n\nContoh :\n• Informasi Akuntansi /Pembukuan Keuangan;\n• Rencana Bisnis;\n• Informasi sensitive terkait Bank, pengacara (solicitor), dan akuntan;\n• Semua data yang disebutkan oleh Regulator sebagai data Rahasia, atau terikat keputusan hukum dari pengadilan"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Highly Confidential\n• Pemaparan data Highly Confidential oleh pihak yang tidak berwenang dapat mengakibatkan dampak yang sangat signifikan, mencoreng nama baik atau pinalti pada Bank.\n• Informasi tersebut merupakan informasi yang sangat sensitive yang aksesnya hanya diperbolehkan oleh karyawan tertentu yang ditunjuk dan wajib diproteksi setiap saat.\n• Keamanan atas informasi ini paling ketat (Highest)\n\nContoh:\n• Informasi Merger atau akuisisi;\n• Strategi Investasi;\n• Rencana atau desain produk;\n• Rahasia dagang"
+        }
+      ]
+    },
+    {
+      "dimension": "C",
+      "code": "C3",
+      "sort_order": 3,
+      "component": "Informasi Sistem dan Operasional",
+      "label": "System & Operational Information",
+      "question": "Apakah tipe informasi atau dokumen yang disimpan/ diproses sistem mengandung informasi yang terkait dengan penyimpanan password terpusat atau informasi keamanan sistem, dan atribut keamanan yang sensitif?",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Public\nSystem tidak menyimpan password sama sekali, dimana:\n• Informasi terbuka untuk Publik dengan level keamanan informasi yang rendah.\n• Didefinisikan sebagai informasi yang tidak memiliki batasan aturan legal secara lokal maupun internasional dalam hal akses atau penggunaan data.\n• Data publik ini diperkenankan untuk diinformasikanbagi seluruh anggota di dalam Bank dan pihak eksternal terkait Bank.\n• Tidak mengandung informasi terkait system atau operasional\n\nContoh:\n• Brosur produk\n• Fact Sheet"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Proprietary /Internal Use Only (kepemilikan)\nSystem tidak menyimpan password terpusat namun mendapatkannya dari system lainnya, dimana:\n• Jenis informasi ini hanya digunakan untuk kalangan terbatas dengan tujuan spesifik dimana aksesnya dijaga ketat dengan pertimbangan kepemilikan, etika, privasi\n• Informasiyang diperuntukan hanya untuk user dengan kewenangantertentu dan dilindungi aksesnya\n• Klasifikasi ini berlaku meskipun mungkin tidak ada undang-undang perdata yang membutuhkan perlindungan ini.\n• Keamanan atas informasi ini ketat (High)\n\nContoh Informasi Internal Use:\n• Project Plan\n• Operational work routine\n• Password tersimpan pada LDAP"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Highly Confidential\nSystem menyimpan password terpusat dan terintegrasi pada system, dimana:\n• Pemaparan data Highly Confidential oleh pihak yang tidak berwenang dapat mengakibatkan dampak yang sangat signifikan, mencoreng nama baik atau pinalti pada Bank.\n• Informasi tersebut merupakan informasi yang sangat sensitive yang aksesnya hanya diperbolehkan oleh karyawan tertentu yang ditunjuk dan wajib diproteksi setiap saat.\n• Keamanan atas informasi ini paling ketat (Highest)\n\nContoh Highly Confidential data:\n• Root passwords dari critical systems, operating systems dan database\n• Password Administrator /Hak Administrator;\n• Software Source Code"
+        }
+      ]
+    },
+    {
+      "dimension": "C",
+      "code": "C4",
+      "sort_order": 4,
+      "component": "Informasi Karyawan",
+      "label": "Staff Information",
+      "question": "Apakah tipe informasi atau dokumen yang disimpan/ diproses sistem mengandung informasi yang terkait dengan data karyawan?",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Public\nSystem tidak menyimpan informasi terkait data karyawan, dimana:\n• Informasi terbuka untuk Publik dengan level keamanan informasi yang rendah.\n• Didefinisikan sebagai informasi yang tidak memiliki batasan aturan legal secara lokal maupun internasional dalam hal akses atau penggunaan data.\n• Data publik ini diperkenankan untuk diinformasikanbagi seluruh anggota di dalam Bank dan pihak eksternal terkait Bank.\n\nBeberapa contoh informasi dalam domain publik mencakup postingan publik:\n• Sosial Media/ Newsletter - informasi umum seperti hobi, dan referensi gaya hidup"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Proprietary /Internal Use Only (kepemilikan)\n• Jenis informasi ini hanya digunakan untuk kalangan terbatas dengan tujuan spesifik dimana aksesnya dijaga ketat dengan pertimbangan kepemilikan, etika, privasi\n• Informasiyang diperuntukan hanya untuk user dengan kewenangantertentu dan dilindungi aksesnya\n• Klasifikasi ini berlaku meskipun mungkin tidak ada undang-undang perdata yang membutuhkan perlindungan ini.\n• Keamanan atas informasi ini ketat (High)\n\nContoh Informasi Internal Use:\n• Fasilitas karyawan;\n• Jadwal kerja operasional;\n• Spesifikasi yang berisi cara kerja operasional.\n• Memo Internal\n• Buku telepon Internal/ direktori\n• Record cuti"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Confidential\nSystem menyimpan informasi terkait data karyawan, dimana:\n• Informasi Confidential adalah informasi yang dilindungi oleh hukum tertulis (statutes), regulasi, kebijakan Bank, atau kontrak perjanjian.\n• Informasi ini,jika dipaparkan kepada publik atau bahkan hanya disebarkan diantara personil /staffBank, dapat secara signifikan mengganggu operasional Bank dan dianggap kritikal bagi jalannya operasional.\n• Informasi tersebut tidak boleh disalin atau dihapus dari kontrol operasional tanpa otoritas khusus.\n• Keamanan atas informasi ini ketat (Very High)\n\nContoh Informasi Confidential:\n• Informasi karyawan yang sensitif, spt. Nama dan Alamat;\n• Data karyawan bersifat non-publik;\n• Nomor ID karyawan;\n• Data pribadi /gaji;\n• Data medis dan informasi performance;\n• Data kepegawaian"
+        }
+      ]
+    },
+    {
+      "dimension": "C",
+      "code": "C5",
+      "sort_order": 5,
+      "component": "Kepatuhan hukum/ regulasi",
+      "label": "Legal/Requlatory Requirements",
+      "question": "Apakah tipe informasi atau dokumen yang disimpan/ diproses sistem mengandung informasi yang terkait dengan kepatuhan hukum/ regulasi? termasuk diantaranya mempertimbangkan Undang-Undang/ Regulasi Perlindungan Data Pribadi (UU PDP)",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Public\nSystem tidak mengandung informasi terkait dengan kepatuhan hukum/ regulasi, dimana:\n• Informasi terbuka untuk Publik dengan level keamanan informasi yang rendah.\n• Didefinisikan sebagai informasi yang tidak memiliki batasan aturan legal secara lokal maupun internasional dalam hal akses atau penggunaan data.\n• Data publik ini diperkenankan untuk diinformasikanbagi seluruh anggota di dalam Bank dan pihak eksternal terkait Bank.\n\nContoh Informasi Publik:\n• Peraturan regulasi yang dipublikasikan (dokumen cetak atau di internet)"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Proprietary /Internal Use Only (kepemilikan)\nSystem tidak mengandung informasi terkait kepatuhan hukum/regulasi, dimana:\n• Jenis informasi ini hanya digunakan untuk kalangan terbatas dengan tujuan spesifik dimana aksesnya dijaga ketat dengan pertimbangan kepemilikan, etika, privasi\n• Informasiyang diperuntukan hanya untuk user dengan kewenangantertentu dan dilindungi aksesnya\n• Klasifikasi ini berlaku meskipun mungkin tidak ada undang-undang perdata yang membutuhkan perlindungan ini.\n• Keamanan atas informasi ini ketat (High)\n\nContoh Informasi Internal Use:\n• Proposal dari vendor;\n• Spesifikasi yang berisi cara kerja operasional\n• Informasi sponsor atau Bank Mitra lainnya dimana tidak ada perjanjian yang bersifat rahasia"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Confidential\nSystem mengandung informasi yang dilindungi dan terkait dengan kepatuhan hukum/ regulasi.\n• Informasi Confidential adalah informasi yang dilindungi oleh hukum tertulis (statutes), regulasi, kebijakan Bank, atau kontrak perjanjian.\n• Informasi ini, jika dipaparkan kepada publik atau bahkan hanya disebarkan diantara personil /staffBank, dapat secara signifikan mengganggu operasional Bank dan dianggap kritikal bagi jalannya operasional.\n• Termasuk dalam Informasi yang dilindungi oleh Undang-Undang/ Regulasi Perlindungan Data Pribadi (UU PDP).\n• Informasi tersebut tidak boleh disalin atau dihapus dari kontrol operasional tanpa otoritas khusus.\n• Keamanan atas informasi ini ketat (Very High)\n\nContoh informasi Confidential:\n• Setiap data yang diidentifikasi oleh peraturan pemerintah harus diperlakukan sebagai rahasia, atau disegel atas perintah pengadilan dengan yurisdiksi yang kompeten\n• Laporan untuk Regulator"
+        }
+      ]
+    },
+    {
+      "dimension": "I",
+      "code": "I1",
+      "sort_order": 6,
+      "component": "Perubahan Sistem",
+      "label": "System Change",
+      "question": "Berapa sering perubahan yang terjadi/ direncanakan pada sistem dalam satu tahun?\n\nPerubahan sistem termasuk perubahan logika program, atau perubahan database, atau perbaikan kesalahan /bug fixes (cth.direct update pada database menggunakan SQLtools). Tidak termasuk perubahan konfigurasi aplikasi.\n\nNote: untuk sistem yang sudah Live production, rating harus didasarkan pada data historis dari IT Support. Untuk sistem baru, rating akan digunakan didasarkan pada pengalaman vendor/ diharapkan (expected) / jumlah perubahan yang diproyeksikan",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Tidak ada perubahan system dalam 1 tahun"
+        },
+        {
+          "rating": 2,
+          "label": "2.Low",
+          "guidance": "Jumlah perubahan Low dengan Kurang dari 5 kali perubahan terhadap sistem dalam satu tahun"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Jumlah perubahan Moderat dengan 5- 9 kali perubahan terhadap sistem dalam satu tahun"
+        },
+        {
+          "rating": 4,
+          "label": "4.High",
+          "guidance": "Jumlah perubahan High dengan 10-25 kali perubahan terhadap sistem dalam satu tahun"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Jumlah perubahan Signifikan dengan Lebih dari 25 kali perubahan terhadap sistem dalam satu tahun"
+        }
+      ]
+    },
+    {
+      "dimension": "I",
+      "code": "I2",
+      "sort_order": 7,
+      "component": "Kompleksitas Sistem",
+      "label": "System Complexity",
+      "question": "Berapa tingkat kompleksitas aplikasi berdasarkan jumlah modul aplikasi?\n\nRemarks:\nModul aplikasi berdasarkan pengelompokan fungsi logic dalam system. Sebagai contoh:\nSistem akuntansi terdiri dari piutang usaha, hutang, buku besar, tagihan, persediaan barang, order pembelian, order penjualan, dan  pembukuan.",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Kompleksitas sistem Low dengan Kurang dari 10 modul terintegrasi"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Kompleksitas sistem Moderat dengan 10-19 modul terintegrasi"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Kompleksitas sistem High dengan Lebih dari 20 modul terintegrasi"
+        }
+      ]
+    },
+    {
+      "dimension": "I",
+      "code": "I3",
+      "sort_order": 8,
+      "component": "Jumlah User",
+      "label": "Number of users",
+      "question": "Berapa jumlah user yang diperbolehkan untuk melakukan perubahan (update) pada sistem?\nRemarks:\nUser yang berwenang dalam hal ini bisa merupakan user fungsional atau system administrator atau user eksternal (contoh: nasabah) yang dapat melakukan create, update, dan delete data pada sistem",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Aplikasi digunakan oleh kurang dari 50 authorized users"
+        },
+        {
+          "rating": 2,
+          "label": "2.Low",
+          "guidance": "Aplikasi digunakan oleh 50 -124 authorized users"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Aplikasi digunakan oleh 125 - 249 authorized users"
+        },
+        {
+          "rating": 4,
+          "label": "4.High",
+          "guidance": "Aplikasi digunakan oleh 250-499 authorized users"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Aplikasi digunakan oleh 500 atau lebih authorized users untuk menjalankan transaksi"
+        }
+      ]
+    },
+    {
+      "dimension": "I",
+      "code": "I4",
+      "sort_order": 9,
+      "component": "Konektifitas Sistem (System Interface)",
+      "label": "System Interfaces",
+      "question": "Berapa jumlah interface yang dimiliki sistem?\n\nInterface mengacu pada integrasi antara dua sistem di mana aplikasi merupakan sumber (source) / destinasi dari pesan / file yang sedang dikirim.\n\nNote: Dengan merujuk pada aplikasi yang tercantum pada tab Interdependensi A3 (tabel upstream/ downstream)",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Aplikasi memiliki\nkurang dari 10 interface atau tidak memiliki interface dengan aplikasi lain"
+        },
+        {
+          "rating": 2,
+          "label": "2.Low",
+          "guidance": "Aplikasi memiliki\n10 -19 interface dengan aplikasi lain"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Aplikasi memiliki\n20 - 29 interface dengan aplikasi lain"
+        },
+        {
+          "rating": 4,
+          "label": "4.High",
+          "guidance": "Aplikasi memiliki\n30 - 39 interface dengan aplikasi lain"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Aplikasi memiliki\n40 atau lebih interface dengan aplikasi lain"
+        }
+      ]
+    },
+    {
+      "dimension": "I",
+      "code": "I5",
+      "sort_order": 10,
+      "component": "Penggunaan Informasi",
+      "label": "Information Usage",
+      "question": "Apakah penggunaan informasi pada aplikasi jika integritas datanya berkurang (lack of data integrity) dapat menyebabkan kerugian pada Bank?",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Informasi ditujukan untuk penggunaan secara umum\n\nContoh:\n• Komunikasi internal seperti memo dan laporan project;\n• Buku telepon internal dan direktori"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Informasi ditujukan untuk keperluan administrasi yang terkait dengan operasional atau project.\n\nContoh:\n• Framework, Kebijakan dan prosedur\n• InstruksiOperasional\n• Jadwal kerja operasional\n• Project plans and Design\n• Konfigurasi system tidak kritikal seperti scheduling"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Informasi ditujukan untuk keperluan finansial dan bisnis kritikal. Informasi terkait dengan moneter, transaksi bisnis, penerbitan laporan,dan pengelolaan sistem kritikal\n\nContoh :\n• Laporan dan transaksi Ekuitas\n• Laporan dan transaksi keuangan  seperti tabungan , kiriman uang, pinjaman dan bunga\n• Gaji Karyawan\n• Informasi key personal\n• Pembukuan dan Keuangan\n• Laporan Tahunan\n• Kontrak dan Perjanjian\n• Konfigurasi sistem kritikal seperti otentifikasi dan otorisasi"
+        }
+      ]
+    },
+    {
+      "dimension": "A",
+      "code": "A1",
+      "sort_order": 11,
+      "component": "Aplikasi yang berinteraksi langsung dengan nasabah",
+      "label": "Customer Facing Application",
+      "question": "Apakah aplikasi ini merupakan aplikasi yang digunakan langsung nasabah dalam melakukan transaksi business nya?",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Aplikasi tidak digunakan langsung oleh nasabah.Tidak berdampak pada pelayanan transaksi atau bisnis nasabah\n\nContoh :\n• Aplikasi manajemen audit,\n• Aplikasi human resource,\n• Aplikasi manajemen produk dan\n• Aplikasi model proses bisnis (Business process modelling)"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Aplikasi tidak digunakan langsung oleh nasabah, dan memiliki dampak yang moderate sampai minimal pada pelayanan transaksi atau bisnis nasabah.\n\nContoh :\n• Aplikasi Fraud Monitoring,\n• Aplikasi manajemen keluhan pelanggan dan\n• Aplikasi penukaran hadiah/ Gift redemption"
+        },
+        {
+          "rating": 4,
+          "label": "4.High",
+          "guidance": "Aplikasi tidak digunakan langsung oleh nasabah, namun memiliki dampak yang significant pada pelayanan transaksi atau bisnis nasabah.\nContoh:\n• Aplikasi Customer relationship management dan\n• Aplikasi Call Centre/ Contact Center application"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Aplikasi digunakan langsung oleh nasabah untuk menjalankan transaksi bisnisnya.\n\nContoh :\nWebsites, customer portal, aplikasi mobile, aplikasi internet banking, aplikasi ATM/CDM, Core Banking system, Payment system, Core Banking system, Core Insurance System, Treasury System, Call Center, Insurance eCover note, Branch Teller Application."
+        }
+      ]
+    },
+    {
+      "dimension": "A",
+      "code": "A2",
+      "sort_order": 12,
+      "component": "Sensitifitas Waktu dari Transaksi (Time Sensitivity of Transactions)",
+      "label": "Time Sensitivity of transactions",
+      "question": "Apakah aplikasi dapat melayani transaksi bisnis secara real time ?",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Aplikasi menyediakan layanan secara Real Time, dan/atau aplikasi menjalankan proses secara batch namun untuk lingkup operasional internal saja.\n\nContoh :\nAplikasi IT Helpdesk, aplikasi Financial Management, aplikasi Manajemen Human Resource."
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Aplikasi tidak menyediakan layanan secara Real Time namun aplikasi hanya dijalankan secara proses batch dengan komitmen pada cut off time yang sudah ditentukan.\n\nTerdapat Service Level Agreement (SLA) yang diatur oleh regulator dalam hal penyampaian product atau layanan dari aplikasi ini.\n\nContoh:\nAplikasi Pemrosesan Cheque, aplikasi Monitoring Fraud"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Aplikasi menyediakan layanan secara Real Time dan/atau secara proses batch.\nTerdapat Service Level Agreement (SLA) yang diatur oleh regulator dalam hal penyampaian product atau layanan dari aplikasi ini.\n\nSistem berikut ini dianggap memiliki layanan penting dan kritikal terhadap waktu, dengan pertimbangan:\n1. Mendukung proses kritikal bisnis yang sensitif terhadap waktu\n2. Menyediakan pemrosesan langsung\n3. Memberikan layanan real-time kepada pelanggan\n4. Mendukung fungsi pembayaran, penyelesaian (settlement) dan kliring\n\nContoh:\nAplikasi Payment , aplikasi ATM, aplikasi Internet Banking, aplikasi Monitoring Real Time Fraud, Aplikasi Teller Cabang, Sistem Core Banking, Sistem Pembayaran."
+        }
+      ]
+    },
+    {
+      "dimension": "A",
+      "code": "A3",
+      "sort_order": 13,
+      "component": "Keterkaitan (Inter dependency) dan \"Critical Business Function\"",
+      "label": "Inter dependency",
+      "question": "Apakah ada aplikasi atau fungsi yang bergantung kepada Availability dan Output dari aplikasi ini / input dari aplikasi lainnya/ fungsi tersebut merupakan fungsi kritikal?\n\nNote: Untuk merujuk pada aplikasi sebagaimana dinyatakan pada tabel Interdependensi A3. Pilih kategori kekritisan tertinggi dari sistem dengan ketergantungan \"penuh (full)\"",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Tidak ada ketergantungan pada aplikasi lain yang mendukung fungsi bisnis apa pun yang bergantung pada aplikasi tersebut."
+        },
+        {
+          "rating": 2,
+          "label": "2.Low",
+          "guidance": "Terdapat Aplikasi upsatream dan downstream Necessary yang bergantung pada aplikasi ini untuk bisa berjalan (online) dalam periode waktu MTD/RTO."
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Terdapat Aplikasi upstream dan downstream Important yang bergantung pada aplikasi ini untuk bisa berjalan (online) tetapi dapat tertunda mungkin masih dalam periode waktu MTD/RTO dan/atau proses Workaround"
+        },
+        {
+          "rating": 4,
+          "label": "4.High",
+          "guidance": "Terdapat Aplikasi upstream dan downstream Very Important yang bergantung pada aplikasi ini untuk bisa berjalan (online) tetapi dapat tertunda melebihi MTD/RTO dengan proses Workaround yang berkelanjutan."
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Terdapat Aplikasi upstream dan downstream Kritikal yang bergantung pada aplikasi ini untuk bisa segera berjalan (online) setiap saat dan tidak terdapat workaround process atau:\n•  Dapat menyebabkan dampak Sistemik\n•  Mendukung fungsi bisnis kritikal (Critical Business Function/CBF)"
+        }
+      ]
+    },
+    {
+      "dimension": "A",
+      "code": "A4",
+      "sort_order": 14,
+      "component": "Solusi alternatif",
+      "label": "Alternative Solution",
+      "question": "Apakah terdapat proses workaround atau solusi alternatif pada saat aplikasi ini tidak dapat digunakan?\n\nNote: Penilaian ini mengecualikan per-timbangan ketersediaan DR. DR tidak termasuk sebagai kategori workaround",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Tidak ada dampak pada penyampaian product atau layanan bila terjadi gangguan pada sistem"
+        },
+        {
+          "rating": 2,
+          "label": "2.Low",
+          "guidance": "Terdapat workaround atau solusi alternatif untuk melanjutkan proses penyampaian produk atau layanan pada level yang telah disepakati sebelumnya hingga maksimal 1 bulan setelah sistem mengalami gangguan"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Terdapat workaround atau solusi alternatif untuk melanjutkan proses penyampaian produk atau layanan pada level yang telah disepakati sebelumnya hingga maksimal 1 minggu setelah sistem mengalami gangguan"
+        },
+        {
+          "rating": 4,
+          "label": "4.High",
+          "guidance": "Terdapat workaround atau solusi alternatif untuk melanjutkan proses penyampaian produk atau layanan pada level yang telah disepakati sebelumnya hingga maksimal 1 hari setelah sistem mengalami gangguan"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Tidak terdapat workaround atau solusi alternatif untuk melanjutkan proses penyampaian produk atau layanan pada level yang telah disepakati, setelah sistem mengalami gangguan"
+        }
+      ]
+    },
+    {
+      "dimension": "P",
+      "code": "P1",
+      "sort_order": 15,
+      "component": "Dampak Keuangan (Financial)",
+      "label": "Financial Impact",
+      "question": "Berapa kerugian aktual atau potensi kehilangan keuntungan (Fee Based Income bukan Omset secara keseluruhan) per hari pada saat skenario terburuk aplikasi mengalami gangguan?",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Kerugian aktual secara gross atau potensi kehilangan pendapatan per hari adalah kurang dari IDR 175 Juta"
+        },
+        {
+          "rating": 2,
+          "label": "2.Low",
+          "guidance": "Kerugian aktual secara gross atau potensi kehilangan pendapatan per hari adalah IDR 175 juta s/d 350 juta"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Kerugian aktual secara gross atau potensi kehilangan pendapatan per hari adalah IDR 350 Juta s/d 1.75 Milyar"
+        },
+        {
+          "rating": 4,
+          "label": "4.High",
+          "guidance": "Kerugian aktual secara gross atau potensi kehilangan pendapatan per hari adalah IDR 1.75 Milyar  s/d 3.5 Milyar"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Kerugian aktual secara gross atau potensi kehilangan pendapatan per hari adalah IDR 3.5 Milyar atau lebih"
+        }
+      ]
+    },
+    {
+      "dimension": "P",
+      "code": "P2",
+      "sort_order": 16,
+      "component": "Dampak terhadap Nasabah (Custumer)",
+      "label": "Customer Impact",
+      "question": "Berapa jumlah nasabah terkait atau jumlah transaksi yang terkena dampak per hari, saat skenario terburuk apabila sistem mengalami gangguan?",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Dampak negatif terhadap nasabah Bank atau transaksi pada segmentasi segmen atau channel\ntertentu sebagai berikut:\n• Kurang dari 200 nasabah"
+        },
+        {
+          "rating": 2,
+          "label": "2.Low",
+          "guidance": "Dampak negatif terhadap nasabah Bank atau transaksi pada segmentasi segmen atau channel\ntertentu sebagai berikut:\n• 200-999 nasabah atau\n• Kurang dari 1.999 transaksi"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Dampak negatif terhadap nasabah Bank atau transaksi pada segmentasi segmen atau channel\ntertentu sebagai berikut:\n• 1.000-4.999 nasabah atau\n• 2000 – 9,999 transaksi"
+        },
+        {
+          "rating": 4,
+          "label": "4.High",
+          "guidance": "Dampak negatif terhadap nasabah Bank atau transaksi pada segmentasi segmen atau channel\ntertentu sebagai berikut:\n• 5.000-19.999 nasabah atau\n• 10,000-39,999 transaksi"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Dampak negatif terhadap nasabah Bank atau transaksi pada segmentasi segmen atau channel\ntertentu sebagai berikut:\n• Lebih dari 20.000 nasabah atau\n• Lebih dari 40.000 transaksi"
+        }
+      ]
+    },
+    {
+      "dimension": "P",
+      "code": "P3",
+      "sort_order": 17,
+      "component": "Dampak Reputasi (Reputation)",
+      "label": "Reputation Impact",
+      "question": "Apakah penggunaan dari aplikasi ini diketahui oleh publik dan sangat berdampak kepada kepercayaan nasabah terhadap bank?",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Komentar negatif yang tidak memenuhi kriteria/ batasan \"Low\""
+        },
+        {
+          "rating": 2,
+          "label": "2.Low",
+          "guidance": "Adanya tanggapan/ komentar yang bersifat negatif di media lokal atau ke unit/ bagian tertentu dari Bank di satu negara"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Adanya publikasi media yang bersifat negatif di media nasional di suatu negara"
+        },
+        {
+          "rating": 4,
+          "label": "4.High",
+          "guidance": "Adanya publikasi media yang bersifat negatif, cakupannya luas atau berulang di media nasional di suatu negara"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Adanya publikasi yang bersifat negatif*, cakupannya luas atau berulang di beberapa negara\n\nFor Malaysia any system impacting critical services are mandatory to be rated Critical. Critical Services definition is as stated below**"
+        }
+      ]
+    },
+    {
+      "dimension": "P",
+      "code": "P4",
+      "sort_order": 18,
+      "component": "Dampak Kepatuhan Regulasi (Regulatory)",
+      "label": "Regulatory Impact",
+      "question": "Apakah penggunaan aplikasi ini diatur secara ketat oleh regulator terhadap produk dan layanan? termasuk diantaranya mempertimbangkan Undang-Undang/ Regulasi Perlindungan Data Pribadi (UU PDP)",
+      "options": [
+        {
+          "rating": 1,
+          "label": "1.Insignificant",
+          "guidance": "Pelanggaran peraturan yang menyebabkan dampak kecil atau tidak berdampak sama sekali."
+        },
+        {
+          "rating": 2,
+          "label": "2.Low",
+          "guidance": "Pelanggaran terhadap regulasi dapat menyebabkan:\n• Surat peringatan kepada Bank\natau\n• Denda/penalty sebesar IDR 175 juta s/d 350 juta"
+        },
+        {
+          "rating": 3,
+          "label": "3.Medium",
+          "guidance": "Pelanggaran terhadap regulasi dapat menyebabkan:\n• Surat peringatan kepada Bank\natau\n• Denda/penalty sebesar IDR 350 juta s/d 1.75 Milyar"
+        },
+        {
+          "rating": 4,
+          "label": "4.High",
+          "guidance": "Pelanggaran terhadap regulasi dapat menyebabkan :\n• Surat peringatan berulang kepada Bank untuk penangguhan usaha Bank\natau\n• Denda/ penalty sebesar IDR 1.75 Milyar  s/d 3.5 Milyar"
+        },
+        {
+          "rating": 5,
+          "label": "5.Critical",
+          "guidance": "Pelanggaran terhadap regulasi dapat menyebabkan:\n• Surat peringatan berulang kepada Bank untuk penangguhan usaha Bank\natau\n• Penahanan karyawan\natau\n• Denda/ penalty sebesar IDR 3.5 Milyar atau lebih"
+        }
+      ]
+    }
+  ],
+  "weights": [
+    {
+      "scope": "C:TYPE0",
+      "key": "C1",
+      "weight": "0.2"
+    },
+    {
+      "scope": "C:TYPE0",
+      "key": "C2",
+      "weight": "0.2"
+    },
+    {
+      "scope": "C:TYPE0",
+      "key": "C3",
+      "weight": "0.2"
+    },
+    {
+      "scope": "C:TYPE0",
+      "key": "C4",
+      "weight": "0.2"
+    },
+    {
+      "scope": "C:TYPE0",
+      "key": "C5",
+      "weight": "0.2"
+    },
+    {
+      "scope": "C:C1=5",
+      "key": "C1",
+      "weight": "0.7"
+    },
+    {
+      "scope": "C:C1=5",
+      "key": "C2",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C1=5",
+      "key": "C3",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C1=5",
+      "key": "C4",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C1=5",
+      "key": "C5",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C2=5",
+      "key": "C1",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C2=5",
+      "key": "C2",
+      "weight": "0.7"
+    },
+    {
+      "scope": "C:C2=5",
+      "key": "C3",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C2=5",
+      "key": "C4",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C2=5",
+      "key": "C5",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C3=5",
+      "key": "C1",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C3=5",
+      "key": "C2",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C3=5",
+      "key": "C3",
+      "weight": "0.7"
+    },
+    {
+      "scope": "C:C3=5",
+      "key": "C4",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C3=5",
+      "key": "C5",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C4=5",
+      "key": "C1",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C4=5",
+      "key": "C2",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C4=5",
+      "key": "C3",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C4=5",
+      "key": "C4",
+      "weight": "0.7"
+    },
+    {
+      "scope": "C:C4=5",
+      "key": "C5",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C5=5",
+      "key": "C1",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C5=5",
+      "key": "C2",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C5=5",
+      "key": "C3",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C5=5",
+      "key": "C4",
+      "weight": "0.075"
+    },
+    {
+      "scope": "C:C5=5",
+      "key": "C5",
+      "weight": "0.7"
+    },
+    {
+      "scope": "I",
+      "key": "I1",
+      "weight": "0.2"
+    },
+    {
+      "scope": "I",
+      "key": "I2",
+      "weight": "0.2"
+    },
+    {
+      "scope": "I",
+      "key": "I3",
+      "weight": "0.2"
+    },
+    {
+      "scope": "I",
+      "key": "I4",
+      "weight": "0.2"
+    },
+    {
+      "scope": "I",
+      "key": "I5",
+      "weight": "0.2"
+    },
+    {
+      "scope": "A",
+      "key": "A1",
+      "weight": "0.25"
+    },
+    {
+      "scope": "A",
+      "key": "A2",
+      "weight": "0.3"
+    },
+    {
+      "scope": "A",
+      "key": "A3",
+      "weight": "0.25"
+    },
+    {
+      "scope": "A",
+      "key": "A4",
+      "weight": "0.2"
+    },
+    {
+      "scope": "P:TYPE0",
+      "key": "P1",
+      "weight": "0.25"
+    },
+    {
+      "scope": "P:P3=5",
+      "key": "P1",
+      "weight": "0.07"
+    },
+    {
+      "scope": "P:TYPE0",
+      "key": "P2",
+      "weight": "0.25"
+    },
+    {
+      "scope": "P:P3=5",
+      "key": "P2",
+      "weight": "0.07"
+    },
+    {
+      "scope": "P:TYPE0",
+      "key": "P3",
+      "weight": "0.25"
+    },
+    {
+      "scope": "P:P3=5",
+      "key": "P3",
+      "weight": "0.79"
+    },
+    {
+      "scope": "P:TYPE0",
+      "key": "P4",
+      "weight": "0.25"
+    },
+    {
+      "scope": "P:P3=5",
+      "key": "P4",
+      "weight": "0.07"
+    },
+    {
+      "scope": "CIA",
+      "key": "C",
+      "weight": "0.3"
+    },
+    {
+      "scope": "CIA",
+      "key": "I",
+      "weight": "0.3"
+    },
+    {
+      "scope": "CIA",
+      "key": "A",
+      "weight": "0.4"
+    }
+  ],
+  "thresholds": [
+    {
+      "kind": "POLOSS",
+      "level": 5,
+      "min_score": "0.81"
+    },
+    {
+      "kind": "CIA",
+      "level": 5,
+      "min_score": "0.81"
+    },
+    {
+      "kind": "POLOSS",
+      "level": 4,
+      "min_score": "0.61"
+    },
+    {
+      "kind": "CIA",
+      "level": 4,
+      "min_score": "0.61"
+    },
+    {
+      "kind": "POLOSS",
+      "level": 3,
+      "min_score": "0.41"
+    },
+    {
+      "kind": "CIA",
+      "level": 3,
+      "min_score": "0.41"
+    },
+    {
+      "kind": "POLOSS",
+      "level": 2,
+      "min_score": "0.21"
+    },
+    {
+      "kind": "CIA",
+      "level": 2,
+      "min_score": "0.21"
+    },
+    {
+      "kind": "POLOSS",
+      "level": 1,
+      "min_score": "0"
+    },
+    {
+      "kind": "CIA",
+      "level": 1,
+      "min_score": "0"
+    }
+  ],
+  "matrix": [
+    {
+      "cia_level": 1,
+      "poloss_level": 1,
+      "category": "Other"
+    },
+    {
+      "cia_level": 2,
+      "poloss_level": 1,
+      "category": "Other"
+    },
+    {
+      "cia_level": 3,
+      "poloss_level": 1,
+      "category": "Necessary"
+    },
+    {
+      "cia_level": 4,
+      "poloss_level": 1,
+      "category": "Important"
+    },
+    {
+      "cia_level": 5,
+      "poloss_level": 1,
+      "category": "Important"
+    },
+    {
+      "cia_level": 1,
+      "poloss_level": 2,
+      "category": "Other"
+    },
+    {
+      "cia_level": 2,
+      "poloss_level": 2,
+      "category": "Necessary"
+    },
+    {
+      "cia_level": 3,
+      "poloss_level": 2,
+      "category": "Important"
+    },
+    {
+      "cia_level": 4,
+      "poloss_level": 2,
+      "category": "Important"
+    },
+    {
+      "cia_level": 5,
+      "poloss_level": 2,
+      "category": "Important"
+    },
+    {
+      "cia_level": 1,
+      "poloss_level": 3,
+      "category": "Necessary"
+    },
+    {
+      "cia_level": 2,
+      "poloss_level": 3,
+      "category": "Important"
+    },
+    {
+      "cia_level": 3,
+      "poloss_level": 3,
+      "category": "Important"
+    },
+    {
+      "cia_level": 4,
+      "poloss_level": 3,
+      "category": "Important"
+    },
+    {
+      "cia_level": 5,
+      "poloss_level": 3,
+      "category": "Very Important"
+    },
+    {
+      "cia_level": 1,
+      "poloss_level": 4,
+      "category": "Important"
+    },
+    {
+      "cia_level": 2,
+      "poloss_level": 4,
+      "category": "Important"
+    },
+    {
+      "cia_level": 3,
+      "poloss_level": 4,
+      "category": "Very Important"
+    },
+    {
+      "cia_level": 4,
+      "poloss_level": 4,
+      "category": "Very Important"
+    },
+    {
+      "cia_level": 5,
+      "poloss_level": 4,
+      "category": "Critical"
+    },
+    {
+      "cia_level": 1,
+      "poloss_level": 5,
+      "category": "Important"
+    },
+    {
+      "cia_level": 2,
+      "poloss_level": 5,
+      "category": "Very Important"
+    },
+    {
+      "cia_level": 3,
+      "poloss_level": 5,
+      "category": "Very Important"
+    },
+    {
+      "cia_level": 4,
+      "poloss_level": 5,
+      "category": "Critical"
+    },
+    {
+      "cia_level": 5,
+      "poloss_level": 5,
+      "category": "Critical"
+    }
+  ],
+  "recovery_standards": [
+    {
+      "category": "Critical",
+      "sort_order": 1,
+      "mtd": "(0 - 4 jam)",
+      "rto": "(0 - 2 jam)",
+      "uptime": "99.5%"
+    },
+    {
+      "category": "Very Important",
+      "sort_order": 2,
+      "mtd": "(4 - 12 jam)",
+      "rto": "( 2 - 6 jam)",
+      "uptime": "99%"
+    },
+    {
+      "category": "Important",
+      "sort_order": 3,
+      "mtd": "(12 - 24 jam)",
+      "rto": "( 6 - 12 jam)",
+      "uptime": "98%"
+    },
+    {
+      "category": "Necessary",
+      "sort_order": 4,
+      "mtd": "(24 - 48 jam)",
+      "rto": "(12 - 24 jam)",
+      "uptime": "95% atau kurang"
+    },
+    {
+      "category": "Other",
+      "sort_order": 5,
+      "mtd": "( > 48 jam)",
+      "rto": "( > 24 jam)",
+      "uptime": "Not applicable"
+    }
+  ]
+}

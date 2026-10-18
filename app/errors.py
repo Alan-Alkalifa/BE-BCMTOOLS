@@ -1,12 +1,28 @@
 from flask import Flask, current_app, jsonify
+from pydantic import ValidationError
 from werkzeug.exceptions import HTTPException
 
 ERROR_CODES = {401: "unauthenticated", 403: "forbidden"}
 
 
+class ValidationFailed(Exception):
+    def __init__(self, details: dict[str, str]):
+        super().__init__(details)
+        self.details = details
+
+
 def _http_error(error: HTTPException):
     code = ERROR_CODES.get(error.code, error.name.lower().replace(" ", "_"))
     return jsonify(error=code), error.code
+
+
+def _validation_failed(error: ValidationFailed):
+    return jsonify(error="validation_failed", details=error.details), 422
+
+
+def _pydantic_error(error: ValidationError):
+    details = {".".join(str(p) for p in e["loc"]) or "body": e["msg"] for e in error.errors()}
+    return jsonify(error="validation_failed", details=details), 422
 
 
 def _unhandled_error(error: Exception):
@@ -16,4 +32,6 @@ def _unhandled_error(error: Exception):
 
 def register_error_handlers(app: Flask) -> None:
     app.register_error_handler(HTTPException, _http_error)
+    app.register_error_handler(ValidationFailed, _validation_failed)
+    app.register_error_handler(ValidationError, _pydantic_error)
     app.register_error_handler(Exception, _unhandled_error)
