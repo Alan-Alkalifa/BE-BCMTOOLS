@@ -1,7 +1,8 @@
 from datetime import date, datetime
 from decimal import Decimal
+from io import BytesIO
 
-from flask import abort, jsonify, request, session
+from flask import abort, jsonify, request, send_file, session
 
 from ..auth import login_required
 from ..errors import ValidationFailed
@@ -16,7 +17,7 @@ from ..schemas.scca import (
     InterdependenciesIn,
 )
 from ..services import users
-from ..services.scca import assessments
+from ..services.scca import assessments, reports
 from ..services.scca.calculator import Result, calculate, missing_codes, validate_ratings
 from ..services.scca.formula import active_version, load_config
 from . import api_bp
@@ -286,6 +287,30 @@ def scca_set_interdependencies(assessment_id: int):
     data = _body(InterdependenciesIn)
     updated = assessments.set_interdependencies(assessment, data.interdependencies, _current_user())
     return jsonify(_detail(updated))
+
+
+REPORT_FORMATS = {
+    "xlsx": (reports.build_excel, reports.excel.MIME_TYPE),
+    "pdf": (reports.build_pdf, reports.pdf.MIME_TYPE),
+}
+
+
+@api_bp.get("/scca/assessments/<int:assessment_id>/report.<fmt>")
+@login_required
+def scca_download_report(assessment_id: int, fmt: str):
+    """The assessment as the filled SCCA Tools workbook (.xlsx) or as a PDF."""
+    if fmt not in REPORT_FORMATS:
+        abort(404)
+    assessment = _get(assessment_id)
+    build, mimetype = REPORT_FORMATS[fmt]
+    filename = reports.report_filename(reports.build_report_data(assessment), fmt)
+    return send_file(
+        BytesIO(build(assessment)),
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=filename,
+        max_age=0,
+    )
 
 
 @api_bp.delete("/scca/assessments/<int:assessment_id>")

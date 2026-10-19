@@ -81,11 +81,21 @@ backend/
 │   ├── models/            # SQLAlchemy models (imported at startup for Alembic)
 │   ├── schemas/           # Pydantic request bodies (invalid input → 422)
 │   ├── services/          # Business logic, independent of Flask request/session
-│   │   └── scca/          # calculator.py (pure scoring), formula.py, assessments.py
+│   │   ├── users.py       # One module per small domain …
+│   │   └── scca/          # … a package when a domain has several modules
+│   │       ├── assessments.py   # Create/update/delete, recompute, validation
+│   │       ├── calculator.py    # Pure scoring (no Flask, no database)
+│   │       ├── formula.py       # Loads the active formula version from the database
+│   │       ├── recovery.py      # Allowed recovery values and gap checks
+│   │       └── reports/         # Excel and PDF exports (see "Reports" below)
 │   └── migrate.py         # Runs migrations under a MySQL lock (used at startup)
-├── migrations/            # Alembic environment; revisions in migrations/versions/
+├── migrations/            # Alembic environment; revisions in migrations/versions/,
+│   │                      # named YYYY_MM_DD_HHMM-<revision>_<slug>.py so they sort by date
 │   └── data/              # Seed data loaded by data migrations (SCCA formula V4.2)
 ├── tests/                 # pytest suite (no MySQL/Redis/Graph needed)
+│                          # conftest.py: app, client, sign_in() and the signed_in fixture
+│                          # scca_seed.py: V4.2 seed loader and the workbook's sample assessment
+│                          # test_<domain>_<area>.py, e.g. test_scca_api.py, test_scca_reports.py
 ├── .github/workflows/     # ci.yml, deploy.yml, deploy-env.yml
 ├── compose.yaml           # Local dev stack: MySQL, Redis, backend (hot reload)
 ├── compose.ci.yaml        # Override: run the prod image instead of dev
@@ -97,6 +107,20 @@ backend/
 ├── requirements-dev.txt   # + pytest, respx, ruff
 └── pyproject.toml         # ruff and pytest configuration
 ```
+
+### Naming conventions
+
+| What | Convention | Example |
+|---|---|---|
+| Python modules and packages | `snake_case`, named after the domain | `api/scca.py`, `services/scca/calculator.py` |
+| A domain across layers | Same name in `api/`, `models/`, `schemas/`, `services/` | `scca` in all four |
+| Route functions | `<domain>_<verb>_<thing>` | `scca_create_assessment`, `scca_download_report` |
+| Database tables | `<domain>_<plural noun>` | `scca_assessments`, `scca_recovery_values` |
+| Migrations | `YYYY_MM_DD_HHMM-<revision>_<slug>.py` (set in `alembic.ini`) | `2026_10_18_1420-a4c8e2b91d10_add_scca_reference_and_reason.py` |
+| Seed data and templates | `<domain>_<what>_v<major>_<minor>` | `scca_formula_v4_2.json`, `scca_tools_v4_2.xlsx` |
+| Tests | `tests/test_<domain>_<area>.py`; shared fixtures in `conftest.py` | `test_scca_reports.py` |
+
+All text files use LF line endings (`.gitattributes`).
 
 ## Getting started
 
@@ -373,7 +397,7 @@ Scores stay `null` until all 18 questions are rated. All arithmetic uses `Decima
 
 ### Formula versions
 
-Questions, rating guidance, weights, thresholds, the matrix and the recovery standards are stored in `scca_formula_versions` and its child tables, not in code. The migration `7c2f5a1d9b30_seed_scca_formula_v4_2` loads V4.2 from `migrations/data/scca_formula_v4_2.json`, which was extracted from the workbook. Every assessment keeps the version it was created with, so a future V4.3 can be added with a new data migration and marked active without changing old results.
+Questions, rating guidance, weights, thresholds, the matrix and the recovery standards are stored in `scca_formula_versions` and its child tables, not in code. The migration `2026_10_17_1240-7c2f5a1d9b30_seed_scca_formula_v4_2` loads V4.2 from `migrations/data/scca_formula_v4_2.json`, which was extracted from the workbook. Every assessment keeps the version it was created with, so a future V4.3 can be added with a new data migration and marked active without changing old results.
 
 ### Tables
 
@@ -398,9 +422,25 @@ Questions, rating guidance, weights, thresholds, the matrix and the recovery sta
 | `PUT` | `/api/scca/assessments/{id}` | Update header, details, override, recovery values, sign-offs (only fields sent) |
 | `PUT` | `/api/scca/assessments/{id}/answers` | Save ratings and justifications, then recompute |
 | `PUT` | `/api/scca/assessments/{id}/interdependencies` | Replace upstream and downstream systems |
+| `GET` | `/api/scca/assessments/{id}/report.xlsx` | Download the filled SCCA Tools V4.2 workbook |
+| `GET` | `/api/scca/assessments/{id}/report.pdf` | Download the PDF report (workbook print layout) |
 | `DELETE` | `/api/scca/assessments/{id}` | Creator or `BCM.Admin` only |
 
 Request and response fields are documented in Swagger UI.
+
+### Reports (Excel and PDF)
+
+Both downloads are built from the saved assessment by `app/services/scca/reports/`:
+
+| Module | Role |
+|---|---|
+| `context.py` | Reads the assessment into one `ReportData` object and holds the workbook's wording (hours as "2 hours", business hours as "08.00-18.00", ...) |
+| `excel.py` | Cell map of the V4.2 workbook: header C1–C7, ratings E/F on `SCC_Rating`, 50 upstream + 50 downstream rows on `A3 Interdependency`, recovery values, application details, override tick boxes and sign-offs on `SCC_Result` |
+| `xlsx_template.py` | Writes those cells straight into the workbook's XML, so charts, tick boxes, comments, drop-downs and print settings are kept (openpyxl would drop some of them) |
+| `formula_engine.py` | Evaluates the workbook's 162 formulas and stores the results as cached values, so Excel shows the right numbers immediately, including in Protected View; the file also recalculates on open |
+| `pdf.py` | ReportLab layout in the workbook's print order: `SCC_Rating` (with all rating guides, the chosen one highlighted), `A3 Interdependency`, then `SCC_Result` with the four rating charts, the categorisation matrix, recovery blocks and the eight sign-off boxes |
+
+The template is the official workbook, `app/services/scca/reports/templates/scca_tools_v4_2.xlsx`. Every input cell is overwritten (blank when the assessment has no value), so its sample data never leaks into a report. To move to a newer workbook, replace the file and check the cell map in `excel.py`; `tests/test_scca_reports.py` checks that the engine reproduces every cached value in the template and that the workbook's Computation sheet agrees with `calculator.py` for 150 random rating sets.
 
 ## Database and migrations
 
