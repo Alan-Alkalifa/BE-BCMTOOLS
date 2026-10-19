@@ -18,6 +18,7 @@ from ...models.scca import (
 from ...schemas.scca import InterdependencyIn, RecoveryValueIn
 
 RPO_RANK = {"LST": 1, "LDB": 2}
+HOURS_MESSAGE = "Must be NA, 1 to 24, 36, 48 or 72 hours."
 PERCENT_DR_CAPACITY_KINDS = {"current_it", "business", "cimbn_standard"}
 
 
@@ -106,7 +107,7 @@ def validate_interdependencies(items: list[InterdependencyIn]) -> None:
     for index, item in enumerate(items):
         prefix = f"interdependencies.{index}"
         if item.rto and item.rto not in RECOVERY_HOURS:
-            details[f"{prefix}.rto"] = "Must be NA or 1 to 24 hours."
+            details[f"{prefix}.rto"] = HOURS_MESSAGE
         if item.rpo and item.rpo not in RECOVERY_RPO:
             details[f"{prefix}.rpo"] = f"Must be one of: {', '.join(RECOVERY_RPO)}."
         if item.dr_capacity:
@@ -202,7 +203,7 @@ def _choice_error(value: str, choices: tuple[str, ...]) -> str | None:
 
 def _field_error(kind: str, field: str, value: str) -> str | None:
     if field in {"rto", "mtd"}:
-        return None if value in RECOVERY_HOURS else "Must be NA or 1 to 24 hours."
+        return None if value in RECOVERY_HOURS else HOURS_MESSAGE
     if field == "rpo":
         return _choice_error(value, RECOVERY_RPO)
     if field == "ha":

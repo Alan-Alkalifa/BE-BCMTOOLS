@@ -71,3 +71,127 @@ def seed_formula() -> SccaFormulaVersion:
     db.session.add(version)
     db.session.commit()
     return version
+
+
+# The "New CC Omni Channel [SAMPLE]" in SCCA Tools V4.2, as API payloads.
+SAMPLE_APPLICATION = {
+    "application_code": "CCOMNI",
+    "application_name": "New CC Omni Channel",
+    "application_description": (
+        "Sistem yang digunakan Agent Contact Center CIMB Niaga untuk menangani "
+        "kebutuhan/interaksi Nasabah dalam bentuk suara (voice), digital (non voice) "
+        "ataupun video banking"
+    ),
+    "assessment_reason": "new_application",
+    "assessment_date": "2026-09-16",
+    "application_owner": "Digital Branch Banking & Contact Center - Desy Marina Hutajulu",
+    "it_support": "Customer Engagement Development",
+    "business_stakeholders": "Contact Center CIMB Niaga, Application Architect",
+    "country": "Indonesia",
+    "vendor_name": "KPSG",
+    "deployment_model": "SaaS",
+    "customer_facing": True,
+    "business_days": "Mon-Sun",
+    "business_hours": "00-24",
+}
+SAMPLE_RECOVERY = [
+    {
+        "kind": "current_it",
+        "availability_sla": "99.5",
+        "rto": "2",
+        "rpo": "LST",
+        "ha": "Yes (Prod)",
+        "dr_capacity": "100",
+        "instance_type": "Different",
+    },
+    {
+        "kind": "business",
+        "availability_sla": "99.5",
+        "mtd": "4",
+        "rto": "2",
+        "rpo": "LST",
+        "dr_capacity": "100",
+    },
+    {"kind": "regulatory", "mtd": "NA", "rto": "NA", "rpo": "NA"},
+    {
+        "kind": "cimbn_standard",
+        "availability_sla": "99.5",
+        "rto": "2",
+        "rpo": "LST",
+        "ha": "Yes (Prod)",
+        "dr_capacity": "100",
+        "dr_type": "Warm DR",
+    },
+    {
+        "kind": "final",
+        "availability_sla": "99.5",
+        "mtd": "4",
+        "rto": "2",
+        "rpo": "LST",
+        "ha": "Active - Active",
+        "dr_capacity": "50% - 50%",
+    },
+]
+SAMPLE_INTERDEPENDENCIES = [
+    {
+        "direction": "upstream",
+        "system_name": "OCTO App (CTC, KYC Online, Livechat)",
+        "criticality_category": "Critical",
+        "rto": "2",
+        "rpo": "LST",
+        "dr_capacity": "100",
+        "processing_mode": "Online",
+        "dependency": "Partial",
+        "workaround": "Customer can still reach the Contact Center from other channels",
+    },
+    {
+        "direction": "upstream",
+        "system_name": "VBT",
+        "criticality_category": "Important",
+        "rto": "12",
+        "rpo": "LDB",
+        "dr_capacity": "100",
+        "processing_mode": "Online",
+        "dependency": "Partial",
+        "workaround": "Customer can use another channel",
+    },
+    {
+        "direction": "downstream",
+        "system_name": "CIMB One",
+        "criticality_category": "Very Important",
+        "rto": "6",
+        "rpo": "LDB",
+        "dr_capacity": "100",
+        "processing_mode": "Online",
+        "dependency": "Partial",
+        "workaround": "Manual ticketing in CIMB One",
+    },
+    {
+        "direction": "downstream",
+        "system_name": "SIBS (via ESB)",
+        "criticality_category": "Critical",
+        "rto": "2",
+        "rpo": "LST",
+        "dr_capacity": "100",
+        "processing_mode": "Online",
+        "dependency": "Full",
+    },
+]
+SAMPLE_SIGNOFFS = [
+    {"role": "system_user_lead", "name": "Kurniawati", "designation": "CCBD Head",
+     "sub_dir": "DBCC/NDB"},
+    {"role": "it_support_pic", "name": "Indrawan", "designation": "Application Dev Head",
+     "sub_dir": "IT"},
+    {"role": "enterprise_architecture", "name": "Ronald Alexander",
+     "designation": "Application Architect", "sub_dir": "IT"},
+    {"role": "service_level_mgmt", "name": "Deto Haviron Surjatmoko",
+     "designation": "OTAA Management Office Head", "sub_dir": None},
+    {"role": "app_owner_d2", "name": "Desy Marina Hutajulu", "designation": "DBBCC Head",
+     "sub_dir": "DBCC/NDB"},
+    {"role": "app_owner_d1", "name": "Lusiana Saleh", "designation": "Head of DBCC",
+     "sub_dir": "DBCC/NDB"},
+    {"role": "it_support_approval", "name": "Ferry Kesuma",
+     "designation": "Customer Engagement Dev Head", "sub_dir": "IT"},
+    {"role": "bcm_acknowledgement", "name": "Bernard Budidharma", "designation": "BCM Head",
+     "sub_dir": None},
+]  # fmt: skip

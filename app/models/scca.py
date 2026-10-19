@@ -20,7 +20,8 @@ from ..extensions import db
 
 CATEGORIES = ("Critical", "Very Important", "Important", "Necessary", "Other")
 ASSESSMENT_REASONS = ("new_application", "annual_review", "system_change")
-DEPLOYMENT_MODELS = ("On-premise", "Cloud", "Hybrid")
+# Workbook: "On Premises/ SaaS/ PaaS/ IaaS". "On-premise" is the stored value for On Premises.
+DEPLOYMENT_MODELS = ("On-premise", "SaaS", "PaaS", "IaaS")
 BUSINESS_DAYS = ("Mon-Fri", "Mon-Sat", "Mon-Sun")
 BUSINESS_HOURS = ("08-18", "08-21", "00-24")
 DIMENSIONS = ("C", "I", "A", "P")
@@ -28,7 +29,13 @@ OVERRIDE_TYPES = ("upgrade", "downgrade")
 DIRECTIONS = ("upstream", "downstream")
 DEPENDENCIES = ("Full", "Partial", "No")
 RECOVERY_KINDS = ("current_it", "business", "regulatory", "cimbn_standard", "final")
-RECOVERY_HOURS = ("NA", *(str(hour) for hour in range(1, 25)))
+# 1-24 h, plus 36/48/72 h so the Necessary (24-48 h) and Other (> 48 h) MTD bands fit.
+RECOVERY_EXTRA_HOURS = (36, 48, 72)
+RECOVERY_HOURS = (
+    "NA",
+    *(str(hour) for hour in range(1, 25)),
+    *(str(hour) for hour in RECOVERY_EXTRA_HOURS),
+)
 RECOVERY_RPO = ("LDB", "NA", "LST")
 RECOVERY_HA = ("Yes (Prod)", "Active - Active", "Active - Passive", "No")
 RECOVERY_INSTANCE = ("Shared", "Different")

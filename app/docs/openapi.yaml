@@ -461,6 +461,38 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationFailed"
 
+  /api/scca/assessments/{assessment_id}/report.{fmt}:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+      - name: fmt
+        in: path
+        required: true
+        description: "`xlsx` for the filled SCCA Tools V4.2 workbook, `pdf` for the printable report."
+        schema: { type: string, enum: [xlsx, pdf] }
+    get:
+      tags: [SCCA]
+      summary: Download the assessment as Excel or PDF
+      description: |
+        `xlsx` returns the official SCCA Tools V4.2 workbook with this assessment's inputs filled
+        in (SCC_Rating, A3 Interdependency, SCC_Result). Its formulas, charts and sheets are kept,
+        so it calculates exactly like the workbook. `pdf` follows the workbook's print layout:
+        SCC_Rating, A3 Interdependency, then SCC_Result with the sign-off boxes. Incomplete
+        assessments can be downloaded; unrated questions show `<Please select>`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The report file, sent as an attachment named `SCCA_<ref no>_<application>.<fmt>`.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /auth/login:
     get:
       tags: [Auth]
@@ -641,7 +673,7 @@ components:
         direction: { type: string, enum: [upstream, downstream] }
         system_name: { type: string, example: Core Banking }
         criticality_category: { allOf: [{ $ref: "#/components/schemas/SccaCategory" }], nullable: true }
-        rto: { type: string, nullable: true, example: "2", description: "`NA` or 1 to 24 hours." }
+        rto: { type: string, nullable: true, example: "2", description: "`NA`, 1 to 24, 36, 48 or 72 hours." }
         rpo: { type: string, nullable: true, enum: [LDB, NA, LST] }
         dr_capacity: { type: string, nullable: true, example: "100", description: Number from 0 to 100. }
         processing_mode: { type: string, nullable: true, enum: [Online, Batch] }
@@ -667,8 +699,8 @@ components:
       properties:
         kind: { type: string, enum: [current_it, business, regulatory, cimbn_standard, final] }
         availability_sla: { type: string, nullable: true, example: "99.5", description: Number from 0 to 100. }
-        mtd: { type: string, nullable: true, description: "`NA` or 1 to 24 hours." }
-        rto: { type: string, nullable: true, description: "`NA` or 1 to 24 hours." }
+        mtd: { type: string, nullable: true, description: "`NA`, 1 to 24, 36, 48 or 72 hours." }
+        rto: { type: string, nullable: true, description: "`NA`, 1 to 24, 36, 48 or 72 hours." }
         rpo: { type: string, nullable: true, enum: [LDB, NA, LST] }
         ha:
           type: string
@@ -713,7 +745,7 @@ components:
         assessor: { type: string, nullable: true }
         country: { type: string, nullable: true, example: Indonesia }
         vendor_name: { type: string, nullable: true }
-        deployment_model: { type: string, enum: [On-premise, Cloud, Hybrid], nullable: true }
+        deployment_model: { type: string, enum: [On-premise, SaaS, PaaS, IaaS], nullable: true, description: "`On-premise` is shown as On Premises in the workbook." }
         customer_facing: { type: boolean, nullable: true }
         business_days: { type: string, enum: [Mon-Fri, Mon-Sat, Mon-Sun], nullable: true }
         business_hours: { type: string, enum: ["08-18", "08-21", "00-24"], nullable: true, description: "`00-24` is 24x7." }

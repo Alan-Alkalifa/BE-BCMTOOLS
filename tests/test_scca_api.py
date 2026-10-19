@@ -2,33 +2,13 @@ import pytest
 
 from app.extensions import db
 from app.models import SccaAssessment, SccaInterdependency
-from app.services import users
-from tests.scca_seed import SAMPLE_RATINGS, seed_formula
+from tests.conftest import ALAN, RINA, sign_in
+from tests.scca_seed import SAMPLE_RATINGS
 
-ALAN = {"oid": "oid-1", "name": "Alan Alkalifa", "preferred_username": "alan@example.co.id"}
-RINA = {"oid": "oid-2", "name": "Rina", "preferred_username": "rina@example.co.id"}
 SAMPLE_ANSWERS = [
     {"code": code, "rating": rating, "justification": f"Why {code}"}
     for code, rating in SAMPLE_RATINGS.items()
 ]
-
-
-def sign_in(client, claims, roles=()):
-    users.upsert_from_sign_in({**claims, "roles": list(roles)}, {})
-    with client.session_transaction() as session:
-        session["user"] = {
-            "id": claims["oid"],
-            "name": claims["name"],
-            "email": claims["preferred_username"],
-            "roles": list(roles),
-        }
-
-
-@pytest.fixture
-def signed_in(app, client):
-    seed_formula()
-    sign_in(client, ALAN)
-    return client
 
 
 APPLICATION = {
@@ -492,3 +472,37 @@ def test_interdependency_gaps_use_committed_rto(signed_in):
     )
     assert bad.status_code == 422
     assert "LDB, NA, LST" in bad.json["details"]["interdependencies.0.rpo"]
+
+
+@pytest.mark.parametrize("model", ["On-premise", "SaaS", "PaaS", "IaaS"])
+def test_deployment_models_match_the_workbook(signed_in, model):
+    assert create(signed_in, deployment_model=model)["deployment_model"] == model
+
+
+def test_deployment_model_outside_the_workbook_is_rejected(signed_in):
+    response = signed_in.post(
+        "/api/scca/assessments", json={**APPLICATION, "deployment_model": "Cloud"}
+    )
+    assert response.status_code == 422
+    assert "deployment_model" in response.json["details"]
+
+
+def test_recovery_hours_cover_the_necessary_and_other_bands(signed_in):
+    draft = create(signed_in)
+    url = f"/api/scca/assessments/{draft['id']}"
+    saved = signed_in.put(
+        url, json={"recovery_values": [{"kind": "business", "mtd": "48", "rto": "24"}]}
+    )
+    assert saved.status_code == 200, saved.json
+    assert (
+        signed_in.put(
+            url, json={"recovery_values": [{"kind": "business", "mtd": "72"}]}
+        ).status_code
+        == 200
+    )
+    assert (
+        signed_in.put(
+            url, json={"recovery_values": [{"kind": "business", "mtd": "30"}]}
+        ).status_code
+        == 422
+    )
