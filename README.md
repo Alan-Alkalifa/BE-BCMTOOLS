@@ -17,6 +17,7 @@ The companion frontend lives in a separate repository (`bcm-frontend`). In every
 - [Microsoft Graph](#microsoft-graph)
 - [API reference](#api-reference)
 - [SCCA module](#scca-module)
+- [RA module](#ra-module)
 - [Database and migrations](#database-and-migrations)
 - [Testing and linting](#testing-and-linting)
 - [Docker images](#docker-images)
@@ -75,6 +76,8 @@ backend/
 │   ├── api/               # /api blueprint, one module per domain
 │   │   ├── __init__.py    # api_bp; imports the route modules
 │   │   ├── health.py      # /api/health, /api/health/ready
+│   │   ├── common.py      # Shared request/response helpers
+│   │   ├── ra.py          # /api/ra/* (RA locations and assessments)
 │   │   ├── scca.py        # /api/scca/* (SCCA assessments)
 │   │   └── users.py       # /api/me, /api/me/profile, /api/me/photo
 │   ├── docs/              # Swagger UI at /api/docs; openapi.yaml is the API spec
@@ -82,6 +85,8 @@ backend/
 │   ├── schemas/           # Pydantic request bodies (invalid input → 422)
 │   ├── services/          # Business logic, independent of Flask request/session
 │   │   ├── users.py       # One module per small domain …
+│   │   ├── common.py      # Helpers shared by the assessment modules
+│   │   ├── ra/            # RA: calculator.py (pure scoring), formula.py, assessments.py, locations.py
 │   │   └── scca/          # … a package when a domain has several modules
 │   │       ├── assessments.py   # Create/update/delete, recompute, validation
 │   │       ├── calculator.py    # Pure scoring (no Flask, no database)
@@ -91,7 +96,7 @@ backend/
 │   └── migrate.py         # Runs migrations under a MySQL lock (used at startup)
 ├── migrations/            # Alembic environment; revisions in migrations/versions/,
 │   │                      # named YYYY_MM_DD_HHMM-<revision>_<slug>.py so they sort by date
-│   └── data/              # Seed data loaded by data migrations (SCCA formula V4.2)
+│   └── data/              # Seed data loaded by data migrations (SCCA V4.2, RA 2025-r4)
 ├── tests/                 # pytest suite (no MySQL/Redis/Graph needed)
 │                          # conftest.py: app, client, sign_in() and the signed_in fixture
 │                          # scca_seed.py: V4.2 seed loader and the workbook's sample assessment
@@ -360,6 +365,7 @@ Delegated permissions only work while a user is signed in. Scheduled jobs (e.g. 
 | `GET` | `/api/me/profile` | Signed in | The user's row from the `users` table (Microsoft profile from the last sign-in); `404` if none saved yet |
 | `GET` | `/api/me/photo` | Signed in | The user's profile photo saved at sign-in, with an `ETag` (`304` when unchanged); `404` if they have no photo |
 | | `/api/scca/*` | Signed in | SCCA assessments; see [SCCA module](#scca-module) |
+| | `/api/ra/*` | Signed in | RA locations and assessments; see [RA module](#ra-module) |
 
 Every error response is JSON of the form `{"error": "<code>"}`: `unauthenticated` (401), `forbidden` (403), `not_found` (404), `method_not_allowed` (405), and so on, with `internal_server_error` (500) for unhandled exceptions (the traceback is logged, never returned). Invalid request bodies return `422` with `{"error": "validation_failed", "details": {"<field>": "<message>"}}`. All responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
 
@@ -441,6 +447,68 @@ Both downloads are built from the saved assessment by `app/services/scca/reports
 | `pdf.py` | ReportLab layout in the workbook's print order: `SCC_Rating` (with all rating guides, the chosen one highlighted), `A3 Interdependency`, then `SCC_Result` with the four rating charts, the categorisation matrix, recovery blocks and the eight sign-off boxes |
 
 The template is the official workbook, `app/services/scca/reports/templates/scca_tools_v4_2.xlsx`. Every input cell is overwritten (blank when the assessment has no value), so its sample data never leaks into a report. To move to a newer workbook, replace the file and check the cell map in `excel.py`; `tests/test_scca_reports.py` checks that the engine reproduces every cached value in the template and that the workbook's Computation sheet agrees with `calculator.py` for 150 random rating sets.
+
+## RA module
+
+The Risk Assessment Location module reproduces the workbook *HO Risk Assessment Location – Version 2025 – r4* (the Location Risk Profile, LRP, scorecard). A **location** (an office building such as Griya CIMB Niaga 2) is kept once, with its **building profile**: the emergency contacts of Section B and the Location Continuity Plan (LCP) sheets — the units working in the building (Section C) with their business continuity strategy (Section F, same rows), the recovery team and the call tree. The profile is kept up to date on the location and shared by all of its RA cycles. Each RA cycle is an **assessment** of that location for a period (year), with the Location Incident Coordinator (LIC) and Commander (LICOM), the 33-hazard questionnaire of Section D, the gross and residual heat maps, the risk summary and four sign-offs. Sign-offs are names only; there is no approval workflow yet.
+
+Because the profile lives on the location, an assessment always shows the building's current profile; it isn't frozen per year. Excel/PDF downloads are planned next.
+
+### Scoring
+
+Each hazard has eleven ratings: Historical occurrence, Probability of occurrence and four impacts (Monetary, Human, Reputation, Infrastructure), then the probability and the four impacts after the existing mitigation. Every rating is `"N/A"`, 1–5, or empty.
+
+1. Gross probability = the higher of Historical and Probability; gross impact = the highest of the four impacts. Residual probability is the after-mitigation probability; residual impact = the highest after-mitigation impact.
+2. As with Excel's `MAX`, `N/A` is ignored, and a group that is all `N/A` rates 0 (not applicable). If any rating in a group is empty, that rating stays `null`.
+3. The level comes from the RA Summary matrix (probability × impact → Low, Medium or High) when both ratings are at least 1. Not-applicable hazards are left off the heat maps.
+
+   | Probability \ Impact | 1 | 2 | 3 | 4 | 5 |
+   |---|---|---|---|---|---|
+   | 5 | Medium | Medium | High | High | High |
+   | 4 | Medium | Medium | Medium | High | High |
+   | 3 | Low | Medium | Medium | High | High |
+   | 2 | Low | Low | Medium | Medium | Medium |
+   | 1 | Low | Low | Medium | Medium | Medium |
+
+   The workbook's heat map colours Probability 2 × Impact 5 red, but its RA Summary table (used here, as agreed with BCM) says Medium.
+4. Issues: an empty rating; a probability without an impact (or the reverse); missing existing mitigation, unless the gross risk is 1 × 1 or not applicable (the workbook's note under the questionnaire); and a High residual risk without an action plan (the Risk Summary: residual risk above Medium is followed up through CIM). Issues never block saving. An assessment is **complete** when all 33 hazards are rated without issues.
+5. Warnings (informational): an after-mitigation rating higher than the gross one.
+
+`app/services/ra/calculator.py` is pure (no Flask or database). `tests/test_ra_calculator.py` checks every matrix cell and that the Griya CIMB Niaga 2 sample (`tests/data/ra_sample_griya_niaga_2.json`, taken from the workbook) lands in the same cells of both heat maps as in the workbook. `tests/test_ra_lcp.py` saves the sample's contacts, occupants, recovery team and call tree on a location and checks the employee total against the workbook's TOTAL row (1,725).
+
+### Formula versions
+
+Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), the risk matrix and the suggested mitigation strategies (Table 4) are stored in `ra_formula_versions` and its child tables. The migration `2026_10_19_0350-5b7e3d2c9a41_seed_ra_formula_2025_r4` loads `migrations/data/ra_formula_v2025_4.json`, extracted from the workbook. Hazards have stable codes (`H01`–`H33`), so "copy from the previous assessment" also works across versions.
+
+### Tables
+
+| Table | Contents |
+|---|---|
+| `ra_locations` | Name (unique), address, active flag |
+| `ra_assessments` | Location, period, `RA-<period>-NNNN` reference, dates, LIC/LICOM, result snapshot (rated count, highest gross and residual level, completed at) |
+| `ra_ratings` | One row per hazard: the eleven ratings (0 = N/A, `NULL` = empty), mitigation, action plan, CIM reference, computed gross and residual ratings and levels |
+| `ra_signoffs` | Prepared by (LIC), acknowledged by (unit), reviewed by (Alt. LICOM), acknowledged by (BCM) |
+| `ra_location_contacts` | Section B: floor wardens, hospital, police, fire brigade, other |
+| `ra_location_occupants` | Section C (floor, directorate, unit, company, employees, disabled, pregnant and due dates, shift work) and Section F (MTD, BCP yes/no, alternate work location yes/no, remarks) for the same unit |
+| `ra_location_recovery_team` | Team (Location Recovery Team = level 1; Damage Assessment, Emergency Response and Core Support teams = level 2), role, name, mobile, home phone |
+| `ra_location_call_tree` | Level 1–3, caller, contact, division, mobile, home phone |
+
+### Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/ra/formula` | Active version's categories, hazards, rating guides, matrix and mitigation examples |
+| `POST` | `/api/ra/calculate` | Preview hazard results, issues and warnings without saving |
+| `GET` / `POST` | `/api/ra/locations` | List (`q`, `active`) / create |
+| `GET` / `PUT` / `DELETE` | `/api/ra/locations/{id}` | Detail with its profile and assessments / update / delete (creator or `BCM.Admin`; `409` while it has assessments — deactivate it instead) |
+| `PUT` | `/api/ra/locations/{id}/contacts` | Replace the emergency contacts |
+| `PUT` | `/api/ra/locations/{id}/occupants` | Replace the occupants and their continuity strategy (Sections C and F); disabled and pregnant counts can't exceed employees |
+| `PUT` | `/api/ra/locations/{id}/recovery-team` | Replace the recovery team |
+| `PUT` | `/api/ra/locations/{id}/call-tree` | Replace the call tree |
+| `GET` | `/api/ra/assessments` | Paginated list; filters `q` (location or reference), `location_id`, `year`, `level` (highest residual) |
+| `POST` | `/api/ra/assessments` | Create; one per location and period; optional `copy_from_id` copies LIC/LICOM, ratings, mitigation and action plans |
+| `GET` / `PUT` / `DELETE` | `/api/ra/assessments/{id}` | Full assessment with summary and heat maps / header, LIC/LICOM and sign-offs / delete (creator or `BCM.Admin`) |
+| `PUT` | `/api/ra/assessments/{id}/ratings` | Save hazard ratings (only the fields sent), then recompute |
 
 ## Database and migrations
 

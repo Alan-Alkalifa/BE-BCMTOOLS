@@ -1,0 +1,390 @@
+"""Risk Assessment Location (RA): locations, assessments and the LRP scorecard."""
+
+from flask import abort, jsonify, request, session
+
+from ..auth import login_required
+from ..errors import ValidationFailed
+from ..extensions import db
+from ..models import RaAssessment, RaFormulaVersion, RaLocation
+from ..models.ra import (
+    CALL_TREE_FIELDS,
+    GUIDE_SCALES,
+    LEVELS,
+    OCCUPANT_FIELDS,
+    RATING_INPUTS,
+    RATING_TEXT_FIELDS,
+    RECOVERY_TEAM_FIELDS,
+)
+from ..schemas.ra import (
+    AssessmentCreate,
+    AssessmentUpdate,
+    CallTreeIn,
+    ContactsIn,
+    LocationCreate,
+    LocationUpdate,
+    OccupantsIn,
+    RatingsIn,
+    RecoveryTeamIn,
+)
+from ..services.ra import assessments, locations
+from ..services.ra.calculator import (
+    HazardResult,
+    Issue,
+    hazard_issues,
+    hazard_warnings,
+    rate_hazard,
+)
+from ..services.ra.formula import active_version, load_config
+from . import api_bp
+from .common import body, current_user, display_name, json_value, pick
+
+LOCATION_FIELDS = ("id", "name", "address", "is_active")
+HEADER_FIELDS = (
+    "ref_no",
+    "period_year",
+    "assessment_date",
+    "due_date",
+    "lic_name",
+    "lic_phone",
+    "licom_name",
+    "licom_phone",
+)
+CONTACT_FIELDS = ("kind", "seq", "name", "phone", "group_name", "floor", "address")
+SIGNOFF_FIELDS = ("role", "name", "designation", "signed_on")
+
+
+def _active_version() -> RaFormulaVersion:
+    version = active_version()
+    if version is None:
+        abort(503)
+    return version
+
+
+def _assessment(assessment_id: int) -> RaAssessment:
+    return db.get_or_404(RaAssessment, assessment_id)
+
+
+def _location(location_id: int) -> RaLocation:
+    return db.get_or_404(RaLocation, location_id)
+
+
+def _can_delete(record, module) -> bool:
+    user = session["user"]
+    return module.can_delete(record, user["id"], user["roles"])
+
+
+def _issues(items: list[Issue]) -> list[dict]:
+    return [{"field": item.field, "message": item.message} for item in items]
+
+
+def _result(result: HazardResult) -> dict:
+    return {
+        "gross_probability": result.gross_probability,
+        "gross_impact": result.gross_impact,
+        "gross_level": result.gross_level,
+        "residual_probability": result.residual_probability,
+        "residual_impact": result.residual_impact,
+        "residual_level": result.residual_level,
+        "is_rated": result.is_rated,
+    }
+
+
+def _heat_map(cells: dict, matrix: dict) -> list[dict]:
+    """All 25 cells, probability 5 to 1 and impact 1 to 5, with the hazards in each."""
+    return [
+        {
+            "probability": probability,
+            "impact": impact,
+            "level": matrix[(probability, impact)],
+            "hazards": cells.get((probability, impact), []),
+        }
+        for probability in range(5, 0, -1)
+        for impact in range(1, 6)
+    ]
+
+
+def _location_summary(location: RaLocation) -> dict:
+    latest = location.assessments[0] if location.assessments else None
+    return {
+        **pick(location, LOCATION_FIELDS),
+        "assessment_count": len(location.assessments),
+        "latest_assessment": _summary(latest) if latest else None,
+        "updated_at": json_value(location.updated_at),
+    }
+
+
+def _summary(assessment: RaAssessment) -> dict:
+    return {
+        "id": assessment.id,
+        **pick(assessment, ("ref_no", "period_year", "assessment_date", "due_date")),
+        "location": pick(assessment.location, ("id", "name")),
+        "rated_count": assessment.rated_count,
+        "hazard_count": len(assessment.formula_version.hazards),
+        "highest_gross_level": assessment.highest_gross_level,
+        "highest_residual_level": assessment.highest_residual_level,
+        "is_complete": assessment.calculated_at is not None,
+        "created_by": display_name(assessment.created_by),
+        "updated_at": json_value(assessment.updated_at),
+    }
+
+
+def _detail(assessment: RaAssessment) -> dict:
+    evaluation = assessments.evaluate(assessment)
+    summary = evaluation.summary
+    matrix = load_config(assessment.formula_version).matrix
+    rows = sorted(assessment.ratings, key=lambda row: row.hazard.no)
+    return {
+        "id": assessment.id,
+        "formula_version": assessment.formula_version.code,
+        "can_delete": _can_delete(assessment, assessments),
+        **pick(assessment, HEADER_FIELDS),
+        "location": pick(assessment.location, LOCATION_FIELDS),
+        "ratings": [
+            {
+                "code": row.hazard.code,
+                **{name: assessments.to_api(getattr(row, name)) for name in RATING_INPUTS},
+                **{name: getattr(row, name) for name in RATING_TEXT_FIELDS},
+                "result": _result(evaluation.results[row.hazard.code]),
+                "issues": _issues(evaluation.issues[row.hazard.code]),
+                "warnings": _issues(evaluation.warnings[row.hazard.code]),
+            }
+            for row in rows
+        ],
+        "summary": {
+            "total": summary.total,
+            "rated": summary.rated,
+            "complete": summary.complete,
+            "counts": summary.counts,
+            "highest_gross_level": summary.highest_gross_level,
+            "highest_residual_level": summary.highest_residual_level,
+            "heat_maps": {
+                kind: _heat_map(cells, matrix) for kind, cells in summary.heat_maps.items()
+            },
+        },
+        "signoffs": [pick(row, SIGNOFF_FIELDS) for row in assessment.signoffs],
+        "is_complete": assessment.calculated_at is not None,
+        "calculated_at": json_value(assessment.calculated_at),
+        "created_by": display_name(assessment.created_by),
+        "updated_by": display_name(assessment.updated_by),
+        "created_at": json_value(assessment.created_at),
+        "updated_at": json_value(assessment.updated_at),
+    }
+
+
+@api_bp.get("/ra/formula")
+@login_required
+def ra_formula():
+    version = _active_version()
+    guides = {scale: [] for scale in GUIDE_SCALES}
+    for guide in sorted(version.guides, key=lambda g: -g.rating):
+        guides[guide.scale].append(
+            {"rating": guide.rating, "label": guide.label, "guidance": guide.guidance}
+        )
+    return jsonify(
+        code=version.code,
+        name=version.name,
+        levels=list(LEVELS),
+        instructions=(version.instructions or "").splitlines(),
+        signoff_statement=version.signoff_statement,
+        risk_summary_note=version.risk_summary_note,
+        categories=[
+            {
+                "code": category.code,
+                "name": category.name,
+                "label": category.label,
+                "hazards": [
+                    {"code": h.code, "no": h.no, "short_name": h.short_name, "name": h.name}
+                    for h in category.hazards
+                ],
+            }
+            for category in version.categories
+        ],
+        guides=guides,
+        matrix=[
+            {"probability": m.probability, "impact": m.impact, "level": m.level}
+            for m in sorted(version.matrix, key=lambda m: (-m.probability, m.impact))
+        ],
+        mitigation_examples=[
+            {"area": e.area, "example": e.example} for e in version.mitigation_examples
+        ],
+    )
+
+
+@api_bp.post("/ra/calculate")
+@login_required
+def ra_calculate():
+    """Preview results for hazards without saving (the same rules as saving ratings)."""
+    data = body(RatingsIn)
+    version = _active_version()
+    codes = {hazard.code for hazard in version.hazards}
+    unknown = {f"ratings.{r.code}": "Unknown hazard." for r in data.ratings if r.code not in codes}
+    if unknown:
+        raise ValidationFailed(unknown)
+    matrix = load_config(version).matrix
+    results = {}
+    for item in data.ratings:
+        inputs = {name: assessments.to_stored(getattr(item, name)) for name in RATING_INPUTS}
+        texts = {name: getattr(item, name) for name in RATING_TEXT_FIELDS}
+        result = rate_hazard(inputs, matrix)
+        results[item.code] = {
+            "result": _result(result),
+            "issues": _issues(hazard_issues(inputs, texts, result)),
+            "warnings": _issues(hazard_warnings(result)),
+        }
+    return jsonify(results=results)
+
+
+@api_bp.get("/ra/locations")
+@login_required
+def ra_list_locations():
+    active = request.args.get("active")
+    rows = locations.list_locations(
+        q=request.args.get("q", "").strip() or None,
+        active=None if active in (None, "") else active.lower() in ("1", "true", "yes"),
+    )
+    return jsonify(items=[_location_summary(row) for row in rows])
+
+
+@api_bp.post("/ra/locations")
+@login_required
+def ra_create_location():
+    location = locations.create(body(LocationCreate), current_user())
+    return jsonify(_location_detail(location)), 201
+
+
+def _location_detail(location: RaLocation) -> dict:
+    return {
+        **_location_summary(location),
+        "can_delete": _can_delete(location, locations),
+        "assessments": [_summary(row) for row in location.assessments],
+        "contacts": [pick(row, CONTACT_FIELDS) for row in location.contacts],
+        "occupants": [pick(row, ("seq", *OCCUPANT_FIELDS)) for row in location.occupants],
+        "occupant_summary": locations.occupant_summary(location),
+        "recovery_team": [
+            pick(row, ("seq", *RECOVERY_TEAM_FIELDS)) for row in location.recovery_team
+        ],
+        "call_tree": [pick(row, ("seq", *CALL_TREE_FIELDS)) for row in location.call_tree],
+        "created_by": display_name(location.created_by),
+        "updated_by": display_name(location.updated_by),
+    }
+
+
+@api_bp.get("/ra/locations/<int:location_id>")
+@login_required
+def ra_get_location(location_id: int):
+    return jsonify(_location_detail(_location(location_id)))
+
+
+@api_bp.put("/ra/locations/<int:location_id>")
+@login_required
+def ra_update_location(location_id: int):
+    location = locations.update(_location(location_id), body(LocationUpdate), current_user())
+    return jsonify(_location_detail(location))
+
+
+@api_bp.put("/ra/locations/<int:location_id>/contacts")
+@login_required
+def ra_set_location_contacts(location_id: int):
+    location = _location(location_id)
+    data = body(ContactsIn)
+    updated = locations.set_contacts(location, data.contacts, current_user())
+    return jsonify(_location_detail(updated))
+
+
+@api_bp.put("/ra/locations/<int:location_id>/occupants")
+@login_required
+def ra_set_location_occupants(location_id: int):
+    location = _location(location_id)
+    data = body(OccupantsIn)
+    updated = locations.set_occupants(location, data.occupants, current_user())
+    return jsonify(_location_detail(updated))
+
+
+@api_bp.put("/ra/locations/<int:location_id>/recovery-team")
+@login_required
+def ra_set_location_recovery_team(location_id: int):
+    location = _location(location_id)
+    data = body(RecoveryTeamIn)
+    updated = locations.set_recovery_team(location, data.members, current_user())
+    return jsonify(_location_detail(updated))
+
+
+@api_bp.put("/ra/locations/<int:location_id>/call-tree")
+@login_required
+def ra_set_location_call_tree(location_id: int):
+    location = _location(location_id)
+    data = body(CallTreeIn)
+    updated = locations.set_call_tree(location, data.entries, current_user())
+    return jsonify(_location_detail(updated))
+
+
+@api_bp.delete("/ra/locations/<int:location_id>")
+@login_required
+def ra_delete_location(location_id: int):
+    location = _location(location_id)
+    if not _can_delete(location, locations):
+        abort(403)
+    try:
+        locations.delete(location)
+    except locations.LocationInUse:
+        abort(409)
+    return "", 204
+
+
+@api_bp.get("/ra/assessments")
+@login_required
+def ra_list_assessments():
+    level = request.args.get("level") or None
+    page = assessments.list_assessments(
+        q=request.args.get("q", "").strip() or None,
+        location_id=request.args.get("location_id", type=int),
+        year=request.args.get("year", type=int),
+        level=level if level in LEVELS else None,
+        page=request.args.get("page", 1, type=int),
+        per_page=request.args.get("per_page", 20, type=int),
+    )
+    return jsonify(
+        items=[_summary(a) for a in page.items],
+        page=page.page,
+        per_page=page.per_page,
+        total=page.total,
+        pages=page.pages,
+    )
+
+
+@api_bp.post("/ra/assessments")
+@login_required
+def ra_create_assessment():
+    assessment = assessments.create(body(AssessmentCreate), _active_version(), current_user())
+    return jsonify(_detail(assessment)), 201
+
+
+@api_bp.get("/ra/assessments/<int:assessment_id>")
+@login_required
+def ra_get_assessment(assessment_id: int):
+    return jsonify(_detail(_assessment(assessment_id)))
+
+
+@api_bp.put("/ra/assessments/<int:assessment_id>")
+@login_required
+def ra_update_assessment(assessment_id: int):
+    assessment = _assessment(assessment_id)
+    return jsonify(_detail(assessments.update(assessment, body(AssessmentUpdate), current_user())))
+
+
+@api_bp.put("/ra/assessments/<int:assessment_id>/ratings")
+@login_required
+def ra_set_ratings(assessment_id: int):
+    assessment = _assessment(assessment_id)
+    data = body(RatingsIn)
+    return jsonify(_detail(assessments.set_ratings(assessment, data.ratings, current_user())))
+
+
+@api_bp.delete("/ra/assessments/<int:assessment_id>")
+@login_required
+def ra_delete_assessment(assessment_id: int):
+    assessment = _assessment(assessment_id)
+    if not _can_delete(assessment, assessments):
+        abort(403)
+    assessments.delete(assessment)
+    return "", 204

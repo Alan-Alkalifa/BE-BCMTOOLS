@@ -1,5 +1,21 @@
 """SQLAlchemy models. Import every model module here so Alembic autogenerate sees it."""
 
+from .ra import (
+    RaAssessment,
+    RaCallTreeEntry,
+    RaContact,
+    RaFormulaVersion,
+    RaHazard,
+    RaHazardCategory,
+    RaLocation,
+    RaMitigationExample,
+    RaOccupantUnit,
+    RaRating,
+    RaRatingGuide,
+    RaRecoveryTeamMember,
+    RaRiskMatrix,
+    RaSignoff,
+)
 from .scca import (
     SccaAnswer,
     SccaAssessment,
@@ -17,6 +33,20 @@ from .scca import (
 from .user import User
 
 __all__ = [
+    "RaAssessment",
+    "RaCallTreeEntry",
+    "RaContact",
+    "RaFormulaVersion",
+    "RaHazard",
+    "RaHazardCategory",
+    "RaLocation",
+    "RaMitigationExample",
+    "RaOccupantUnit",
+    "RaRating",
+    "RaRatingGuide",
+    "RaRecoveryTeamMember",
+    "RaRiskMatrix",
+    "RaSignoff",
     "SccaAnswer",
     "SccaAssessment",
     "SccaCategoryMatrix",
