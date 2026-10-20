@@ -37,7 +37,6 @@ def test_spec_documents_every_route(app):
 
 def test_docs_disabled_in_prod(monkeypatch):
     monkeypatch.setenv("APP_ENV", "prod")
-    for name in ("ENTRA_TENANT_ID", "ENTRA_CLIENT_ID", "ENTRA_CLIENT_SECRET"):
-        monkeypatch.setenv(name, "x")
+    monkeypatch.setenv("SETTINGS_ENCRYPTION_KEY", "x" * 32)
     client = create_app().test_client()
     assert client.get("/api/docs/").status_code == 404

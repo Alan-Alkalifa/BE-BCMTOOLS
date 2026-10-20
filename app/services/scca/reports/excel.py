@@ -12,13 +12,7 @@ from functools import cache
 from pathlib import Path
 
 from ....models import SccaAssessment
-from .context import (
-    PLEASE_SELECT,
-    ReportData,
-    build_report_data,
-    hours_text,
-    percent_number,
-)
+from .context import PLEASE_SELECT, ReportData, build_report_data, hours_text, percent_number
 from .xlsx_template import XlsxTemplate
 
 TEMPLATE_PATH = Path(__file__).parent / "templates" / "scca_tools_v4_2.xlsx"
@@ -91,17 +85,20 @@ APPLICATION_CELLS = {
     "business_days": "L31",
     "business_hours": "M31",
 }
-# Sign-off boxes: role -> (column, name row, designation row, sub-dir row or None).
-# Service Level Mgt. has no Sub Dir/ Dir line on the form, so it joins the designation.
-SIGNOFF_CELLS = {
-    "system_user_lead": ("E", 42, 44, 45),
-    "it_support_pic": ("G", 42, 44, 45),
-    "enterprise_architecture": ("I", 42, 44, 45),
-    "service_level_mgmt": ("L", 42, 44, None),
-    "app_owner_d2": ("E", 50, 52, 53),
-    "app_owner_d1": ("G", 50, 52, 53),
-    "it_support_approval": ("I", 50, 52, 53),
-    "bcm_acknowledgement": ("L", 50, 52, 53),
+# Sign-off boxes on the form, numbered 1-8 (each step's `excel_box` in its configuration
+# version): box -> (column, name row, designation row, sub-dir row or None). Box 4 (Service
+# Level Mgt. in V4.2) has no Sub Dir/ Dir line, so it joins the designation. A step without a
+# box (the BCM reviewer in V4.2) appears in the PDF only. The row above each name (40 and 48,
+# the signature space) gets the approval stamp, or "Not required" for a skipped step.
+SIGNOFF_BOXES = {
+    1: ("E", 42, 44, 45),
+    2: ("G", 42, 44, 45),
+    3: ("I", 42, 44, 45),
+    4: ("L", 42, 44, None),
+    5: ("E", 50, 52, 53),
+    6: ("G", 50, 52, 53),
+    7: ("I", 50, 52, 53),
+    8: ("L", 50, 52, 53),
 }
 
 
@@ -164,7 +161,10 @@ def workbook_inputs(data: ReportData, rating_rows: dict[str, int]) -> dict:
     cells[(SWITCHES, "B33")] = data.override_type == "downgrade"
 
     for signoff in data.signoffs:
-        column, name_row, designation_row, sub_dir_row = SIGNOFF_CELLS[signoff.role]
+        if signoff.excel_box not in SIGNOFF_BOXES:
+            continue
+        column, name_row, designation_row, sub_dir_row = SIGNOFF_BOXES[signoff.excel_box]
+        cells[(RESULT, f"{column}{name_row - 2}")] = signoff.stamp or None
         designation = signoff.designation
         if sub_dir_row is None and signoff.sub_dir:
             designation = f"{designation} ({signoff.sub_dir})" if designation else signoff.sub_dir

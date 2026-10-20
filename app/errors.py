@@ -2,7 +2,7 @@ from flask import Flask, current_app, jsonify
 from pydantic import ValidationError
 from werkzeug.exceptions import HTTPException
 
-ERROR_CODES = {401: "unauthenticated", 403: "forbidden"}
+ERROR_CODES = {401: "unauthenticated", 403: "forbidden", 409: "conflict", 429: "too_many_requests"}
 
 
 class ValidationFailed(Exception):
@@ -13,6 +13,11 @@ class ValidationFailed(Exception):
 
 def _http_error(error: HTTPException):
     code = ERROR_CODES.get(error.code, error.name.lower().replace(" ", "_"))
+    if error.code == 409:
+        return jsonify(error=code, message=error.description), error.code
+    if error.code == 403 and error.description != type(error).description:
+        # A 403 raised with a reason (e.g. "You assess this SCCA…") says why.
+        return jsonify(error=code, message=error.description), error.code
     return jsonify(error=code), error.code
 
 

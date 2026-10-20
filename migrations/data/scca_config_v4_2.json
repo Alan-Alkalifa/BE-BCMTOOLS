@@ -1,0 +1,679 @@
+{
+ "version": "V4.2",
+ "renewal_months": 24,
+ "lists": {
+  "assessment_reason": [
+   {
+    "code": "new_application",
+    "label": "New application",
+    "report_text": "New application",
+    "attrs": {}
+   },
+   {
+    "code": "annual_review",
+    "label": "Annual review",
+    "report_text": "Annual review",
+    "attrs": {
+     "renewal": true
+    }
+   },
+   {
+    "code": "system_change",
+    "label": "System change",
+    "report_text": "System change",
+    "attrs": {
+     "custom_due_date": true
+    }
+   }
+  ],
+  "deployment_model": [
+   {
+    "code": "On-premise",
+    "label": "On Premises",
+    "report_text": "On Premises",
+    "attrs": {}
+   },
+   {
+    "code": "SaaS",
+    "label": "SaaS",
+    "report_text": "SaaS",
+    "attrs": {}
+   },
+   {
+    "code": "PaaS",
+    "label": "PaaS",
+    "report_text": "PaaS",
+    "attrs": {}
+   },
+   {
+    "code": "IaaS",
+    "label": "IaaS",
+    "report_text": "IaaS",
+    "attrs": {}
+   }
+  ],
+  "business_days": [
+   {
+    "code": "Mon-Fri",
+    "label": "Mon–Fri",
+    "report_text": "Mon-Fri",
+    "attrs": {}
+   },
+   {
+    "code": "Mon-Sat",
+    "label": "Mon–Sat",
+    "report_text": "Mon-Sat",
+    "attrs": {}
+   },
+   {
+    "code": "Mon-Sun",
+    "label": "Mon–Sun",
+    "report_text": "Mon-Sun",
+    "attrs": {}
+   }
+  ],
+  "business_hours": [
+   {
+    "code": "08-18",
+    "label": "08.00–18.00",
+    "report_text": "08.00-18.00",
+    "attrs": {}
+   },
+   {
+    "code": "08-21",
+    "label": "08.00–21.00",
+    "report_text": "08.00-21.00",
+    "attrs": {}
+   },
+   {
+    "code": "00-24",
+    "label": "00.00–24.00 (24×7)",
+    "report_text": "00.00-24.00",
+    "attrs": {}
+   }
+  ],
+  "category": [
+   {
+    "code": "Critical",
+    "label": "Critical",
+    "report_text": "Critical",
+    "attrs": {
+     "rank": 5,
+     "a3_rating": 5,
+     "color": "error"
+    }
+   },
+   {
+    "code": "Very Important",
+    "label": "Very important",
+    "report_text": "Very Important",
+    "attrs": {
+     "rank": 4,
+     "a3_rating": 4,
+     "color": "warning"
+    }
+   },
+   {
+    "code": "Important",
+    "label": "Important",
+    "report_text": "Important",
+    "attrs": {
+     "rank": 3,
+     "a3_rating": 3,
+     "color": "info"
+    }
+   },
+   {
+    "code": "Necessary",
+    "label": "Necessary",
+    "report_text": "Necessary",
+    "attrs": {
+     "rank": 2,
+     "a3_rating": 2,
+     "color": "neutral"
+    }
+   },
+   {
+    "code": "Other",
+    "label": "Other",
+    "report_text": "Other",
+    "attrs": {
+     "rank": 1,
+     "a3_rating": 1,
+     "color": "neutral"
+    }
+   }
+  ],
+  "hours": [
+   {
+    "code": "NA",
+    "label": "NA",
+    "report_text": "NA",
+    "attrs": {
+     "hours": null
+    }
+   },
+   {
+    "code": "1",
+    "label": "1 Hour",
+    "report_text": "1",
+    "attrs": {
+     "hours": 1
+    }
+   },
+   {
+    "code": "2",
+    "label": "2 Hours",
+    "report_text": "2",
+    "attrs": {
+     "hours": 2
+    }
+   },
+   {
+    "code": "3",
+    "label": "3 Hours",
+    "report_text": "3",
+    "attrs": {
+     "hours": 3
+    }
+   },
+   {
+    "code": "4",
+    "label": "4 Hours",
+    "report_text": "4",
+    "attrs": {
+     "hours": 4
+    }
+   },
+   {
+    "code": "5",
+    "label": "5 Hours",
+    "report_text": "5",
+    "attrs": {
+     "hours": 5
+    }
+   },
+   {
+    "code": "6",
+    "label": "6 Hours",
+    "report_text": "6",
+    "attrs": {
+     "hours": 6
+    }
+   },
+   {
+    "code": "7",
+    "label": "7 Hours",
+    "report_text": "7",
+    "attrs": {
+     "hours": 7
+    }
+   },
+   {
+    "code": "8",
+    "label": "8 Hours",
+    "report_text": "8",
+    "attrs": {
+     "hours": 8
+    }
+   },
+   {
+    "code": "9",
+    "label": "9 Hours",
+    "report_text": "9",
+    "attrs": {
+     "hours": 9
+    }
+   },
+   {
+    "code": "10",
+    "label": "10 Hours",
+    "report_text": "10",
+    "attrs": {
+     "hours": 10
+    }
+   },
+   {
+    "code": "11",
+    "label": "11 Hours",
+    "report_text": "11",
+    "attrs": {
+     "hours": 11
+    }
+   },
+   {
+    "code": "12",
+    "label": "12 Hours",
+    "report_text": "12",
+    "attrs": {
+     "hours": 12
+    }
+   },
+   {
+    "code": "13",
+    "label": "13 Hours",
+    "report_text": "13",
+    "attrs": {
+     "hours": 13
+    }
+   },
+   {
+    "code": "14",
+    "label": "14 Hours",
+    "report_text": "14",
+    "attrs": {
+     "hours": 14
+    }
+   },
+   {
+    "code": "15",
+    "label": "15 Hours",
+    "report_text": "15",
+    "attrs": {
+     "hours": 15
+    }
+   },
+   {
+    "code": "16",
+    "label": "16 Hours",
+    "report_text": "16",
+    "attrs": {
+     "hours": 16
+    }
+   },
+   {
+    "code": "17",
+    "label": "17 Hours",
+    "report_text": "17",
+    "attrs": {
+     "hours": 17
+    }
+   },
+   {
+    "code": "18",
+    "label": "18 Hours",
+    "report_text": "18",
+    "attrs": {
+     "hours": 18
+    }
+   },
+   {
+    "code": "19",
+    "label": "19 Hours",
+    "report_text": "19",
+    "attrs": {
+     "hours": 19
+    }
+   },
+   {
+    "code": "20",
+    "label": "20 Hours",
+    "report_text": "20",
+    "attrs": {
+     "hours": 20
+    }
+   },
+   {
+    "code": "21",
+    "label": "21 Hours",
+    "report_text": "21",
+    "attrs": {
+     "hours": 21
+    }
+   },
+   {
+    "code": "22",
+    "label": "22 Hours",
+    "report_text": "22",
+    "attrs": {
+     "hours": 22
+    }
+   },
+   {
+    "code": "23",
+    "label": "23 Hours",
+    "report_text": "23",
+    "attrs": {
+     "hours": 23
+    }
+   },
+   {
+    "code": "24",
+    "label": "24 Hours",
+    "report_text": "24",
+    "attrs": {
+     "hours": 24
+    }
+   },
+   {
+    "code": "36",
+    "label": "36 Hours",
+    "report_text": "36",
+    "attrs": {
+     "hours": 36
+    }
+   },
+   {
+    "code": "48",
+    "label": "48 Hours",
+    "report_text": "48",
+    "attrs": {
+     "hours": 48
+    }
+   },
+   {
+    "code": "72",
+    "label": "72 Hours",
+    "report_text": "72",
+    "attrs": {
+     "hours": 72
+    }
+   }
+  ],
+  "rpo": [
+   {
+    "code": "LDB",
+    "label": "LDB",
+    "report_text": "LDB",
+    "attrs": {
+     "rank": 2
+    }
+   },
+   {
+    "code": "NA",
+    "label": "NA",
+    "report_text": "NA",
+    "attrs": {
+     "rank": null
+    }
+   },
+   {
+    "code": "LST",
+    "label": "LST",
+    "report_text": "LST",
+    "attrs": {
+     "rank": 1
+    }
+   }
+  ],
+  "ha": [
+   {
+    "code": "Yes (Prod)",
+    "label": "Yes (Prod)",
+    "report_text": "Yes (Prod)",
+    "attrs": {
+     "counts_as_ha": true
+    }
+   },
+   {
+    "code": "Active - Active",
+    "label": "Active - Active",
+    "report_text": "Active - Active",
+    "attrs": {
+     "counts_as_ha": true
+    }
+   },
+   {
+    "code": "Active - Passive",
+    "label": "Active - Passive",
+    "report_text": "Active - Passive",
+    "attrs": {
+     "counts_as_ha": true
+    }
+   },
+   {
+    "code": "No",
+    "label": "No",
+    "report_text": "No",
+    "attrs": {
+     "counts_as_ha": false
+    }
+   }
+  ],
+  "instance_type": [
+   {
+    "code": "Shared",
+    "label": "Shared",
+    "report_text": "Shared",
+    "attrs": {}
+   },
+   {
+    "code": "Different",
+    "label": "Different",
+    "report_text": "Different",
+    "attrs": {}
+   }
+  ],
+  "dr_type": [
+   {
+    "code": "Hot DR",
+    "label": "Hot DR",
+    "report_text": "Hot DR",
+    "attrs": {}
+   },
+   {
+    "code": "Warm DR",
+    "label": "Warm DR",
+    "report_text": "Warm DR",
+    "attrs": {}
+   },
+   {
+    "code": "Cold DR",
+    "label": "Cold DR",
+    "report_text": "Cold DR",
+    "attrs": {}
+   }
+  ],
+  "dr_capacity": [
+   {
+    "code": "100%",
+    "label": "100%",
+    "report_text": "100%",
+    "attrs": {
+     "percent": 100
+    }
+   },
+   {
+    "code": "50% - 50%",
+    "label": "50% - 50%",
+    "report_text": "50% - 50%",
+    "attrs": {
+     "percent": 50
+    }
+   },
+   {
+    "code": "NA",
+    "label": "NA",
+    "report_text": "NA",
+    "attrs": {
+     "percent": null
+    }
+   }
+  ],
+  "processing_mode": [
+   {
+    "code": "Online",
+    "label": "Online",
+    "report_text": "Online",
+    "attrs": {}
+   },
+   {
+    "code": "Batch",
+    "label": "Batch",
+    "report_text": "Batch",
+    "attrs": {}
+   }
+  ],
+  "dependency": [
+   {
+    "code": "Full",
+    "label": "Full",
+    "report_text": "Full",
+    "attrs": {
+     "counts_for_a3": true
+    }
+   },
+   {
+    "code": "Partial",
+    "label": "Partial",
+    "report_text": "Partial",
+    "attrs": {
+     "needs_workaround": true
+    }
+   },
+   {
+    "code": "No",
+    "label": "No",
+    "report_text": "No",
+    "attrs": {}
+   }
+  ]
+ },
+ "steps": [
+  {
+   "code": "system_user_lead",
+   "title": "Assessment by System User/ User Lead",
+   "short": "User Lead",
+   "excel_box": 1
+  },
+  {
+   "code": "it_support_pic",
+   "title": "Assessment by IT Support PIC",
+   "short": "IT Support PIC",
+   "excel_box": 2
+  },
+  {
+   "code": "bcm_reviewer",
+   "title": "Reviewed by BCM Reviewer",
+   "short": "BCM Reviewer",
+   "excel_box": null,
+   "comments_all_tabs": true
+  },
+  {
+   "code": "enterprise_architecture",
+   "title": "Reviewed by Enterprise Architecture",
+   "short": "Enterprise Architecture",
+   "excel_box": 3
+  },
+  {
+   "code": "service_level_mgmt",
+   "title": "Reviewed by Service Level Mgt.",
+   "short": "Service Level Mgt.",
+   "excel_box": 4
+  },
+  {
+   "code": "app_owner_d2",
+   "title": "Approved by Application Owner/ Business Unit D-2",
+   "short": "App Owner D-2",
+   "excel_box": 5
+  },
+  {
+   "code": "app_owner_d1",
+   "title": "Approved by Application Owner/ Business Unit D-1",
+   "short": "App Owner D-1",
+   "excel_box": 6
+  },
+  {
+   "code": "it_support_approval",
+   "title": "Approved by IT Support",
+   "short": "IT Support",
+   "excel_box": 7
+  },
+  {
+   "code": "bcm_acknowledgement",
+   "title": "Acknowledged by BCM",
+   "short": "BCM",
+   "excel_box": 8
+  }
+ ],
+ "notes": [
+  {
+   "kind": "follows",
+   "params": {
+    "question": "C1",
+    "rating": 5,
+    "then": [
+     "C5",
+     "P4"
+    ]
+   }
+  },
+  {
+   "kind": "a3",
+   "params": {
+    "question": "A3"
+   }
+  },
+  {
+   "kind": "i4",
+   "params": {
+    "question": "I4",
+    "from": [
+     10,
+     20,
+     30,
+     40
+    ]
+   }
+  }
+ ],
+ "recovery_standards": {
+  "Critical": {
+   "mtd_from_h": 0,
+   "mtd_to_h": 4,
+   "rto_from_h": 0,
+   "rto_to_h": 2,
+   "uptime_min_pct": 99.5
+  },
+  "Very Important": {
+   "mtd_from_h": 4,
+   "mtd_to_h": 12,
+   "rto_from_h": 2,
+   "rto_to_h": 6,
+   "uptime_min_pct": 99
+  },
+  "Important": {
+   "mtd_from_h": 12,
+   "mtd_to_h": 24,
+   "rto_from_h": 6,
+   "rto_to_h": 12,
+   "uptime_min_pct": 98
+  },
+  "Necessary": {
+   "mtd_from_h": 24,
+   "mtd_to_h": 48,
+   "rto_from_h": 12,
+   "rto_to_h": 24,
+   "uptime_min_pct": null
+  },
+  "Other": {
+   "mtd_from_h": 48,
+   "mtd_to_h": null,
+   "rto_from_h": 24,
+   "rto_to_h": null,
+   "uptime_min_pct": null
+  }
+ },
+ "v4_3_steps": {
+  "bcm_reviewer": {
+   "signer_mode": "default",
+   "signer_roles": [
+    "bcm_admin",
+    "bcm_user"
+   ]
+  },
+  "enterprise_architecture": {
+   "signer_mode": "default"
+  },
+  "service_level_mgmt": {
+   "signer_mode": "default"
+  },
+  "bcm_acknowledgement": {
+   "signer_mode": "fixed",
+   "signer_roles": [
+    "bcm_admin",
+    "bcm_user"
+   ]
+  }
+ }
+}
