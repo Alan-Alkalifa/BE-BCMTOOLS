@@ -1,0 +1,213 @@
+"""Sign-in, the signed-in user (/me, menu, profile, photo) and the user search for pickers."""
+
+from flask import current_app, jsonify, make_response, request, session
+
+from ...auth import (
+    current_permissions,
+    current_user,
+    login_required,
+    require_permission,
+    start_session,
+)
+from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import User
+from ...schemas.auth.account import ChangePasswordIn, ForgotIn, LoginIn, ResetIn
+from ...services.admin import audit, rbac
+from ...services.auth import ratelimit, users
+from .. import api_bp
+
+PHOTO_TYPES = {"image/png", "image/jpeg", "image/webp"}
+PHOTO_MAX_BYTES = 2 * 1024 * 1024
+LOGIN_LIMIT_PER_MINUTE = 10
+
+
+def _body(schema):
+    return schema.model_validate(request.get_json(silent=True) or {})
+
+
+def _too_many():
+    return jsonify(
+        error="too_many_requests", message="Too many attempts. Wait a minute and try again."
+    ), 429
+
+
+def me_payload(user: User) -> dict:
+    return {
+        "id": user.id,
+        "username": user.username,
+        "name": user.name,
+        "email": user.email,
+        "job_title": user.job_title,
+        "department": user.department,
+        "has_photo": user.photo_content_type is not None,
+        "roles": [{"code": role.code, "name": role.name} for role in user.roles],
+        "permissions": current_permissions() or rbac.permission_codes(user),
+        "must_change_password": user.must_change_password,
+        "csrf_token": session.get("csrf"),
+    }
+
+
+# --- sign-in -----------------------------------------------------------------------------
+
+
+@api_bp.post("/auth/login")
+def auth_login():
+    data = _body(LoginIn)
+    if not ratelimit.hit(
+        ratelimit.client_key("login-ip"), LOGIN_LIMIT_PER_MINUTE * 2
+    ) or not ratelimit.hit(f"login-id:{users.normalize(data.username)}", LOGIN_LIMIT_PER_MINUTE):
+        return _too_many()
+    try:
+        user = users.authenticate(data.username, data.password)
+    except users.LoginError as error:
+        return jsonify(error=error.code, message=error.message), 401
+    start_session(user, current_app.session_interface.regenerate)
+    return jsonify(me_payload(user))
+
+
+@api_bp.post("/auth/logout")
+@login_required
+def auth_logout():
+    audit.record("auth.logout", current_user())
+    db.session.commit()
+    session.clear()
+    return "", 204
+
+
+@api_bp.post("/auth/password")
+@login_required
+def auth_change_password():
+    data = _body(ChangePasswordIn)
+    user = current_user()
+    users.change_password(user, data.current_password, data.password)
+    return jsonify(me_payload(user))
+
+
+@api_bp.post("/auth/forgot")
+def auth_forgot():
+    data = _body(ForgotIn)
+    if ratelimit.hit(ratelimit.client_key("forgot-ip"), 5):
+        users.request_reset(data.username)
+    return jsonify(message="If the ID belongs to an account, a reset link is on its way."), 202
+
+
+@api_bp.post("/auth/reset")
+def auth_reset():
+    data = _body(ResetIn)
+    if not ratelimit.hit(ratelimit.client_key("reset-ip"), 10):
+        return _too_many()
+    users.reset_with_token(data.token, data.password)
+    return "", 204
+
+
+# --- me ----------------------------------------------------------------------------------
+
+
+@api_bp.get("/me")
+@login_required
+def me():
+    return jsonify(me_payload(current_user()))
+
+
+@api_bp.get("/me/menu")
+@login_required
+def my_menu():
+    tree = rbac.menu_tree(current_permissions())
+    return jsonify(items=[node.as_dict() for node in tree])
+
+
+@api_bp.get("/me/profile")
+@login_required
+def my_profile():
+    user = current_user()
+    return jsonify(
+        id=user.id,
+        username=user.username,
+        display_name=user.display_name,
+        given_name=user.given_name,
+        surname=user.surname,
+        email=user.email,
+        job_title=user.job_title,
+        department=user.department,
+        company_name=user.company_name,
+        office_location=user.office_location,
+        employee_id=user.employee_id,
+        mobile_phone=user.mobile_phone,
+        business_phones=user.business_phones or [],
+        preferred_language=user.preferred_language,
+        auth_provider=user.auth_provider,
+        roles=[{"code": role.code, "name": role.name} for role in user.roles],
+        permissions=current_permissions(),
+        has_photo=user.photo_content_type is not None,
+        password_changed_at=_iso(user.password_changed_at),
+        last_login_at=_iso(user.last_login_at),
+    )
+
+
+def _iso(value):
+    return value.isoformat() + "Z" if value else None
+
+
+@api_bp.get("/me/photo")
+@login_required
+def my_photo():
+    user = current_user()
+    if user.photo_content_type is None:
+        return jsonify(error="not_found"), 404
+    response = make_response(user.photo)
+    response.content_type = user.photo_content_type
+    response.cache_control.private = True
+    response.cache_control.no_cache = True
+    response.add_etag()
+    return response.make_conditional(request)
+
+
+@api_bp.put("/me/photo")
+@login_required
+def upload_my_photo():
+    file = request.files.get("photo")
+    if file is None:
+        raise ValidationFailed({"photo": "Choose an image."})
+    if file.mimetype not in PHOTO_TYPES:
+        raise ValidationFailed({"photo": "Use a PNG, JPEG or WebP image."})
+    data = file.read(PHOTO_MAX_BYTES + 1)
+    if len(data) > PHOTO_MAX_BYTES:
+        raise ValidationFailed({"photo": "Use an image of 2 MB or less."})
+    user = current_user()
+    user.photo, user.photo_content_type = data, file.mimetype
+    db.session.commit()
+    return jsonify(has_photo=True)
+
+
+@api_bp.delete("/me/photo")
+@login_required
+def delete_my_photo():
+    user = current_user()
+    user.photo, user.photo_content_type = None, None
+    db.session.commit()
+    return "", 204
+
+
+# --- user search (pickers) ---------------------------------------------------------------
+
+
+@api_bp.get("/users")
+@require_permission("scca.access", "admin.users.manage")
+def list_users():
+    permission = request.args.get("permission") or None
+    if permission is not None and permission not in rbac.PERMISSIONS:
+        permission = None
+    rows = users.search(request.args.get("q", "").strip(), permission)
+    return jsonify(
+        items=[
+            {
+                "id": user.id,
+                "display_name": user.display_name,
+                "email": user.email,
+                "job_title": user.job_title,
+                "department": user.department,
+            }
+            for user in rows
+        ]
+    )

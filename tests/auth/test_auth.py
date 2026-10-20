@@ -1,0 +1,248 @@
+import re
+from datetime import timedelta
+
+from app.extensions import db
+from app.models import AuditEvent, PasswordResetToken
+from app.services.auth import users
+from tests.conftest import ALAN, CSRF, PASSWORD, RINA, make_user, sign_in
+
+
+def login(client, username=ALAN["email"], password=PASSWORD):
+    return client.post("/api/auth/login", json={"username": username, "password": password})
+
+
+def csrf_from(response) -> str:
+    return response.json["csrf_token"]
+
+
+def test_health(client):
+    assert client.get("/api/health").json == {"status": "ok", "version": "dev"}
+    assert client.get("/api/health/ready").status_code == 200
+
+
+def test_login_with_email_and_password(app, client):
+    make_user(ALAN, password=PASSWORD)
+    response = login(client, "  Alan@Example.co.id ")
+    assert response.status_code == 200
+    me = response.json
+    assert me["username"] == "alan@example.co.id"
+    assert me["name"] == "Alan Alkalifa"
+    assert [role["code"] for role in me["roles"]] == ["bcm_user"]
+    assert "scca.access" in me["permissions"] and "admin.users.manage" not in me["permissions"]
+    assert me["must_change_password"] is False and me["csrf_token"]
+
+    assert client.get("/api/me").json["username"] == "alan@example.co.id"
+    events = [row.event for row in db.session.scalars(db.select(AuditEvent))]
+    assert events == ["auth.login"]
+
+
+def test_wrong_password_unknown_id_and_inactive_say_the_same(app, client):
+    alan = make_user(ALAN, password=PASSWORD)
+    for username, password in ((ALAN["email"], "nope"), ("ghost@example.co.id", PASSWORD)):
+        response = login(client, username, password)
+        assert response.status_code == 401
+        assert response.json == {
+            "error": "invalid_credentials",
+            "message": "Invalid ID or password.",
+        }
+    alan.is_active = False
+    db.session.commit()
+    assert login(client).json["error"] == "invalid_credentials"
+
+
+def test_five_failures_lock_the_account_until_unlocked(app, client):
+    alan = make_user(ALAN, password=PASSWORD)
+    for _ in range(5):
+        assert login(client, password="wrong-password-1").status_code == 401
+    locked = login(client)
+    assert locked.status_code == 401 and locked.json["error"] == "locked"
+    assert users.is_locked(alan)
+
+    alan.locked_until = alan.locked_until - timedelta(minutes=16)
+    db.session.commit()
+    assert login(client).status_code == 200
+
+
+def test_login_is_rate_limited_per_id(app, client):
+    make_user(ALAN, password=PASSWORD)
+    codes = [login(client, password="wrong-password-1").status_code for _ in range(11)]
+    assert codes[-1] == 429
+
+
+def test_writes_need_the_csrf_token(app, client):
+    make_user(ALAN, password=PASSWORD)
+    token = csrf_from(login(client))
+    no_token = client.post("/api/auth/logout")
+    assert no_token.status_code == 403 and no_token.json["error"] == "csrf_failed"
+    assert client.post("/api/auth/logout", headers={"X-CSRF-Token": token}).status_code == 204
+    assert client.get("/api/me").status_code == 401
+
+
+def test_session_is_dropped_when_the_user_is_deactivated(app, client):
+    alan = sign_in(client, ALAN)
+    assert client.get("/api/me").status_code == 200
+    alan.is_active = False
+    db.session.commit()
+    assert client.get("/api/me").status_code == 401
+
+
+def test_role_changes_apply_on_the_next_request(app, client):
+    sign_in(client, ALAN, roles=["viewer"])
+    assert client.post("/api/scca/assessments", json={}).status_code == 403
+    make_user(ALAN, roles=["bcm_user"])
+    assert "scca.create" in client.get("/api/me").json["permissions"]
+
+
+def test_no_role_no_access(app, client):
+    sign_in(client, RINA, roles=[])
+    me = client.get("/api/me").json
+    assert me["roles"] == [] and me["permissions"] == []
+    assert client.get("/api/scca/assessments").status_code == 403
+    assert client.get("/api/users").status_code == 403
+    menu = client.get("/api/me/menu").json["items"]
+    assert [item["code"] for item in menu] == ["home"]
+
+
+def test_temporary_password_must_be_changed_first(app, client):
+    alan = make_user(ALAN)
+    users.set_password(alan, PASSWORD, temporary=True)
+    db.session.commit()
+    token = csrf_from(login(client))
+    headers = {"X-CSRF-Token": token}
+    blocked = client.get("/api/scca/assessments")
+    assert blocked.status_code == 403 and blocked.json["error"] == "password_change_required"
+    assert client.get("/api/me").json["must_change_password"] is True
+
+    weak = client.post(
+        "/api/auth/password",
+        json={"current_password": PASSWORD, "password": "short"},
+        headers=headers,
+    )
+    assert weak.status_code == 422 and "12 characters" in weak.json["details"]["password"]
+    same = client.post(
+        "/api/auth/password",
+        json={"current_password": PASSWORD, "password": PASSWORD},
+        headers=headers,
+    )
+    assert same.status_code == 422
+    changed = client.post(
+        "/api/auth/password",
+        json={"current_password": PASSWORD, "password": "Brand-new-pass-77"},
+        headers=headers,
+    )
+    assert changed.status_code == 200 and changed.json["must_change_password"] is False
+    assert client.get("/api/scca/assessments").status_code == 200
+
+
+def test_recent_passwords_cannot_be_reused(app):
+    alan = make_user(ALAN, password=PASSWORD)
+    users.set_password(alan, "Second-password-2")
+    try:
+        users.set_password(alan, PASSWORD)
+    except Exception as error:  # noqa: BLE001
+        assert "last 5" in str(error.details["password"])
+    else:
+        raise AssertionError("reused password was accepted")
+
+
+def test_forgot_and_reset_password(app, client, outbox):
+    make_user(ALAN, password=PASSWORD)
+    unknown = client.post("/api/auth/forgot", json={"username": "ghost@example.co.id"})
+    assert unknown.status_code == 202 and outbox == []
+
+    response = client.post("/api/auth/forgot", json={"username": ALAN["email"]})
+    assert response.status_code == 202
+    assert len(outbox) == 1 and outbox[0]["To"] == ALAN["email"]
+    html = outbox[0].get_body(("html",)).get_content()
+    token = re.search(r"reset-password\?token=([\w-]+)", html).group(1)
+
+    bad = client.post("/api/auth/reset", json={"token": "nope", "password": "Another-pass-55"})
+    assert bad.status_code == 422
+    assert (
+        client.post(
+            "/api/auth/reset", json={"token": token, "password": "Another-pass-55"}
+        ).status_code
+        == 204
+    )
+    again = client.post("/api/auth/reset", json={"token": token, "password": "Another-pass-66"})
+    assert again.status_code == 422
+    assert login(client, password="Another-pass-55").status_code == 200
+    assert db.session.scalars(db.select(PasswordResetToken)).one().used_at is not None
+
+
+def test_ldap_users_cannot_sign_in_with_a_local_password_yet(app, client):
+    alan = make_user(ALAN, password=PASSWORD)
+    alan.auth_provider = "ldap"
+    db.session.commit()
+    assert login(client).status_code == 401
+
+
+def test_menu_follows_permissions(app, client):
+    sign_in(client, ALAN, roles=["bcm_user"])
+    tree = client.get("/api/me/menu").json["items"]
+    assert [item["code"] for item in tree] == ["home", "scca"]
+    assert [child["route"] for child in tree[1]["children"]] == [
+        "/scca/monitoring",
+        "/scca/manage",
+        "/scca/approval",
+    ]
+
+    sign_in(client, ALAN, roles=["bcm_management"])
+    tree = client.get("/api/me/menu").json["items"]
+    assert [child["code"] for child in tree[1]["children"]] == [
+        "scca.monitoring",
+        "scca.manage",
+        "scca.approval",
+    ]
+
+    sign_in(client, ALAN, roles=["administrator"])
+    tree = client.get("/api/me/menu").json["items"]
+    assert [item["code"] for item in tree] == ["home", "scca", "admin"]
+    assert [child["code"] for child in tree[2]["children"]] == [
+        "admin.users",
+        "admin.roles",
+        "admin.menus",
+        "admin.mail",
+        "admin.scca_config",
+        "admin.audit",
+    ]
+
+
+def test_photo_upload(app, client):
+    sign_in(client, ALAN)
+    assert client.get("/api/me/photo").status_code == 404
+    bad = client.put(
+        "/api/me/photo",
+        data={"photo": (b"x", "a.txt", "text/plain")},
+        content_type="multipart/form-data",
+    )
+    assert bad.status_code == 422
+    import io
+
+    ok = client.put(
+        "/api/me/photo",
+        data={"photo": (io.BytesIO(b"\x89PNG fake"), "me.png", "image/png")},
+        content_type="multipart/form-data",
+    )
+    assert ok.status_code == 200
+    assert client.get("/api/me/photo").data == b"\x89PNG fake"
+    assert client.get("/api/me/profile").json["has_photo"] is True
+    assert client.delete("/api/me/photo").status_code == 204
+
+
+def test_user_search_lists_active_users_and_filters_by_permission(app, client):
+    sign_in(client, ALAN)
+    make_user(RINA, roles=[])
+    ghost = make_user({"email": "ghost@example.co.id", "name": "Ghost"})
+    ghost.is_active = False
+    db.session.commit()
+    names = [row["display_name"] for row in client.get("/api/users").json["items"]]
+    assert names == ["Alan Alkalifa", "Rina"]
+    names = [
+        row["display_name"] for row in client.get("/api/users?permission=scca.access").json["items"]
+    ]
+    assert names == ["Alan Alkalifa"]
+
+
+def test_csrf_header_constant_matches_fixture():
+    assert CSRF

@@ -5,24 +5,45 @@ info:
   description: |
     Backend API for BCM Tools.
 
-    **Authentication.** Sign in with Microsoft by opening [/auth/login](/auth/login) in this
-    browser tab (through the frontend URL, e.g. http://localhost:3000). The backend sets the
-    `bcm_session` cookie, which "Try it out" then sends automatically.
+    **Authentication.** Sign in with your ID (email address) and password: `POST
+    /api/auth/login` (or the frontend's sign-in page in this browser). The backend sets the
+    `bcm_session` cookie, which "Try it out" then sends automatically. Every POST, PUT and
+    DELETE also needs the `X-CSRF-Token` header with the `csrf_token` from the sign-in or
+    `/api/me` response.
 
-    **Errors.** Every error response is JSON of the form `{"error": "<code>"}`. Invalid input
-    returns `422` with `{"error": "validation_failed", "details": {"<field>": "<message>"}}`.
+    **Access.** Roles grant permission codes (`scca.access`, `admin.users.manage`, ...). An
+    endpoint without the permission answers `403`. A user with no role can only sign in.
+
+    **Errors.** Every error response is JSON of the form `{"error": "<code>"}`, often with a
+    `message`. Invalid input returns `422` with
+    `{"error": "validation_failed", "details": {"<field>": "<message>"}}`.
 servers:
   - url: /
 tags:
   - name: Health
+  - name: Auth
+    description: Sign-in with ID and password, password change and reset.
   - name: Users
   - name: SCCA
     description: |
+      Every SCCA endpoint needs `scca.access`; creating and the application search need
+      `scca.create`; report downloads need `scca.report.download`; `scca.view_all` opens every
+      assessment.
+
       System Criticality Categorisation Assessment (SCCA Tools V4.2). Scores are fractions
       (`0.84` = 84%). An assessment is a draft until all 18 questions are rated; until then its
       scores are `null`.
-  - name: Auth
-    description: Browser redirects, not JSON endpoints. Open them as pages rather than with "Try it out".
+  - name: SCCA monitoring
+    description: "Monitoring (`scca.access`): KPIs, renewals, the application register, approval bottlenecks and Excel exports. With `scca.monitor` (BCM, management) over every SCCA; without it, over the SCCAs the user assesses, contributes to or signs."
+  - name: SCCA approval
+    description: |
+      Sequential sign-off in form order: System User/ User Lead, IT Support PIC, BCM Reviewer,
+      Enterprise Architecture, Service Level Mgt., Application Owner D-2, D-1, IT Support, BCM.
+      Each step's user is emailed over SMTP (Administration > Email settings), reply-to the
+      person who acted.
+      Only the BCM reviewer, at their step, comments on tabs other than Result and sign-off.
+  - name: Administration
+    description: Users, roles and permissions, menus, email settings and the audit log. Each needs its `admin.*` permission.
 
 paths:
   /api/health:
@@ -58,17 +79,145 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in with ID (email) and password
+      description: |
+        Starts a session (`bcm_session` cookie) and returns the user with a `csrf_token` to send
+        as `X-CSRF-Token` on every POST, PUT and DELETE. Five wrong passwords lock the account
+        for 15 minutes; at most 10 attempts a minute per ID.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, description: "The email address.", example: alanalkalifa77@gmail.com }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401":
+          description: "`invalid_credentials` (wrong ID or password, or inactive) or `locked`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: invalid_credentials, message: Invalid ID or password. }
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Sign out
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204":
+          description: The session is cleared.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/auth/password:
+    post:
+      tags: [Auth]
+      summary: Change my password
+      description: At least 12 characters with letters and digits, not one of the last 5. Required before anything else after a temporary password.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, password]
+              properties:
+                current_password: { type: string, format: password }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /api/auth/forgot:
+    post:
+      tags: [Auth]
+      summary: Email a reset link
+      description: Always answers 202, whether or not the ID exists. The link works once, for 30 minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username]
+              properties:
+                username: { type: string }
+      responses:
+        "202":
+          description: Accepted.
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /api/auth/reset:
+    post:
+      tags: [Auth]
+      summary: Set a new password with a reset or invitation link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, format: password }
+      responses:
+        "204":
+          description: Password set; sign in with it.
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
   /api/users:
     get:
       tags: [Users]
-      summary: Search people who have signed in
-      description: Used to pick an application owner, IT support, or business stakeholder. Matches name, email, or department.
+      summary: Search active users for pickers
+      description: Needs `scca.access` or `admin.users.manage`. Matches name, email, ID or department. `permission=scca.access` lists only users who may take part in an SCCA (contributor, sign-off).
       security:
         - sessionCookie: []
       parameters:
         - name: q
           in: query
           schema: { type: string }
+        - name: permission
+          in: query
+          schema: { type: string, example: scca.access }
       responses:
         "200":
           description: Up to 20 matching users.
@@ -90,6 +239,8 @@ paths:
                         department: { type: string, nullable: true }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/me:
     get:
@@ -99,62 +250,126 @@ paths:
         - sessionCookie: []
       responses:
         "200":
-          description: The user stored in the session at sign-in.
+          description: The user, their roles and permission codes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  /api/me/menu:
+    get:
+      tags: [Users]
+      summary: My menu
+      description: Active menus whose permission the user holds, as a tree. A group shows when one of its children does.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The menu tree.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/User"
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/MenuNode" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
 
   /api/me/profile:
     get:
       tags: [Users]
-      summary: Current user's Microsoft profile
-      description: The row saved in the `users` table at the last sign-in.
+      summary: My profile
       security:
         - sessionCookie: []
       responses:
         "200":
-          description: The stored profile.
+          description: The user record.
           content:
             application/json:
-              schema:
-                $ref: "#/components/schemas/Profile"
+              schema: { $ref: "#/components/schemas/Profile" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "404":
-          description: No profile saved yet. Sign in again to create it.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-              example: { error: not_found }
 
   /api/me/photo:
     get:
       tags: [Users]
-      summary: Current user's Microsoft profile photo
-      description: |
-        The photo saved at the last sign-in (240x240 when Microsoft has that size). Sent with an
-        `ETag` and `Cache-Control: private, no-cache`, so browsers revalidate cheaply with `304`.
+      summary: My photo
+      description: Sent with an `ETag` and `Cache-Control private, no-cache`, so browsers revalidate with `304`.
       security:
         - sessionCookie: []
       responses:
         "200":
           description: The photo.
           content:
-            image/jpeg:
+            image/png:
               schema: { type: string, format: binary }
         "304":
           description: Not modified since the `If-None-Match` ETag.
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
-          description: The user has no photo in Microsoft 365, or hasn't signed in since photos were added.
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [Users]
+      summary: Upload my photo
+      description: PNG, JPEG or WebP, up to 2 MB, as multipart field `photo`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                photo: { type: string, format: binary }
+      responses:
+        "200":
+          description: Saved.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+    delete:
+      tags: [Users]
+      summary: Remove my photo
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204":
+          description: Removed.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  /api/scca/config:
+    get:
+      tags: [SCCA]
+      summary: The configuration of a version
+      description: |
+        Everything the SCCA forms read: questions and guides, weights, thresholds, matrix, recovery
+        standards (text and numbers), the choice lists, the sign-off steps (order, required, signer
+        mode chosen/default/fixed, signer roles, Excel box) with the live default or fixed signer,
+        the rating notes and the renewal period. Forms load the version of the SCCA they show.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: version, in: query, required: false, schema: { type: string, example: V4.2 }, description: "Default: the active version. A draft needs `scca.config.view`." }
+      responses:
+        "200":
+          description: The configuration.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-              example: { error: not_found }
+              schema: { $ref: "#/components/schemas/SccaConfig" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/scca/formula:
     get:
@@ -163,6 +378,8 @@ paths:
       description: Questions in form order, each with only the ratings it allows and the guidance text for each rating.
       security:
         - sessionCookie: []
+      parameters:
+        - { name: version, in: query, required: false, schema: { type: string, example: V4.2 }, description: "A configuration version code (a draft needs `scca.config.view`). Default: the active version." }
       responses:
         "200":
           description: The active formula.
@@ -180,6 +397,8 @@ paths:
       summary: CIMBN Recovery Architecture Standard per category
       security:
         - sessionCookie: []
+      parameters:
+        - { name: version, in: query, required: false, schema: { type: string, example: V4.2 }, description: "A configuration version code (a draft needs `scca.config.view`). Default: the active version." }
       responses:
         "200":
           description: One row per category, most critical first.
@@ -198,6 +417,11 @@ paths:
                         mtd: { type: string, nullable: true, example: "(0 - 4 jam)" }
                         rto: { type: string, nullable: true, example: "(0 - 2 jam)" }
                         uptime: { type: string, nullable: true, example: "99.5%" }
+                        mtd_from_h: { type: number, nullable: true }
+                        mtd_to_h: { type: number, nullable: true, description: "Upper MTD bound in hours (null: none). Gap checks use these numbers." }
+                        rto_from_h: { type: number, nullable: true }
+                        rto_to_h: { type: number, nullable: true }
+                        uptime_min_pct: { type: number, nullable: true }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "503":
@@ -209,6 +433,8 @@ paths:
       summary: Preview a result without saving
       security:
         - sessionCookie: []
+      parameters:
+        - { name: version, in: query, required: false, schema: { type: string, example: V4.2 }, description: "A configuration version code (a draft needs `scca.config.view`). Default: the active version." }
       requestBody:
         required: true
         content:
@@ -250,11 +476,44 @@ paths:
         "503":
           $ref: "#/components/responses/NoFormula"
 
+  /api/scca/applications:
+    get:
+      tags: [SCCA]
+      summary: Search applications already assessed
+      description: |
+        For the Application name search on a new assessment. One entry per application code (or
+        name when there is no code), from its latest SCCA, sorted by name; at most 20. Only the
+        application header is returned, so the search covers every SCCA, not just the ones the
+        user can open.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: q
+          in: query
+          description: Part of the application name or code (case-insensitive).
+          schema: { type: string }
+      responses:
+        "200":
+          description: Matching applications.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SccaApplication" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
   /api/scca/assessments:
     get:
       tags: [SCCA]
       summary: List assessments
-      description: Most recently updated first.
+      description: |
+        Most recently updated first. Only assessments the user may open are listed: as assessor,
+        contributor or sign-off user (`scca.view_all` sees all).
       security:
         - sessionCookie: []
       parameters:
@@ -266,12 +525,27 @@ paths:
           in: query
           description: Final category.
           schema: { $ref: "#/components/schemas/SccaCategory" }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, in_approval, final] }
+        - name: waiting
+          in: query
+          description: "`1` lists only assessments whose current sign-off step is the signed-in user's."
+          schema: { type: string, enum: ["1"] }
+        - name: mine
+          in: query
+          description: "`1` (Manage): only assessments the signed-in user assesses or contributes to. Each item then carries `my_role` and `next_step`."
+          schema: { type: string, enum: ["1"] }
+        - name: needs_action
+          in: query
+          description: "`1`: drafts (including rejected ones) and final SCCAs whose renewal is due within 90 days with no renewal started."
+          schema: { type: string, enum: ["1"] }
         - name: page
           in: query
           schema: { type: integer, default: 1, minimum: 1 }
         - name: per_page
           in: query
-          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+          schema: { type: integer, default: 25, minimum: 1, maximum: 100 }
       responses:
         "200":
           description: One page of assessments.
@@ -375,21 +649,6 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationFailed"
-    delete:
-      tags: [SCCA]
-      summary: Delete an assessment
-      description: Allowed for the creator and for users with the `BCM.Admin` app role.
-      security:
-        - sessionCookie: []
-      responses:
-        "204":
-          description: Deleted.
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
 
   /api/scca/assessments/{assessment_id}/answers:
     parameters:
@@ -461,6 +720,31 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationFailed"
 
+  /api/scca/assessments/{assessment_id}/move-version:
+    post:
+      tags: [SCCA]
+      summary: Move a draft to the active configuration version
+      description: For the assessor or contributor of a draft on an older version. Ratings, choices and sign-off steps the new version no longer has are cleared and listed in `cleared`. Logged as `scca.version_moved`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/AssessmentId"
+      responses:
+        "200":
+          description: The moved assessment, with `cleared` (what to redo).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SccaAssessment"
+                  - type: object
+                    properties:
+                      cleared: { type: array, items: { type: string }, example: ["Rating C1"] }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "Not a draft, or already on the active version." }
+
   /api/scca/assessments/{assessment_id}/report.{fmt}:
     parameters:
       - $ref: "#/components/parameters/AssessmentId"
@@ -477,7 +761,7 @@ paths:
         in (SCC_Rating, A3 Interdependency, SCC_Result). Its formulas, charts and sheets are kept,
         so it calculates exactly like the workbook. `pdf` follows the workbook's print layout:
         SCC_Rating, A3 Interdependency, then SCC_Result with the sign-off boxes. Incomplete
-        assessments can be downloaded; unrated questions show `<Please select>`.
+        Only for final assessments (all sign-off steps approved); otherwise `409`.
       security:
         - sessionCookie: []
       responses:
@@ -492,37 +776,1567 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: The assessment is not final yet.
 
-  /auth/login:
+  /api/scca/assessments/{assessment_id}/submit:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [SCCA approval]
+      summary: Submit for approval
+      description: |
+        Assessor or contributor, on a complete draft with a user on every sign-off step.
+        Locks editing and emails the first approver (System User/ User Lead).
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The updated assessment, plus `email_sent` (whether the notification email went out).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SccaAssessment"
+                  - type: object
+                    properties:
+                      email_sent: { type: boolean }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: Not allowed for this user.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The assessment is not in a state that allows this.
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+  /api/scca/assessments/{assessment_id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [SCCA approval]
+      summary: Approve the current step
+      description: |
+        Only the user on the pending sign-off step. Moves to the next step and emails its user;
+        after the last step (Acknowledged by BCM) the assessment is final and the editors are emailed.
+      security:
+        - sessionCookie: []
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SccaDecision" }
+      responses:
+        "200":
+          description: The updated assessment, plus `email_sent` (whether the notification email went out).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SccaAssessment"
+                  - type: object
+                    properties:
+                      email_sent: { type: boolean }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: Not allowed for this user.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The assessment is not in a state that allows this.
+
+  /api/scca/assessments/{assessment_id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [SCCA approval]
+      summary: Reject the current step
+      description: |
+        Only the user on the pending sign-off step. `note` is required. The assessment goes back
+        to draft and the assessor and contributor are emailed.
+      security:
+        - sessionCookie: []
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SccaDecision" }
+      responses:
+        "200":
+          description: The updated assessment, plus `email_sent` (whether the notification email went out).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SccaAssessment"
+                  - type: object
+                    properties:
+                      email_sent: { type: boolean }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: Not allowed for this user.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The assessment is not in a state that allows this.
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+  /api/scca/assessments/{assessment_id}/comments:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [SCCA approval]
+      summary: Comment on a tab
+      description: |
+        Only while the assessment is in approval. `result` is open to everyone who can open the
+        assessment. `details`, `rating`, `interdependencies` and `recovery` only to the BCM reviewer,
+        while the BCM reviewer step is pending.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tab, body]
+              additionalProperties: false
+              properties:
+                tab: { type: string, enum: [details, rating, interdependencies, recovery, result] }
+                body: { type: string }
+      responses:
+        "201":
+          description: The assessment with its comments.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: This user may not comment on this tab.
+        "409":
+          description: Not in approval.
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /api/admin/users:
     get:
-      tags: [Auth]
-      summary: Start Microsoft sign-in
+      tags: [Administration]
+      summary: List users
+      description: "Needs `admin.users.manage`."
+      security:
+        - sessionCookie: []
       parameters:
-        - name: next
-          in: query
-          description: Relative path to return to after sign-in. Anything else falls back to `/`.
-          schema: { type: string, example: /plans }
+        - { name: q, in: query, description: "Name, ID or department.", schema: { type: string } }
+        - { name: role_id, in: query, schema: { type: integer } }
+        - { name: status, in: query, schema: { type: string, enum: [active, inactive, no_role] } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
-        "302":
-          description: Redirect to the Microsoft Entra ID sign-in page.
+        "200":
+          description: One page of users.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/AdminUser" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Create a user
+      description: With `password` it is temporary and must be changed at first sign-in; without, the user is emailed a set-password link valid for 72 hours.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/UserFields"
+                - type: object
+                  required: [email, display_name]
+                  properties:
+                    email: { type: string, format: email }
+                    role_ids: { type: array, items: { type: integer } }
+                    password: { type: string, format: password, nullable: true }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: "#/components/schemas/AdminUser" }
+                  invitation_sent: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /auth/callback:
+  /api/admin/users/{user_id}:
+    parameters:
+      - { name: user_id, in: path, required: true, schema: { type: integer } }
     get:
-      tags: [Auth]
-      summary: Microsoft sign-in callback
-      description: Called by Microsoft Entra ID after sign-in. Not for direct use.
+      tags: [Administration]
+      summary: One user
+      security:
+        - sessionCookie: []
       responses:
-        "302":
-          description: Redirect to `next` on success, or to `/login?error=signin_failed`.
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Administration]
+      summary: Edit a user, their roles or active flag
+      description: Only the fields sent change. An admin can't deactivate themselves, and the last active Administrator keeps the role.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/UserFields"
+                - type: object
+                  properties:
+                    email: { type: string, format: email }
+                    role_ids: { type: array, items: { type: integer } }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /auth/logout:
-    get:
-      tags: [Auth]
-      summary: Sign out of BCM Tools
-      description: Clears the BCM Tools session only; the browser stays signed in to Microsoft.
+  /api/admin/users/{user_id}/unlock:
+    parameters:
+      - { name: user_id, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [Administration]
+      summary: Unlock after too many failed sign-ins
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
       responses:
-        "302":
-          description: Redirect to `/login?signed_out=1`.
+        "200":
+          description: Unlocked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/admin/users/{user_id}/reset-password:
+    parameters:
+      - { name: user_id, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [Administration]
+      summary: Email a reset link, or set a temporary password
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password: { type: string, format: password, nullable: true, description: "Omit to email a link." }
+      responses:
+        "200":
+          description: Done.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: "#/components/schemas/AdminUser" }
+                  email_sent: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "An LDAP user's password is managed by LDAP." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/permissions:
+    get:
+      tags: [Administration]
+      summary: Permission codes
+      description: Defined in code (`app/services/rbac.py`); roles grant them.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: All permissions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string, example: scca.view_all }
+                        module: { type: string, example: scca }
+                        description: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/roles:
+    get:
+      tags: [Administration]
+      summary: Roles with their permissions and user counts
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: All roles.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Role" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Create a role
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoleInput" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Role" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/roles/{role_id}:
+    parameters:
+      - { name: role_id, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [Administration]
+      summary: Rename a role or change its permissions
+      description: Holders get the change on their next request. The Administrator role always keeps every permission.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoleInput" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Role" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Delete a role
+      description: Its users lose it. System roles can't be deleted (409).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204": { description: "Deleted." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "A system role." }
+
+  /api/admin/menus:
+    get:
+      tags: [Administration]
+      summary: Every menu item, active or hidden
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Flat list in order; `parent_id` builds the tree.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Menu" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Add a menu item
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MenuInput" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Menu" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/menus/order:
+    put:
+      tags: [Administration]
+      summary: Reorder or move menu items
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [id, sort_order]
+                    properties:
+                      id: { type: integer }
+                      parent_id: { type: integer, nullable: true }
+                      sort_order: { type: integer }
+      responses:
+        "200":
+          description: All menus in their new order.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Menu" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/menus/{menu_id}:
+    parameters:
+      - { name: menu_id, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [Administration]
+      summary: Edit, hide or move a menu item
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MenuInput" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Menu" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Delete an added menu item
+      description: Built-in items can only be hidden (409).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204": { description: "Deleted." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "A built-in menu item." }
+
+  /api/admin/settings/mail/providers:
+    get:
+      tags: [Administration]
+      summary: SMTP providers
+      description: "Needs `admin.settings.mail`. Every SMTP provider (Gmail, Resend or another server), the active one first. Passwords and API keys are never returned; `password_set` says whether one is stored."
+      security:
+        - sessionCookie: []
+      responses:
+        "200": { $ref: "#/components/responses/SmtpProviderList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Add an SMTP provider
+      description: "Added inactive: activate it to send through it. The password (Gmail app password or Resend API key) is encrypted with `SETTINGS_ENCRYPTION_KEY`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SmtpProviderIn" }
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SmtpProvider" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/settings/mail/providers/{provider_id}:
+    parameters:
+      - { name: provider_id, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [Administration]
+      summary: Edit an SMTP provider
+      description: Omit `password` to keep the stored one; send "" to clear it.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SmtpProviderIn" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SmtpProvider" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Delete an SMTP provider
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The provider is active: activate another one first." }
+
+  /api/admin/settings/mail/providers/{provider_id}/activate:
+    parameters:
+      - { name: provider_id, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [Administration]
+      summary: Send every email through this provider
+      description: The previously active provider stops sending. Refused while a provider with a username has no password or API key.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200": { $ref: "#/components/responses/SmtpProviderList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "No password or API key stored yet." }
+
+  /api/admin/settings/mail/providers/{provider_id}/deactivate:
+    parameters:
+      - { name: provider_id, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [Administration]
+      summary: Stop sending through this provider
+      description: With no active provider, emails are not sent; each is logged as failed and can be sent again later.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200": { $ref: "#/components/responses/SmtpProviderList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/admin/settings/mail/providers/{provider_id}/test:
+    parameters:
+      - { name: provider_id, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [Administration]
+      summary: Send a test email through this provider
+      description: Works whether or not the provider is active. To `to`, or to the signed-in admin. Returns the SMTP error when it fails.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                to: { type: string, format: email, nullable: true }
+      responses:
+        "200":
+          description: The outcome.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  to: { type: string }
+                  provider: { type: string }
+                  sent: { type: boolean }
+                  error: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/admin/audit/events:
+    get:
+      tags: [Administration]
+      summary: Audit events (sign-in, admin changes, SCCA activity)
+      description: |
+        Needs `admin.audit.view`. Without `kind=scca`: sign-in (`auth.*`) and admin (`admin.*`) events.
+        With `kind=scca`: SCCA activity (`scca.created`, `scca.updated`, `scca.ratings_saved`, `scca.interdependencies_saved`,
+        `scca.submitted`, `scca.approved`, `scca.rejected`, `scca.recalled`, `scca.finalised`, `scca.comment_added`,
+        `scca.report_downloaded`). Their `target_id` is the assessment; `detail` holds `ref_no`, `application` and, by event,
+        `sections` and `fields` changed, `category_from`/`category_to`, `role`, `note`, `tab` or `format`. Rows copied from the
+        history recorded before this log existed have `backfilled: true`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [auth, admin, scca] } }
+        - { name: q, in: query, description: "Part of the ID; with kind=scca also the user's name, the reference number or the application.", schema: { type: string } }
+        - { name: assessment_id, in: query, description: "With kind=scca: one assessment's activity.", schema: { type: integer } }
+        - { name: event, in: query, description: "With kind=scca: one action, e.g. approved (for scca.approved).", schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: Newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: integer }
+                            event: { type: string, example: auth.login_failed }
+                            username: { type: string, nullable: true }
+                            actor: { type: string, nullable: true }
+                            target_type: { type: string, nullable: true }
+                            target_id: { type: integer, nullable: true }
+                            detail: { type: object, nullable: true, additionalProperties: true }
+                            ip: { type: string, nullable: true }
+                            created_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/audit/emails:
+    get:
+      tags: [Administration]
+      summary: Email outbox
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [queued, sent, failed] } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: Newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: integer }
+                            to: { type: array, items: { type: string } }
+                            subject: { type: string }
+                            status: { type: string, enum: [queued, sent, failed] }
+                            attempts: { type: integer }
+                            last_error: { type: string, nullable: true }
+                            provider: { type: string, nullable: true, description: "SMTP provider of the last attempt." }
+                            related_type: { type: string, nullable: true }
+                            related_id: { type: integer, nullable: true }
+                            created_at: { type: string, format: date-time }
+                            sent_at: { type: string, format: date-time, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/audit/emails/{email_id}/retry:
+    parameters:
+      - { name: email_id, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [Administration]
+      summary: Send a failed email again
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The new status.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  status: { type: string }
+                  last_error: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "Already sent." }
+
+  /api/scca/monitoring/overview:
+    get:
+      tags: [SCCA monitoring]
+      summary: KPI cards and charts
+      description: "Scoped like every Monitoring view: every SCCA with `scca.monitor`, otherwise the user's own. Applications are counted once, by their latest SCCA (same application = same code, or same name without a code). Each card equals the total of the view it opens, for the same filters."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
+        - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
+        - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
+        - { name: q, in: query, description: "Part of the application name, code or ref. no.", schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: Cards, applications by final category, SCCAs finalised per month.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cards:
+                    type: object
+                    properties:
+                      applications_assessed: { type: integer }
+                      in_approval: { type: integer }
+                      drafts: { type: integer }
+                      overdue_renewals: { type: integer }
+                      due_in_90_days: { type: integer }
+                      stuck_approvals: { type: integer }
+                  by_category: { type: array, items: { type: object, properties: { category: { type: string }, applications: { type: integer } } } }
+                  finalised_per_month: { type: array, items: { type: object, properties: { month: { type: string, example: "2026-10" }, sccas: { type: integer } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/monitoring/departments:
+    get:
+      tags: [SCCA monitoring]
+      summary: Departments of application owners (for the filter)
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Sorted names.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/monitoring/renewals:
+    get:
+      tags: [SCCA monitoring]
+      summary: Renewals due within 90 days or overdue
+      description: "One row per application whose latest final SCCA is due within 90 days (renewal date = assessment date + 2 years) or overdue; `bucket` is overdue, due_30 or due_90; `counts` per bucket."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
+        - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
+        - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
+        - { name: q, in: query, description: "Part of the application name, code or ref. no.", schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200": { $ref: "#/components/responses/MonitoringPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/monitoring/register:
+    get:
+      tags: [SCCA monitoring]
+      summary: Application register
+      description: One row per application, its latest final SCCA, renewal date, open SCCA, people and up to 10 SCCAs of history.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
+        - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
+        - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
+        - { name: q, in: query, description: "Part of the application name, code or ref. no.", schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200": { $ref: "#/components/responses/MonitoringPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/monitoring/bottlenecks:
+    get:
+      tags: [SCCA monitoring]
+      summary: SCCAs in approval, longest-waiting step first
+      description: "Each row: current step, approver, working days waiting (`level` ok / reminder / escalated by the SCCA settings), reminders sent, escalated date. `step_averages`: average working days per sign-off step over the period (default the last 12 months)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
+        - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
+        - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
+        - { name: q, in: query, description: "Part of the application name, code or ref. no.", schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200": { $ref: "#/components/responses/MonitoringPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/monitoring/{view}.xlsx:
+    parameters:
+      - { name: view, in: path, required: true, schema: { type: string, enum: [register, renewals, bottlenecks] } }
+    get:
+      tags: [SCCA monitoring]
+      summary: Export a view to Excel
+      description: "All rows matching the filters (not only one page), the filters written in a header row. Logged as `scca.monitoring_exported`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
+        - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
+        - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
+        - { name: q, in: query, description: "Part of the application name, code or ref. no.", schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: The workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/scca/assessments/{assessment_id}/renew:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [SCCA]
+      summary: Start renewal
+      description: "Needs `scca.create`; the assessor or contributor of a final SCCA, from 90 days before its renewal date. Copies the application tab, ratings, interdependencies, recovery values, contributor and sign-off users into a new draft (reason Annual review, assessment date today) linked by `renewal_of`. Logged as `scca.renewal_started`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "201":
+          description: The new draft.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaAssessment" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { description: Not the assessor or contributor. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "Not final, too early, or the application already has an open SCCA (`open_id`, `open_ref_no`)."
+
+  /api/scca/approvals/inbox:
+    get:
+      tags: [SCCA approval]
+      summary: My approval inbox
+      description: SCCAs whose current step is the signed-in user's, longest-waiting first, with working days waiting and reminders sent. Server-paginated.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200": { $ref: "#/components/responses/MonitoringPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/approvals/upcoming:
+    get:
+      tags: [SCCA approval]
+      summary: Coming up for me
+      description: SCCAs in approval where the signed-in user signs a later step. Server-paginated (10 a page by default).
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 10, maximum: 100 } }
+      responses:
+        "200": { $ref: "#/components/responses/MonitoringPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/approvals/history:
+    get:
+      tags: [SCCA approval]
+      summary: My decision history
+      description: "Every decision on a step that was mine (approved, rejected, approved on my behalf, reassigned away from me) and my comments, newest first."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: decision, in: query, schema: { type: string, enum: [approved, rejected, approved_on_behalf, reassigned, comment] } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200": { $ref: "#/components/responses/MonitoringPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/approvals/board:
+    get:
+      tags: [SCCA approval]
+      summary: BCM approval board
+      description: "Needs `scca.approval.manage`. Every SCCA in approval (as Monitoring > Bottlenecks) with `can_act`: false on SCCAs the caller assesses or contributes to."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
+        - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
+        - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
+        - { name: q, in: query, description: "Part of the application name, code or ref. no.", schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: step, in: query, schema: { type: string } }
+        - { name: approver_id, in: query, schema: { type: integer } }
+      responses:
+        "200": { $ref: "#/components/responses/MonitoringPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/assessments/{assessment_id}/nudge:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [SCCA approval]
+      summary: Remind the current approver now
+      description: "Needs `scca.approval.manage`. Counts as a reminder; at most once per step per day (409)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200": { $ref: "#/components/responses/SccaOutcome" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "Not in approval, or already reminded today." }
+
+  /api/scca/assessments/{assessment_id}/reassign:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [SCCA approval]
+      summary: Hand the current step to another user
+      description: "Needs `scca.approval.manage`, and not on an SCCA the caller assesses or contributes to (403 with a message). The new approver must be active, hold `scca.access`, and not be the assessor or contributor. The step's clock restarts; the new approver, the previous one and the assessor are emailed."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, reason]
+              properties:
+                user_id: { type: integer }
+                reason: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/SccaOutcome" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Not in approval. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/scca/assessments/{assessment_id}/approve-on-behalf:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [SCCA approval]
+      summary: Approve the current step on the approver's behalf
+      description: "Needs `scca.approval.manage`, and not on an SCCA the caller assesses or contributes to. Multipart: `reason` and `file` (PDF, PNG, JPG, Outlook .msg or .eml, checked by content; at most 10 MB). The step is approved and marked on behalf; the flow moves on as with a normal approval."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [reason, file]
+              properties:
+                reason: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "200": { $ref: "#/components/responses/SccaOutcome" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Not in approval. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/scca/assessments/{assessment_id}/attachments/{attachment_id}:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+      - { name: attachment_id, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [SCCA approval]
+      summary: Download an evidence file
+      description: For anyone who can open the SCCA. Sent as an attachment.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/admin/settings/scca:
+    get:
+      tags: [Administration]
+      summary: SCCA reminder, escalation and renewal rules
+      description: The Reminders tab of SCCA configuration. Needs `scca.settings.manage`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaSettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Save the SCCA rules
+      description: "Escalation must come on or after the first reminder; the window must end after it starts. Changes are logged as `scca.settings_updated`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SccaSettings" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaSettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/scca-config/versions:
+    get:
+      tags: [Administration]
+      summary: SCCA configuration versions
+      description: "Active, draft and retired versions, newest first, with how many SCCAs use each. Needs `scca.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The versions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersionList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Start the draft
+      description: "A full copy of the active version (default code: the next one, e.g. V4.3). One draft at a time. Logged as `scca.config_draft_started`. Needs `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SccaConfigDraftIn" }
+      responses:
+        "201":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/scca-config/versions/{code}:
+    get:
+      tags: [Administration]
+      summary: One configuration version
+      description: "The configuration, its state, what blocks its publish (`problems`) and what the user can do (`can`). Needs `scca.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Administration]
+      summary: Rename the draft, change its notes or renewal period
+      description: "`renewal_months` sets the renewal date (default 24). Needs `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, properties: { name: { type: string }, notes: { type: string, nullable: true }, renewal_months: { type: integer, minimum: 1, maximum: 120 } } }
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Discard the draft
+      description: "Only when no SCCA uses it. Logged as `scca.config_discarded`. Needs `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      responses:
+        "204":
+          description: Discarded.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/scca-config/versions/{code}/lists/{name}:
+    put:
+      tags: [Administration]
+      summary: Replace a choice list of the draft
+      description: "Items in order: code, label, report text (printed in the Excel cell and PDF), active and the list's rules (`attrs`). Published codes are retired (active false), never removed; the 5 category codes are fixed; exactly one active reason is the renewal reason. Logged as `scca.config_changed`. Needs `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+        - { name: name, in: path, required: true, schema: { type: string, enum: [assessment_reason, deployment_model, business_days, business_hours, category, hours, rpo, ha, instance_type, dr_type, dr_capacity, processing_mode, dependency] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SccaConfigListIn" }
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/scca-config/versions/{code}/questions:
+    put:
+      tags: [Administration]
+      summary: Questions and guides of the draft
+      description: "Every question once (codes are fixed): component, label, question and the allowed ratings with their label and guidance (Indonesian). Needs `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [questions], properties: { questions: { type: array, items: { type: object, required: [code, component, label, question, options], properties: { code: { type: string }, component: { type: string }, label: { type: string }, question: { type: string }, options: { type: array, items: { type: object, required: [rating, label], properties: { rating: { type: integer, minimum: 1, maximum: 5 }, label: { type: string }, guidance: { type: string, nullable: true } } } } } } } } }
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/scca-config/versions/{code}/steps:
+    put:
+      tags: [Administration]
+      summary: Sign-off steps of the draft
+      description: "All steps in approval order: code, title, short name, required, signer mode (chosen, default or fixed), signer roles, Excel box (1-8 or none) and whether the step comments on every tab. The last step is always required. Needs `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SccaConfigStepsIn" }
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/scca-config/versions/{code}/formula:
+    put:
+      tags: [Administration]
+      summary: Formula of the draft
+      description: "Any of weights (each set adds up to 1; CIA holds the C/I/A mix), thresholds (levels 1-5 per kind, rising, level 1 at 0), the 25 matrix cells and the recovery standards (text and hours/percent). A part that is sent replaces that part. Needs `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SccaConfigFormulaIn" }
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/scca-config/versions/{code}/notes:
+    put:
+      tags: [Administration]
+      summary: Rating notes of the draft
+      description: "The warnings under the questions: follows (question, rating, then), a3 (question) and i4 (question, from: 4 rising counts). Needs `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [notes], properties: { notes: { type: array, items: { type: object, required: [kind, params], properties: { kind: { type: string, enum: [follows, a3, i4] }, params: { type: object } } } } } }
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/scca-config/versions/{code}/calculate:
+    post:
+      tags: [Administration]
+      summary: Try the version's formula
+      description: "The calculator on the Formula tab: the same answer as `POST /api/scca/calculate` with this version. Needs `scca.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [ratings], properties: { ratings: { type: object, additionalProperties: { type: integer } } } }
+      responses:
+        "200":
+          description: The result, or null while questions are missing.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/scca-config/versions/{code}/impact:
+    get:
+      tags: [Administration]
+      summary: Impact preview
+      description: "The SCCAs of the active version whose category would change, or that need re-rating, under this version. Nothing changes for them: SCCAs keep their version. Needs `scca.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      responses:
+        "200":
+          description: Counts and up to 200 SCCAs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigImpact" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/admin/scca-config/versions/{code}/diff:
+    get:
+      tags: [Administration]
+      summary: What the version changes
+      description: "Changes against the version it was copied from (or `against`), by section and item. Needs `scca.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+        - { name: against, in: query, required: false, schema: { type: string }, description: "Another version code. Default: the version it was copied from." }
+      responses:
+        "200":
+          description: The changes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigDiff" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/admin/scca-config/versions/{code}/request-publish:
+    post:
+      tags: [Administration]
+      summary: Request the publish
+      description: "The first of the four eyes. Needs no `problems`. Any later edit withdraws the request. Logged as `scca.config_publish_requested`. Needs `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/scca-config/versions/{code}/withdraw-request:
+    post:
+      tags: [Administration]
+      summary: Withdraw the publish request
+      description: "Logged as `scca.config_publish_withdrawn`. Needs `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/scca-config/versions/{code}/publish:
+    post:
+      tags: [Administration]
+      summary: Approve the publish
+      description: "By someone other than the requester: the draft becomes active and the active version retires. New SCCAs use it; existing SCCAs keep theirs. Logged as `scca.config_published`. Needs `scca.config.publish`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/settings/scca/signers:
+    get:
+      tags: [Administration]
+      summary: Default and fixed signers
+      description: "The default and fixed steps of the active and draft versions with their live signer. A change reaches drafts at once and fixed steps at the next Submit. Shown on SCCA configuration > Sign-off steps. Needs `scca.settings.manage` or `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The steps.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaSignerSteps" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/settings/scca/signers/{step_code}:
+    put:
+      tags: [Administration]
+      summary: Set a default or fixed signer
+      description: "The user must have SCCA access and, when the step limits it, one of its roles. Null clears it. Logged as `scca.signer_changed`. Needs `scca.settings.manage` or `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: step_code, in: path, required: true, schema: { type: string, example: bcm_acknowledgement } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { user_id: { type: integer, nullable: true } } }
+      responses:
+        "200":
+          description: The step.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaSignerStep" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
 components:
   securitySchemes:
@@ -530,57 +2344,340 @@ components:
       type: apiKey
       in: cookie
       name: bcm_session
-      description: Set by `/auth/callback` after Microsoft sign-in.
+      description: "Set by `POST /api/auth/login`."
+
 
   schemas:
-    User:
+    Me:
       type: object
-      required: [id, name, email, roles]
+      required: [id, username, name, roles, permissions, must_change_password]
       properties:
-        id: { type: string, description: Entra ID object ID., example: 3f2b1c9e-0000-0000-0000-000000000000 }
-        name: { type: string, nullable: true, example: Alan Alkalifa }
-        email: { type: string, nullable: true, description: User principal name., example: alan@example.co.id }
+        id: { type: integer }
+        username: { type: string, description: "The ID, the email address in lowercase.", example: alanalkalifa77@gmail.com }
+        name: { type: string, example: Alan Alkalifa }
+        email: { type: string, nullable: true }
+        job_title: { type: string, nullable: true }
+        department: { type: string, nullable: true }
+        has_photo: { type: boolean }
         roles:
           type: array
+          items:
+            type: object
+            properties:
+              code: { type: string, example: administrator }
+              name: { type: string, example: Administrator }
+        permissions:
+          type: array
           items: { type: string }
-          example: [BCM.Admin]
+          example: [scca.access, scca.create]
+        must_change_password: { type: boolean, description: "When true, only /api/me, /api/me/menu, /api/auth/password and /api/auth/logout answer." }
+        csrf_token: { type: string, description: "Send as `X-CSRF-Token` on POST, PUT and DELETE." }
 
     Profile:
       type: object
-      description: Empty fields mean the organisation hasn't filled them in Entra ID.
-      required: [id, roles, business_phones, graph_profile, has_photo]
       properties:
-        id: { type: string, description: Entra ID object ID. }
-        display_name: { type: string, nullable: true, example: Alan Alkalifa }
-        given_name: { type: string, nullable: true, example: Alan }
-        surname: { type: string, nullable: true, example: Alkalifa }
-        email: { type: string, nullable: true, example: alan.alkalifa@example.co.id }
-        user_principal_name: { type: string, nullable: true, example: alan@example.co.id }
-        job_title: { type: string, nullable: true, example: Engineer }
-        department: { type: string, nullable: true, example: IT }
+        id: { type: integer }
+        username: { type: string }
+        display_name: { type: string, nullable: true }
+        given_name: { type: string, nullable: true }
+        surname: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        job_title: { type: string, nullable: true }
+        department: { type: string, nullable: true }
         company_name: { type: string, nullable: true }
         office_location: { type: string, nullable: true }
         employee_id: { type: string, nullable: true }
         mobile_phone: { type: string, nullable: true }
-        business_phones:
-          type: array
-          items: { type: string }
-        preferred_language: { type: string, nullable: true, example: en-US }
+        business_phones: { type: array, items: { type: string } }
+        preferred_language: { type: string, nullable: true }
+        auth_provider: { type: string, enum: [local, ldap] }
         roles:
           type: array
-          items: { type: string }
-        graph_profile:
-          type: object
-          additionalProperties: true
-          description: Full Microsoft Graph `/me` response from the last sign-in (city, country, hire date, ...).
-        has_photo: { type: boolean, description: "Whether `/api/me/photo` has a photo." }
-        last_login_at: { type: string, format: date-time, nullable: true, description: UTC. }
+          items:
+            type: object
+            properties:
+              code: { type: string }
+              name: { type: string }
+        permissions: { type: array, items: { type: string } }
+        has_photo: { type: boolean }
+        password_changed_at: { type: string, format: date-time, nullable: true }
+        last_login_at: { type: string, format: date-time, nullable: true }
+
+    MenuNode:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string, example: scca.assessments }
+        label: { type: string, example: Assessments }
+        icon: { type: string, nullable: true, example: i-lucide-list-checks }
+        route: { type: string, nullable: true, example: /scca }
+        children: { type: array, items: { $ref: "#/components/schemas/MenuNode" } }
+
+    Menu:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        label: { type: string }
+        icon: { type: string, nullable: true }
+        route: { type: string, nullable: true, description: "None for a group." }
+        parent_id: { type: integer, nullable: true }
+        sort_order: { type: integer }
+        permission: { type: string, nullable: true, description: "Needed to see it; none means every signed-in user." }
+        is_active: { type: boolean }
+
+    MenuInput:
+      type: object
+      required: [label]
+      properties:
+        label: { type: string }
+        code: { type: string, description: "Made from the label when omitted." }
+        icon: { type: string, nullable: true, example: i-lucide-book }
+        route: { type: string, nullable: true, example: /policy }
+        parent_id: { type: integer, nullable: true, description: "Menus nest one level." }
+        sort_order: { type: integer }
+        permission: { type: string, nullable: true }
+        is_active: { type: boolean }
+
+    Role:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string, example: bcm_admin }
+        name: { type: string, example: BCM Admin }
+        description: { type: string, nullable: true }
+        is_system: { type: boolean }
+        permissions: { type: array, items: { type: string } }
+        user_count: { type: integer }
+
+    RoleInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        code: { type: string, description: "Made from the name when omitted." }
+        description: { type: string, nullable: true }
+        permissions: { type: array, items: { type: string } }
+
+    UserFields:
+      type: object
+      properties:
+        display_name: { type: string }
+        given_name: { type: string, nullable: true }
+        surname: { type: string, nullable: true }
+        job_title: { type: string, nullable: true }
+        department: { type: string, nullable: true }
+        company_name: { type: string, nullable: true }
+        office_location: { type: string, nullable: true }
+        employee_id: { type: string, nullable: true }
+        mobile_phone: { type: string, nullable: true }
+        preferred_language: { type: string, nullable: true }
+        is_active: { type: boolean }
+
+    AdminUser:
+      allOf:
+        - $ref: "#/components/schemas/UserFields"
+        - type: object
+          properties:
+            id: { type: integer }
+            username: { type: string }
+            email: { type: string }
+            auth_provider: { type: string, enum: [local, ldap] }
+            is_locked: { type: boolean }
+            has_password: { type: boolean }
+            must_change_password: { type: boolean }
+            roles:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: integer }
+                  code: { type: string }
+                  name: { type: string }
+            last_login_at: { type: string, format: date-time, nullable: true }
+            created_at: { type: string, format: date-time }
+
+    SccaConfigItem:
+      type: object
+      properties:
+        code: { type: string, example: On-premise }
+        label: { type: string, example: On Premises }
+        report_text: { type: string, nullable: true, description: "Printed in the Excel cell and PDF (default: the label)." }
+        active: { type: boolean }
+        attrs: { type: object, description: "The list's rules, e.g. renewal, custom_due_date, rank, a3_rating, color, hours, counts_as_ha, percent, counts_for_a3, needs_workaround." }
+    SccaConfigStep:
+      type: object
+      properties:
+        code: { type: string, example: bcm_acknowledgement }
+        title: { type: string, example: Acknowledged by BCM }
+        short: { type: string, example: BCM }
+        mandatory: { type: boolean }
+        signer_mode: { type: string, enum: [chosen, default, fixed] }
+        signer_roles: { type: array, items: { type: string }, description: "Role codes a signer must hold (empty: any SCCA user)." }
+        excel_box: { type: integer, nullable: true, minimum: 1, maximum: 8 }
+        comments_all_tabs: { type: boolean }
+        signer: { allOf: [{ $ref: "#/components/schemas/SccaPerson" }], nullable: true, description: "The live default or fixed signer (GET /api/scca/config only)." }
+    SccaConfig:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string, example: V4.2 }
+        name: { type: string }
+        status: { type: string, enum: [draft, active, retired] }
+        notes: { type: string, nullable: true }
+        renewal_months: { type: integer, example: 24 }
+        based_on: { type: string, nullable: true }
+        published_at: { type: string, format: date-time, nullable: true }
+        questions: { type: array, items: { type: object } }
+        weights: { type: array, items: { type: object, properties: { scope: { type: string, example: "C:TYPE0" }, key: { type: string }, weight: { type: number } } } }
+        thresholds: { type: array, items: { type: object, properties: { kind: { type: string, enum: [CIA, POLOSS] }, level: { type: integer }, min_score: { type: number } } } }
+        matrix: { type: array, items: { type: object, properties: { cia_level: { type: integer }, poloss_level: { type: integer }, category: { $ref: "#/components/schemas/SccaCategory" } } } }
+        recovery_standards: { type: array, items: { type: object } }
+        lists: { type: object, additionalProperties: { type: array, items: { $ref: "#/components/schemas/SccaConfigItem" } } }
+        list_labels: { type: object, additionalProperties: { type: string } }
+        steps: { type: array, items: { $ref: "#/components/schemas/SccaConfigStep" } }
+        rating_notes: { type: array, items: { type: object, properties: { kind: { type: string, enum: [follows, a3, i4] }, params: { type: object } } } }
+    SccaConfigVersionMeta:
+      type: object
+      properties:
+        code: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [draft, active, retired] }
+        based_on: { type: string, nullable: true }
+        created_by: { type: string, nullable: true }
+        requested_by: { type: string, nullable: true }
+        requested_at: { type: string, format: date-time, nullable: true }
+        published_by: { type: string, nullable: true }
+        published_at: { type: string, format: date-time, nullable: true }
+        used_by: { type: integer, description: SCCAs on this version. }
+    SccaConfigVersion:
+      allOf:
+        - $ref: "#/components/schemas/SccaConfig"
+        - $ref: "#/components/schemas/SccaConfigVersionMeta"
+        - type: object
+          properties:
+            problems: { type: array, items: { type: string }, description: What blocks the publish. }
+            can: { type: object, properties: { edit: { type: boolean }, request_publish: { type: boolean }, withdraw_request: { type: boolean }, publish: { type: boolean }, discard: { type: boolean } } }
+    SccaConfigVersionList:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/SccaConfigVersionMeta" } }
+        can_start_draft: { type: boolean }
+    SccaConfigDraftIn:
+      type: object
+      additionalProperties: false
+      properties:
+        code: { type: string, example: V4.3 }
+        name: { type: string }
+        notes: { type: string, nullable: true }
+    SccaConfigListIn:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/SccaConfigItem" } }
+    SccaConfigStepsIn:
+      type: object
+      required: [steps]
+      properties:
+        steps: { type: array, items: { $ref: "#/components/schemas/SccaConfigStep" } }
+    SccaConfigFormulaIn:
+      type: object
+      additionalProperties: false
+      properties:
+        weights: { type: array, items: { type: object } }
+        thresholds: { type: array, items: { type: object } }
+        matrix: { type: array, items: { type: object } }
+        recovery_standards: { type: array, items: { type: object } }
+    SccaConfigImpact:
+      type: object
+      properties:
+        compared_with: { type: string, nullable: true }
+        checked: { type: integer }
+        changed: { type: integer }
+        re_rate: { type: integer }
+        items: { type: array, items: { type: object, properties: { id: { type: integer }, ref_no: { type: string }, application_name: { type: string }, status: { type: string }, category_now: { type: string }, category_new: { type: string, nullable: true }, re_rate: { type: array, items: { type: string } } } } }
+    SccaConfigDiff:
+      type: object
+      properties:
+        compared_with: { type: string, nullable: true }
+        changes: { type: array, items: { type: object, properties: { section: { type: string }, item: { type: string }, change: { type: string, enum: [added, removed, changed] }, before: {}, after: {} } } }
+    SccaSignerStep:
+      type: object
+      properties:
+        code: { type: string }
+        title: { type: string }
+        signer_mode: { type: string, enum: [default, fixed] }
+        signer_roles: { type: array, items: { type: string } }
+        versions: { type: array, items: { type: object, properties: { code: { type: string }, status: { type: string } } } }
+        signer: { allOf: [{ $ref: "#/components/schemas/SccaPerson" }], nullable: true }
+        problem: { type: string, nullable: true, description: "Why the signer can't sign now (no access, missing role)." }
+        updated_by: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+    SccaSignerSteps:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/SccaSignerStep" } }
+    SccaSettings:
+      type: object
+      properties:
+        reminders_enabled: { type: boolean, default: true }
+        reminder_after_days: { type: integer, default: 3, description: Working days before the first reminder. }
+        reminder_every_days: { type: integer, default: 2 }
+        escalate_after_days: { type: integer, default: 7 }
+        extra_escalation_emails: { type: array, items: { type: string, format: email } }
+        renewal_notice_days: { type: array, items: { type: integer }, example: [90, 30, 7] }
+        overdue_repeat_days: { type: integer, default: 30 }
+        window_start_hour: { type: integer, default: 8, description: WIB }
+        window_end_hour: { type: integer, default: 17, description: WIB }
+        updated_at: { type: string, format: date-time, nullable: true, readOnly: true }
+        updated_by: { type: string, nullable: true, readOnly: true }
+
+    SmtpProvider:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string, example: Resend }
+        kind: { type: string, enum: [gmail, resend, custom] }
+        host: { type: string, example: smtp.resend.com }
+        port: { type: integer, example: 465 }
+        security: { type: string, enum: [starttls, ssl, none] }
+        username: { type: string, example: resend }
+        from_address: { type: string, example: noreply@bemlanja.com }
+        from_name: { type: string }
+        is_active: { type: boolean }
+        password_set: { type: boolean }
+        created_at: { type: string, format: date-time, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+        updated_by: { type: string, nullable: true }
+
+    SmtpProviderIn:
+      type: object
+      required: [name, host, port, security, from_address]
+      properties:
+        name: { type: string, maxLength: 64, example: Resend }
+        kind: { type: string, enum: [gmail, resend, custom], default: custom }
+        host: { type: string, example: smtp.resend.com }
+        port: { type: integer, example: 465 }
+        security: { type: string, enum: [starttls, ssl, none] }
+        username: { type: string, nullable: true, example: resend }
+        password: { type: string, format: password, nullable: true, description: "Gmail app password or Resend API key." }
+        from_address: { type: string, format: email, example: noreply@bemlanja.com }
+        from_name: { type: string, nullable: true, example: BCM Tools }
+
+    Page:
+      type: object
+      properties:
+        page: { type: integer }
+        per_page: { type: integer }
+        total: { type: integer }
+        pages: { type: integer }
 
     Error:
       type: object
       required: [error]
       properties:
         error: { type: string, example: unauthenticated }
+        message: { type: string, description: "A sentence to show the user, when there is one." }
 
     ValidationError:
       type: object
@@ -650,7 +2747,7 @@ components:
         confidentiality_weight_set: { type: string, nullable: true, example: "C:C1=5", description: "`C:TYPE0`, or `C:<code>=5` when that question is the first rated 5." }
         integrity_score: { type: number, nullable: true, example: 0.64 }
         availability_score: { type: number, nullable: true, example: 0.96 }
-        cia_score: { type: number, nullable: true, example: 0.84, description: 0.3 × C + 0.3 × I + 0.4 × A. }
+        cia_score: { type: number, nullable: true, example: 0.84, description: "0.3 × C + 0.3 × I + 0.4 × A." }
         cia_level: { type: integer, nullable: true, minimum: 1, maximum: 5, example: 5 }
         poloss_score: { type: number, nullable: true, example: 0.7 }
         poloss_weight_set: { type: string, nullable: true, example: "P:TYPE0", description: "`P:TYPE0`, or `P:P3=5` when Reputation is rated 5." }
@@ -674,10 +2771,10 @@ components:
         system_name: { type: string, example: Core Banking }
         criticality_category: { allOf: [{ $ref: "#/components/schemas/SccaCategory" }], nullable: true }
         rto: { type: string, nullable: true, example: "2", description: "`NA`, 1 to 24, 36, 48 or 72 hours." }
-        rpo: { type: string, nullable: true, enum: [LDB, NA, LST] }
-        dr_capacity: { type: string, nullable: true, example: "100", description: Number from 0 to 100. }
-        processing_mode: { type: string, nullable: true, enum: [Online, Batch] }
-        dependency: { type: string, enum: [Full, Partial, "No"], nullable: true }
+        rpo: { type: string, nullable: true, example: LST, description: "An RPO code. The codes of the SCCA's configuration version (`GET /api/scca/config`)." }
+        dr_capacity: { type: string, nullable: true, example: "100", description: "Number from 0 to 100." }
+        processing_mode: { type: string, nullable: true, example: Online, description: "The codes of the SCCA's configuration version (`GET /api/scca/config`)." }
+        dependency: { type: string, nullable: true, example: Full, description: "The codes of the SCCA's configuration version (`GET /api/scca/config`)." }
         workaround: { type: string, nullable: true }
         gaps:
           type: string
@@ -698,29 +2795,61 @@ components:
         - `final`: availability_sla, mtd, rto, rpo, ha, dr_capacity (`100%`, `50% - 50%`, `NA`)
       properties:
         kind: { type: string, enum: [current_it, business, regulatory, cimbn_standard, final] }
-        availability_sla: { type: string, nullable: true, example: "99.5", description: Number from 0 to 100. }
+        availability_sla: { type: string, nullable: true, example: "99.5", description: "Number from 0 to 100." }
         mtd: { type: string, nullable: true, description: "`NA`, 1 to 24, 36, 48 or 72 hours." }
         rto: { type: string, nullable: true, description: "`NA`, 1 to 24, 36, 48 or 72 hours." }
-        rpo: { type: string, nullable: true, enum: [LDB, NA, LST] }
+        rpo: { type: string, nullable: true, example: LST, description: "An RPO code. The codes of the SCCA's configuration version (`GET /api/scca/config`)." }
         ha:
           type: string
           nullable: true
-          enum: ["Yes (Prod)", "Active - Active", "Active - Passive", "No"]
+          example: "Yes (Prod)"
+          description: "The codes of the SCCA's configuration version (`GET /api/scca/config`)."
         dr_capacity: { type: string, nullable: true }
-        instance_type: { type: string, nullable: true, enum: [Shared, Different] }
-        dr_type: { type: string, nullable: true, enum: ["Hot DR", "Warm DR", "Cold DR"] }
+        instance_type: { type: string, nullable: true, example: Shared, description: "The codes of the SCCA's configuration version (`GET /api/scca/config`)." }
+        dr_type: { type: string, nullable: true, example: "Hot DR", description: "The codes of the SCCA's configuration version (`GET /api/scca/config`)." }
 
     SccaSignoff:
       type: object
       required: [role]
       additionalProperties: false
+      description: |
+        Picks the user for a sign-off step, in approval order. Name, designation and sub-directorate
+        are copied from that user's directory profile (job title and department).
       properties:
         role:
           type: string
-          enum: [system_user_lead, it_support_pic, enterprise_architecture, service_level_mgmt, app_owner_d2, app_owner_d1, it_support_approval, bcm_acknowledgement]
-        name: { type: string, nullable: true }
-        designation: { type: string, nullable: true }
-        sub_dir: { type: string, nullable: true }
+          example: system_user_lead
+          description: "A step code of the SCCA's configuration version (`steps` in `GET /api/scca/config`). A fixed step is set by BCM and is refused here."
+        user_id: { type: integer, nullable: true, description: "A user from `GET /api/users`; null clears the step." }
+
+    SccaSignoffState:
+      allOf:
+        - $ref: "#/components/schemas/SccaSignoff"
+        - type: object
+          properties:
+            name: { type: string, nullable: true }
+            designation: { type: string, nullable: true }
+            sub_dir: { type: string, nullable: true }
+            email: { type: string, nullable: true }
+            status: { type: string, enum: [pending, approved, rejected], nullable: true }
+            decided_at: { type: string, format: date-time, nullable: true }
+            decision_note: { type: string, nullable: true }
+
+    SccaPerson:
+      type: object
+      nullable: true
+      properties:
+        id: { type: integer }
+        display_name: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        job_title: { type: string, nullable: true }
+        department: { type: string, nullable: true }
+
+    SccaDecision:
+      type: object
+      additionalProperties: false
+      properties:
+        note: { type: string, nullable: true, description: "Optional for approve; required for reject." }
 
     SccaAssessmentFields:
       type: object
@@ -731,7 +2860,8 @@ components:
         application_name: { type: string, example: CC Omni Channel }
         assessment_reason:
           type: string
-          enum: [new_application, annual_review, system_change]
+          example: new_application
+          description: "The codes of the SCCA's configuration version (`GET /api/scca/config`)."
         due_date:
           type: string
           format: date
@@ -743,15 +2873,19 @@ components:
         it_support: { type: string, nullable: true }
         business_stakeholders: { type: string, nullable: true }
         assessor: { type: string, nullable: true }
+        contributor_id:
+          type: integer
+          nullable: true
+          description: The one user who edits with the assessor. Only the assessor (or `BCM.Admin`) can change it.
         country: { type: string, nullable: true, example: Indonesia }
         vendor_name: { type: string, nullable: true }
-        deployment_model: { type: string, enum: [On-premise, SaaS, PaaS, IaaS], nullable: true, description: "`On-premise` is shown as On Premises in the workbook." }
+        deployment_model: { type: string, nullable: true, example: On-premise, description: "The codes of the SCCA's configuration version (`GET /api/scca/config`). Reports print the item's report text." }
         customer_facing: { type: boolean, nullable: true }
-        business_days: { type: string, enum: [Mon-Fri, Mon-Sat, Mon-Sun], nullable: true }
-        business_hours: { type: string, enum: ["08-18", "08-21", "00-24"], nullable: true, description: "`00-24` is 24x7." }
+        business_days: { type: string, nullable: true, example: Mon-Fri, description: "The codes of the SCCA's configuration version (`GET /api/scca/config`)." }
+        business_hours: { type: string, nullable: true, example: "08-18", description: "The codes of the SCCA's configuration version (`GET /api/scca/config`)." }
         override_type: { type: string, enum: [upgrade, downgrade], nullable: true }
         override_category: { allOf: [{ $ref: "#/components/schemas/SccaCategory" }], nullable: true }
-        justification: { type: string, nullable: true, description: Justification, process workaround or remarks. Required for an upgrade or downgrade. }
+        justification: { type: string, nullable: true, description: "Justification, process workaround or remarks. Required for an upgrade or downgrade." }
         cim_ref_no: { type: string, nullable: true, description: "CIM / MKK / RA reference. Required for an upgrade or downgrade." }
         recovery_values:
           type: array
@@ -760,6 +2894,30 @@ components:
           type: array
           items: { $ref: "#/components/schemas/SccaSignoff" }
 
+    SccaApplication:
+      type: object
+      description: An application's header from its latest SCCA.
+      properties:
+        application_code: { type: string, nullable: true }
+        application_name: { type: string }
+        application_description: { type: string, nullable: true }
+        application_owner: { type: string, nullable: true }
+        it_support: { type: string, nullable: true }
+        business_stakeholders: { type: string, nullable: true }
+        country: { type: string, nullable: true }
+        vendor_name: { type: string, nullable: true }
+        deployment_model: { type: string, nullable: true }
+        customer_facing: { type: boolean, nullable: true }
+        business_days: { type: string, nullable: true }
+        business_hours: { type: string, nullable: true }
+        last_assessment:
+          type: object
+          properties:
+            ref_no: { type: string, nullable: true }
+            status: { type: string, enum: [draft, in_approval, final] }
+            assessment_date: { type: string, format: date, nullable: true }
+            due_date: { type: string, format: date, nullable: true }
+
     SccaAssessmentSummary:
       type: object
       properties:
@@ -767,13 +2925,17 @@ components:
         ref_no: { type: string, nullable: true, example: SCCA-2026-0001 }
         application_code: { type: string, nullable: true }
         application_name: { type: string }
-        assessment_reason: { type: string, enum: [new_application, annual_review, system_change], nullable: true }
-        due_date: { type: string, format: date, nullable: true, description: Renewal is due on this date. }
+        assessment_reason: { type: string, nullable: true }
+        due_date: { type: string, format: date, nullable: true, description: "Renewal is due on this date." }
         application_owner: { type: string, nullable: true }
         assessment_date: { type: string, format: date, nullable: true }
         computed_category: { allOf: [{ $ref: "#/components/schemas/SccaCategory" }], nullable: true }
         final_category: { allOf: [{ $ref: "#/components/schemas/SccaCategory" }], nullable: true }
-        is_complete: { type: boolean, description: Every question is rated. }
+        is_complete: { type: boolean, description: "Every question is rated." }
+        status: { type: string, enum: [draft, in_approval, final] }
+        pending_role: { type: string, nullable: true, description: "The sign-off step waiting for a decision." }
+        pending_step: { type: string, nullable: true, example: Reviewed by BCM Reviewer }
+        waiting_for_me: { type: boolean }
         created_by: { type: string, nullable: true }
         updated_at: { type: string, format: date-time }
 
@@ -783,7 +2945,53 @@ components:
         - type: object
           properties:
             id: { type: integer }
-            can_delete: { type: boolean, description: Whether the signed-in user may delete it (creator or `BCM.Admin`). }
+            my_role:
+              type: string
+              nullable: true
+              enum: [assessor, contributor, null]
+              description: The signed-in user's part in this SCCA. They edit it while it is a draft and only read it once submitted.
+            permissions:
+              type: object
+              properties:
+                can_view: { type: boolean }
+                can_edit: { type: boolean, description: "Assessor or contributor, while it is a draft." }
+                can_set_contributor: { type: boolean }
+                can_submit: { type: boolean }
+                can_decide: { type: boolean, description: "The signed-in user owns the pending sign-off step." }
+                comment_tabs:
+                  type: array
+                  items: { type: string, enum: [details, rating, interdependencies, recovery, result] }
+                  description: Tabs this user may comment on now (all for the BCM reviewer at their step, otherwise `result`; none outside approval, and none for the assessor or contributor, who only read the comments).
+            status: { type: string, enum: [draft, in_approval, final] }
+            pending_role: { type: string, nullable: true }
+            submitted_at: { type: string, format: date-time, nullable: true }
+            finalised_at: { type: string, format: date-time, nullable: true }
+            assessor_user: { $ref: "#/components/schemas/SccaPerson" }
+            contributor: { $ref: "#/components/schemas/SccaPerson" }
+            signoffs:
+              type: array
+              items: { $ref: "#/components/schemas/SccaSignoffState" }
+            comments:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: integer }
+                  tab: { type: string, enum: [details, rating, interdependencies, recovery, result] }
+                  body: { type: string }
+                  author: { type: string, nullable: true }
+                  author_role: { type: string, nullable: true, description: "A sign-off role, `assessor`, `contributor` or `admin`." }
+                  created_at: { type: string, format: date-time }
+            events:
+              type: array
+              items:
+                type: object
+                properties:
+                  action: { type: string, enum: [submitted, approved, rejected, recalled, finalised] }
+                  role: { type: string, nullable: true }
+                  actor: { type: string, nullable: true }
+                  note: { type: string, nullable: true }
+                  created_at: { type: string, format: date-time }
             formula_version: { type: string, example: V4.2 }
             answers:
               type: array
@@ -816,6 +3024,12 @@ components:
             updated_at: { type: string, format: date-time }
 
   parameters:
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: "The `csrf_token` from the sign-in or `/api/me` response."
+      schema: { type: string }
     AssessmentId:
       name: assessment_id
       in: path
@@ -823,6 +3037,43 @@ components:
       schema: { type: integer }
 
   responses:
+    MonitoringPage:
+      description: A page of rows (newest or most urgent first).
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Page"
+              - type: object
+                properties:
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+    ItemList:
+      description: The rows.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              items: { type: array, items: { type: object, additionalProperties: true } }
+    SccaOutcome:
+      description: The updated assessment, plus `email_sent`.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SccaAssessment"
+              - type: object
+                properties:
+                  email_sent: { type: boolean }
+    SmtpProviderList:
+      description: Every SMTP provider, the active one first.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              items: { type: array, items: { $ref: "#/components/schemas/SmtpProvider" } }
+              active_id: { type: integer, nullable: true, description: "None: email is off." }
     NotFound:
       description: No such resource.
       content:
@@ -846,8 +3097,14 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: unauthenticated }
+    TooManyRequests:
+      description: Too many attempts; wait a minute.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: too_many_requests }
     Forbidden:
-      description: Signed in, but missing a required app role.
+      description: "Signed in, but missing the permission (`forbidden`), the CSRF token (`csrf_failed`), or a new password is required first (`password_change_required`)."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

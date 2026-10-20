@@ -1,0 +1,372 @@
+"""BCM Tools accounts: sign-in checks, lockout, passwords, reset links and admin changes.
+
+The ID is the user's email address, stored lowercase in `username`. Passwords are checked by
+the user's `auth_provider`: `local` (Argon2id hash here) now, `ldap` once the LDAP API
+integration exists. Roles always come from BCM Tools.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets as token_bytes
+import string
+from datetime import UTC, datetime, timedelta
+
+from flask import current_app
+
+from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import PasswordHistory, PasswordResetToken, User
+from ..admin import audit, mail, rbac
+from . import passwords
+
+MAX_FAILED_LOGINS = 5
+LOCK_MINUTES = 15
+RESET_MINUTES = 30
+INVITE_HOURS = 72
+
+PROFILE_FIELDS = (
+    "display_name",
+    "given_name",
+    "surname",
+    "job_title",
+    "department",
+    "company_name",
+    "office_location",
+    "employee_id",
+    "mobile_phone",
+    "preferred_language",
+)
+
+
+class LoginError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+INVALID = LoginError("invalid_credentials", "Invalid ID or password.")
+
+
+def _now() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def normalize(username: str) -> str:
+    return username.strip().lower()
+
+
+def get(user_id: int | None) -> User | None:
+    return db.session.get(User, user_id) if user_id is not None else None
+
+
+def get_by_username(username: str) -> User | None:
+    return db.session.scalars(db.select(User).filter_by(username=normalize(username))).first()
+
+
+def search(term: str, permission: str | None = None, limit: int = 20) -> list[User]:
+    query = db.select(User).where(User.is_active.is_(True)).order_by(User.display_name, User.id)
+    if term:
+        like = f"%{term}%"
+        query = query.where(
+            User.display_name.ilike(like)
+            | User.email.ilike(like)
+            | User.department.ilike(like)
+            | User.username.ilike(like)
+        )
+    if permission:
+        query = query.where(User.id.in_(rbac.users_with(permission)))
+    return list(db.session.scalars(query.limit(limit)))
+
+
+def is_locked(user: User) -> bool:
+    return user.locked_until is not None and user.locked_until > _now()
+
+
+# --- sign-in -----------------------------------------------------------------------------
+
+
+def _check_password(user: User, password: str) -> bool:
+    if user.auth_provider == "ldap":
+        # The LDAP API integration plugs in here; until then LDAP users cannot sign in.
+        return False
+    return passwords.verify(user.password_hash, password)
+
+
+def authenticate(username: str, password: str) -> User:
+    """The signed-in user, or LoginError. Counts failures and locks after MAX_FAILED_LOGINS."""
+    user = get_by_username(username) if username else None
+    if user is None or not user.is_active:
+        audit.record(
+            "auth.login_failed",
+            username=normalize(username or ""),
+            detail={"reason": "unknown_or_inactive"},
+        )
+        db.session.commit()
+        raise INVALID
+    if is_locked(user):
+        audit.record("auth.login_locked", user)
+        db.session.commit()
+        raise LoginError(
+            "locked",
+            f"Too many failed attempts. Try again in {LOCK_MINUTES} minutes or ask an "
+            "administrator to unlock your account.",
+        )
+    if not _check_password(user, password):
+        user.failed_login_count += 1
+        detail = {"attempt": user.failed_login_count}
+        if user.failed_login_count >= MAX_FAILED_LOGINS:
+            user.locked_until = _now() + timedelta(minutes=LOCK_MINUTES)
+            user.failed_login_count = 0
+            audit.record("auth.locked", user, detail=detail)
+        else:
+            audit.record("auth.login_failed", user, detail=detail)
+        db.session.commit()
+        raise INVALID
+    user.failed_login_count = 0
+    user.locked_until = None
+    user.last_login_at = _now()
+    audit.record("auth.login", user)
+    db.session.commit()
+    return user
+
+
+# --- passwords ---------------------------------------------------------------------------
+
+
+def set_password(user: User, password: str, *, temporary: bool = False) -> None:
+    """Check the policy and the last passwords, then store the new hash. A temporary password
+    (set by an admin) must be changed at the next sign-in."""
+    if problem := passwords.policy_problem(password):
+        raise ValidationFailed({"password": problem})
+    recent = db.session.scalars(
+        db.select(PasswordHistory)
+        .where(PasswordHistory.user_id == user.id)
+        .order_by(PasswordHistory.id.desc())
+        .limit(passwords.HISTORY)
+    ).all()
+    if any(passwords.verify(row.password_hash, password) for row in recent):
+        raise ValidationFailed(
+            {"password": f"Choose a password you haven't used in your last {passwords.HISTORY}."}
+        )
+    user.password_hash = passwords.hash_password(password)
+    user.password_changed_at = _now()
+    user.must_change_password = temporary
+    user.failed_login_count = 0
+    user.locked_until = None
+    db.session.add(PasswordHistory(user_id=user.id, password_hash=user.password_hash))
+
+
+def change_password(user: User, current: str, new: str) -> None:
+    if not passwords.verify(user.password_hash, current):
+        raise ValidationFailed({"current_password": "This is not your current password."})
+    if current == new:
+        raise ValidationFailed({"password": "Choose a different password."})
+    set_password(user, new)
+    audit.record("auth.password_changed", user)
+    db.session.commit()
+
+
+def temporary_password() -> str:
+    alphabet = string.ascii_letters + string.digits
+    while True:
+        value = "".join(token_bytes.choice(alphabet) for _ in range(16))
+        if passwords.policy_problem(value) is None:
+            return value
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _issue_token(user: User, minutes: int) -> str:
+    token = token_bytes.token_urlsafe(32)
+    db.session.add(
+        PasswordResetToken(
+            user_id=user.id,
+            token_hash=_hash_token(token),
+            expires_at=_now() + timedelta(minutes=minutes),
+        )
+    )
+    db.session.flush()
+    return token
+
+
+def send_password_link(user: User, *, invite: bool = False) -> bool:
+    """Email a single-use set-password link: an invitation (72 hours) or a reset (30 min)."""
+    minutes = INVITE_HOURS * 60 if invite else RESET_MINUTES
+    token = _issue_token(user, minutes)
+    db.session.commit()
+    link = f"{current_app.config['PUBLIC_BASE_URL']}/reset-password?token={token}"
+    if invite:
+        title, intro, label = (
+            "Your BCM Tools account",
+            "An administrator created a BCM Tools account for you. Sign in with your email "
+            "address after you set a password. The link works once, for 72 hours.",
+            "Set my password",
+        )
+    else:
+        title, intro, label = (
+            "Reset your BCM Tools password",
+            "Someone asked to reset the password for this account. The link works once, for "
+            f"{RESET_MINUTES} minutes. If it wasn't you, ignore this email.",
+            "Reset my password",
+        )
+    body = mail.layout(title, f"<p>{intro}</p><p><b>ID:</b> {user.username}</p>", link, label)
+    return mail.send([user.email or user.username], title, body, related=user)
+
+
+def request_reset(username: str) -> None:
+    """Send a reset link when the ID belongs to an active local user. Same outcome otherwise."""
+    user = get_by_username(username) if username else None
+    audit.record("auth.reset_requested", user, username=normalize(username or ""))
+    db.session.commit()
+    if user is not None and user.is_active and user.auth_provider == "local":
+        send_password_link(user)
+
+
+def reset_with_token(token: str, password: str) -> User:
+    row = db.session.scalars(
+        db.select(PasswordResetToken).filter_by(token_hash=_hash_token(token or ""))
+    ).first()
+    if row is None or row.used_at is not None or row.expires_at < _now() or not row.user.is_active:
+        raise ValidationFailed(
+            {"token": "This link has expired or was already used. Ask for a new one."}
+        )
+    set_password(row.user, password)
+    row.used_at = _now()
+    audit.record("auth.reset_done", row.user)
+    db.session.commit()
+    return row.user
+
+
+# --- admin -------------------------------------------------------------------------------
+
+
+def _check_unique(username: str, user: User | None = None) -> None:
+    other = get_by_username(username)
+    if other is not None and other is not user:
+        raise ValidationFailed({"email": "A user with this email already exists."})
+
+
+def create(
+    data: dict, role_ids: list[int], actor: User | None, password: str | None
+) -> tuple[User, bool]:
+    """A new local user. With `password` it is a temporary one to change at first sign-in;
+    without, the user gets an invitation email. Returns (user, invitation sent)."""
+    email = normalize(data["email"])
+    _check_unique(email)
+    user = User(
+        username=email,
+        email=email,
+        auth_provider="local",
+        is_active=data.get("is_active", True),
+        must_change_password=True,
+        **{field: data.get(field) for field in PROFILE_FIELDS},
+    )
+    db.session.add(user)
+    db.session.flush()
+    if password:
+        set_password(user, password, temporary=True)
+    rbac.set_user_roles(user, role_ids, actor)
+    audit.record(
+        "admin.user_created", actor, target=user, detail={"email": email, "roles": role_ids}
+    )
+    db.session.commit()
+    sent = False if password else send_password_link(user, invite=True)
+    return user, sent
+
+
+def update(user: User, data: dict, role_ids: list[int] | None, actor: User | None) -> User:
+    changes = {}
+    if "email" in data and data["email"]:
+        email = normalize(data["email"])
+        if email != user.username:
+            _check_unique(email, user)
+            changes["email"] = [user.username, email]
+            user.username = user.email = email
+    for field in (*PROFILE_FIELDS, "is_active"):
+        if field in data and getattr(user, field) != data[field]:
+            changes[field] = [getattr(user, field), data[field]]
+            setattr(user, field, data[field])
+    if actor is not None and user.id == actor.id and user.is_active is False:
+        raise ValidationFailed({"is_active": "You can't deactivate your own account."})
+    if role_ids is not None:
+        before = sorted(role.id for role in user.roles)
+        if before != sorted(set(role_ids)):
+            _keep_an_administrator(user, role_ids)
+            rbac.set_user_roles(user, role_ids, actor)
+            changes["roles"] = [before, sorted(set(role_ids))]
+    if "is_active" in changes:
+        rbac.bump([user.id])
+    if changes:
+        audit.record("admin.user_updated", actor, target=user, detail=changes)
+    db.session.commit()
+    return user
+
+
+def _keep_an_administrator(user: User, role_ids: list[int]) -> None:
+    from ...models import Role
+
+    admin = db.session.scalars(db.select(Role).filter_by(code=rbac.ADMINISTRATOR)).first()
+    if admin is None or admin not in user.roles or admin.id in role_ids:
+        return
+    others = db.session.scalar(
+        db.select(db.func.count())
+        .select_from(User)
+        .where(
+            User.id != user.id,
+            User.is_active.is_(True),
+            User.id.in_(rbac.users_with("admin.roles.manage")),
+        )
+    )
+    if not others:
+        raise ValidationFailed({"role_ids": "Keep at least one active Administrator."})
+
+
+def unlock(user: User, actor: User | None) -> None:
+    user.locked_until = None
+    user.failed_login_count = 0
+    audit.record("admin.user_unlocked", actor, target=user)
+    db.session.commit()
+
+
+def admin_reset(user: User, actor: User | None, password: str | None) -> bool:
+    """Set a temporary password, or (without one) email a reset link. True if an email went."""
+    if password:
+        set_password(user, password, temporary=True)
+        audit.record("admin.password_set", actor, target=user)
+        db.session.commit()
+        return False
+    audit.record("admin.password_link_sent", actor, target=user)
+    db.session.commit()
+    return send_password_link(user, invite=user.password_hash is None)
+
+
+def bootstrap_admin(email: str, name: str | None = None) -> tuple[User, str | None]:
+    """Make sure `email` is an active Administrator. A new account gets a temporary password,
+    returned once, to change at first sign-in."""
+    from ...models import Role
+
+    rbac.sync()
+    admin_role = db.session.scalars(db.select(Role).filter_by(code=rbac.ADMINISTRATOR)).one()
+    user = get_by_username(email)
+    password = None
+    changed = False
+    if user is None:
+        user = User(username=normalize(email), email=normalize(email), display_name=name or email)
+        db.session.add(user)
+        db.session.flush()
+        password = temporary_password()
+        set_password(user, password, temporary=True)
+        changed = True
+    if not user.is_active:
+        user.is_active = changed = True
+    if admin_role not in user.roles:
+        rbac.set_user_roles(user, [*(role.id for role in user.roles), admin_role.id], None)
+        changed = True
+    if changed:
+        audit.record("admin.bootstrap", None, target=user, username=user.username)
+    db.session.commit()
+    return user, password

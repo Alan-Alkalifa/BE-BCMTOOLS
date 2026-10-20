@@ -1,1 +1,1 @@
-"""Business logic. Modules here must not import Flask request or session objects."""
+"""Business logic. Only `audit` and `ratelimit` read the request (IP address, user agent)."""

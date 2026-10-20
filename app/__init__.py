@@ -24,10 +24,10 @@ def create_app(overrides: dict | None = None) -> Flask:
 
     from . import models  # noqa: F401
     from .api import api_bp
-    from .auth import auth_bp
+    from .cli import register_commands
 
-    app.register_blueprint(auth_bp, url_prefix="/auth")
     app.register_blueprint(api_bp, url_prefix="/api")
+    register_commands(app)
 
     if app.config["API_DOCS_ENABLED"]:
         from .docs import docs_bp

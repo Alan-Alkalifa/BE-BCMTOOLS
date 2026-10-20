@@ -1,33 +1,65 @@
 """SQLAlchemy models. Import every model module here so Alembic autogenerate sees it."""
 
+from .admin.audit import AuditEvent
+from .admin.mail import EmailOutbox, SmtpProvider
+from .admin.rbac import Menu, Permission, Role, UserRole, role_permissions
+from .auth.passwords import PasswordHistory, PasswordResetToken
+from .auth.user import User
 from .scca import (
     SccaAnswer,
+    SccaApprovalEvent,
     SccaAssessment,
+    SccaAttachment,
     SccaCategoryMatrix,
+    SccaComment,
     SccaFormulaVersion,
     SccaInterdependency,
     SccaLevelThreshold,
+    SccaListItem,
+    SccaNotice,
     SccaQuestion,
     SccaQuestionOption,
+    SccaRatingNote,
     SccaRecoveryStandard,
     SccaRecoveryValue,
+    SccaSettings,
     SccaSignoff,
+    SccaSignoffStep,
+    SccaStepSigner,
     SccaWeight,
 )
-from .user import User
 
 __all__ = [
+    "AuditEvent",
+    "EmailOutbox",
+    "Menu",
+    "PasswordHistory",
+    "PasswordResetToken",
+    "Permission",
+    "Role",
+    "UserRole",
+    "role_permissions",
+    "SmtpProvider",
     "SccaAnswer",
+    "SccaApprovalEvent",
     "SccaAssessment",
+    "SccaAttachment",
     "SccaCategoryMatrix",
+    "SccaComment",
     "SccaFormulaVersion",
     "SccaInterdependency",
     "SccaLevelThreshold",
+    "SccaListItem",
+    "SccaNotice",
     "SccaQuestion",
     "SccaQuestionOption",
+    "SccaRatingNote",
     "SccaRecoveryStandard",
     "SccaRecoveryValue",
+    "SccaSettings",
     "SccaSignoff",
+    "SccaSignoffStep",
+    "SccaStepSigner",
     "SccaWeight",
     "User",
 ]

@@ -1,0 +1,132 @@
+"""Who can see, edit, approve and comment on an SCCA assessment.
+
+- The assessor (creator) and one contributor edit, while the assessment is a draft.
+- The users picked for the sign-off steps can view it, and approve their own step.
+- Holders of the `scca.view_all` permission (the BCM Admin role) view every assessment.
+- Every SCCA endpoint also needs `scca.access`: no role, no access, even for a signer.
+- Nobody deletes an assessment: there is no delete endpoint, so the record and its approval
+  history are always kept.
+- Comments are written while it is in approval. Result and sign-off is open to everyone who can
+  view it. The other tabs (Application, Rating, Interdependencies, Recovery) only to the signer
+  of a step that comments on every tab (BCM reviewer in V4.2, set per configuration version),
+  and only at that step: someone who also holds another step comments as that other step while
+  it is their turn there.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+
+from ...extensions import db
+from ...models import SccaAssessment, SccaSignoff, User
+from ...models.scca import COMMENT_TABS, OPEN_COMMENT_TABS
+
+VIEW_ALL = "scca.view_all"
+
+
+@dataclass(frozen=True)
+class Permissions:
+    can_view: bool
+    can_edit: bool
+    can_set_contributor: bool
+    can_submit: bool
+    can_decide: bool
+    comment_tabs: tuple[str, ...]
+
+    def as_dict(self) -> dict:
+        data = asdict(self)
+        data["comment_tabs"] = list(self.comment_tabs)
+        return data
+
+
+def is_admin(roles: list[str]) -> bool:
+    """`roles` throughout this module are the user's permission codes."""
+    return VIEW_ALL in roles
+
+
+def _is(user: User | None, other_id: int | None) -> bool:
+    return user is not None and other_id is not None and user.id == other_id
+
+
+def is_assessor(assessment: SccaAssessment, user: User | None) -> bool:
+    return _is(user, assessment.created_by_id)
+
+
+def is_editor(assessment: SccaAssessment, user: User | None) -> bool:
+    return is_assessor(assessment, user) or _is(user, assessment.contributor_id)
+
+
+def signoff_roles(assessment: SccaAssessment, user: User | None) -> list[str]:
+    return [row.role for row in assessment.signoffs if _is(user, row.user_id)]
+
+
+def is_pending_approver(assessment: SccaAssessment, user: User | None) -> bool:
+    return assessment.status == "in_approval" and assessment.pending_role in signoff_roles(
+        assessment, user
+    )
+
+
+def permissions(assessment: SccaAssessment, user: User | None, roles: list[str]) -> Permissions:
+    admin = is_admin(roles)
+    editor = is_editor(assessment, user)
+    signer = bool(signoff_roles(assessment, user))
+    can_view = admin or editor or signer
+    draft = assessment.status == "draft"
+    in_approval = assessment.status == "in_approval"
+
+    tabs: tuple[str, ...] = ()
+    # The assessor and contributor only read the comments: once submitted, the SCCA is the
+    # approvers' to question, and a rejection is the way back to draft.
+    if in_approval and can_view and not editor:
+        from . import config as scca_config
+
+        step = scca_config.for_assessment(assessment).step(assessment.pending_role)
+        reviewing = (
+            step is not None
+            and step.comments_all_tabs
+            and assessment.pending_role in signoff_roles(assessment, user)
+        )
+        tabs = COMMENT_TABS if reviewing else OPEN_COMMENT_TABS
+
+    return Permissions(
+        can_view=can_view,
+        can_edit=editor and draft,
+        can_set_contributor=(is_assessor(assessment, user) or admin) and draft,
+        can_submit=editor and draft,
+        can_decide=is_pending_approver(assessment, user),
+        comment_tabs=tabs,
+    )
+
+
+def visible_to(query, user: User | None, roles: list[str]):
+    """Limit a SELECT of assessments to the ones this user may open."""
+    if is_admin(roles):
+        return query
+    if user is None:
+        return query.where(db.false())
+    signer = (
+        db.select(SccaSignoff.id)
+        .where(SccaSignoff.assessment_id == SccaAssessment.id, SccaSignoff.user_id == user.id)
+        .exists()
+    )
+    return query.where(
+        (SccaAssessment.created_by_id == user.id)
+        | (SccaAssessment.contributor_id == user.id)
+        | signer
+    )
+
+
+def waiting_for(query, user: User | None):
+    """Assessments whose current approval step is assigned to this user."""
+    if user is None:
+        return query.where(db.false())
+    pending = (
+        db.select(SccaSignoff.id)
+        .where(
+            SccaSignoff.assessment_id == SccaAssessment.id,
+            SccaSignoff.user_id == user.id,
+            SccaSignoff.role == SccaAssessment.pending_role,
+        )
+        .exists()
+    )
+    return query.where(SccaAssessment.status == "in_approval", pending)
