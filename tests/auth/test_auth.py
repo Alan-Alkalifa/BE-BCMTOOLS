@@ -191,7 +191,7 @@ def test_menu_follows_permissions(app, client):
         "/ra/locations",
         "/ra/map",
         "/ra/crises",
-        "/ra/playbook",
+        "/ra/guidebook",
     ]
     assert [child["route"] for child in tree[3]["children"]] == [
         "/ra-branch",

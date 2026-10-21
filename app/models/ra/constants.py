@@ -62,7 +62,8 @@ CALL_TREE_FIELDS = ("level", "caller", "contact_name", "division", "mobile", "ho
 CRISIS_STATUSES = ("open", "closed")
 CRISIS_ACTIONS = ("declared", "updated", "note", "closed", "reopened")
 CRISIS_MAX_RADIUS_M = 200_000
-# The crisis playbook: BCM's standard steps per hazard, in three phases.
+# The crisis guidebook ("playbook" in tables and the API): BCM's standard steps per hazard,
+# in three phases.
 PLAYBOOK_PHASES = ("immediate", "stabilise", "recover")
 # How many alternate places (outside the affected area) a crisis suggests per location.
 ALTERNATE_COUNT = 3

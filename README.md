@@ -79,7 +79,7 @@ backend/
 │   │   ├── auth/          #   users.py: /api/auth/*, /api/me*, /api/users · health.py: /api/health*
 │   │   ├── admin/         #   users, roles, menus, mail (SMTP providers), audit; common.py helpers
 │   │   ├── ra/            #   config.py (formula, calculate, map settings), locations.py,
-│   │   │                  #   assessments.py (incl. sign-off), crisis.py (map, crises, playbook)
+│   │   │                  #   assessments.py (incl. sign-off), crisis.py (map, crises, guidebook)
 │   │   └── scca/          #   assessments.py: /api/scca/assessments, formula, calculate, config
 │   │                      #   workflow.py: monitoring, approvals, BCM board, settings
 │   │                      #   config.py: /api/admin/scca-config/*, signers
@@ -112,7 +112,7 @@ backend/
 │   └── migrate.py         # Runs migrations under a MySQL lock (used at startup)
 ├── migrations/            # Alembic environment; revisions in migrations/versions/,
 │   │                      # named YYYY_MM_DD_HHMM-<revision>_<slug>.py so they sort by date
-│   └── data/              # Seed data loaded by data migrations (SCCA V4.2, RA 2025-r4 HO and branch, RA starter crisis playbook)
+│   └── data/              # Seed data loaded by data migrations (SCCA V4.2, RA 2025-r4 HO and branch, RA starter crisis guidebook)
 ├── tests/                 # pytest suite (no MySQL/Redis/SMTP needed)
 │   ├── conftest.py        # app, client, make_user(), sign_in(), signed_in and outbox fixtures
 │   ├── test_config.py, test_docs.py, test_errors.py  # app-wide
@@ -702,7 +702,7 @@ Each hazard has eleven ratings: Historical occurrence, Probability of occurrence
 |---|---|---|
 | `ra.access` | The RA and RA Branch menus, the location map and crises; opening assessments and locations; approving or returning a step assigned to you | Every default role |
 | `ra.edit` | Creating and editing locations and assessments, submitting; deleting what you created | BCM Admin, BCM User |
-| `ra.manage` | Deleting any location or assessment, approving or returning on a signer's behalf, editing the crisis playbook, deleting a crisis declared by mistake | BCM Admin |
+| `ra.manage` | Deleting any location or assessment, approving or returning on a signer's behalf, editing the crisis guidebook, deleting a crisis declared by mistake | BCM Admin |
 | `ra.crisis.declare` | Declaring, updating, closing and reopening crises | BCM Admin, BCM Management |
 
 The codes live in `app/services/ra/access.py` and `app/services/admin/rbac.py` (`RA_GRANTS`). The migration `8f3c2d6e1a94` adds them, the grants and the RA and RA Branch menus to an existing database; `flask rbac sync` does the same for a fresh one.
@@ -724,7 +724,7 @@ Every step is kept in `ra_signoff_events`. `GET /api/ra/assessments?awaiting=me`
 
 A **crisis** (`ra_crisis_events`) is one of the 33 hazards happening at a point — a location's pin, or coordinates — with an affected radius (50 m to 200 km) and a start time; its reference is `CR-<year>-NNNN`. It shows on the map for everyone until it is closed. Every active pinned location inside the radius, and the crisis's own location, is affected. For each, `GET /api/ra/crises/{id}` gives the instructions:
 
-1. The **playbook** steps for the hazard: what to do right away, within the first hours, and in recovery (`ra_playbooks`, `ra_playbook_steps`). The module ships starter steps (`migrations/data/ra_crisis_playbook_starter.json`, marked *not reviewed*); BCM replaces them per hazard (`ra.manage`).
+1. The **guidebook** steps for the hazard (the crisis guidebook; in the code and API it is the *playbook*): what to do right away, within the first hours, and in recovery (`ra_playbooks`, `ra_playbook_steps`). The module ships starter steps (`migrations/data/ra_crisis_playbook_starter.json`, marked *not reviewed*); BCM replaces them per hazard (`ra.manage`).
 2. The location's own **RA** for that hazard: the latest approved assessment, else the latest one — its residual level, existing mitigation and action plan.
 3. Its **emergency contacts**, **call tree** and **recovery team**.
 4. The **nearest alternate places** outside the affected area, measured from it (three, any kind).
@@ -777,7 +777,7 @@ Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), th
 | `GET` / `POST` | `/api/ra/crises` | Crisis history (`status`, `q`, paginated) / declare a crisis (`ra.crisis.declare`) |
 | `GET` / `PUT` / `DELETE` | `/api/ra/crises/{id}` | The crisis with instructions per affected place / update an open one / delete one declared by mistake (`ra.manage`) |
 | `POST` | `/api/ra/crises/{id}/notes`, `/close`, `/reopen` | Add an update (`ra.access`) / close / reopen (`ra.crisis.declare`) |
-| `GET` | `/api/ra/playbook` | Every hazard with its playbook steps |
+| `GET` | `/api/ra/playbook` | The crisis guidebook: every hazard with its steps |
 | `PUT` | `/api/ra/playbook/{code}` | Replace one hazard's steps (`ra.manage`) |
 
 ## Database and migrations

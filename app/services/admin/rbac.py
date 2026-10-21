@@ -47,7 +47,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "ra.manage": (
         "ra",
         "Delete any RA location or assessment, approve or return on behalf of a signer, edit the"
-        " crisis playbook",
+        " crisis guidebook",
     ),
     "ra.crisis.declare": ("ra", "Declare, update and close crisis events on the location map"),
     "admin.users.manage": ("admin", "Create, edit, deactivate and unlock users"),
@@ -77,7 +77,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     "bcm_admin": (
         "BCM Admin",
         "Works on every SCCA and RA: monitoring, the approval board, the settings, crises and"
-        " the crisis playbook.",
+        " the crisis guidebook.",
         (
             "scca.access",
             "scca.create",
@@ -151,9 +151,9 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     ("ra.crises", "Crises", "i-lucide-siren", "/ra/crises", "ra", 40, "ra.access"),
     (
         "ra.playbook",
-        "Crisis playbook",
+        "Crisis guidebook",
         "i-lucide-book-marked",
-        "/ra/playbook",
+        "/ra/guidebook",
         "ra",
         50,
         "ra.access",

@@ -60,9 +60,9 @@ tags:
   - name: RA location map
     description: |
       One map of every head office building and branch, crisis events and the crisis
-      playbook. A crisis is a hazard (H01-H33) at a point with an affected radius; it shows on
+      guidebook. A crisis is a hazard (H01-H33) at a point with an affected radius; it shows on
       the map until it is closed, and its history is kept. Declaring, updating and closing needs
-      `ra.crisis.declare`; editing the playbook `ra.manage`.
+      `ra.crisis.declare`; editing the guidebook `ra.manage`.
   - name: Administration
     description: Users, roles and permissions, menus, email settings and the audit log. Each needs its `admin.*` permission.
 
@@ -3111,7 +3111,7 @@ paths:
       summary: A crisis with its instructions per affected place
       description: |
         Every active pinned location within the radius (and the crisis's own location) with
-        what to do there: the playbook steps for the hazard, the location's latest RA rating for
+        what to do there: the guidebook steps for the hazard, the location's latest RA rating for
         it (latest approved, else latest), its emergency contacts, call tree and recovery team,
         and the nearest places outside the affected area. Needs `ra.access`.
       security:
@@ -3274,9 +3274,9 @@ paths:
   /api/ra/playbook:
     get:
       tags: [RA location map]
-      summary: The crisis playbook
+      summary: The crisis guidebook
       description: |
-        BCM's standard steps for each of the 33 hazards, in three phases. The module ships
+        The crisis guidebook (stored and served as the "playbook"): BCM's standard steps for each of the 33 hazards, in three phases. The module ships
         starter steps (`reviewed: false`) until someone with `ra.manage` saves a hazard's steps.
         Needs `ra.access`.
       security:
@@ -3308,7 +3308,7 @@ paths:
         schema: { type: string, example: H03 }
     put:
       tags: [RA location map]
-      summary: Replace a hazard's playbook steps
+      summary: Replace a hazard's guidebook steps
       description: Needs `ra.manage`. Marks the steps as reviewed.
       security:
         - sessionCookie: []

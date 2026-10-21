@@ -2,7 +2,7 @@
 
 A crisis is a hazard (H01-H33) happening at a point, normally a location's pin, with the
 radius of the affected area. Every active, pinned location (head office building or branch)
-inside the radius is affected; for each of them the crisis shows BCM's playbook steps, the
+inside the radius is affected; for each of them the crisis shows BCM's guidebook steps, the
 location's own RA data for that hazard, its contacts and call tree, and the nearest places
 outside the area to move to. Open crises show on the map for everyone until they are closed;
 every change is kept in the crisis history.
