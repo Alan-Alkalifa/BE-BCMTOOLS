@@ -23,8 +23,17 @@ tags:
       scores are `null`.
   - name: RA
     description: |
-      Risk Assessment Location (HO Risk Assessment Location 2025 r4, the LRP scorecard). Ratings
-      are `"N/A"`, 1-5 or `null`; gross and residual risk levels come from the RA Summary matrix.
+      Risk Assessment Location (the LRP scorecard) for head office buildings and, as RA Branch,
+      for branches. Ratings are `"N/A"`, 1-5 or `null`.
+
+      - `head_office` (HO workbook 2025 r4): gross and residual risk per hazard, levels from the
+        RA Summary matrix, four sign-offs, and the LCP profile on the location.
+      - `branch` (Cabang workbook 2025-2026 rev4): one residual risk per hazard, probability
+        MAX(historical, probability) and impact MAX of the impacts after mitigation, levels from
+        the branch Rating Code matrix, three sign-offs (prepared by the BOSM, approved by the
+        BM, reviewed by the NRSOH). Branches have a region and no LCP profile.
+
+      Formula and list endpoints take `kind` (default `head_office`); records carry their kind.
   - name: Auth
     description: Browser redirects, not JSON endpoints. Open them as pages rather than with "Try it out".
 
@@ -504,6 +513,8 @@ paths:
       description: Everything needed to render the questionnaire, the rating guides (workbook Lampiran Tables 1-4) and the heat maps.
       security:
         - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
       responses:
         "200":
           description: The active formula version.
@@ -512,6 +523,8 @@ paths:
               schema: { $ref: "#/components/schemas/RaFormula" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
         "503":
           $ref: "#/components/responses/NoRaFormula"
 
@@ -519,8 +532,11 @@ paths:
     post:
       tags: [RA]
       summary: Preview hazard ratings without saving
+      description: Inputs a branch assessment does not rate (gross impacts, the after-mitigation probability) are refused with `kind=branch`.
       security:
         - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
       requestBody:
         required: true
         content:
@@ -555,6 +571,30 @@ paths:
         "503":
           $ref: "#/components/responses/NoRaFormula"
 
+  /api/ra/map-settings:
+    get:
+      tags: [RA]
+      summary: Map tile settings
+      description: |
+        The raster tile server for location maps and its attribution, set per environment with
+        `MAP_TILE_URL`, `MAP_TILE_ATTRIBUTION` and `MAP_MAX_ZOOM` (OpenStreetMap by default).
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The tile settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tile_url, attribution, max_zoom]
+                properties:
+                  tile_url: { type: string, example: "https://tile.openstreetmap.org/{z}/{x}/{y}.png" }
+                  attribution: { type: string, description: HTML to show on the map. }
+                  max_zoom: { type: integer, example: 19 }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
   /api/ra/locations:
     get:
       tags: [RA]
@@ -563,9 +603,10 @@ paths:
       security:
         - sessionCookie: []
       parameters:
+        - $ref: "#/components/parameters/RaKind"
         - name: q
           in: query
-          description: Part of the name or address (case-insensitive).
+          description: Part of the name, address or region (case-insensitive).
           schema: { type: string }
         - name: active
           in: query
@@ -588,6 +629,7 @@ paths:
     post:
       tags: [RA]
       summary: Create a location
+      description: Names are unique within a kind. A branch needs a region.
       security:
         - sessionCookie: []
       requestBody:
@@ -631,7 +673,7 @@ paths:
     put:
       tags: [RA]
       summary: Update a location
-      description: Only the fields sent are changed. Set `is_active` to `false` to retire a location that has assessments.
+      description: Only the fields sent are changed; the kind cannot be changed. Set `is_active` to `false` to retire a location that has assessments.
       security:
         - sessionCookie: []
       requestBody:
@@ -707,7 +749,7 @@ paths:
     put:
       tags: [RA]
       summary: Replace the location's occupants and continuity strategy (Sections C and F)
-      description: One row per unit working in the building. `seq` follows the order sent. Disabled and pregnant counts cannot exceed the number of employees.
+      description: One row per unit working in the building. `seq` follows the order sent. Disabled and pregnant counts cannot exceed the number of employees. Head office locations only (422 for a branch).
       security:
         - sessionCookie: []
       requestBody:
@@ -734,7 +776,7 @@ paths:
     put:
       tags: [RA]
       summary: Replace the location's recovery team (LCP Section D)
-      description: Members in the order sent. The Location Recovery Team is level 1; the other teams are level 2.
+      description: Members in the order sent. The Location Recovery Team is level 1; the other teams are level 2. Head office locations only (422 for a branch).
       security:
         - sessionCookie: []
       requestBody:
@@ -761,7 +803,7 @@ paths:
     put:
       tags: [RA]
       summary: Replace the location's call tree (LCP Section E)
-      description: Entries are numbered per level (1-3) in the order sent.
+      description: Entries are numbered per level (1-3) in the order sent. Head office locations only (422 for a branch).
       security:
         - sessionCookie: []
       requestBody:
@@ -790,6 +832,7 @@ paths:
       security:
         - sessionCookie: []
       parameters:
+        - $ref: "#/components/parameters/RaKind"
         - name: q
           in: query
           description: Part of the location name or reference number.
@@ -805,6 +848,13 @@ paths:
           in: query
           description: Highest residual risk level.
           schema: { $ref: "#/components/schemas/RaLevel" }
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/RaStatus" }
+        - name: awaiting
+          in: query
+          description: "`me`: only assessments whose current sign-off step is the signed-in user's."
+          schema: { type: string, enum: [me] }
         - name: page
           in: query
           schema: { type: integer, default: 1, minimum: 1 }
@@ -833,12 +883,15 @@ paths:
       tags: [RA]
       summary: Create an assessment
       description: |
-        One assessment per location and period. The reference number is `RA-<period>-NNNN` and the
+        One assessment per location and period, on the active formula of the location's kind. The
+        reference number is `RA-<period>-NNNN` (`RAB-<period>-NNNN` for branches) and the
         renewal due date defaults to one year after the assessment date.
 
-        `copy_from_id` copies the LIC/LICOM, ratings, mitigation and action plans of an earlier
-        assessment of the same location (sign-offs are not copied). Contacts, occupants, the
-        recovery team and the call tree belong to the location, so every cycle shares them.
+        The location incident team (`lic_name`, `lic_phone`, `licom_name`, `licom_phone`) is
+        required. `copy_from_id` copies it, with the ratings, mitigation and action plans, from an
+        earlier assessment of the same location (sign-offs are not copied); fields sent override
+        the copy. Contacts, occupants, the recovery team and the call tree belong to the
+        location, so every cycle shares them.
       security:
         - sessionCookie: []
       requestBody:
@@ -886,8 +939,8 @@ paths:
           $ref: "#/components/responses/NotFound"
     put:
       tags: [RA]
-      summary: Update the header, LIC/LICOM and sign-offs
-      description: Only the fields sent are changed. `signoffs` replace the blocks with the same `role` and keep the others.
+      summary: Update the header, LIC/LICOM and sign-off signers
+      description: Only the fields sent are changed. `signoffs` assign the signer (and designation) of the roles sent and keep the others. Draft only (422 with `details.status` otherwise).
       security:
         - sessionCookie: []
       requestBody:
@@ -933,8 +986,9 @@ paths:
         Each item updates one hazard; only the fields sent are changed, so one hazard can be saved
         at a time. Ratings are `"N/A"`, 1-5, or `null` (not filled in yet).
 
-        Issues (missing ratings, missing mitigation, a high residual risk without an action plan) do
-        not reject the save; the assessment is complete once all 33 hazards have no issues.
+        Issues (missing ratings, missing mitigation) do not reject the save; the assessment is
+        complete once all 33 hazards have no issues. The action plan is optional. Draft only:
+        an assessment in sign-off or approved answers 422 with `details.status`.
       security:
         - sessionCookie: []
       requestBody:
@@ -950,6 +1004,98 @@ paths:
               schema: { $ref: "#/components/schemas/RaAssessment" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+
+  /api/ra/assessments/{assessment_id}/submit:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [RA]
+      summary: Submit a draft for sign-off
+      description: |
+        Needs a complete assessment (every hazard rated without open issues) and a signer for
+        every sign-off role (`details.status` and `details["signoffs.<role>"]` otherwise). Locks the
+        assessment, clears earlier approvals and makes the first role current.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The assessment, now `in_signoff`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /api/ra/assessments/{assessment_id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [RA]
+      summary: Approve the current sign-off step
+      description: |
+        Only the signer of the current role, or a `BCM.Admin` on their behalf, may approve. The
+        next role becomes current; the last approval makes the assessment `approved`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                comment: { type: string, nullable: true }
+      responses:
+        "200":
+          description: The updated assessment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/ra/assessments/{assessment_id}/return:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [RA]
+      summary: Return the assessment to draft with a comment
+      description: |
+        The signer of the current role (or a `BCM.Admin`) returns an assessment in sign-off; a
+        `BCM.Admin` can also reopen an approved one. Approvals are cleared; signers stay assigned.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [comment]
+              properties:
+                comment: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: The assessment, back in `draft`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "422":
@@ -1281,6 +1427,15 @@ components:
       type: string
       enum: [Low, Medium, High]
 
+    RaKind:
+      type: string
+      enum: [head_office, branch]
+
+    RaSignoffRole:
+      type: string
+      description: "head_office: prepared_by, acknowledged_by_unit, reviewed_by, acknowledged_by_bcm. branch: prepared_by, approved_by, reviewed_by."
+      enum: [prepared_by, acknowledged_by_unit, reviewed_by, acknowledged_by_bcm, approved_by]
+
     RaRating:
       description: '`"N/A"` (not applicable), 1-5, or null while not filled in.'
       nullable: true
@@ -1293,10 +1448,18 @@ components:
 
     RaFormula:
       type: object
-      required: [code, name, levels, instructions, categories, guides, matrix, mitigation_examples]
+      required: [code, kind, name, levels, inputs, signoff_roles, instructions, categories, guides, matrix, mitigation_examples]
       properties:
         code: { type: string, example: 2025-r4 }
+        kind: { $ref: "#/components/schemas/RaKind" }
         name: { type: string }
+        inputs:
+          type: array
+          description: The rating inputs this kind asks for, in questionnaire order.
+          items: { type: string, example: historical }
+        signoff_roles:
+          type: array
+          items: { $ref: "#/components/schemas/RaSignoffRole" }
         levels:
           type: array
           items: { $ref: "#/components/schemas/RaLevel" }
@@ -1356,17 +1519,28 @@ components:
     RaLocationInput:
       type: object
       properties:
+        kind:
+          allOf: [{ $ref: "#/components/schemas/RaKind" }]
+          default: head_office
+          description: On create only.
         name: { type: string, example: Griya CIMB Niaga 2 }
         address: { type: string, nullable: true }
+        region: { type: string, nullable: true, description: Required for a branch (Nama Region Cabang). }
+        latitude: { type: number, nullable: true, minimum: -90, maximum: 90, description: "Map pin (WGS 84), stored to six decimals. Set with longitude, or clear both." }
+        longitude: { type: number, nullable: true, minimum: -180, maximum: 180 }
         is_active: { type: boolean, default: true }
 
     RaLocation:
       type: object
-      required: [id, name, is_active, assessment_count]
+      required: [id, kind, name, is_active, assessment_count]
       properties:
         id: { type: integer }
+        kind: { $ref: "#/components/schemas/RaKind" }
         name: { type: string }
         address: { type: string, nullable: true }
+        region: { type: string, nullable: true }
+        latitude: { type: number, nullable: true }
+        longitude: { type: number, nullable: true }
         is_active: { type: boolean }
         assessment_count: { type: integer }
         latest_assessment:
@@ -1382,7 +1556,8 @@ components:
           description: |
             The building profile is kept on the location and shared by all of its RA cycles:
             emergency contacts (LRP Section B), occupants and continuity strategy (LCP Sections
-            C and F), recovery team and call tree.
+            C and F), recovery team and call tree. Branches only have the contacts; their LCP
+            lists stay empty.
           properties:
             can_delete: { type: boolean }
             assessments:
@@ -1492,12 +1667,36 @@ components:
 
     RaSignoff:
       type: object
+      description: Assigns who signs a role (draft only). Approvals go through the sign-off endpoints.
       required: [role]
       properties:
-        role: { type: string, enum: [prepared_by, acknowledged_by_unit, reviewed_by, acknowledged_by_bcm] }
+        role: { $ref: "#/components/schemas/RaSignoffRole" }
+        signer_id: { type: integer, nullable: true, description: "A BCM Tools user (users.id)." }
+        designation: { type: string, nullable: true, description: "Defaults to the signer's job title." }
+
+    RaUserRef:
+      type: object
+      properties:
+        id: { type: integer }
         name: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        job_title: { type: string, nullable: true }
+
+    RaSignoffDetail:
+      type: object
+      properties:
+        role: { $ref: "#/components/schemas/RaSignoffRole" }
+        signer: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
+        name: { type: string, nullable: true, description: The signer's name as assigned. }
         designation: { type: string, nullable: true }
         signed_on: { type: string, format: date, nullable: true }
+        approved_at: { type: string, format: date-time, nullable: true }
+        approved_by: { type: string, nullable: true, description: Who pressed Approve (the signer or a BCM.Admin). }
+        comment: { type: string, nullable: true }
+
+    RaStatus:
+      type: string
+      enum: [draft, in_signoff, approved]
 
     RaAssessmentFields:
       type: object
@@ -1505,10 +1704,10 @@ components:
         period_year: { type: integer, example: 2025 }
         assessment_date: { type: string, format: date }
         due_date: { type: string, format: date, nullable: true, description: Defaults to one year after the assessment date. }
-        lic_name: { type: string, nullable: true }
-        lic_phone: { type: string, nullable: true }
-        licom_name: { type: string, nullable: true }
-        licom_phone: { type: string, nullable: true }
+        lic_name: { type: string, minLength: 1, description: "Location incident coordinator/commander (LIC); for a branch the BOSM. Required: can be changed, not cleared." }
+        lic_phone: { type: string, minLength: 1 }
+        licom_name: { type: string, minLength: 1, description: "Location incident commander (LICOM) or alternate; for a branch the NRSOH." }
+        licom_phone: { type: string, minLength: 1 }
         signoffs:
           type: array
           items: { $ref: "#/components/schemas/RaSignoff" }
@@ -1525,12 +1724,17 @@ components:
           type: object
           properties:
             id: { type: integer }
+            kind: { $ref: "#/components/schemas/RaKind" }
             name: { type: string }
+            region: { type: string, nullable: true }
         rated_count: { type: integer }
         hazard_count: { type: integer }
         highest_gross_level: { allOf: [{ $ref: "#/components/schemas/RaLevel" }], nullable: true }
         highest_residual_level: { allOf: [{ $ref: "#/components/schemas/RaLevel" }], nullable: true }
         is_complete: { type: boolean }
+        status: { $ref: "#/components/schemas/RaStatus" }
+        current_signoff_role: { allOf: [{ $ref: "#/components/schemas/RaSignoffRole" }], nullable: true }
+        is_returned: { type: boolean, description: A draft that a signer returned with a comment. }
         created_by: { type: string, nullable: true }
         updated_at: { type: string, format: date-time }
 
@@ -1615,18 +1819,23 @@ components:
           properties:
             id: { type: integer }
             ref_no: { type: string }
+            kind: { $ref: "#/components/schemas/RaKind" }
             formula_version: { type: string, example: 2025-r4 }
             can_delete: { type: boolean }
             location:
               type: object
               properties:
                 id: { type: integer }
+                kind: { $ref: "#/components/schemas/RaKind" }
                 name: { type: string }
                 address: { type: string, nullable: true }
+                region: { type: string, nullable: true }
+                latitude: { type: number, nullable: true }
+                longitude: { type: number, nullable: true }
                 is_active: { type: boolean }
             ratings:
               type: array
-              description: Saved hazards only, in workbook order.
+              description: Saved hazards only, in workbook order, with the inputs of the assessment's kind.
               items:
                 allOf:
                   - $ref: "#/components/schemas/RaRatingInput"
@@ -1647,7 +1856,7 @@ components:
                 complete: { type: boolean }
                 counts:
                   type: object
-                  description: Per `gross` and `residual`, the number of hazards per level plus `not_applicable` and `unrated`.
+                  description: Per `gross` and `residual` (only `residual` for a branch), the number of hazards per level plus `not_applicable` and `unrated`.
                   additionalProperties:
                     type: object
                     additionalProperties: { type: integer }
@@ -1655,10 +1864,36 @@ components:
                 highest_residual_level: { allOf: [{ $ref: "#/components/schemas/RaLevel" }], nullable: true }
                 heat_maps:
                   type: object
-                  description: "`gross` and `residual`: all 25 cells, probability 5 to 1, impact 1 to 5."
+                  description: "`gross` and `residual` (only `residual` for a branch): all 25 cells, probability 5 to 1, impact 1 to 5."
                   additionalProperties:
                     type: array
                     items: { $ref: "#/components/schemas/RaHeatMapCell" }
+            signoffs:
+              type: array
+              items: { $ref: "#/components/schemas/RaSignoffDetail" }
+            status: { $ref: "#/components/schemas/RaStatus" }
+            current_signoff_role: { allOf: [{ $ref: "#/components/schemas/RaSignoffRole" }], nullable: true }
+            awaiting_signer: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
+            can_edit: { type: boolean, description: Only drafts can be changed. }
+            can_submit: { type: boolean }
+            can_approve: { type: boolean, description: The current user may approve the current step. }
+            can_return: { type: boolean }
+            submitted_at: { type: string, format: date-time, nullable: true }
+            submitted_by: { type: string, nullable: true }
+            approved_at: { type: string, format: date-time, nullable: true }
+            returned_at: { type: string, format: date-time, nullable: true }
+            returned_by: { type: string, nullable: true }
+            returned_comment: { type: string, nullable: true, description: The latest return, until the next submission. }
+            signoff_history:
+              type: array
+              items:
+                type: object
+                properties:
+                  action: { type: string, enum: [submitted, approved, returned] }
+                  role: { allOf: [{ $ref: "#/components/schemas/RaSignoffRole" }], nullable: true }
+                  user: { type: string, nullable: true }
+                  comment: { type: string, nullable: true }
+                  at: { type: string, format: date-time }
             is_complete: { type: boolean }
             calculated_at: { type: string, format: date-time, nullable: true }
             created_by: { type: string, nullable: true }
@@ -1677,6 +1912,13 @@ components:
       in: path
       required: true
       schema: { type: integer }
+    RaKind:
+      name: kind
+      in: query
+      description: "`head_office` (RA) or `branch` (RA Branch)."
+      schema:
+        allOf: [{ $ref: "#/components/schemas/RaKind" }]
+        default: head_office
 
   responses:
     NotFound:
@@ -1697,7 +1939,7 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: service_unavailable }
     NoRaFormula:
-      description: No active RA formula version. Run `flask db upgrade` to seed 2025-r4.
+      description: No active RA formula version of this kind. Run `flask db upgrade` to seed 2025-r4 and branch-2025-r4.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

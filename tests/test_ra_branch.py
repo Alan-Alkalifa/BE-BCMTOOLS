@@ -1,0 +1,304 @@
+"""RA Branch: the Cabang workbook (one residual risk per hazard, branch matrix, three sign-offs)
+on the shared RA tables."""
+
+import pytest
+
+from app.models.ra import KIND_INPUTS, NOT_APPLICABLE
+from app.services.ra.calculator import (
+    hazard_issues,
+    hazard_warnings,
+    rate_hazard,
+    risk_level,
+    summarise,
+)
+from tests.conftest import ALAN
+from tests.ra_seed import BRANCH_SEED, SEED, config_from_seed, seed_ra_formula
+from tests.test_ra_api import ASSESSMENTS, TEAM, create, heat_map_cells, user_id
+
+CONFIG = config_from_seed("branch")
+NA = NOT_APPLICABLE
+LOCATIONS = "/api/ra/locations"
+BRANCH = {"kind": "branch", "name": "KCP Bogor Pajajaran", "region": "Region Jabar"}
+
+# Rating Code sheet of the Cabang workbook: "probability,impact" -> Green / Amber / Red, as rows
+# of probability 1-5 and columns of impact 1-5.
+MATRIX = {
+    1: ["Low", "Low", "Low", "Medium", "Medium"],
+    2: ["Low", "Low", "Medium", "Medium", "Medium"],
+    3: ["Medium", "Medium", "Medium", "Medium", "High"],
+    4: ["Medium", "Medium", "High", "High", "High"],
+    5: ["Medium", "High", "High", "High", "High"],
+}
+
+
+def branch_inputs(historical, probability, *impacts):
+    names = KIND_INPUTS["branch"]
+    return dict(zip(names, (historical, probability, *impacts), strict=True))
+
+
+@pytest.fixture
+def ra(signed_in):
+    """Signed in as Alan, with both the HO and the branch formula seeded."""
+    seed_ra_formula()
+    seed_ra_formula("branch")
+    return signed_in
+
+
+def create_branch(client, **fields):
+    response = client.post(LOCATIONS, json={**BRANCH, **fields})
+    assert response.status_code == 201, response.json
+    return response.json
+
+
+# --- Calculator -------------------------------------------------------------------------------
+
+
+def test_seed_matches_the_branch_workbook():
+    assert BRANCH_SEED["version"]["kind"] == "branch"
+    assert [h["code"] for h in BRANCH_SEED["hazards"]] == [h["code"] for h in SEED["hazards"]]
+    short = {h["no"]: h["short_name"] for h in BRANCH_SEED["hazards"]}
+    assert (short[3], short[15], short[28]) == ("Gempabumi", "Anacaman/ Ledakan Bom", "Hacker")
+    assert BRANCH_SEED["guides"] == SEED["guides"]
+
+
+@pytest.mark.parametrize("probability", range(1, 6))
+@pytest.mark.parametrize("impact", range(1, 6))
+def test_every_branch_matrix_cell(probability, impact):
+    assert risk_level(CONFIG.matrix, probability, impact) == MATRIX[probability][impact - 1]
+
+
+def test_branch_hazard_is_one_residual_risk():
+    # J = MAX(historical, probability); O = MAX of the four impacts after mitigation.
+    result = rate_hazard(branch_inputs(2, 5, 1, 2, NA, 1), CONFIG.matrix, "branch")
+    assert (result.residual_probability, result.residual_impact) == (5, 2)
+    assert result.residual_level == "High"  # Medium on the HO matrix
+    assert (result.gross_probability, result.gross_impact, result.gross_level) == (None,) * 3
+    assert result.is_rated
+
+
+def test_branch_not_applicable_and_blank():
+    not_applicable = rate_hazard(branch_inputs(NA, NA, NA, NA, NA, NA), CONFIG.matrix, "branch")
+    assert not_applicable.residual_level is None
+    assert not_applicable.is_rated
+
+    blank = rate_hazard(branch_inputs(1, None, 1, 1, 1, 1), CONFIG.matrix, "branch")
+    assert blank.residual_probability is None
+    assert not blank.is_rated
+
+
+def test_branch_issues():
+    inputs = branch_inputs(1, 1, 1, 1, 1, 1)
+    result = rate_hazard(inputs, CONFIG.matrix, "branch")
+    # The branch workbook asks for the mitigation of every applicable hazard, even 1 x 1.
+    assert [i.field for i in hazard_issues(inputs, {}, result, "branch")] == ["mitigation"]
+
+    high = branch_inputs(3, 1, 5, 1, 1, 1)
+    result = rate_hazard(high, CONFIG.matrix, "branch")
+    # A High risk needs no action plan (it is optional).
+    assert result.residual_level == "High"
+    assert hazard_issues(high, {"mitigation": "APAR"}, result, "branch") == []
+
+    partial = branch_inputs(None, 2, NA, NA, NA, NA)
+    result = rate_hazard(partial, CONFIG.matrix, "branch")
+    fields = [i.field for i in hazard_issues(partial, {}, result, "branch")]
+    assert fields == ["historical"]
+    assert hazard_warnings(result) == []
+
+
+def test_branch_summary_has_only_the_residual_risk():
+    results = {
+        "H01": rate_hazard(branch_inputs(1, 1, 3, 1, 1, 1), CONFIG.matrix, "branch"),
+        "H03": rate_hazard(branch_inputs(3, 2, 2, 3, 1, 2), CONFIG.matrix, "branch"),
+    }
+    summary = summarise(CONFIG, results, {})
+    assert set(summary.counts) == set(summary.heat_maps) == {"residual"}
+    assert summary.counts["residual"] == {
+        "Low": 1, "Medium": 1, "High": 0, "not_applicable": 0, "unrated": 31,
+    }  # fmt: skip
+    assert summary.heat_maps["residual"] == {(1, 3): ["H01"], (3, 3): ["H03"]}
+    assert summary.highest_gross_level is None
+    assert summary.highest_residual_level == "Medium"
+
+
+# --- API --------------------------------------------------------------------------------------
+
+
+def test_branch_formula(ra):
+    formula = ra.get("/api/ra/formula?kind=branch").json
+    assert (formula["code"], formula["kind"]) == ("branch-2025-r4", "branch")
+    assert formula["inputs"] == list(KIND_INPUTS["branch"])
+    assert formula["signoff_roles"] == ["prepared_by", "approved_by", "reviewed_by"]
+    assert formula["categories"][0]["hazards"][2]["short_name"] == "Gempabumi"
+    assert formula["matrix"][1] == {"probability": 5, "impact": 2, "level": "High"}
+    assert "HIGH" in formula["risk_summary_note"]
+
+    head_office = ra.get("/api/ra/formula").json
+    assert head_office["kind"] == "head_office"
+    assert len(head_office["signoff_roles"]) == 4
+    assert ra.get("/api/ra/formula?kind=region").status_code == 422
+
+
+def test_branch_formula_missing(signed_in):
+    seed_ra_formula()
+    assert signed_in.get("/api/ra/formula?kind=branch").status_code == 503
+
+
+def test_branch_locations_are_a_separate_register(ra):
+    branch = create_branch(ra, name="Griya Niaga 2")
+    assert (branch["kind"], branch["region"]) == ("branch", "Region Jabar")
+    # The same name is fine in the other register, not twice in one.
+    ho = ra.post(LOCATIONS, json={"name": "Griya Niaga 2"})
+    assert ho.status_code == 201
+    assert ho.json["kind"] == "head_office"
+    again = ra.post(LOCATIONS, json={**BRANCH, "name": "griya niaga 2"})
+    assert again.json["details"] == {"name": "A branch with this name already exists."}
+
+    assert [r["id"] for r in ra.get(f"{LOCATIONS}?kind=branch").json["items"]] == [branch["id"]]
+    assert [r["id"] for r in ra.get(LOCATIONS).json["items"]] == [ho.json["id"]]
+    assert ra.get(f"{LOCATIONS}?kind=branch&q=jabar").json["items"][0]["id"] == branch["id"]
+
+
+def test_branch_region_is_required(ra):
+    missing = ra.post(LOCATIONS, json={**BRANCH, "region": " "})
+    assert missing.status_code == 422
+    assert "region" in missing.json["details"]
+    branch = create_branch(ra)
+    cleared = ra.put(f"{LOCATIONS}/{branch['id']}", json={"region": None})
+    assert cleared.json["details"] == {"region": "Required."}
+    # The kind is fixed once created.
+    assert ra.put(f"{LOCATIONS}/{branch['id']}", json={"kind": "head_office"}).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("part", "body"),
+    [
+        ("occupants", {"occupants": []}),
+        ("recovery-team", {"members": []}),
+        ("call-tree", {"entries": []}),
+    ],
+)
+def test_branches_have_no_lcp(ra, part, body):
+    branch = create_branch(ra)
+    response = ra.put(f"{LOCATIONS}/{branch['id']}/{part}", json=body)
+    assert response.status_code == 422
+    assert "location" in response.json["details"]
+
+
+def test_branch_contacts(ra):
+    branch = create_branch(ra)
+    contacts = {"contacts": [{"kind": "police", "name": "Polsek Bogor Tengah"}]}
+    response = ra.put(f"{LOCATIONS}/{branch['id']}/contacts", json=contacts)
+    assert response.status_code == 200
+    assert response.json["contacts"][0]["name"] == "Polsek Bogor Tengah"
+
+
+def test_branch_assessment(ra):
+    branch = create_branch(ra)
+    assessment = create(ra, location_id=branch["id"])
+    assert assessment["kind"] == "branch"
+    assert assessment["formula_version"] == "branch-2025-r4"
+    assert assessment["ref_no"] == "RAB-2025-0001"
+    assert set(assessment["summary"]["heat_maps"]) == {"residual"}
+    # The HO register numbers its own assessments.
+    ho = ra.post(LOCATIONS, json={"name": "Menara"}).json
+    assert create(ra, location_id=ho["id"])["ref_no"] == "RA-2025-0001"
+
+    url = f"{ASSESSMENTS}/{assessment['id']}"
+    ratings = {
+        "ratings": [
+            {"code": "H03", **branch_inputs(3, 2, 2, 3, 1, 2), "mitigation": "Jalur evakuasi"},
+            {"code": "H28", **branch_inputs(2, 5, 1, 2, "N/A", 1), "mitigation": "Firewall"},
+            {"code": "H06", **branch_inputs(3, 1, 1, 1, 1, 1)},
+        ]
+    }
+    saved = ra.put(f"{url}/ratings", json=ratings)
+    assert saved.status_code == 200, saved.json
+    rows = {row["code"]: row for row in saved.json["ratings"]}
+    assert set(rows["H03"]) >= set(KIND_INPUTS["branch"])
+    assert "monetary" not in rows["H03"]
+    assert "residual_probability" not in rows["H03"]
+    assert rows["H03"]["result"]["residual_level"] == "Medium"
+    h28 = rows["H28"]["result"]
+    assert (h28["residual_probability"], h28["residual_impact"]) == (5, 2)
+    assert (h28["residual_level"], h28["gross_level"], h28["is_rated"]) == ("High", None, True)
+    assert rows["H28"]["issues"] == []
+    assert [i["field"] for i in rows["H06"]["issues"]] == ["mitigation"]
+
+    summary = saved.json["summary"]
+    assert heat_map_cells(summary["heat_maps"]["residual"]) == {
+        (5, 2): ["H28"], (3, 3): ["H03"], (3, 1): ["H06"],
+    }  # fmt: skip
+    assert summary["counts"]["residual"]["High"] == 1
+    assert summary["highest_residual_level"] == "High"
+
+    listed = ra.get(f"{ASSESSMENTS}?kind=branch").json
+    assert [row["id"] for row in listed["items"]] == [assessment["id"]]
+    assert listed["items"][0]["location"]["region"] == "Region Jabar"
+    assert listed["items"][0]["highest_residual_level"] == "High"
+    assert assessment["id"] not in [row["id"] for row in ra.get(ASSESSMENTS).json["items"]]
+
+
+def test_branch_ratings_reject_head_office_inputs(ra):
+    assessment = create(ra, location_id=create_branch(ra)["id"])
+    url = f"{ASSESSMENTS}/{assessment['id']}/ratings"
+    body = {"ratings": [{"code": "H01", "monetary": 2, "residual_probability": 1}]}
+    response = ra.put(url, json=body)
+    assert response.status_code == 422
+    assert set(response.json["details"]) == {
+        "ratings.H01.monetary",
+        "ratings.H01.residual_probability",
+    }
+
+
+def test_branch_signoff_roles(ra):
+    branch = create(ra, location_id=create_branch(ra)["id"])
+    url = f"{ASSESSMENTS}/{branch['id']}"
+    alan = user_id(ALAN)
+    signoffs = [
+        {"role": "prepared_by", "signer_id": alan, "designation": "BOSM"},
+        {"role": "approved_by", "signer_id": alan, "designation": "BM"},
+        {"role": "reviewed_by", "signer_id": alan, "designation": "NRSOH"},
+    ]
+    saved = ra.put(url, json={"signoffs": signoffs})
+    assert saved.status_code == 200
+    assert {row["role"] for row in saved.json["signoffs"]} == {s["role"] for s in signoffs}
+    wrong = ra.put(url, json={"signoffs": [{"role": "acknowledged_by_bcm", "signer_id": alan}]})
+    assert wrong.json["details"] == {
+        "signoffs.acknowledged_by_bcm": "Not a sign-off role of this assessment."
+    }
+
+    ho = create(ra, location_id=ra.post(LOCATIONS, json={"name": "Menara"}).json["id"])
+    wrong = ra.put(f"{ASSESSMENTS}/{ho['id']}", json={"signoffs": [{"role": "approved_by"}]})
+    assert wrong.status_code == 422
+
+
+def test_branch_copy_from_previous_cycle(ra):
+    branch = create_branch(ra)
+    first = create(ra, location_id=branch["id"])
+    url = f"{ASSESSMENTS}/{first['id']}/ratings"
+    ra.put(url, json={"ratings": [{"code": "H01", **branch_inputs(1, 2, 1, 1, 1, 1)}]})
+    second = create(
+        ra,
+        location_id=branch["id"],
+        period_year=2026,
+        assessment_date="2026-03-01",
+        copy_from_id=first["id"],
+    )
+    assert second["ref_no"] == "RAB-2026-0001"
+    assert second["lic_name"] == TEAM["lic_name"]
+    assert second["ratings"][0]["probability"] == 2
+
+
+def test_branch_calculate(ra):
+    body = {"ratings": [{"code": "H28", **branch_inputs(2, 5, 1, 2, "N/A", 1)}]}
+    result = ra.post("/api/ra/calculate?kind=branch", json=body).json["results"]["H28"]
+    assert result["result"]["residual_level"] == "High"
+    ho = ra.post("/api/ra/calculate?kind=branch", json={"ratings": [{"code": "H01", "human": 1}]})
+    assert ho.status_code == 422
+
+
+def test_assessment_needs_the_formula_of_its_kind(signed_in):
+    seed_ra_formula()
+    branch = signed_in.post(LOCATIONS, json=BRANCH).json
+    body = {"location_id": branch["id"], "period_year": 2025, "assessment_date": "2025-03-10"}
+    assert signed_in.post(ASSESSMENTS, json={**body, **TEAM}).status_code == 503

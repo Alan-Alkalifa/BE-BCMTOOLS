@@ -7,6 +7,10 @@ from sqlalchemy import URL
 DEPLOYED_ENVS = {"dev", "test", "prod"}
 
 GRAPH_SCOPES = ["User.Read", "Mail.Send"]
+OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+OSM_ATTRIBUTION = (
+    '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+)
 
 
 def _required(name: str) -> str:
@@ -68,4 +72,10 @@ def load_config() -> dict:
         "ENTRA_CLIENT_ID": entra("ENTRA_CLIENT_ID"),
         "ENTRA_CLIENT_SECRET": entra("ENTRA_CLIENT_SECRET"),
         "GRAPH_SCOPES": GRAPH_SCOPES,
+        # RA location maps: a raster tile server ({z}/{x}/{y} URL) and its required attribution.
+        # OpenStreetMap's own tiles suit light internal use; production can point at a
+        # company-approved provider without rebuilding the frontend.
+        "MAP_TILE_URL": os.getenv("MAP_TILE_URL", OSM_TILES),
+        "MAP_TILE_ATTRIBUTION": os.getenv("MAP_TILE_ATTRIBUTION", OSM_ATTRIBUTION),
+        "MAP_MAX_ZOOM": int(os.getenv("MAP_MAX_ZOOM", "19")),
     }

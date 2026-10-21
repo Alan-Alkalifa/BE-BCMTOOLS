@@ -14,7 +14,15 @@ from app.models.ra import NOT_APPLICABLE, RATING_INPUTS, RATING_TEXT_FIELDS
 from app.services.ra.calculator import RiskConfig
 
 ROOT = Path(__file__).resolve().parents[1]
-SEED = json.loads((ROOT / "migrations/data/ra_formula_v2025_4.json").read_text(encoding="utf-8"))
+SEEDS = {
+    kind: json.loads((ROOT / "migrations/data" / name).read_text(encoding="utf-8"))
+    for kind, name in (
+        ("head_office", "ra_formula_v2025_4.json"),
+        ("branch", "ra_formula_branch_v2025_4.json"),
+    )
+}
+SEED = SEEDS["head_office"]
+BRANCH_SEED = SEEDS["branch"]
 # The 2025 workbook as filled in for Griya CIMB Niaga 2, with the workbook's own computed ratings.
 SAMPLE = json.loads((ROOT / "tests/data/ra_sample_griya_niaga_2.json").read_text(encoding="utf-8"))
 
@@ -40,20 +48,24 @@ def sample_ratings_body() -> list[dict]:
     ]  # fmt: skip
 
 
-def config_from_seed() -> RiskConfig:
+def config_from_seed(kind: str = "head_office") -> RiskConfig:
+    seed = SEEDS[kind]
     return RiskConfig(
-        hazards=tuple(h["code"] for h in SEED["hazards"]),
-        matrix={(m["probability"], m["impact"]): m["level"] for m in SEED["matrix"]},
+        hazards=tuple(h["code"] for h in seed["hazards"]),
+        matrix={(m["probability"], m["impact"]): m["level"] for m in seed["matrix"]},
+        kind=kind,
     )
 
 
-def seed_ra_formula() -> RaFormulaVersion:
+def seed_ra_formula(kind: str = "head_office") -> RaFormulaVersion:
+    """The workbook formula of the given kind, as the seed migrations load it."""
+    SEED = SEEDS[kind]  # noqa: N806
     version = RaFormulaVersion(
         is_active=True,
         instructions="\n".join(SEED["instructions"]),
         signoff_statement=SEED["signoff_statement"],
         risk_summary_note=SEED["risk_summary_note"],
-        **SEED["version"],
+        **{"kind": kind, **SEED["version"]},
     )
     categories = {}
     for c in SEED["categories"]:

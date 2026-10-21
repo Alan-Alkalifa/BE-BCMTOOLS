@@ -15,6 +15,7 @@ from .ra import (
     RaRecoveryTeamMember,
     RaRiskMatrix,
     RaSignoff,
+    RaSignoffEvent,
 )
 from .scca import (
     SccaAnswer,
@@ -47,6 +48,7 @@ __all__ = [
     "RaRecoveryTeamMember",
     "RaRiskMatrix",
     "RaSignoff",
+    "RaSignoffEvent",
     "SccaAnswer",
     "SccaAssessment",
     "SccaCategoryMatrix",

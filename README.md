@@ -235,6 +235,9 @@ All configuration comes from environment variables, read once in `app/config.py`
 | `API_DOCS_ENABLED` | No | `true` | Serve Swagger UI at `/api/docs/`. Default `true`, except `false` when `APP_ENV=prod`. |
 | `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Applies to the app and gunicorn. Default `INFO`. |
 | `APP_VERSION` | No | | Set at image build time to the git commit; returned by `/api/health`. |
+| `MAP_TILE_URL` | No | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Raster tile server for the RA location maps (`{z}/{x}/{y}` template). Default OpenStreetMap, which suits light internal use; point it at a company-approved provider for production. The frontend reads it from `/api/ra/map-settings`, so no rebuild is needed. |
+| `MAP_TILE_ATTRIBUTION` | No | | HTML attribution the tile provider requires. Default the OpenStreetMap credit. |
+| `MAP_MAX_ZOOM` | No | `19` | Highest zoom the tile server offers. |
 
 ¹ Unless `DATABASE_URL` is set. ² In `dev`, `test` and `prod`.
 
@@ -450,9 +453,23 @@ The template is the official workbook, `app/services/scca/reports/templates/scca
 
 ## RA module
 
-The Risk Assessment Location module reproduces the workbook *HO Risk Assessment Location – Version 2025 – r4* (the Location Risk Profile, LRP, scorecard). A **location** (an office building such as Griya CIMB Niaga 2) is kept once, with its **building profile**: the emergency contacts of Section B and the Location Continuity Plan (LCP) sheets — the units working in the building (Section C) with their business continuity strategy (Section F, same rows), the recovery team and the call tree. The profile is kept up to date on the location and shared by all of its RA cycles. Each RA cycle is an **assessment** of that location for a period (year), with the Location Incident Coordinator (LIC) and Commander (LICOM), the 33-hazard questionnaire of Section D, the gross and residual heat maps, the risk summary and four sign-offs. Sign-offs are names only; there is no approval workflow yet.
+The Risk Assessment Location module reproduces the workbook *HO Risk Assessment Location – Version 2025 – r4* (the Location Risk Profile, LRP, scorecard). A **location** (an office building such as Griya CIMB Niaga 2) is kept once, with its **building profile**: the emergency contacts of Section B and the Location Continuity Plan (LCP) sheets — the units working in the building (Section C) with their business continuity strategy (Section F, same rows), the recovery team and the call tree. The profile is kept up to date on the location and shared by all of its RA cycles. Each RA cycle is an **assessment** of that location for a period (year), with the Location Incident Coordinator (LIC) and Commander (LICOM), the 33-hazard questionnaire of Section D, the gross and residual heat maps, the risk summary and four sign-offs, approved in turn by assigned BCM Tools users (see *Sign-off workflow*).
 
 Because the profile lives on the location, an assessment always shows the building's current profile; it isn't frozen per year. Excel/PDF downloads are planned next.
+
+The location incident team — LIC and LICOM, name and phone — is required on every assessment: it is asked for when the assessment is created (or copied from the earlier cycle) and can be changed but not cleared.
+
+**RA Branch** is the same module for branches, from the workbook *Risk Assessment Location – Version 2025-2026 – Cabang rev4*. It shares every table and endpoint; formula versions and locations have a `kind` (`head_office` or `branch`) and list endpoints take `?kind=branch`. The differences, all decided by the kind:
+
+| | RA (`head_office`) | RA Branch (`branch`) |
+|---|---|---|
+| Location | Building: name, address | Branch: name, address, region (required) |
+| Profile | Contacts and the LCP sheets | Contacts only (the LCP endpoints answer `422`) |
+| LIC / LICOM | Location incident commander / alternate | The BOSM / the NRSOH |
+| Ratings | Gross and after mitigation (eleven inputs) | One risk: Historical, Probability and the four impacts after mitigation (six inputs) |
+| Matrix | RA Summary sheet | Rating Code sheet |
+| Sign-offs | Prepared, acknowledged by unit, reviewed, acknowledged by BCM | Prepared (BOSM), approved (BM), reviewed (NRSOH) |
+| Reference | `RA-<period>-NNNN` | `RAB-<period>-NNNN` |
 
 ### Scoring
 
@@ -471,23 +488,48 @@ Each hazard has eleven ratings: Historical occurrence, Probability of occurrence
    | 1 | Low | Low | Medium | Medium | Medium |
 
    The workbook's heat map colours Probability 2 × Impact 5 red, but its RA Summary table (used here, as agreed with BCM) says Medium.
-4. Issues: an empty rating; a probability without an impact (or the reverse); missing existing mitigation, unless the gross risk is 1 × 1 or not applicable (the workbook's note under the questionnaire); and a High residual risk without an action plan (the Risk Summary: residual risk above Medium is followed up through CIM). Issues never block saving. An assessment is **complete** when all 33 hazards are rated without issues.
+4. Issues: an empty rating; a probability without an impact (or the reverse); and missing existing mitigation, unless the gross risk is 1 × 1 or not applicable (the workbook's note under the questionnaire). The action plan is optional, also for a High residual risk; the summary still points High residual risks to CIM follow-up (the workbook's Risk Summary note). Issues never block saving. An assessment is **complete** when all 33 hazards are rated without issues.
 5. Warnings (informational): an after-mitigation rating higher than the gross one.
+
+**RA Branch** rates one risk per hazard (the Cabang workbook's LRP(rating) sheet): probability = the higher of Historical and Probability (column J), impact = the highest of the four impacts after mitigation (column O), and the level from the branch matrix (Rating Code sheet). The same `N/A` and empty rules apply. Existing mitigation is needed for every applicable hazard (the branch workbook has no 1 × 1 exception); the action plan is optional. There are no warnings. Branch ratings are stored in the same columns: `historical`, `probability` and `residual_monetary` … `residual_infrastructure`; the gross impact and after-mitigation probability columns stay empty.
+
+   | Probability \ Impact | 1 | 2 | 3 | 4 | 5 |
+   |---|---|---|---|---|---|
+   | 5 | Medium | High | High | High | High |
+   | 4 | Medium | Medium | High | High | High |
+   | 3 | Medium | Medium | Medium | Medium | High |
+   | 2 | Low | Low | Medium | Medium | Medium |
+   | 1 | Low | Low | Low | Medium | Medium |
+
+`tests/test_ra_branch.py` checks every cell of the branch matrix and the branch rules end to end.
 
 `app/services/ra/calculator.py` is pure (no Flask or database). `tests/test_ra_calculator.py` checks every matrix cell and that the Griya CIMB Niaga 2 sample (`tests/data/ra_sample_griya_niaga_2.json`, taken from the workbook) lands in the same cells of both heat maps as in the workbook. `tests/test_ra_lcp.py` saves the sample's contacts, occupants, recovery team and call tree on a location and checks the employee total against the workbook's TOTAL row (1,725).
 
+### Sign-off workflow
+
+An assessment is `draft`, `in_signoff` or `approved` (`app/services/ra/signoff.py`).
+
+1. **Assign signers (draft).** Each sign-off role gets a BCM Tools user — someone who has signed in at least once — with a designation (their job title by default), through `PUT /api/ra/assessments/{id}` `signoffs: [{role, signer_id, designation}]`. "Copy from previous assessment" keeps last cycle's signers.
+2. **Submit.** `POST …/submit` needs a complete assessment (every hazard rated without open issues) and a signer for every role. The assessment is locked: details, LIC/LICOM, ratings and signers can't change (422 with `details.status`). The location profile stays editable; it belongs to the location.
+3. **Approve in order.** HO: prepared by → acknowledged by (unit) → reviewed by → acknowledged by (BCM). Branch: prepared by (BOSM) → approved by (BM) → reviewed by (NRSOH). `POST …/approve` (optional comment) is allowed for the signer of the current role or a `BCM.Admin` on their behalf (403 otherwise); it records the approval time and date and who pressed it. The last approval makes the assessment `approved`, locked for good.
+4. **Return.** `POST …/return` with a required comment, by the current signer or a `BCM.Admin` (who can also reopen an approved assessment), sends it back to `draft`, clears the approvals and keeps the signers. The comment shows on the assessment until it is submitted again.
+
+Every step is kept in `ra_signoff_events`. `GET /api/ra/assessments?awaiting=me` lists the assessments whose current step is the signed-in user's; `?status=` filters by status. Only drafts can be deleted by their creator; a `BCM.Admin` can delete any assessment. There are no e-mail notifications yet.
+
 ### Formula versions
 
-Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), the risk matrix and the suggested mitigation strategies (Table 4) are stored in `ra_formula_versions` and its child tables. The migration `2026_10_19_0350-5b7e3d2c9a41_seed_ra_formula_2025_r4` loads `migrations/data/ra_formula_v2025_4.json`, extracted from the workbook. Hazards have stable codes (`H01`–`H33`), so "copy from the previous assessment" also works across versions.
+Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), the risk matrix and the suggested mitigation strategies (Table 4) are stored in `ra_formula_versions` and its child tables. The migration `2026_10_19_0350-5b7e3d2c9a41_seed_ra_formula_2025_r4` loads `migrations/data/ra_formula_v2025_4.json`, extracted from the workbook. Hazards have stable codes (`H01`–`H33`), so "copy from the previous assessment" also works across versions. RA Branch has its own version, `branch-2025-r4`, seeded by `2026_10_20_0310-3fa9b6e0c172_seed_ra_branch_formula_2025_r4` from `migrations/data/ra_formula_branch_v2025_4.json` (the HO hazards and Lampiran tables, which are identical in both workbooks, with the branch short names, instructions, sign-off statement, CIM note and matrix). Each kind has one active version.
 
 ### Tables
 
 | Table | Contents |
 |---|---|
-| `ra_locations` | Name (unique), address, active flag |
-| `ra_assessments` | Location, period, `RA-<period>-NNNN` reference, dates, LIC/LICOM, result snapshot (rated count, highest gross and residual level, completed at) |
+| `ra_formula_versions` | Code, kind, name, active flag, instructions, sign-off statement, risk summary note |
+| `ra_locations` | Kind, name (unique per kind), address, region (branches), map pin (`latitude`, `longitude`, WGS 84, six decimals, both or neither), active flag |
+| `ra_assessments` | Location, period, `RA-<period>-NNNN` / `RAB-<period>-NNNN` reference, dates, LIC/LICOM, result snapshot (rated count, highest gross and residual level, completed at), sign-off status, current role, submitted / approved / returned (with comment) |
 | `ra_ratings` | One row per hazard: the eleven ratings (0 = N/A, `NULL` = empty), mitigation, action plan, CIM reference, computed gross and residual ratings and levels |
-| `ra_signoffs` | Prepared by (LIC), acknowledged by (unit), reviewed by (Alt. LICOM), acknowledged by (BCM) |
+| `ra_signoffs` | One row per role — HO: prepared by (LIC), acknowledged by (unit), reviewed by (Alt. LICOM), acknowledged by (BCM); branch: prepared by (BOSM), approved by (BM), reviewed by (NRSOH) — with the assigned signer (`users`), designation, and the approval (time, date, who pressed it, comment) |
+| `ra_signoff_events` | Sign-off history: submitted, approved (per role), returned, with user, comment and time |
 | `ra_location_contacts` | Section B: floor wardens, hospital, police, fire brigade, other |
 | `ra_location_occupants` | Section C (floor, directorate, unit, company, employees, disabled, pregnant and due dates, shift work) and Section F (MTD, BCP yes/no, alternate work location yes/no, remarks) for the same unit |
 | `ra_location_recovery_team` | Team (Location Recovery Team = level 1; Damage Assessment, Emergency Response and Core Support teams = level 2), role, name, mobile, home phone |
@@ -497,18 +539,22 @@ Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), th
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/ra/formula` | Active version's categories, hazards, rating guides, matrix and mitigation examples |
-| `POST` | `/api/ra/calculate` | Preview hazard results, issues and warnings without saving |
-| `GET` / `POST` | `/api/ra/locations` | List (`q`, `active`) / create |
+| `GET` | `/api/ra/formula` | Active version of a kind (`?kind=branch`; default `head_office`): its inputs, sign-off roles, categories, hazards, rating guides, matrix and mitigation examples |
+| `POST` | `/api/ra/calculate` | Preview hazard results, issues and warnings without saving (`?kind=`) |
+| `GET` | `/api/ra/map-settings` | Tile server URL, attribution and max zoom for the location maps |
+| `GET` / `POST` | `/api/ra/locations` | List (`kind`, `q`, `active`) / create (`kind`, `region` for branches) |
 | `GET` / `PUT` / `DELETE` | `/api/ra/locations/{id}` | Detail with its profile and assessments / update / delete (creator or `BCM.Admin`; `409` while it has assessments — deactivate it instead) |
 | `PUT` | `/api/ra/locations/{id}/contacts` | Replace the emergency contacts |
-| `PUT` | `/api/ra/locations/{id}/occupants` | Replace the occupants and their continuity strategy (Sections C and F); disabled and pregnant counts can't exceed employees |
+| `PUT` | `/api/ra/locations/{id}/occupants` | Head office only: replace the occupants and their continuity strategy (Sections C and F); disabled and pregnant counts can't exceed employees |
 | `PUT` | `/api/ra/locations/{id}/recovery-team` | Replace the recovery team |
 | `PUT` | `/api/ra/locations/{id}/call-tree` | Replace the call tree |
-| `GET` | `/api/ra/assessments` | Paginated list; filters `q` (location or reference), `location_id`, `year`, `level` (highest residual) |
-| `POST` | `/api/ra/assessments` | Create; one per location and period; optional `copy_from_id` copies LIC/LICOM, ratings, mitigation and action plans |
-| `GET` / `PUT` / `DELETE` | `/api/ra/assessments/{id}` | Full assessment with summary and heat maps / header, LIC/LICOM and sign-offs / delete (creator or `BCM.Admin`) |
-| `PUT` | `/api/ra/assessments/{id}/ratings` | Save hazard ratings (only the fields sent), then recompute |
+| `GET` | `/api/ra/assessments` | Paginated list of a kind; filters `q` (location or reference), `location_id`, `year`, `level` (highest residual), `status`, `awaiting=me` |
+| `POST` | `/api/ra/assessments` | Create, on the formula of the location's kind; one per location and period; LIC/LICOM required unless `copy_from_id` copies them with the ratings, mitigation and action plans |
+| `GET` / `PUT` / `DELETE` | `/api/ra/assessments/{id}` | Full assessment with summary and heat maps / header, LIC/LICOM and signers (draft only) / delete (creator while a draft, or `BCM.Admin`) |
+| `PUT` | `/api/ra/assessments/{id}/ratings` | Save hazard ratings (only the fields sent), then recompute. Draft only |
+| `POST` | `/api/ra/assessments/{id}/submit` | Submit a complete draft with every signer assigned |
+| `POST` | `/api/ra/assessments/{id}/approve` | Approve the current step (its signer or `BCM.Admin`) |
+| `POST` | `/api/ra/assessments/{id}/return` | Back to draft with a comment (current signer or `BCM.Admin`) |
 
 ## Database and migrations
 

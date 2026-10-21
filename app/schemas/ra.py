@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from ..models.ra import CALL_TREE_LEVELS, CONTACT_KINDS, RECOVERY_TEAMS, SIGNOFF_ROLES
+from ..models.ra import CALL_TREE_LEVELS, CONTACT_KINDS, KINDS, RECOVERY_TEAMS, SIGNOFF_ROLES
 
 
 def text(max_length: int | None = None, min_length: int = 0):
@@ -20,6 +20,8 @@ Long = text(20_000)
 Required = text(255, min_length=1)
 
 Count = Annotated[int, Field(ge=0, le=100_000)]
+Latitude = Annotated[float, Field(ge=-90, le=90)]
+Longitude = Annotated[float, Field(ge=-180, le=180)]
 
 # "N/A" (not applicable), 1-5, or null while not filled in yet.
 Rating = Literal["N/A"] | Annotated[int, Field(ge=1, le=5)] | None
@@ -30,16 +32,24 @@ class Schema(BaseModel):
 
 
 class LocationCreate(Schema):
+    kind: Literal[KINDS] = "head_office"
     name: Required
     address: Long | None = None
+    region: Name | None = None
+    latitude: Latitude | None = None
+    longitude: Longitude | None = None
     is_active: bool = True
 
 
 class LocationUpdate(Schema):
-    """Fields omitted from the body are left unchanged."""
+    """Fields omitted from the body are left unchanged. The kind cannot be changed. The map pin
+    is set or cleared as a pair: latitude and longitude together."""
 
     name: Required = None
     address: Long | None = None
+    region: Name | None = None
+    latitude: Latitude | None = None
+    longitude: Longitude | None = None
     is_active: bool = None
 
 
@@ -129,22 +139,33 @@ class CallTreeIn(Schema):
 
 
 class SignoffIn(Schema):
+    """Who signs a role: a BCM Tools user (users.id). The designation defaults to their job
+    title. Approvals are given through the sign-off endpoints, not here."""
+
     role: Literal[SIGNOFF_ROLES]
-    name: Name | None = None
+    signer_id: int | None = None
     designation: Name | None = None
-    signed_on: date | None = None
+
+
+class ApproveIn(Schema):
+    comment: Long | None = None
+
+
+class ReturnIn(Schema):
+    comment: text(20_000, min_length=1)
 
 
 class AssessmentUpdate(Schema):
-    """Fields omitted from the body are left unchanged."""
+    """Fields omitted from the body are left unchanged. The location incident team (LIC and
+    LICOM, name and phone) is required: it can be changed but not cleared."""
 
     period_year: Annotated[int, Field(ge=2000, le=2100)] = None
     assessment_date: date = None
     due_date: date | None = None
-    lic_name: Name | None = None
-    lic_phone: Medium | None = None
-    licom_name: Name | None = None
-    licom_phone: Medium | None = None
+    lic_name: Required = None
+    lic_phone: text(64, min_length=1) = None
+    licom_name: Required = None
+    licom_phone: text(64, min_length=1) = None
     signoffs: list[SignoffIn] | None = None
 
 

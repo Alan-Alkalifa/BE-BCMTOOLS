@@ -11,9 +11,16 @@ from ...models import (
     RaSignoff,
     User,
 )
-from ...models.ra import NOT_APPLICABLE, RATING_INPUTS, RATING_TEXT_FIELDS
+from ...models.ra import (
+    KIND_INPUTS,
+    NOT_APPLICABLE,
+    RATING_INPUTS,
+    RATING_TEXT_FIELDS,
+    REF_PREFIXES,
+)
 from ...schemas.ra import AssessmentCreate, AssessmentUpdate, RatingIn
-from ..common import add_years, next_ref_no, reject_duplicates
+from ..common import add_years, blank, next_ref_no, reject_duplicates
+from . import signoff
 from .calculator import (
     HazardResult,
     Issue,
@@ -35,7 +42,8 @@ HEADER_FIELDS = {
     "licom_name",
     "licom_phone",
 }
-COPIED_HEADER_FIELDS = ("lic_name", "lic_phone", "licom_name", "licom_phone")
+# The location incident team: LIC and LICOM (for branches the BOSM and the NRSOH).
+TEAM_FIELDS = ("lic_name", "lic_phone", "licom_name", "licom_phone")
 
 
 @dataclass(frozen=True)
@@ -55,14 +63,26 @@ def to_api(value):
 
 
 def list_assessments(
+    kind: str,
     q: str | None,
     location_id: int | None,
     year: int | None,
     level: str | None,
     page: int,
     per_page: int,
+    status: str | None = None,
+    awaiting_user: User | None = None,
 ):
-    query = db.select(RaAssessment).join(RaAssessment.location)
+    """`awaiting_user`: only assessments whose current sign-off step is theirs."""
+    query = db.select(RaAssessment).join(RaAssessment.location).where(RaLocation.kind == kind)
+    if status:
+        query = query.where(RaAssessment.status == status)
+    if awaiting_user is not None:
+        query = query.join(
+            RaSignoff,
+            (RaSignoff.assessment_id == RaAssessment.id)
+            & (RaSignoff.role == RaAssessment.current_signoff_role),
+        ).where(RaAssessment.status == "in_signoff", RaSignoff.signer_id == awaiting_user.id)
     if q:
         term = f"%{q}%"
         query = query.where(RaLocation.name.ilike(term) | RaAssessment.ref_no.ilike(term))
@@ -77,8 +97,9 @@ def list_assessments(
 
 
 def create(data: AssessmentCreate, version: RaFormulaVersion, user: User | None) -> RaAssessment:
+    """`version` is the active formula of the location's kind."""
     location = db.session.get(RaLocation, data.location_id)
-    if location is None or not location.is_active:
+    if location is None or not location.is_active or location.kind != version.kind:
         raise ValidationFailed({"location_id": "Choose an active location."})
 
     with db.session.no_autoflush:
@@ -91,25 +112,31 @@ def create(data: AssessmentCreate, version: RaFormulaVersion, user: User | None)
 def _build(data: AssessmentCreate, version, location: RaLocation, user: User | None):
     # The location is attached last: attaching it adds the assessment to the session, and a
     # validation error must not leave a half-built assessment behind.
-    assessment = RaAssessment(formula_version=version, created_by=user, updated_by=user)
+    assessment = RaAssessment(
+        formula_version=version, status="draft", created_by=user, updated_by=user
+    )
     source = _copy_source(data.copy_from_id, location)
     if source is not None:
-        for field in COPIED_HEADER_FIELDS:
+        for field in TEAM_FIELDS:
             setattr(assessment, field, getattr(source, field))
     _apply_header(assessment, data, data.model_fields_set - {"location_id", "copy_from_id"})
+    _check_team(assessment)
     _check_period(assessment, location.id)
     _apply_due_date(assessment, "due_date" in data.model_fields_set)
-    assessment.ref_no = next_ref_no(RaAssessment.ref_no, f"RA-{assessment.period_year}-")
-    if data.signoffs is not None:
-        _upsert_signoffs(assessment, data.signoffs)
+    prefix = f"{REF_PREFIXES[version.kind]}-{assessment.period_year}-"
+    assessment.ref_no = next_ref_no(RaAssessment.ref_no, prefix)
     if source is not None:
         _copy_children(assessment, source)
+        signoff.copy_signers(assessment, source)
+    if data.signoffs is not None:
+        signoff.assign(assessment, data.signoffs)
     recompute(assessment)
     assessment.location = location
     return assessment
 
 
 def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) -> RaAssessment:
+    signoff.ensure_draft(assessment)
     fields = data.model_fields_set
     with db.session.no_autoflush:
         _apply_header(assessment, data, fields - {"signoffs"})
@@ -118,18 +145,16 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
         if fields & {"assessment_date", "due_date"}:
             _apply_due_date(assessment, "due_date" in fields)
         if data.signoffs is not None:
-            _upsert_signoffs(assessment, data.signoffs)
+            signoff.assign(assessment, data.signoffs)
     return _save(assessment, user)
 
 
 def set_ratings(assessment: RaAssessment, items: list[RatingIn], user: User | None):
+    signoff.ensure_draft(assessment)
     reject_duplicates("ratings", [item.code for item in items])
-    hazards = {hazard.code: hazard for hazard in assessment.formula_version.hazards}
-    unknown = {
-        f"ratings.{item.code}": "Unknown hazard." for item in items if item.code not in hazards
-    }
-    if unknown:
-        raise ValidationFailed(unknown)
+    version = assessment.formula_version
+    hazards = {hazard.code: hazard for hazard in version.hazards}
+    check_ratings(items, set(hazards), version.kind)
 
     existing = {row.hazard.code: row for row in assessment.ratings}
     for item in items:
@@ -144,16 +169,31 @@ def set_ratings(assessment: RaAssessment, items: list[RatingIn], user: User | No
     return _save(assessment, user)
 
 
+def check_ratings(items: list[RatingIn], codes: set[str], kind: str) -> None:
+    """Unknown hazards, and inputs the workbook of this kind does not have (branches have no
+    gross impacts and no separate after-mitigation probability)."""
+    errors = {}
+    unused = set(RATING_INPUTS) - set(KIND_INPUTS[kind])
+    for item in items:
+        if item.code not in codes:
+            errors[f"ratings.{item.code}"] = "Unknown hazard."
+        for name in sorted(unused & item.model_fields_set):
+            if getattr(item, name) is not None:
+                errors[f"ratings.{item.code}.{name}"] = "Not rated in a branch assessment."
+    if errors:
+        raise ValidationFailed(errors)
+
+
 def evaluate(assessment: RaAssessment) -> Evaluation:
     """Results, issues and warnings per rated hazard, and the assessment summary."""
     config = load_config(assessment.formula_version)
     results, issues, warnings = {}, {}, {}
     for row in assessment.ratings:
         code = row.hazard.code
-        inputs = {name: getattr(row, name) for name in RATING_INPUTS}
+        inputs = {name: getattr(row, name) for name in KIND_INPUTS[config.kind]}
         texts = {name: getattr(row, name) for name in RATING_TEXT_FIELDS}
-        results[code] = rate_hazard(inputs, config.matrix)
-        issues[code] = hazard_issues(inputs, texts, results[code])
+        results[code] = rate_hazard(inputs, config.matrix, config.kind)
+        issues[code] = hazard_issues(inputs, texts, results[code], config.kind)
         warnings[code] = hazard_warnings(results[code])
     return Evaluation(results, issues, warnings, summarise(config, results, issues))
 
@@ -176,8 +216,11 @@ def recompute(assessment: RaAssessment) -> Evaluation:
 
 
 def can_delete(assessment: RaAssessment, entra_oid: str, roles: list[str]) -> bool:
+    """The creator while it is a draft, or a BCM.Admin at any time."""
+    if ADMIN_ROLE in roles:
+        return True
     creator = assessment.created_by
-    return ADMIN_ROLE in roles or (creator is not None and creator.entra_oid == entra_oid)
+    return assessment.status == "draft" and creator is not None and creator.entra_oid == entra_oid
 
 
 def delete(assessment: RaAssessment) -> None:
@@ -194,6 +237,12 @@ def _save(assessment: RaAssessment, user: User | None) -> RaAssessment:
 def _apply_header(assessment: RaAssessment, data, fields: set[str]) -> None:
     for field in fields & HEADER_FIELDS:
         setattr(assessment, field, getattr(data, field))
+
+
+def _check_team(assessment: RaAssessment) -> None:
+    missing = {field: "Required." for field in TEAM_FIELDS if blank(getattr(assessment, field))}
+    if missing:
+        raise ValidationFailed(missing)
 
 
 def _check_period(assessment: RaAssessment, location_id: int) -> None:
@@ -219,19 +268,6 @@ def _apply_due_date(assessment: RaAssessment, chosen: bool) -> None:
         raise ValidationFailed({"due_date": "Cannot be before the assessment date."})
 
 
-def _upsert_signoffs(assessment: RaAssessment, items) -> None:
-    reject_duplicates("signoffs", [item.role for item in items])
-    existing = {row.role: row for row in assessment.signoffs}
-    for item in items:
-        values = item.model_dump()
-        row = existing.get(item.role)
-        if row is None:
-            assessment.signoffs.append(RaSignoff(**values))
-        else:
-            for name, value in values.items():
-                setattr(row, name, value)
-
-
 def _copy_source(source_id: int | None, location: RaLocation) -> RaAssessment | None:
     if source_id is None:
         return None
@@ -250,5 +286,6 @@ def _copy_children(assessment: RaAssessment, source: RaAssessment) -> None:
         hazard = hazards.get(row.hazard.code)
         if hazard is None:
             continue
-        values = {name: getattr(row, name) for name in (*RATING_INPUTS, *RATING_TEXT_FIELDS)}
+        inputs = KIND_INPUTS[assessment.formula_version.kind]
+        values = {name: getattr(row, name) for name in (*inputs, *RATING_TEXT_FIELDS)}
         assessment.ratings.append(RaRating(hazard=hazard, **values))

@@ -140,13 +140,11 @@ def test_other_gross_risks_need_mitigation():
     assert hazard_issues(inputs, {"mitigation": "Genset"}, result) == []
 
 
-def test_high_residual_needs_action_plan():
+def test_action_plan_is_optional():
     inputs = full(4, residual_probability=4, residual_monetary=4)
     result = rate_hazard(inputs, CONFIG.matrix)
     assert result.residual_level == "High"
-    fields = [i.field for i in hazard_issues(inputs, {"mitigation": "x"}, result)]
-    assert fields == ["action_plan"]
-    assert hazard_issues(inputs, {"mitigation": "x", "action_plan": "CIM-1"}, result) == []
+    assert hazard_issues(inputs, {"mitigation": "x"}, result) == []
 
 
 def test_residual_above_gross_is_a_warning():

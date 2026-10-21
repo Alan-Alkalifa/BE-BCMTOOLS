@@ -7,6 +7,12 @@ from tests.ra_seed import SAMPLE, sample_ratings_body, seed_ra_formula
 from tests.test_ra_calculator import GROSS_HEAT_MAP, RESIDUAL_HEAT_MAP
 
 ASSESSMENTS = "/api/ra/assessments"
+TEAM = {
+    "lic_name": "Budi Santoso",
+    "lic_phone": "0812-1111-2222",
+    "licom_name": "Sari Dewi",
+    "licom_phone": "0813-3333-4444",
+}
 
 
 @pytest.fixture
@@ -27,6 +33,8 @@ def create(client, location_id=None, **fields):
     if location_id is None:
         location_id = create_location(client)["id"]
     body = {"location_id": location_id, "period_year": 2025, "assessment_date": "2025-03-10"}
+    if "copy_from_id" not in fields:  # a copy brings the team of the earlier cycle
+        body.update(TEAM)
     response = client.post(ASSESSMENTS, json={**body, **fields})
     assert response.status_code == 201, response.json
     return response.json
@@ -152,7 +160,12 @@ def test_create_validation(ra):
     create(ra, location_id=location["id"])
     again = ra.post(
         ASSESSMENTS,
-        json={"location_id": location["id"], "period_year": 2025, "assessment_date": "2025-06-01"},
+        json={
+            "location_id": location["id"],
+            "period_year": 2025,
+            "assessment_date": "2025-06-01",
+            **TEAM,
+        },
     )
     assert again.status_code == 422
     assert "period_year" in again.json["details"]
@@ -164,6 +177,7 @@ def test_create_validation(ra):
             "period_year": 2026,
             "assessment_date": "2026-03-01",
             "due_date": "2026-01-01",
+            **TEAM,
         },
     )
     assert "due_date" in early.json["details"]
@@ -215,7 +229,7 @@ def test_partial_save_and_issues(ra):
     assert saved["is_complete"] is False
 
 
-def test_high_residual_needs_action_plan_before_complete(ra):
+def test_action_plan_is_optional_even_for_a_high_residual_risk(ra):
     assessment = create(ra)
     url = f"{ASSESSMENTS}/{assessment['id']}/ratings"
     body = sample_ratings_body()
@@ -224,12 +238,9 @@ def test_high_residual_needs_action_plan_before_complete(ra):
     saved = ra.put(url, json={"ratings": body}).json
     row = next(r for r in saved["ratings"] if r["code"] == "H28")
     assert row["result"]["residual_level"] == "High"
-    assert [issue["field"] for issue in row["issues"]] == ["action_plan"]
-    assert saved["is_complete"] is False
-    assert saved["summary"]["highest_residual_level"] == "High"
-
-    saved = ra.put(url, json={"ratings": [{"code": "H28", "action_plan": "CIM follow-up"}]}).json
+    assert row["issues"] == []
     assert saved["is_complete"] is True
+    assert saved["summary"]["highest_residual_level"] == "High"
 
 
 def test_ratings_reject_unknown_and_duplicate_codes(ra):
@@ -240,11 +251,20 @@ def test_ratings_reject_unknown_and_duplicate_codes(ra):
     assert ra.put(url, json={"ratings": [{"code": "H01", "human": 0}]}).status_code == 422
 
 
-def test_update_header_and_signoffs(ra):
+def user_id(claims) -> int:
+    """Store a BCM Tools user (as their first sign-in would) and return their users.id."""
+    from app.services import users
+
+    users.upsert_from_sign_in({**claims, "roles": []}, {})
+    return users.get_by_oid(claims["oid"]).id
+
+
+def test_update_header_and_signers(ra):
     url = f"{ASSESSMENTS}/{create(ra)['id']}"
+    alan, rina = user_id(ALAN), user_id(RINA)
     signoffs = [
-        {"role": "prepared_by", "name": "Legiran", "designation": "LIC", "signed_on": "2025-03-12"},
-        {"role": "acknowledged_by_bcm", "name": "Bernard Budidharma"},
+        {"role": "prepared_by", "signer_id": alan, "designation": "LIC"},
+        {"role": "acknowledged_by_bcm", "signer_id": rina},
     ]
     updated = ra.put(
         url,
@@ -252,13 +272,27 @@ def test_update_header_and_signoffs(ra):
     ).json
     assert updated["licom_name"] == "Crispina Arumardi"
     assert updated["due_date"] == "2025-12-31"
-    assert {s["role"]: s["name"] for s in updated["signoffs"]} == {
-        "prepared_by": "Legiran",
-        "acknowledged_by_bcm": "Bernard Budidharma",
-    }
-    updated = ra.put(url, json={"signoffs": [{"role": "prepared_by", "name": "Legiran S."}]}).json
+    rows = {s["role"]: s for s in updated["signoffs"]}
+    assert rows["prepared_by"]["name"] == ALAN["name"]
+    assert rows["prepared_by"]["designation"] == "LIC"
+    assert rows["prepared_by"]["signer"]["email"] == ALAN["preferred_username"]
+    assert rows["acknowledged_by_bcm"]["signer"]["id"] == rina
+    assert rows["acknowledged_by_bcm"]["approved_at"] is None
+
+    # Only the fields sent change; a signer can be cleared.
+    updated = ra.put(url, json={"signoffs": [{"role": "prepared_by", "designation": "BCM"}]}).json
+    rows = {s["role"]: s for s in updated["signoffs"]}
+    assert (rows["prepared_by"]["name"], rows["prepared_by"]["designation"]) == (
+        ALAN["name"],
+        "BCM",
+    )
+    updated = ra.put(url, json={"signoffs": [{"role": "prepared_by", "signer_id": None}]}).json
+    assert {s["role"]: s["signer"] for s in updated["signoffs"]}["prepared_by"] is None
     assert len(updated["signoffs"]) == 2
+
     assert ra.put(url, json={"signoffs": [{"role": "boss"}]}).status_code == 422
+    unknown = ra.put(url, json={"signoffs": [{"role": "reviewed_by", "signer_id": 999}]})
+    assert unknown.json["details"] == {"signoffs.reviewed_by.signer_id": "Choose a BCM Tools user."}
 
 
 def test_copy_from_previous_cycle(ra):
@@ -329,3 +363,65 @@ def test_delete_permissions(ra):
 
     sign_in(ra, ALAN)
     assert ra.delete(location_url).status_code == 204
+
+
+def test_location_incident_team_is_required(ra):
+    location = create_location(ra)
+    body = {"location_id": location["id"], "period_year": 2025, "assessment_date": "2025-03-10"}
+    missing = ra.post(ASSESSMENTS, json={**body, "lic_name": "Budi"})
+    assert missing.status_code == 422
+    assert set(missing.json["details"]) == {"lic_phone", "licom_name", "licom_phone"}
+    blank = ra.post(ASSESSMENTS, json={**body, **TEAM, "licom_phone": "  "})
+    assert set(blank.json["details"]) == {"licom_phone"}
+    assert db.session.scalar(db.select(db.func.count(RaAssessment.id))) == 0
+
+    created = create(ra, location_id=location["id"])
+    for field in TEAM:
+        cleared = ra.put(f"{ASSESSMENTS}/{created['id']}", json={field: ""})
+        assert cleared.status_code == 422
+        assert field in cleared.json["details"]
+    assert ra.put(f"{ASSESSMENTS}/{created['id']}", json={"lic_name": None}).status_code == 422
+
+    # Copying from an earlier cycle brings the team along.
+    copied = create(
+        ra,
+        location_id=location["id"],
+        period_year=2026,
+        assessment_date="2026-03-10",
+        copy_from_id=created["id"],
+    )
+    assert {field: copied[field] for field in TEAM} == TEAM
+
+
+def test_map_settings(ra):
+    settings = ra.get("/api/ra/map-settings").json
+    assert settings["tile_url"].endswith("{z}/{x}/{y}.png")
+    assert "OpenStreetMap" in settings["attribution"]
+    assert settings["max_zoom"] == 19
+
+
+def test_location_pin(ra):
+    location = create_location(ra, latitude=-6.271633, longitude=106.719358)
+    assert (location["latitude"], location["longitude"]) == (-6.271633, 106.719358)
+    url = f"/api/ra/locations/{location['id']}"
+
+    # Moved: both coordinates change together, rounded to six decimals.
+    moved = ra.put(url, json={"latitude": -6.2716334, "longitude": 106.7193588}).json
+    assert (moved["latitude"], moved["longitude"]) == (-6.271633, 106.719359)
+    assessment = create(ra, location_id=location["id"])
+    assert assessment["location"]["latitude"] == -6.271633
+    listed = ra.get("/api/ra/locations").json["items"][0]
+    assert (listed["latitude"], listed["longitude"]) == (-6.271633, 106.719359)
+
+    one = ra.put(url, json={"latitude": -6.3})
+    assert one.json["details"] == {"latitude": "Send latitude and longitude together."}
+    half = ra.put(url, json={"latitude": -6.3, "longitude": None})
+    assert half.json["details"] == {"longitude": "Set both latitude and longitude, or neither."}
+    out_of_range = ra.put(url, json={"latitude": -95, "longitude": 106.7})
+    assert out_of_range.status_code == 422
+    assert "latitude" in out_of_range.json["details"]
+    created = ra.post("/api/ra/locations", json={"name": "Half", "longitude": 106.7})
+    assert created.json["details"] == {"latitude": "Set both latitude and longitude, or neither."}
+
+    cleared = ra.put(url, json={"latitude": None, "longitude": None}).json
+    assert (cleared["latitude"], cleared["longitude"]) == (None, None)

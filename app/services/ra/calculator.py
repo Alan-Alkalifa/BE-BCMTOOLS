@@ -9,21 +9,29 @@ Ratings use the stored form: 1-5, 0 for "N/A" and None when not filled in yet.
   Any blank leaves the rating None (the workbook shows "Isikan Kolom Kosong disebelah Kiri").
 - The level comes from the risk matrix (probability, impact) -> Low / Medium / High, and only
   exists when both ratings are 1 or more. Not-applicable hazards are left off the heat map.
+
+Branch workbooks (RA Branch, LRP(rating) of the Cabang workbook) rate one risk per hazard:
+probability = MAX(historical, probability) (column J), impact = MAX of the four impacts after
+mitigation (column O), and the level from the branch matrix (Rating Code). There is no gross risk.
 """
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from ...models.ra import GROSS_INPUTS, IMPACTS, LEVELS, NOT_APPLICABLE, RESIDUAL_INPUTS
+from ...models.ra import IMPACTS, KIND_INPUTS, LEVELS, NOT_APPLICABLE, RESIDUAL_IMPACTS
 
 LEVEL_RANK = {level: rank for rank, level in enumerate(LEVELS)}
-RESIDUAL_IMPACTS = tuple(f"residual_{impact}" for impact in IMPACTS)
 
 
 @dataclass(frozen=True)
 class RiskConfig:
     hazards: tuple[str, ...]
     matrix: Mapping[tuple[int, int], str]
+    kind: str = "head_office"
+
+    @property
+    def single_risk(self) -> bool:
+        return self.kind == "branch"
 
 
 @dataclass(frozen=True)
@@ -34,15 +42,14 @@ class HazardResult:
     residual_probability: int | None
     residual_impact: int | None
     residual_level: str | None
+    single_risk: bool = False
 
     @property
     def is_rated(self) -> bool:
-        return None not in (
-            self.gross_probability,
-            self.gross_impact,
-            self.residual_probability,
-            self.residual_impact,
-        )
+        ratings = [self.residual_probability, self.residual_impact]
+        if not self.single_risk:
+            ratings += [self.gross_probability, self.gross_impact]
+        return None not in ratings
 
 
 @dataclass(frozen=True)
@@ -76,7 +83,21 @@ def risk_level(matrix: Mapping[tuple[int, int], str], probability, impact) -> st
     return matrix[(probability, impact)]
 
 
-def rate_hazard(inputs: Mapping[str, int | None], matrix) -> HazardResult:
+def rate_hazard(
+    inputs: Mapping[str, int | None], matrix, kind: str = "head_office"
+) -> HazardResult:
+    if kind == "branch":
+        probability = combine(inputs.get(name) for name in ("historical", "probability"))
+        impact = combine(inputs.get(name) for name in RESIDUAL_IMPACTS)
+        return HazardResult(
+            gross_probability=None,
+            gross_impact=None,
+            gross_level=None,
+            residual_probability=probability,
+            residual_impact=impact,
+            residual_level=risk_level(matrix, probability, impact),
+            single_risk=True,
+        )
     gross_probability = combine(inputs.get(name) for name in ("historical", "probability"))
     gross_impact = combine(inputs.get(name) for name in IMPACTS)
     residual_probability = combine([inputs.get("residual_probability")])
@@ -96,40 +117,50 @@ def _blank(text: str | None) -> bool:
 
 
 def hazard_issues(
-    inputs: Mapping[str, int | None], texts: Mapping[str, str | None], result: HazardResult
+    inputs: Mapping[str, int | None],
+    texts: Mapping[str, str | None],
+    result: HazardResult,
+    kind: str = "head_office",
 ) -> list[Issue]:
     """What still stops this hazard from counting as complete (it can be saved anyway)."""
     issues = [
         Issue(name, "Choose a rating, or N/A.")
-        for name in (*GROSS_INPUTS, *RESIDUAL_INPUTS)
+        for name in KIND_INPUTS[kind]
         if inputs.get(name) is None
     ]
-    pairs = (
-        ("probability", result.gross_probability, result.gross_impact),
-        ("residual_probability", result.residual_probability, result.residual_impact),
-    )
+    if result.single_risk:
+        pairs = (("probability", result.residual_probability, result.residual_impact),)
+    else:
+        pairs = (
+            ("probability", result.gross_probability, result.gross_impact),
+            ("residual_probability", result.residual_probability, result.residual_impact),
+        )
     for name, probability, impact in pairs:
         if None not in (probability, impact) and (probability == 0) != (impact == 0):
             issues.append(
                 Issue(name, "Rate both probability and impact, or set every rating to N/A.")
             )
 
-    # Workbook note: a gross risk of 1 for both probability and impact needs no mitigation.
-    needs_mitigation = result.gross_level is not None and (
-        result.gross_probability,
-        result.gross_impact,
-    ) != (1, 1)
+    # HO workbook note: a gross risk of 1 for both probability and impact needs no mitigation.
+    # The branch workbook asks for the existing mitigation of every applicable hazard.
+    if result.single_risk:
+        needs_mitigation = result.residual_level is not None
+    else:
+        needs_mitigation = result.gross_level is not None and (
+            result.gross_probability,
+            result.gross_impact,
+        ) != (1, 1)
     if needs_mitigation and _blank(texts.get("mitigation")):
         issues.append(Issue("mitigation", "Describe the existing mitigation measures."))
-
-    # Risk Summary: a residual risk above Medium is followed up through CIM with an action plan.
-    if result.residual_level == "High" and _blank(texts.get("action_plan")):
-        issues.append(Issue("action_plan", "A high residual risk needs an action plan."))
+    # The action plan is optional. A High residual risk is still followed up through CIM (the
+    # workbook's Risk Summary note), which the summary points out.
     return issues
 
 
 def hazard_warnings(result: HazardResult) -> list[Issue]:
     warnings = []
+    if result.single_risk:
+        return warnings
     if (result.residual_probability or 0) > (result.gross_probability or 0):
         warnings.append(
             Issue("residual_probability", "Higher after mitigation than the gross probability.")
@@ -173,23 +204,20 @@ def summarise(
     results: Mapping[str, HazardResult],
     issues: Mapping[str, list[Issue]],
 ) -> Summary:
-    """Counts, highest levels and both heat maps. Hazards without a result count as unrated."""
+    """Counts, highest levels and the heat maps (gross and residual, or only residual for
+    branches). Hazards without a result count as unrated."""
     filled = {code: results[code] for code in config.hazards if code in results}
-    all_results = [filled.get(code) or rate_hazard({}, config.matrix) for code in config.hazards]
+    blank = rate_hazard({}, config.matrix, config.kind)
+    all_results = [filled.get(code) or blank for code in config.hazards]
     rated = sum(result.is_rated for result in all_results)
     complete = rated == len(config.hazards) and not any(issues.get(c) for c in config.hazards)
+    prefixes = ("residual",) if config.single_risk else ("gross", "residual")
     return Summary(
         total=len(config.hazards),
         rated=rated,
         complete=complete,
-        counts={
-            "gross": _count(all_results, "gross_level"),
-            "residual": _count(all_results, "residual_level"),
-        },
+        counts={prefix: _count(all_results, f"{prefix}_level") for prefix in prefixes},
         highest_gross_level=_highest(r.gross_level for r in all_results),
         highest_residual_level=_highest(r.residual_level for r in all_results),
-        heat_maps={
-            "gross": _heat_map(config, filled, "gross"),
-            "residual": _heat_map(config, filled, "residual"),
-        },
+        heat_maps={prefix: _heat_map(config, filled, prefix) for prefix in prefixes},
     )
