@@ -76,7 +76,8 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ),
     "bcm_admin": (
         "BCM Admin",
-        "Works on every SCCA: monitoring, the approval board and the SCCA settings.",
+        "Works on every SCCA and RA: monitoring, the approval board, the settings, crises and"
+        " the crisis playbook.",
         (
             "scca.access",
             "scca.create",
@@ -94,7 +95,8 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ),
     "bcm_management": (
         "BCM Management",
-        "Watches every SCCA in Monitoring and opens them read-only; does not edit or approve.",
+        "Watches every SCCA in Monitoring and opens SCCAs and RAs read-only; declares and closes"
+        " crises.",
         (
             "scca.access",
             "scca.view_all",
@@ -107,7 +109,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ),
     "bcm_user": (
         "BCM User",
-        "Creates SCCAs and works on the ones they take part in.",
+        "Creates SCCAs and RAs and works on the ones they take part in.",
         ("scca.access", "scca.create", "scca.report.download", *RA_GRANTS["bcm_user"]),
         False,
     ),
