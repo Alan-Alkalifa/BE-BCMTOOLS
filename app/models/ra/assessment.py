@@ -149,3 +149,4 @@ class RaSignoffEvent(db.Model):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     user = relationship("User", foreign_keys=[user_id])
+    assessment: Mapped[RaAssessment] = relationship(viewonly=True)

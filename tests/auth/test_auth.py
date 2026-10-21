@@ -187,14 +187,18 @@ def test_menu_follows_permissions(app, client):
         "/scca/approval",
     ]
     assert [child["route"] for child in tree[2]["children"]] == [
-        "/ra",
+        "/ra/monitoring",
+        "/ra/manage",
+        "/ra/approval",
         "/ra/locations",
         "/ra/map",
         "/ra/crises",
         "/ra/guidebook",
     ]
     assert [child["route"] for child in tree[3]["children"]] == [
-        "/ra-branch",
+        "/ra-branch/monitoring",
+        "/ra-branch/manage",
+        "/ra-branch/approval",
         "/ra-branch/locations",
     ]
 

@@ -1,13 +1,15 @@
 """RA assessments: one per location per cycle, the LRP scorecard and the sign-off workflow."""
 
-from flask import abort, jsonify, request
+from io import BytesIO
+
+from flask import abort, jsonify, request, send_file
 
 from ...auth import current_permissions, current_user, require_permission
 from ...extensions import db
 from ...models import RaLocation
 from ...models.ra import LEVELS, STATUSES
 from ...schemas.ra import ApproveIn, AssessmentCreate, AssessmentUpdate, RatingsIn, ReturnIn
-from ...services.ra import assessments, signoff
+from ...services.ra import assessments, reports, signoff
 from ...services.ra.access import ACCESS, EDIT, MANAGE
 from .. import api_bp
 from .common import body, can_delete, detail, get_assessment, kind_arg, require_version, summary
@@ -19,9 +21,11 @@ def ra_list_assessments():
     level = request.args.get("level") or None
     status = request.args.get("status") or None
     awaiting_me = request.args.get("awaiting", "").lower() == "me"
+    mine = request.args.get("mine", "").lower() in ("1", "true", "yes")
     page = assessments.list_assessments(
         status=status if status in STATUSES else None,
         awaiting_user=current_user() if awaiting_me else None,
+        created_by=current_user() if mine else None,
         kind=kind_arg(),
         q=request.args.get("q", "").strip() or None,
         location_id=request.args.get("location_id", type=int),
@@ -53,6 +57,31 @@ def ra_create_assessment():
 @require_permission(ACCESS)
 def ra_get_assessment(assessment_id: int):
     return jsonify(detail(get_assessment(assessment_id)))
+
+
+REPORT_FORMATS = {
+    "xlsx": (reports.build_excel, reports.excel.MIME_TYPE),
+    "pdf": (reports.build_pdf, reports.pdf.MIME_TYPE),
+}
+
+
+@api_bp.get("/ra/assessments/<int:assessment_id>/report.<fmt>")
+@require_permission(ACCESS)
+def ra_download_report(assessment_id: int, fmt: str):
+    """The assessment as the filled official workbook (.xlsx) or as a PDF, at any status; the
+    PDF says when it is not approved yet."""
+    if fmt not in REPORT_FORMATS:
+        abort(404)
+    assessment = get_assessment(assessment_id)
+    build, mimetype = REPORT_FORMATS[fmt]
+    filename = reports.report_filename(reports.build_report_data(assessment), fmt)
+    return send_file(
+        BytesIO(build(assessment)),
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=filename,
+        max_age=0,
+    )
 
 
 @api_bp.put("/ra/assessments/<int:assessment_id>")

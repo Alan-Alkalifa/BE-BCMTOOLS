@@ -65,12 +65,6 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
     return _save(location, user)
 
 
-def check_has_lcp(location: RaLocation) -> None:
-    """The LCP sheets (occupants, recovery team, call tree) are only in the HO workbook."""
-    if location.kind != "head_office":
-        raise ValidationFailed({"location": "Branches have no LCP profile."})
-
-
 def set_contacts(location: RaLocation, items: list[ContactIn], user: User | None):
     seq = Counter()
     rows = []
@@ -82,7 +76,6 @@ def set_contacts(location: RaLocation, items: list[ContactIn], user: User | None
 
 
 def set_occupants(location: RaLocation, items: list[OccupantIn], user: User | None):
-    check_has_lcp(location)
     errors = {}
     for index, item in enumerate(items):
         for field in ("disabled_count", "pregnant_count"):
@@ -104,7 +97,6 @@ def set_occupants(location: RaLocation, items: list[OccupantIn], user: User | No
 
 
 def set_recovery_team(location: RaLocation, items: list[RecoveryTeamMemberIn], user: User | None):
-    check_has_lcp(location)
     location.recovery_team = [
         RaRecoveryTeamMember(seq=index + 1, **item.model_dump()) for index, item in enumerate(items)
     ]
@@ -112,7 +104,6 @@ def set_recovery_team(location: RaLocation, items: list[RecoveryTeamMemberIn], u
 
 
 def set_call_tree(location: RaLocation, items: list[CallTreeEntryIn], user: User | None):
-    check_has_lcp(location)
     seq = Counter()
     rows = []
     for item in items:

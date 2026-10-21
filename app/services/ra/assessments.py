@@ -72,9 +72,13 @@ def list_assessments(
     per_page: int,
     status: str | None = None,
     awaiting_user: User | None = None,
+    created_by: User | None = None,
 ):
-    """`awaiting_user`: only assessments whose current sign-off step is theirs."""
+    """`awaiting_user`: only assessments whose current sign-off step is theirs.
+    `created_by`: only assessments that user created."""
     query = db.select(RaAssessment).join(RaAssessment.location).where(RaLocation.kind == kind)
+    if created_by is not None:
+        query = query.where(RaAssessment.created_by_id == created_by.id)
     if status:
         query = query.where(RaAssessment.status == status)
     if awaiting_user is not None:

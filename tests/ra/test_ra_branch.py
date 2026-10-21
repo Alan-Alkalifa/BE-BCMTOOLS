@@ -169,19 +169,22 @@ def test_branch_region_is_required(ra):
     assert ra.put(f"{LOCATIONS}/{branch['id']}", json={"kind": "head_office"}).status_code == 422
 
 
-@pytest.mark.parametrize(
-    ("part", "body"),
-    [
-        ("occupants", {"occupants": []}),
-        ("recovery-team", {"members": []}),
-        ("call-tree", {"entries": []}),
-    ],
-)
-def test_branches_have_no_lcp(ra, part, body):
+def test_branches_have_the_lcp_profile_too(ra):
+    """Occupants, recovery team and call tree are kept for branches as for buildings."""
     branch = create_branch(ra)
-    response = ra.put(f"{LOCATIONS}/{branch['id']}/{part}", json=body)
-    assert response.status_code == 422
-    assert "location" in response.json["details"]
+    url = f"{LOCATIONS}/{branch['id']}"
+    occupants = ra.put(
+        f"{url}/occupants", json={"occupants": [{"unit_name": "Teller", "employee_count": 6}]}
+    )
+    assert occupants.status_code == 200
+    assert occupants.json["occupant_summary"]["employees"] == 6
+    team = ra.put(
+        f"{url}/recovery-team",
+        json={"members": [{"team": "location_recovery_team", "name": "Bayu", "role": "BOSM"}]},
+    )
+    assert team.json["recovery_team"][0]["name"] == "Bayu"
+    tree = ra.put(f"{url}/call-tree", json={"entries": [{"level": 1, "contact_name": "Sari"}]})
+    assert tree.json["call_tree"][0]["contact_name"] == "Sari"
 
 
 def test_branch_contacts(ra):

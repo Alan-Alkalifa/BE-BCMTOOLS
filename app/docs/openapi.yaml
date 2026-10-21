@@ -54,9 +54,15 @@ tags:
       - `branch` (Cabang workbook 2025-2026 rev4): one residual risk per hazard, probability
         MAX(historical, probability) and impact MAX of the impacts after mitigation, levels from
         the branch Rating Code matrix, three sign-offs (prepared by the BOSM, approved by the
-        BM, reviewed by the NRSOH). Branches have a region and no LCP profile.
+        BM, reviewed by the NRSOH). Branches have a region; buildings and branches both keep the LCP profile.
 
       Formula and list endpoints take `kind` (default `head_office`); records carry their kind.
+  - name: RA monitoring and approval
+    description: |
+      As SCCA: Monitoring (per location: the RA in force, its renewal date, the RA being worked
+      on; RAs waiting in sign-off), and Approval (my inbox, coming up, my history; the BCM board
+      with `ra.manage`). Every list takes `kind` (`head_office` or `branch`) and is paginated
+      (`page`, `per_page`, 25 by default). Needs `ra.access`.
   - name: RA location map
     description: |
       One map of every head office building and branch, crisis events and the crisis
@@ -2611,7 +2617,7 @@ paths:
     put:
       tags: [RA]
       summary: Replace the location's occupants and continuity strategy (Sections C and F)
-      description: One row per unit working in the building. `seq` follows the order sent. Disabled and pregnant counts cannot exceed the number of employees. Head office locations only (422 for a branch).
+      description: One row per unit working in the building. `seq` follows the order sent. Disabled and pregnant counts cannot exceed the number of employees.
       security:
         - sessionCookie: []
       parameters:
@@ -2640,7 +2646,7 @@ paths:
     put:
       tags: [RA]
       summary: Replace the location's recovery team (LCP Section D)
-      description: Members in the order sent. The Location Recovery Team is level 1; the other teams are level 2. Head office locations only (422 for a branch).
+      description: Members in the order sent. The Location Recovery Team is level 1; the other teams are level 2.
       security:
         - sessionCookie: []
       parameters:
@@ -2669,7 +2675,7 @@ paths:
     put:
       tags: [RA]
       summary: Replace the location's call tree (LCP Section E)
-      description: Entries are numbered per level (1-3) in the order sent. Head office locations only (422 for a branch).
+      description: Entries are numbered per level (1-3) in the order sent.
       security:
         - sessionCookie: []
       parameters:
@@ -2723,6 +2729,10 @@ paths:
           in: query
           description: "`me`: only assessments whose current sign-off step is the signed-in user's."
           schema: { type: string, enum: [me] }
+        - name: mine
+          in: query
+          description: "`1`: only assessments the signed-in user created (Manage)."
+          schema: { type: string, enum: ["1"] }
         - name: page
           in: query
           schema: { type: integer, default: 1, minimum: 1 }
@@ -2789,6 +2799,42 @@ paths:
         "503":
           $ref: "#/components/responses/NoRaFormula"
 
+  /api/ra/assessments/{assessment_id}/report.{fmt}:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+      - name: fmt
+        in: path
+        required: true
+        description: "`xlsx` for the filled official RA workbook, `pdf` for the printable report."
+        schema: { type: string, enum: [xlsx, pdf] }
+    get:
+      tags: [RA]
+      summary: Download the assessment as Excel or PDF
+      description: |
+        `xlsx` returns the official workbook with this assessment filled in: *HO Risk Assessment
+        Location 2025 r4* for a head office building (LRP (front), LRP(rating) with the heat maps,
+        RA Summary, RA Report and the LCP sheets of the location profile) or the *Cabang rev4*
+        workbook for a branch (LRP (front), LRP(rating), Summary). Its formulas, drop-downs and
+        print settings are kept and every formula is re-cached. `pdf` follows the workbook:
+        Sections A and B with the sign-off boxes, Section D, the risk summary and heat maps, the
+        location continuity plan and the sign-off history. Available at any status; the PDF marks
+        an assessment that is not approved yet. Needs `ra.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The report file, sent as an attachment named `RA_<ref no>_<location>.<fmt>` (`RAB_` for branches).
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/ra/assessments/{assessment_id}:
     parameters:
       - $ref: "#/components/parameters/AssessmentId"
@@ -2982,6 +3028,280 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationFailed"
+
+  /api/ra/monitoring/overview:
+    get:
+      tags: [RA monitoring and approval]
+      summary: Monitoring KPIs and charts
+      description: |
+        Cards (locations, assessed, not assessed, drafts, in sign-off, overdue renewals, due in
+        90 days, High residual risk), locations by the highest residual level of the RA in force,
+        and RAs approved in each of the last 12 months.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: q, in: query, description: "Location name, region or address.", schema: { type: string } }
+        - { name: region, in: query, schema: { type: string } }
+        - name: level
+          in: query
+          description: Highest residual level of the RA in force; `none` for not rated.
+          schema: { type: string, enum: [Low, Medium, High, none] }
+        - name: state
+          in: query
+          description: Has an approved RA, has a draft / one in sign-off, or never approved.
+          schema: { type: string, enum: [approved, draft, in_signoff, none] }
+      responses:
+        "200":
+          description: The overview.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/monitoring/renewals:
+    get:
+      tags: [RA monitoring and approval]
+      summary: Locations whose RA in force is overdue or due within 90 days
+      description: Soonest first, with `counts` per bucket (`overdue`, `due_30`, `due_90`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: q, in: query, description: "Location name, region or address.", schema: { type: string } }
+        - { name: region, in: query, schema: { type: string } }
+        - name: level
+          in: query
+          description: Highest residual level of the RA in force; `none` for not rated.
+          schema: { type: string, enum: [Low, Medium, High, none] }
+        - name: state
+          in: query
+          description: Has an approved RA, has a draft / one in sign-off, or never approved.
+          schema: { type: string, enum: [approved, draft, in_signoff, none] }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: A page of locations.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/RaMonitorLocation" } }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/monitoring/register:
+    get:
+      tags: [RA monitoring and approval]
+      summary: Every active location with its RA in force and the RA being worked on
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: q, in: query, description: "Location name, region or address.", schema: { type: string } }
+        - { name: region, in: query, schema: { type: string } }
+        - name: level
+          in: query
+          description: Highest residual level of the RA in force; `none` for not rated.
+          schema: { type: string, enum: [Low, Medium, High, none] }
+        - name: state
+          in: query
+          description: Has an approved RA, has a draft / one in sign-off, or never approved.
+          schema: { type: string, enum: [approved, draft, in_signoff, none] }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: A page of locations.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/RaMonitorLocation" } }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/monitoring/bottlenecks:
+    get:
+      tags: [RA monitoring and approval]
+      summary: RAs in sign-off, the longest-waiting step first
+      description: Waiting time is in working days (Monday to Friday, WIB) since the submission or the last approval.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: q, in: query, schema: { type: string } }
+        - { name: step, in: query, description: "A sign-off role of the kind.", schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: A page of RAs in sign-off.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/RaSignoffWaiting" } }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/monitoring/regions:
+    get:
+      tags: [RA monitoring and approval]
+      summary: The regions in use, for the filter
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+      responses:
+        "200":
+          description: Region names.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: string } }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/approvals/inbox:
+    get:
+      tags: [RA monitoring and approval]
+      summary: RAs whose current sign-off step is mine
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: A page of RAs waiting for me.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/RaSignoffWaiting" } }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/approvals/upcoming:
+    get:
+      tags: [RA monitoring and approval]
+      summary: RAs in sign-off where I sign a later step
+      description: 10 a page by default.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: A page of RAs coming to me.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/RaSignoffWaiting" } }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/approvals/history:
+    get:
+      tags: [RA monitoring and approval]
+      summary: My sign-off actions, newest first
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: action, in: query, schema: { type: string, enum: [approved, returned, submitted] } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: A page of my actions.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            action: { type: string, enum: [approved, returned, submitted] }
+                            role: { type: string, nullable: true }
+                            comment: { type: string, nullable: true }
+                            at: { type: string, format: date-time }
+                            assessment: { $ref: "#/components/schemas/RaAssessmentRef" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/approvals/board:
+    get:
+      tags: [RA monitoring and approval]
+      summary: "The BCM board: every RA in sign-off"
+      description: Needs `ra.manage`, who can approve or return any step on the signer's behalf from the assessment.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: step, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: A page of RAs in sign-off.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/RaSignoffWaiting" } }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/ra/map:
     get:
@@ -4163,8 +4483,7 @@ components:
           description: |
             The building profile is kept on the location and shared by all of its RA cycles:
             emergency contacts (LRP Section B), occupants and continuity strategy (LCP Sections
-            C and F), recovery team and call tree. Branches only have the contacts; their LCP
-            lists stay empty.
+            C and F), recovery team and call tree, for buildings and branches alike.
           properties:
             can_delete: { type: boolean }
             assessments:
@@ -4507,6 +4826,42 @@ components:
             updated_by: { type: string, nullable: true }
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
+    RaAssessmentRef:
+      type: object
+      properties:
+        id: { type: integer }
+        ref_no: { type: string, nullable: true }
+        period_year: { type: integer }
+        assessment_date: { type: string, format: date, nullable: true }
+        status: { $ref: "#/components/schemas/RaStatus" }
+        current_signoff_role: { type: string, nullable: true }
+        highest_residual_level: { type: string, nullable: true }
+        approved_at: { type: string, format: date-time, nullable: true }
+        is_returned: { type: boolean }
+        location: { type: object, additionalProperties: true }
+    RaMonitorLocation:
+      type: object
+      properties:
+        location: { type: object, additionalProperties: true }
+        approved: { allOf: [{ $ref: "#/components/schemas/RaAssessmentRef" }], nullable: true, description: The latest approved RA (in force). }
+        open: { allOf: [{ $ref: "#/components/schemas/RaAssessmentRef" }], nullable: true, description: A draft or an RA in sign-off. }
+        assessment_count: { type: integer }
+        renewal_date: { type: string, format: date, nullable: true }
+        days_left: { type: integer, nullable: true }
+        bucket: { type: string, nullable: true, enum: [overdue, due_30, due_90, later] }
+        lic_name: { type: string, nullable: true }
+    RaSignoffWaiting:
+      allOf:
+        - $ref: "#/components/schemas/RaAssessmentRef"
+        - type: object
+          properties:
+            step: { type: string }
+            signer: { $ref: "#/components/schemas/RaUserRef" }
+            waiting_since: { type: string, format: date-time, nullable: true }
+            working_days_waiting: { type: integer }
+            working_days_in_signoff: { type: integer }
+            submitted_at: { type: string, format: date-time, nullable: true }
+            submitted_by: { type: string, nullable: true }
     RaPlace:
       type: object
       required: [id, kind, name, latitude, longitude]

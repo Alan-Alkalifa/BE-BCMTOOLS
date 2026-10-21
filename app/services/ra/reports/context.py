@@ -1,0 +1,336 @@
+"""Everything an RA report shows, read once from the saved assessment.
+
+Both downloads (the workbook and the PDF) are built from one `ReportData`, so they always agree.
+The location profile (emergency contacts, occupants, recovery team, call tree) is the location's
+current profile, as on screen.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+
+from ....models import RaAssessment
+from ....models.ra import KIND_INPUTS, KIND_SIGNOFF_ROLES, LEVELS, NOT_APPLICABLE
+from ...scca.workdays import now_utc
+from ..assessments import evaluate
+from ..calculator import HazardResult, Issue
+from ..formula import load_config
+
+WIB_OFFSET = timedelta(hours=7)
+
+# The sign-off boxes of LRP (front): heading, and who signs (the workbook's designation).
+ROLE_LABELS = {
+    "head_office": {
+        "prepared_by": ("Prepared by", "Location Incident Coordinator (LIC)"),
+        "acknowledged_by_unit": ("Acknowledged by", "Unit Critical Business Function"),
+        "reviewed_by": ("Reviewed by", "Alternate Location Incident Commander"),
+        "acknowledged_by_bcm": ("Acknowledged by", "Business Continuity Management Head"),
+    },
+    "branch": {
+        "prepared_by": ("Prepared by", "BOSM"),
+        "approved_by": ("Approved by", "Branch Manager (BM)"),
+        "reviewed_by": ("Reviewed by", "NRSOH"),
+    },
+}
+HISTORY_ACTIONS = {"submitted": "Submitted", "approved": "Approved", "returned": "Returned"}
+STATUS_LABELS = {"draft": "Draft", "in_signoff": "In sign-off", "approved": "Approved"}
+RECOVERY_TEAM_LABELS = {
+    "location_recovery_team": ("Location Recovery Team", 1),
+    "damage_assessment_team": ("Damage Assessment Team (DAT)", 2),
+    "emergency_response_team": ("Emergency Response Team (ERT)", 2),
+    "core_support_team": ("Core Support Team", 2),
+}
+CALL_TREE_LABELS = {
+    1: "Level 1 (LICOM contact to LIC, Head of Div or BCM Fasilitator)",
+    2: (
+        "Level 2 (LIC, Head of Div dan BCM Fasilitator contact to ERT, DAT, Core, Head of dept, "
+        "CMC, impacted IMT)"
+    ),
+    3: "Level 3 (Pic lvl 2 menghubungi PIC lvl 3)",
+}
+CONTACT_LABELS = {
+    "floor_warden": "Floor Warden",
+    "hospital": "Rumah Sakit",
+    "police": "Polisi",
+    "fire_brigade": "Damkar",
+    "other": "Kontak lain",
+}
+
+
+@dataclass(frozen=True)
+class Signoff:
+    role: str
+    heading: str
+    role_title: str
+    name: str | None
+    designation: str | None
+    signed_on: date | None
+    approved_at: datetime | None
+    approved_by: str | None
+    comment: str | None
+    is_current: bool
+
+    @property
+    def on_behalf(self) -> bool:
+        return bool(self.approved_by and self.name and self.approved_by != self.name)
+
+    @property
+    def stamp_lines(self) -> list[str]:
+        """The approval as short lines for a narrow sign-off box."""
+        if self.approved_at is None:
+            return []
+        lines = ["Approved in BCM Tools", f"{wib(self.approved_at):%d-%b-%Y %H:%M} WIB"]
+        if self.on_behalf:
+            lines.append(f"by {self.approved_by} on their behalf")
+        return lines
+
+    @property
+    def stamp(self) -> str:
+        """e.g. "Approved 19-Oct-2026 13:32 WIB (BCM Tools)"; empty until the step is approved."""
+        if self.approved_at is None:
+            return ""
+        stamp = f"Approved {wib(self.approved_at):%d-%b-%Y %H:%M} WIB (BCM Tools)"
+        if self.on_behalf:
+            stamp += f", by {self.approved_by} on their behalf"
+        return stamp
+
+
+@dataclass(frozen=True)
+class HazardRow:
+    code: str
+    no: int
+    category: str
+    short_name: str
+    name: str
+    inputs: dict[str, int | None]
+    mitigation: str | None
+    action_plan: str | None
+    cim_ref_no: str | None
+    result: HazardResult
+    issues: list[Issue]
+
+    def value(self, name: str) -> int | str | None:
+        """An input as the workbook shows it: 1-5, "N/A", or None when empty."""
+        value = self.inputs.get(name)
+        return "N/A" if value == NOT_APPLICABLE else value
+
+    @property
+    def action_text(self) -> str | None:
+        parts = [part for part in (self.action_plan,) if part]
+        if self.cim_ref_no:
+            parts.append(f"CIM: {self.cim_ref_no}")
+        return "\n".join(parts) or None
+
+
+@dataclass(frozen=True)
+class Contact:
+    kind: str
+    name: str
+    phone: str | None
+    group_name: str | None
+    floor: str | None
+    address: str | None
+
+
+@dataclass
+class ReportData:
+    kind: str
+    ref_no: str
+    period_year: int
+    assessment_date: date | None
+    due_date: date | None
+    status: str
+    formula_code: str
+    formula_name: str
+    location_name: str
+    location_address: str | None
+    region: str | None
+    lic_name: str | None
+    lic_phone: str | None
+    licom_name: str | None
+    licom_phone: str | None
+    signoff_statement: str | None
+    risk_summary_note: str | None
+    signoffs: list[Signoff]
+    hazards: list[HazardRow]
+    categories: list[tuple[str, list[HazardRow]]]
+    rated: int
+    total: int
+    complete: bool
+    counts: dict[str, dict[str, int]]
+    heat_maps: dict[str, dict[tuple[int, int], list[str]]]
+    matrix: dict[tuple[int, int], str]
+    contacts: list[Contact]
+    occupants: list
+    recovery_team: list
+    call_tree: list
+    generated_at: datetime
+    returned_comment: str | None = None
+    short_names: dict[str, str] = field(default_factory=dict)
+    # (when, action, step, by, comment) from the sign-off history, oldest first.
+    history: list[tuple[datetime, str, str, str, str | None]] = field(default_factory=list)
+
+    @property
+    def single_risk(self) -> bool:
+        return self.kind == "branch"
+
+    @property
+    def status_label(self) -> str:
+        if self.status == "draft" and self.returned_comment:
+            return "Returned for changes"
+        return STATUS_LABELS.get(self.status, self.status)
+
+    def contacts_of(self, kind: str) -> list[Contact]:
+        return [contact for contact in self.contacts if contact.kind == kind]
+
+    def residual_names(self, level: str) -> list[str]:
+        return [
+            self.short_names[row.code] for row in self.hazards if row.result.residual_level == level
+        ]
+
+    def risk_summary(self) -> str:
+        """High / Medium / Low with the hazards at each residual level (LRP(rating) G54)."""
+        parts = []
+        for level in reversed(LEVELS):
+            names = self.residual_names(level)
+            parts.append(f"{level}: {', '.join(names) if names else 'N/A'}")
+        return "\n\n".join(parts)
+
+
+def wib(moment: datetime) -> datetime:
+    return moment + WIB_OFFSET  # stored in UTC
+
+
+def day_text(value: date | datetime | None) -> str:
+    return f"{value:%d-%b-%Y}" if value else ""
+
+
+def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> ReportData:
+    version = assessment.formula_version
+    kind = version.kind
+    location = assessment.location
+    evaluation = evaluate(assessment)
+    config = load_config(version)
+    ratings = {row.hazard.code: row for row in assessment.ratings}
+    inputs_of_kind = KIND_INPUTS[kind]
+
+    hazards: list[HazardRow] = []
+    categories: list[tuple[str, list[HazardRow]]] = []
+    for category in sorted(version.categories, key=lambda c: c.sort_order):
+        rows = []
+        for hazard in sorted(category.hazards, key=lambda h: h.no):
+            rating = ratings.get(hazard.code)
+            values = {name: getattr(rating, name) if rating else None for name in inputs_of_kind}
+            result = evaluation.results.get(hazard.code) or _blank_result(kind)
+            row = HazardRow(
+                code=hazard.code,
+                no=hazard.no,
+                category=category.name,
+                short_name=hazard.short_name,
+                name=hazard.name,
+                inputs=values,
+                mitigation=rating.mitigation if rating else None,
+                action_plan=rating.action_plan if rating else None,
+                cim_ref_no=rating.cim_ref_no if rating else None,
+                result=result,
+                issues=evaluation.issues.get(hazard.code, []),
+            )
+            rows.append(row)
+            hazards.append(row)
+        categories.append((category.name, rows))
+
+    current = assessment.current_signoff_role if assessment.status == "in_signoff" else None
+    rows_by_role = {row.role: row for row in assessment.signoffs}
+    signoffs = []
+    for role in KIND_SIGNOFF_ROLES[kind]:
+        heading, title = ROLE_LABELS[kind][role]
+        row = rows_by_role.get(role)
+        signoffs.append(
+            Signoff(
+                role=role,
+                heading=heading,
+                role_title=title,
+                name=row.name if row else None,
+                designation=(row.designation if row else None) or None,
+                signed_on=row.signed_on if row else None,
+                approved_at=row.approved_at if row else None,
+                approved_by=row.approved_by.name if row and row.approved_by else None,
+                comment=row.comment if row else None,
+                is_current=role == current,
+            )
+        )
+
+    summary = evaluation.summary
+    contacts = [
+        Contact(c.kind, c.name, c.phone, c.group_name, c.floor, c.address)
+        for c in sorted(location.contacts, key=lambda c: (c.kind, c.seq))
+    ]
+    return ReportData(
+        kind=kind,
+        ref_no=assessment.ref_no or f"#{assessment.id}",
+        period_year=assessment.period_year,
+        assessment_date=assessment.assessment_date,
+        due_date=assessment.due_date,
+        status=assessment.status,
+        formula_code=version.code,
+        formula_name=version.name,
+        location_name=location.name,
+        location_address=location.address,
+        region=location.region,
+        lic_name=assessment.lic_name,
+        lic_phone=assessment.lic_phone,
+        licom_name=assessment.licom_name,
+        licom_phone=assessment.licom_phone,
+        signoff_statement=version.signoff_statement,
+        risk_summary_note=version.risk_summary_note,
+        signoffs=signoffs,
+        hazards=hazards,
+        categories=categories,
+        rated=summary.rated,
+        total=summary.total,
+        complete=summary.complete,
+        counts=summary.counts,
+        heat_maps=summary.heat_maps,
+        matrix=dict(config.matrix),
+        contacts=contacts,
+        occupants=sorted(location.occupants, key=lambda o: o.seq),
+        recovery_team=sorted(
+            location.recovery_team,
+            key=lambda m: (list(RECOVERY_TEAM_LABELS).index(m.team), m.seq),
+        ),
+        call_tree=sorted(location.call_tree, key=lambda e: (e.level, e.seq)),
+        generated_at=now or now_utc(),
+        returned_comment=assessment.returned_comment if assessment.status == "draft" else None,
+        short_names={row.code: row.short_name for row in hazards},
+        history=[
+            (
+                event.created_at,
+                HISTORY_ACTIONS.get(event.action, event.action),
+                _role_text(kind, event.role),
+                event.user.name if event.user else "",
+                event.comment,
+            )
+            for event in sorted(assessment.signoff_events, key=lambda e: (e.created_at, e.id))
+        ],
+    )
+
+
+def _role_text(kind: str, role: str | None) -> str:
+    if role is None:
+        return ""
+    heading, title = ROLE_LABELS[kind].get(role, (role, ""))
+    return f"{heading} ({title})" if title else heading
+
+
+def _blank_result(kind: str) -> HazardResult:
+    return HazardResult(None, None, None, None, None, None, single_risk=kind == "branch")
+
+
+def report_filename(data: ReportData, extension: str) -> str:
+    """e.g. RA_RA-2025-0001_Griya-CIMB-Niaga-2.xlsx"""
+    name = re.sub(r"[^A-Za-z0-9]+", "-", data.location_name).strip("-")[:60] or "location"
+    ref = re.sub(r"[^A-Za-z0-9-]+", "", data.ref_no) or "draft"
+    prefix = "RAB" if data.kind == "branch" else "RA"
+    return f"{prefix}_{ref}_{name}.{extension}"

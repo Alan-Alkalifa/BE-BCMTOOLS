@@ -1,9 +1,10 @@
-"""A small Excel formula evaluator for the SCCA workbook template.
+"""A small Excel formula evaluator for the official workbook templates (SCCA and RA).
 
-It supports what the SCCA Tools workbook uses: cell and range references (also across
-sheets), + - * / & and comparisons, unary minus, percent, and the functions AND, CONCATENATE,
-IF, LEFT, ROUND, SUM and VLOOKUP. Results follow Excel's rules closely enough to write the
-cached values Excel shows before it recalculates (for example in Protected View).
+It supports what those workbooks use: cell and range references (also across sheets), + - * /
+& and comparisons, unary minus, percent, and the functions AND, CONCAT, CONCATENATE, IF,
+INDIRECT, ISBLANK, LEFT, LEN, MAX, MID, OR, RIGHT, ROUND, SUBSTITUTE, SUM, TRIM and VLOOKUP.
+Results follow Excel's rules closely enough to write the cached values Excel shows before it
+recalculates (for example in Protected View).
 """
 
 from __future__ import annotations
@@ -216,6 +217,8 @@ class _Parser:
         raise FormulaError(f"Unsupported operand {value!r}")
 
     def _reference(self, text: str) -> Callable[[], object]:
+        if text.upper().endswith("#REF!"):
+            return lambda: REF_ERROR
         sheet = self.sheet
         if "!" in text:
             sheet, text = text.rsplit("!", 1)
@@ -245,7 +248,7 @@ class _Parser:
                 if token.type == Token.FUNC and token.subtype == Token.CLOSE:
                     break
                 raise FormulaError(f"Unexpected token {token.value!r} in {name}")
-        function = FUNCTIONS.get(name)
+        function = FUNCTIONS.get(name.removeprefix("_XLFN."))
         if function is None:
             raise FormulaError(f"Unsupported function {name}")
         book = self.book
@@ -517,12 +520,183 @@ def _fn_vlookup(book: Workbook, args) -> object:
     return NA_ERROR
 
 
+def _range_values(book: Workbook, value: object) -> list[object]:
+    if isinstance(value, Range):
+        return [book.value(*key) for row in value.cells() for key in row]
+    return [value]
+
+
+def _fn_or(book: Workbook, args) -> object:
+    result = False
+    seen = False
+    for arg in args:
+        value = arg()
+        for item in _range_values(book, value):
+            if item is None or isinstance(item, str) and isinstance(value, Range):
+                continue
+            flag = to_bool(item)
+            if isinstance(flag, ExcelError):
+                return flag
+            seen = True
+            result = result or flag
+    return result if seen else VALUE_ERROR
+
+
+def _fn_isblank(book: Workbook, args) -> object:
+    if len(args) != 1:
+        raise FormulaError("ISBLANK takes 1 argument")
+    return _scalar(book, args[0]()) is None
+
+
+def _fn_max(book: Workbook, args) -> object:
+    """Numbers only from ranges (text and empty cells are skipped); 0 when there are none."""
+    best = None
+    for arg in args:
+        value = arg()
+        if isinstance(value, Range):
+            items = _range_values(book, value)
+            for item in items:
+                if isinstance(item, ExcelError):
+                    return item
+            numbers = [
+                float(item)
+                for item in items
+                if isinstance(item, int | float) and not isinstance(item, bool)
+            ]
+        else:
+            number = to_number(value)
+            if isinstance(number, ExcelError):
+                return number
+            numbers = [number]
+        for number in numbers:
+            best = number if best is None else max(best, number)
+    return 0.0 if best is None else best
+
+
+def _text_arg(book: Workbook, arg) -> str | ExcelError:
+    return to_text(_scalar(book, arg()))
+
+
+def _count_arg(book: Workbook, args, index: int, default: float) -> float | ExcelError:
+    if len(args) <= index:
+        return default
+    return to_number(_scalar(book, args[index]()))
+
+
+def _fn_right(book: Workbook, args) -> object:
+    text = _text_arg(book, args[0])
+    if isinstance(text, ExcelError):
+        return text
+    count = _count_arg(book, args, 1, 1.0)
+    if isinstance(count, ExcelError):
+        return count
+    if count < 0:
+        return VALUE_ERROR
+    count = int(count)
+    return text[-count:] if count else ""
+
+
+def _fn_mid(book: Workbook, args) -> object:
+    if len(args) != 3:
+        raise FormulaError("MID takes 3 arguments")
+    text = _text_arg(book, args[0])
+    if isinstance(text, ExcelError):
+        return text
+    start = _count_arg(book, args, 1, 1.0)
+    count = _count_arg(book, args, 2, 0.0)
+    for number in (start, count):
+        if isinstance(number, ExcelError):
+            return number
+    if start < 1 or count < 0:
+        return VALUE_ERROR
+    begin = int(start) - 1
+    return text[begin : begin + int(count)]
+
+
+def _fn_len(book: Workbook, args) -> object:
+    text = _text_arg(book, args[0])
+    return text if isinstance(text, ExcelError) else float(len(text))
+
+
+def _fn_trim(book: Workbook, args) -> object:
+    """Excel's TRIM: no leading or trailing spaces, single spaces inside (spaces only)."""
+    text = _text_arg(book, args[0])
+    if isinstance(text, ExcelError):
+        return text
+    return " ".join(part for part in text.split(" ") if part)
+
+
+def _fn_substitute(book: Workbook, args) -> object:
+    if len(args) not in (3, 4):
+        raise FormulaError("SUBSTITUTE takes 3 or 4 arguments")
+    texts = [_text_arg(book, arg) for arg in args[:3]]
+    for text in texts:
+        if isinstance(text, ExcelError):
+            return text
+    text, old, new = texts
+    if not old:
+        return text
+    if len(args) == 3:
+        return text.replace(old, new)
+    instance = to_number(_scalar(book, args[3]()))
+    if isinstance(instance, ExcelError):
+        return instance
+    if instance < 1:
+        return VALUE_ERROR
+    position = -1
+    for _ in range(int(instance)):
+        position = text.find(old, position + 1)
+        if position < 0:
+            return text
+    return text[:position] + new + text[position + len(old) :]
+
+
+def _fn_concat(book: Workbook, args) -> object:
+    """CONCAT: like CONCATENATE, but ranges are joined cell by cell."""
+    parts = []
+    for arg in args:
+        for item in _range_values(book, arg()):
+            text = to_text(item)
+            if isinstance(text, ExcelError):
+                return text
+            parts.append(text)
+    return "".join(parts)
+
+
+def _fn_indirect(book: Workbook, args) -> object:
+    """INDIRECT with an A1 reference as text ("Formula!AJ50"); sheet names ignore case."""
+    if len(args) not in (1, 2):
+        raise FormulaError("INDIRECT takes 1 or 2 arguments")
+    text = _text_arg(book, args[0])
+    if isinstance(text, ExcelError):
+        return text
+    if "!" not in text:
+        return REF_ERROR
+    sheet, ref = text.rsplit("!", 1)
+    sheet = sheet.strip("'").replace("''", "'")
+    names = {key[0] for key in book.values} | {key[0] for key in book.formulas}
+    match = next((name for name in names if name.lower() == sheet.lower()), None)
+    if match is None or not _CELL.match(ref.upper()):
+        return REF_ERROR
+    return book.value(match, ref)
+
+
 FUNCTIONS = {
     "AND": _fn_and,
+    "CONCAT": _fn_concat,
     "CONCATENATE": _fn_concatenate,
     "IF": _fn_if,
+    "INDIRECT": _fn_indirect,
+    "ISBLANK": _fn_isblank,
     "LEFT": _fn_left,
+    "LEN": _fn_len,
+    "MAX": _fn_max,
+    "MID": _fn_mid,
+    "OR": _fn_or,
+    "RIGHT": _fn_right,
     "ROUND": _fn_round,
+    "SUBSTITUTE": _fn_substitute,
     "SUM": _fn_sum,
+    "TRIM": _fn_trim,
     "VLOOKUP": _fn_vlookup,
 }
