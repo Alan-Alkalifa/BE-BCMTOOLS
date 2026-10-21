@@ -1,0 +1,68 @@
+"""RA constants: kinds, rating inputs, sign-off roles and statuses, LCP fields."""
+
+KINDS = ("head_office", "branch")
+LEVELS = ("Low", "Medium", "High")
+# Ratings are stored as 1-5, 0 for "N/A" (not applicable) and NULL when not filled in yet.
+NOT_APPLICABLE = 0
+IMPACTS = ("monetary", "human", "reputation", "infrastructure")
+GUIDE_SCALES = ("historical", "probability", *IMPACTS)
+GROSS_INPUTS = ("historical", "probability", *IMPACTS)
+RESIDUAL_INPUTS = ("residual_probability", *(f"residual_{impact}" for impact in IMPACTS))
+RATING_INPUTS = (*GROSS_INPUTS, *RESIDUAL_INPUTS)
+RESIDUAL_IMPACTS = tuple(f"residual_{impact}" for impact in IMPACTS)
+# The inputs each workbook asks for. The branch residual probability is MAX(historical,
+# probability), so the after-mitigation probability column is not used for branches.
+KIND_INPUTS = {
+    "head_office": RATING_INPUTS,
+    "branch": ("historical", "probability", *RESIDUAL_IMPACTS),
+}
+RATING_TEXT_FIELDS = ("mitigation", "action_plan", "cim_ref_no")
+CONTACT_KINDS = ("floor_warden", "hospital", "police", "fire_brigade", "other")
+KIND_SIGNOFF_ROLES = {
+    "head_office": ("prepared_by", "acknowledged_by_unit", "reviewed_by", "acknowledged_by_bcm"),
+    # Prepared by the BOSM, approved by the branch manager, reviewed by the NRSOH.
+    "branch": ("prepared_by", "approved_by", "reviewed_by"),
+}
+SIGNOFF_ROLES = tuple(dict.fromkeys(r for roles in KIND_SIGNOFF_ROLES.values() for r in roles))
+REF_PREFIXES = {"head_office": "RA", "branch": "RAB"}
+# Sign-off workflow. A draft is editable; submitting locks it and the signers approve one after
+# another in KIND_SIGNOFF_ROLES order; returning it (with a comment) unlocks it and clears the
+# approvals; the last approval makes it approved.
+STATUSES = ("draft", "in_signoff", "approved")
+SIGNOFF_ACTIONS = ("submitted", "approved", "returned")
+# LCP-Recovery Team Structure: the Location Recovery Team is level 1, the other teams level 2.
+RECOVERY_TEAMS = (
+    "location_recovery_team",
+    "damage_assessment_team",
+    "emergency_response_team",
+    "core_support_team",
+)
+CALL_TREE_LEVELS = (1, 2, 3)
+OCCUPANT_FIELDS = (
+    "floor",
+    "directorate",
+    "unit_name",
+    "company",
+    "employee_count",
+    "disabled_count",
+    "pregnant_count",
+    "pregnant_due_dates",
+    "shift_work",
+    "shift_times",
+    "mtd",
+    "has_bcp",
+    "alternate_site",
+    "remarks",
+)
+RECOVERY_TEAM_FIELDS = ("team", "role", "name", "mobile", "home_phone")
+CALL_TREE_FIELDS = ("level", "caller", "contact_name", "division", "mobile", "home_phone")
+
+# Crisis events on the location map. A crisis is a hazard (H01-H33, the codes both workbooks
+# share) happening at a point, affecting every pinned location within its radius.
+CRISIS_STATUSES = ("open", "closed")
+CRISIS_ACTIONS = ("declared", "updated", "note", "closed", "reopened")
+CRISIS_MAX_RADIUS_M = 200_000
+# The crisis playbook: BCM's standard steps per hazard, in three phases.
+PLAYBOOK_PHASES = ("immediate", "stabilise", "recover")
+# How many alternate places (outside the affected area) a crisis suggests per location.
+ALTERNATE_COUNT = 3

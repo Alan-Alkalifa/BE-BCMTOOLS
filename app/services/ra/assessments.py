@@ -21,6 +21,7 @@ from ...models.ra import (
 from ...schemas.ra import AssessmentCreate, AssessmentUpdate, RatingIn
 from ..common import add_years, blank, next_ref_no, reject_duplicates
 from . import signoff
+from .access import is_manager
 from .calculator import (
     HazardResult,
     Issue,
@@ -32,7 +33,6 @@ from .calculator import (
 )
 from .formula import load_config
 
-ADMIN_ROLE = "BCM.Admin"
 HEADER_FIELDS = {
     "period_year",
     "assessment_date",
@@ -215,12 +215,13 @@ def recompute(assessment: RaAssessment) -> Evaluation:
     return evaluation
 
 
-def can_delete(assessment: RaAssessment, entra_oid: str, roles: list[str]) -> bool:
-    """The creator while it is a draft, or a BCM.Admin at any time."""
-    if ADMIN_ROLE in roles:
+def can_delete(assessment: RaAssessment, user: User | None, permissions) -> bool:
+    """The creator while it is a draft, or a BCM admin (ra.manage) at any time."""
+    if user is None:
+        return False
+    if is_manager(permissions):
         return True
-    creator = assessment.created_by
-    return assessment.status == "draft" and creator is not None and creator.entra_oid == entra_oid
+    return assessment.status == "draft" and assessment.created_by_id == user.id
 
 
 def delete(assessment: RaAssessment) -> None:

@@ -1,5 +1,9 @@
 from collections import Counter
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+
+from sqlalchemy import and_, func, or_
+from sqlalchemy.orm import aliased
+from werkzeug.exceptions import Conflict, Forbidden
 
 from ...errors import ValidationFailed
 from ...extensions import db
@@ -13,36 +17,34 @@ from ...models import (
     User,
 )
 from ...models.scca import CATEGORIES
-from ...schemas.scca import (
+from ...schemas.scca.assessment import (
     AnswerIn,
     AssessmentCreate,
     AssessmentUpdate,
     InterdependencyIn,
+    SignoffIn,
 )
+from . import access, activity, signers
+from . import config as scca_config
 from .calculator import FormulaConfig, calculate, validate_ratings
 from .formula import load_config
-from .recovery import (
-    interdependency_gaps,
-    validate_interdependencies,
-    validate_recovery_values,
-)
+from .recovery import interdependency_gaps, validate_interdependencies, validate_recovery_values
+from .workdays import local_today
 
-ADMIN_ROLE = "BCM.Admin"
-CHILD_FIELDS = {"answers", "interdependencies", "recovery_values", "signoffs"}
-LOCKED_FIELDS = {"assessor", "ref_no"}
-APPLICATION_FIELDS = {
-    "application_code",
-    "application_name",
-    "assessment_reason",
-    "assessment_date",
-    "application_owner",
-    "it_support",
-    "business_stakeholders",
-    "deployment_model",
-    "customer_facing",
-    "business_days",
-    "business_hours",
+NO_ACCESS = "This user has no SCCA access. Ask an administrator to give them a role."
+# Application-tab fields whose choices come from a configuration list.
+CHOICE_FIELDS = {
+    "assessment_reason": "assessment_reason",
+    "deployment_model": "deployment_model",
+    "business_days": "business_days",
+    "business_hours": "business_hours",
 }
+# Start renewal opens this many days before the renewal date.
+RENEWAL_WINDOW_DAYS = 90
+CHILD_FIELDS = {"answers", "interdependencies", "recovery_values", "signoffs"}
+LOCKED_FIELDS = {"assessor", "ref_no", "contributor_id"}
+DUE_DATE_FIELDS = {"assessment_date", "assessment_reason", "due_date"}
+OVERRIDE_FIELDS = {"override_type", "override_category", "justification", "cim_ref_no"}
 RESULT_FIELDS = (
     "confidentiality_score",
     "confidentiality_weight_set",
@@ -54,11 +56,61 @@ RESULT_FIELDS = (
     "poloss_weight_set",
     "poloss_level",
 )
+RECOVERY_COPY_FIELDS = (
+    "availability_sla",
+    "mtd",
+    "rto",
+    "rpo",
+    "ha",
+    "dr_capacity",
+    "instance_type",
+    "dr_type",
+)
 CATEGORY_RANK = {category: rank for rank, category in enumerate(reversed(CATEGORIES))}
 
 
-def list_assessments(q: str | None, category: str | None, page: int, per_page: int):
-    query = db.select(SccaAssessment)
+def list_assessments(
+    q: str | None,
+    category: str | None,
+    page: int,
+    per_page: int,
+    user: User | None = None,
+    roles: list[str] | None = None,
+    status: str | None = None,
+    waiting_for_me: bool = False,
+    mine: bool = False,
+    needs_action: bool = False,
+):
+    query = access.visible_to(db.select(SccaAssessment), user, roles or [])
+    if waiting_for_me:
+        query = access.waiting_for(query, user)
+    if mine:
+        # Manage: the SCCAs I assess or contribute to.
+        if user is None:
+            query = query.where(db.false())
+        else:
+            query = query.where(
+                or_(
+                    SccaAssessment.created_by_id == user.id,
+                    SccaAssessment.contributor_id == user.id,
+                )
+            )
+    if needs_action:
+        renewal = aliased(SccaAssessment)
+        renewed = db.select(renewal.id).where(renewal.renewal_of_id == SccaAssessment.id).exists()
+        soon = local_today() + timedelta(days=RENEWAL_WINDOW_DAYS)
+        query = query.where(
+            or_(
+                SccaAssessment.status == "draft",
+                and_(
+                    SccaAssessment.status == "final",
+                    SccaAssessment.due_date <= soon,
+                    ~renewed,
+                ),
+            )
+        )
+    if status:
+        query = query.where(SccaAssessment.status == status)
     if q:
         term = f"%{q}%"
         query = query.where(
@@ -72,61 +124,309 @@ def list_assessments(q: str | None, category: str | None, page: int, per_page: i
     return db.paginate(query, page=page, per_page=per_page, max_per_page=100, error_out=False)
 
 
+APPLICATION_FIELDS = (
+    "application_code",
+    "application_name",
+    "application_description",
+    "application_owner",
+    "it_support",
+    "business_stakeholders",
+    "country",
+    "vendor_name",
+    "deployment_model",
+    "customer_facing",
+    "business_days",
+    "business_hours",
+)
+
+
+def _application_key(assessment: SccaAssessment) -> str:
+    code = (assessment.application_code or "").strip().lower()
+    return f"code:{code}" if code else f"name:{assessment.application_name.strip().lower()}"
+
+
+def search_applications(q: str | None, limit: int = 20) -> list[SccaAssessment]:
+    """Applications already assessed in SCCA, one per application code (or name when there is
+    no code). The latest SCCA of each application wins, so its header can prefill a new one.
+
+    Only the application header is shared, so the search covers every SCCA, not just the ones
+    the user can open: someone re-assessing an application may not have done the last SCCA.
+    """
+    query = db.select(SccaAssessment)
+    if q:
+        term = f"%{q}%"
+        query = query.where(
+            SccaAssessment.application_name.ilike(term)
+            | SccaAssessment.application_code.ilike(term)
+        )
+    query = query.order_by(
+        SccaAssessment.assessment_date.desc(),
+        SccaAssessment.created_at.desc(),
+        SccaAssessment.id.desc(),
+    ).limit(500)
+    latest: dict[str, SccaAssessment] = {}
+    for assessment in db.session.scalars(query):
+        latest.setdefault(_application_key(assessment), assessment)
+        if len(latest) >= limit:
+            break
+    return sorted(latest.values(), key=lambda row: row.application_name.lower())
+
+
 def create(
     data: AssessmentCreate, version: SccaFormulaVersion, user: User | None
 ) -> SccaAssessment:
     assessment = SccaAssessment(formula_version=version, created_by=user, updated_by=user)
     config = load_config(version)
+    cfg = scca_config.for_version(version)
 
-    _apply_fields(assessment, data)
+    _apply_fields(assessment, data, cfg)
+    _link_owner(assessment)
     _assign_creator(assessment, user)
-    _apply_due_date(assessment, required=True)
+    if data.contributor_id is not None:
+        set_contributor(assessment, data.contributor_id, user)
+    _apply_due_date(assessment, required=True, cfg=cfg)
     assessment.ref_no = _next_ref_no(assessment.assessment_date or date.today())
     _upsert_answers(assessment, data.answers, config)
-    validate_interdependencies(data.interdependencies)
-    _replace_interdependencies(assessment, data.interdependencies)
+    validate_interdependencies(data.interdependencies, cfg)
+    _replace_interdependencies(assessment, data.interdependencies, cfg)
+    signers.prefill(assessment, cfg)
     _recompute(assessment, config)
     _validate_override(assessment)
 
     db.session.add(assessment)
+    db.session.flush()
+    activity.log(
+        "created",
+        assessment,
+        user,
+        reason=assessment.assessment_reason,
+        category_to=assessment.final_category,
+    )
     db.session.commit()
     return assessment
 
 
-def update(assessment: SccaAssessment, data: AssessmentUpdate, user: User | None) -> SccaAssessment:
-    _apply_fields(assessment, data)
-    if APPLICATION_FIELDS & data.model_fields_set:
-        _apply_due_date(assessment, required=True)
+def update(
+    assessment: SccaAssessment, data: AssessmentUpdate, user: User | None, roles: list[str]
+) -> SccaAssessment:
+    before, category = activity.snapshot(assessment), assessment.final_category
+    if "contributor_id" in data.model_fields_set and data.contributor_id != (
+        assessment.contributor_id
+    ):
+        if not access.permissions(assessment, user, roles).can_set_contributor:
+            raise ValidationFailed(
+                {"contributor_id": "Only the assessor can change the contributor."}
+            )
+        set_contributor(assessment, data.contributor_id, user)
+    cfg = scca_config.for_assessment(assessment)
+    _apply_fields(assessment, data, cfg)
+    sent = data.model_fields_set
+    if "application_owner" in sent:
+        _link_owner(assessment)
+    # The Application tab sends the whole header (with the name), so it is checked as a whole.
+    # Other tabs send only their own fields (the Recovery tab sends customer_facing), and must
+    # not fail on a header field that belongs to the Application tab.
+    if "application_name" in sent:
+        _apply_due_date(assessment, required=True, cfg=cfg)
+    elif DUE_DATE_FIELDS & sent:
+        _apply_due_date(assessment, required=False, cfg=cfg)
     _recompute(assessment, load_config(assessment.formula_version))
-    _validate_override(assessment)
+    if OVERRIDE_FIELDS & sent:
+        _validate_override(assessment)
+    activity.log_changes("updated", assessment, user, before, category)
     return _save(assessment, user)
 
 
 def set_answers(
     assessment: SccaAssessment, answers: list[AnswerIn], user: User | None
 ) -> SccaAssessment:
+    before, category = activity.snapshot(assessment), assessment.final_category
     config = load_config(assessment.formula_version)
     _upsert_answers(assessment, answers, config)
     _recompute(assessment, config)
+    activity.log_changes("ratings_saved", assessment, user, before, category)
     return _save(assessment, user)
 
 
 def set_interdependencies(
     assessment: SccaAssessment, items: list[InterdependencyIn], user: User | None
 ) -> SccaAssessment:
-    validate_interdependencies(items)
-    _replace_interdependencies(assessment, items)
+    before, category = activity.snapshot(assessment), assessment.final_category
+    cfg = scca_config.for_assessment(assessment)
+    validate_interdependencies(items, cfg, assessment.interdependencies)
+    _replace_interdependencies(assessment, items, cfg)
+    activity.log_changes("interdependencies_saved", assessment, user, before, category)
     return _save(assessment, user)
 
 
-def can_delete(assessment: SccaAssessment, entra_oid: str, roles: list[str]) -> bool:
-    creator = assessment.created_by
-    return ADMIN_ROLE in roles or (creator is not None and creator.entra_oid == entra_oid)
+def _link_owner(assessment: SccaAssessment) -> None:
+    """Store the application owner as a user (for the department) when the name or email
+    matches exactly one active user."""
+    owner = (assessment.application_owner or "").strip().lower()
+    matches: set[int] = set()
+    if owner:
+        matches = set(
+            db.session.scalars(
+                db.select(User.id).where(
+                    User.is_active.is_(True),
+                    or_(func.lower(User.display_name) == owner, func.lower(User.email) == owner),
+                )
+            )
+        )
+    assessment.application_owner_user_id = next(iter(matches)) if len(matches) == 1 else None
 
 
-def delete(assessment: SccaAssessment) -> None:
-    db.session.delete(assessment)
+def open_for_application(assessment: SccaAssessment) -> SccaAssessment | None:
+    """A draft or in-approval SCCA of the same application, other than this one."""
+    code = (assessment.application_code or "").strip().lower()
+    same = (
+        func.lower(func.trim(SccaAssessment.application_code)) == code
+        if code
+        else func.lower(func.trim(SccaAssessment.application_name))
+        == assessment.application_name.strip().lower()
+    )
+    return db.session.scalars(
+        db.select(SccaAssessment)
+        .where(same, SccaAssessment.status != "final", SccaAssessment.id != assessment.id)
+        .order_by(SccaAssessment.id.desc())
+    ).first()
+
+
+class RenewalExists(Conflict):
+    """The application already has an open SCCA; `open_id` says which."""
+
+    def __init__(self, open_assessment: SccaAssessment):
+        super().__init__(
+            f"{open_assessment.ref_no or 'An SCCA'} is already open for this application."
+        )
+        self.open_id = open_assessment.id
+        self.open_ref_no = open_assessment.ref_no
+
+
+def renewal_opens_on(assessment: SccaAssessment) -> date | None:
+    if assessment.due_date is None:
+        return None
+    return assessment.due_date - timedelta(days=RENEWAL_WINDOW_DAYS)
+
+
+def renew(source: SccaAssessment, version: SccaFormulaVersion, user: User | None) -> SccaAssessment:
+    """Start the next SCCA of an application from its final one: a new draft with the same
+    application tab, ratings, interdependencies, recovery values, contributor and signers."""
+    if source.status != "final":
+        raise Conflict("Only a final SCCA can be renewed.")
+    if not access.is_editor(source, user):
+        raise Forbidden("Only the assessor or the contributor starts a renewal.")
+    opens = renewal_opens_on(source)
+    if opens is not None and opens > local_today():
+        raise Conflict(f"Renewal opens on {opens:%d %b %Y}, 90 days before the renewal date.")
+    existing = open_for_application(source)
+    if existing is not None:
+        raise RenewalExists(existing)
+
+    config = load_config(version)
+    cfg = scca_config.for_version(version)
+    assessment = SccaAssessment(
+        formula_version=version, created_by=user, updated_by=user, renewal_of=source
+    )
+    for field in APPLICATION_FIELDS:
+        setattr(assessment, field, getattr(source, field))
+    assessment.application_owner_user_id = source.application_owner_user_id
+    assessment.assessment_reason = renewal_reason(cfg)
+    assessment.assessment_date = local_today()
+    _assign_creator(assessment, user)
+    other = (
+        source.created_by
+        if source.contributor_id == (user.id if user else None)
+        else source.contributor
+    )
+    if other is not None and other.id != (user.id if user else None) and can_take_part(other):
+        assessment.contributor = other
+    _apply_due_date(assessment, required=True, cfg=cfg)
+    assessment.ref_no = _next_ref_no(assessment.assessment_date)
+
+    codes = {question.code for question in version.questions}
+    answers = [
+        AnswerIn(code=row.question.code, rating=row.rating, justification=row.justification)
+        for row in source.answers
+        if row.question.code in codes
+    ]
+    if answers:
+        try:
+            _upsert_answers(assessment, answers, config)
+        except ValidationFailed:
+            assessment.answers = []  # a rating the new formula no longer allows: rate again
+    _replace_interdependencies(
+        assessment,
+        [
+            InterdependencyIn(
+                **{
+                    field: getattr(row, field)
+                    for field in InterdependencyIn.model_fields
+                    if field != "gaps"
+                }
+            )
+            for row in source.interdependencies
+        ],
+        cfg,
+    )
+    assessment.recovery_values = [
+        SccaRecoveryValue(
+            kind=row.kind,
+            **{field: getattr(row, field) for field in RECOVERY_COPY_FIELDS},
+        )
+        for row in source.recovery_values
+    ]
+    _refresh_interdependency_gaps(assessment, cfg)
+    for row in source.signoffs:
+        step = cfg.step(row.role)
+        if step is None or step.signer_mode == "fixed" or row.user is None:
+            continue
+        if signers.signer_problem(step, row.user) is None:
+            signoff = SccaSignoff(role=row.role)
+            signers.fill(signoff, row.user)
+            assessment.signoffs.append(signoff)
+    signers.prefill(assessment, cfg)
+    _recompute(assessment, config)
+
+    db.session.add(assessment)
+    db.session.flush()
+    activity.log(
+        "renewal_started",
+        assessment,
+        user,
+        renewal_of=source.ref_no,
+        renewal_of_id=source.id,
+        category_to=assessment.final_category,
+    )
     db.session.commit()
+    return assessment
+
+
+can_take_part = signers.can_take_part
+
+
+def renewal_reason(cfg) -> str | None:
+    """The reason a renewal starts with: the first item marked `renewal`."""
+    return next(
+        (item.code for item in cfg.items("assessment_reason") if item.attrs.get("renewal")),
+        None,
+    )
+
+
+def set_contributor(assessment: SccaAssessment, user_id: int | None, actor: User | None) -> None:
+    """The one extra person who can edit the assessment with the assessor."""
+    if user_id is None:
+        assessment.contributor = None
+        return
+    contributor = db.session.get(User, user_id)
+    if contributor is None:
+        raise ValidationFailed({"contributor_id": "Unknown user."})
+    if contributor.id != assessment.contributor_id and not can_take_part(contributor):
+        raise ValidationFailed({"contributor_id": NO_ACCESS})
+    creator_id = assessment.created_by_id or (actor.id if actor else None)
+    if contributor.id == creator_id:
+        raise ValidationFailed({"contributor_id": "The assessor is already an editor."})
+    assessment.contributor = contributor
 
 
 def _save(assessment: SccaAssessment, user: User | None) -> SccaAssessment:
@@ -135,17 +435,25 @@ def _save(assessment: SccaAssessment, user: User | None) -> SccaAssessment:
     return assessment
 
 
-def _apply_fields(assessment: SccaAssessment, data: AssessmentUpdate) -> None:
-    for field in data.model_fields_set - CHILD_FIELDS - LOCKED_FIELDS:
+def _apply_fields(assessment: SccaAssessment, data: AssessmentUpdate, cfg) -> None:
+    fields = data.model_fields_set - CHILD_FIELDS - LOCKED_FIELDS
+    errors = {}
+    for field in fields & CHOICE_FIELDS.keys():
+        error = cfg.check(CHOICE_FIELDS[field], getattr(data, field), getattr(assessment, field))
+        if error:
+            errors[field] = error
+    if errors:
+        raise ValidationFailed(errors)
+    for field in fields:
         setattr(assessment, field, getattr(data, field))
     if data.recovery_values is not None:
-        validate_recovery_values(data.recovery_values)
+        validate_recovery_values(data.recovery_values, cfg, assessment.recovery_values)
         _upsert_children(
             assessment, "recovery_values", data.recovery_values, SccaRecoveryValue, "kind"
         )
-        _refresh_interdependency_gaps(assessment)
+        _refresh_interdependency_gaps(assessment, cfg)
     if data.signoffs is not None:
-        _upsert_children(assessment, "signoffs", data.signoffs, SccaSignoff, "role")
+        _set_signoffs(assessment, data.signoffs, cfg)
     if assessment.override_type is None:
         assessment.override_category = None
 
@@ -162,6 +470,43 @@ def _upsert_children(assessment: SccaAssessment, field: str, items: list, model,
         else:
             for name, value in values.items():
                 setattr(row, name, value)
+
+
+def _set_signoffs(assessment: SccaAssessment, items: list[SignoffIn], cfg) -> None:
+    """Assign a user to each sign-off step; name, designation and sub-directorate are copied
+    from their directory profile so the reports keep them even if the profile changes.
+    Fixed steps are set by BCM (SCCA configuration > Sign-off steps), so an unchanged fixed step in
+    the body is ignored and a change is refused."""
+    _reject_duplicates("signoffs", [item.role for item in items])
+    existing = {row.role: row for row in assessment.signoffs}
+    errors = {}
+    for index, item in enumerate(items):
+        step = cfg.step(item.role)
+        if step is None:
+            errors[f"signoffs.{index}.role"] = "Not a sign-off step of this SCCA version."
+            continue
+        row = existing.get(item.role)
+        if step.signer_mode == "fixed":
+            if item.user_id != (row.user_id if row else None):
+                errors[f"signoffs.{index}.user_id"] = (
+                    f"{step.title} has a fixed signer set by BCM. It can't be changed here."
+                )
+            continue
+        user = db.session.get(User, item.user_id) if item.user_id is not None else None
+        if item.user_id is not None and user is None:
+            errors[f"signoffs.{index}.user_id"] = "Unknown user."
+            continue
+        if user is not None and (row is None or row.user_id != user.id):
+            problem = signers.signer_problem(step, user)
+            if problem:
+                errors[f"signoffs.{index}.user_id"] = problem
+                continue
+        if row is None:
+            row = SccaSignoff(role=item.role)
+            assessment.signoffs.append(row)
+        signers.fill(row, user)
+    if errors:
+        raise ValidationFailed(errors)
 
 
 def _upsert_answers(
@@ -203,20 +548,22 @@ def _interdependency_gap_values(row: SccaInterdependency) -> dict:
     }
 
 
-def _refresh_interdependency_gaps(assessment: SccaAssessment) -> None:
+def _refresh_interdependency_gaps(assessment: SccaAssessment, cfg=None) -> None:
     committed_rto = _committed_rto(assessment)
     for row in assessment.interdependencies:
-        row.gaps = interdependency_gaps(_interdependency_gap_values(row), committed_rto)
+        row.gaps = interdependency_gaps(_interdependency_gap_values(row), committed_rto, cfg)
 
 
-def _replace_interdependencies(assessment: SccaAssessment, items: list[InterdependencyIn]) -> None:
+def _replace_interdependencies(
+    assessment: SccaAssessment, items: list[InterdependencyIn], cfg=None
+) -> None:
     committed_rto = _committed_rto(assessment)
     seq = Counter()
     rows = []
     for item in items:
         seq[item.direction] += 1
         values = item.model_dump()
-        values["gaps"] = interdependency_gaps(values, committed_rto)
+        values["gaps"] = interdependency_gaps(values, committed_rto, cfg)
         rows.append(SccaInterdependency(seq=seq[item.direction], **values))
     assessment.interdependencies = rows
 
@@ -239,14 +586,57 @@ def _assign_creator(assessment: SccaAssessment, user: User | None) -> None:
     )
 
 
-def _add_years(value: date, years: int) -> date:
+def _add_months(value: date, months: int) -> date:
+    index = value.month - 1 + months
+    year, month = value.year + index // 12, index % 12 + 1
+    for day in (value.day, 30, 29, 28):
+        try:
+            return value.replace(year=year, month=month, day=day)
+        except ValueError:
+            continue
+    return value.replace(year=year, month=month, day=28)
+
+
+def _period(months: int) -> str:
+    if months % 12 == 0:
+        years = months // 12
+        return f"{years} year" + ("s" if years != 1 else "")
+    return f"{months} months"
+
+
+REQUIRED_HEADER_LABELS = {
+    "application_code": "application code",
+    "application_name": "application name",
+    "assessment_reason": "reason",
+    "assessment_date": "assessment date",
+    "application_owner": "application owner",
+    "it_support": "IT support",
+    "business_stakeholders": "business stakeholder",
+    "deployment_model": "deployment model",
+    "customer_facing": "customer facing",
+    "business_days": "business days",
+    "business_hours": "business hours",
+}
+
+
+def missing_header_fields(assessment: SccaAssessment) -> list[str]:
+    """Labels of the required Application-tab fields that are still empty."""
+    return [
+        label
+        for field, label in REQUIRED_HEADER_LABELS.items()
+        if getattr(assessment, field) is None or getattr(assessment, field) == ""
+    ]
+
+
+def override_problems(assessment: SccaAssessment) -> dict[str, str]:
     try:
-        return value.replace(year=value.year + years)
-    except ValueError:
-        return value.replace(year=value.year + years, day=28)
+        _validate_override(assessment)
+    except ValidationFailed as error:
+        return error.details
+    return {}
 
 
-def _apply_due_date(assessment: SccaAssessment, required: bool) -> None:
+def _apply_due_date(assessment: SccaAssessment, required: bool, cfg=None) -> None:
     errors = {}
     if required:
         checks = {
@@ -270,20 +660,24 @@ def _apply_due_date(assessment: SccaAssessment, required: bool) -> None:
     if not assessment.assessment_date or not assessment.assessment_reason:
         return
 
-    standard = _add_years(assessment.assessment_date, 2)
-    if assessment.assessment_reason != "system_change":
+    cfg = cfg or scca_config.for_assessment(assessment)
+    months = cfg.renewal_months
+    standard = _add_months(assessment.assessment_date, months)
+    reason = assessment.assessment_reason
+    if not cfg.attr("assessment_reason", reason, "custom_due_date", False):
         assessment.due_date = standard
         return
     chosen = assessment.due_date
+    label = cfg.label("assessment_reason", reason).lower()
     if chosen is None:
         raise ValidationFailed(
-            {"due_date": "Required for a system change. It can be sooner than 2 years."}
+            {"due_date": f"Required for a {label}. It can be sooner than {_period(months)}."}
         )
     if chosen < assessment.assessment_date:
         raise ValidationFailed({"due_date": "Cannot be before the assessment date."})
     if chosen > standard:
         raise ValidationFailed(
-            {"due_date": "Cannot be later than 2 years after the assessment date."}
+            {"due_date": f"Cannot be later than {_period(months)} after the assessment date."}
         )
     assessment.due_date = chosen
 
@@ -326,3 +720,98 @@ def _reject_duplicates(field: str, keys: list[str]) -> None:
     duplicates = sorted(key for key, count in Counter(keys).items() if count > 1)
     if duplicates:
         raise ValidationFailed({field: f"Duplicate entries: {', '.join(duplicates)}."})
+
+
+def move_version(
+    assessment: SccaAssessment, version: SccaFormulaVersion, user: User | None
+) -> list[str]:
+    """Move a draft to `version` (the active one). Ratings, choices and sign-off steps the new
+    version no longer has are cleared; the returned list names them, for the editor to redo."""
+    if assessment.status != "draft":
+        raise Conflict("Only a draft can move to another configuration version.")
+    if assessment.formula_version_id == version.id:
+        raise Conflict(f"This SCCA already uses {version.code}.")
+    before, category = activity.snapshot(assessment), assessment.final_category
+    old_code = assessment.formula_version.code
+    cfg = scca_config.for_version(version)
+    config = load_config(version)
+    cleared: list[str] = []
+
+    questions = {q.code: q for q in version.questions}
+    kept = []
+    for row in assessment.answers:
+        code = row.question.code
+        target = questions.get(code)
+        if target is None or row.rating not in config.allowed_ratings.get(code, ()):
+            cleared.append(f"Rating {code}")
+            continue
+        kept.append(SccaAnswer(question=target, rating=row.rating, justification=row.justification))
+    assessment.answers = kept
+
+    for field, name in CHOICE_FIELDS.items():
+        value = getattr(assessment, field)
+        if value and value not in cfg.codes(name):
+            cleared.append(REQUIRED_HEADER_LABELS.get(field, field).capitalize())
+            setattr(assessment, field, None)
+    from .recovery import FIELD_LISTS
+
+    for row in assessment.recovery_values:
+        for field, name in FIELD_LISTS.items():
+            value = getattr(row, field)
+            if value and value not in cfg.codes(name):
+                cleared.append(f"Recovery {field.replace('_', ' ')} ({row.kind})")
+                setattr(row, field, None)
+        if (
+            row.kind == "final"
+            and row.dr_capacity
+            and row.dr_capacity not in cfg.codes("dr_capacity")
+        ):
+            cleared.append("Recovery DR capacity (final)")
+            row.dr_capacity = None
+    for row in assessment.interdependencies:
+        for field, name in (
+            ("rto", "hours"),
+            ("rpo", "rpo"),
+            ("processing_mode", "processing_mode"),
+            ("dependency", "dependency"),
+        ):
+            value = getattr(row, field)
+            if value and value not in cfg.codes(name):
+                cleared.append(f"Interdependency {row.system_name}: {field.replace('_', ' ')}")
+                setattr(row, field, None)
+
+    steps = set(cfg.step_codes)
+    for row in list(assessment.signoffs):
+        step = cfg.step(row.role)
+        if row.role not in steps:
+            assessment.signoffs.remove(row)
+            if row.user_id:
+                cleared.append(f"Sign-off {scca_config.step_title(row.role)}")
+        elif row.user is not None and step.signer_mode != "fixed":
+            if signers.signer_problem(step, row.user) is not None:
+                signers.fill(row, None)
+                cleared.append(f"Sign-off {step.title}")
+        row.skipped = False
+
+    assessment.formula_version = version
+    scca_config.forget()
+    signers.prefill(assessment, cfg)
+    _refresh_interdependency_gaps(assessment, cfg)
+    if assessment.assessment_date and assessment.assessment_reason:
+        try:
+            _apply_due_date(assessment, required=False, cfg=cfg)
+        except ValidationFailed:
+            assessment.due_date = None
+            cleared.append("Renewal date")
+    _recompute(assessment, config)
+    activity.log(
+        "version_moved",
+        assessment,
+        user,
+        from_version=old_code,
+        to_version=version.code,
+        cleared=cleared,
+    )
+    activity.log_changes("updated", assessment, user, before, category)
+    _save(assessment, user)
+    return cleared

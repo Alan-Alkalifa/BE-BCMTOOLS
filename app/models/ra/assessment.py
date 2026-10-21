@@ -1,0 +1,151 @@
+"""RA assessments: one per location per cycle, its hazard ratings and the sign-off workflow."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from sqlalchemy import (
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from ...extensions import db
+from .config import RaFormulaVersion, RaHazard
+from .location import RaLocation
+
+
+class RaAssessment(db.Model):
+    __tablename__ = "ra_assessments"
+    __table_args__ = (UniqueConstraint("location_id", "period_year"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    formula_version_id: Mapped[int] = mapped_column(ForeignKey("ra_formula_versions.id"))
+    location_id: Mapped[int] = mapped_column(ForeignKey("ra_locations.id"), index=True)
+
+    ref_no: Mapped[str | None] = mapped_column(String(20), unique=True)
+    period_year: Mapped[int] = mapped_column(Integer, index=True)
+    assessment_date: Mapped[date | None] = mapped_column(Date)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    lic_name: Mapped[str | None] = mapped_column(String(255))
+    lic_phone: Mapped[str | None] = mapped_column(String(64))
+    licom_name: Mapped[str | None] = mapped_column(String(255))
+    licom_phone: Mapped[str | None] = mapped_column(String(64))
+
+    status: Mapped[str] = mapped_column(
+        String(16), default="draft", server_default="draft", index=True
+    )
+    # The role whose signer is up next while in sign-off.
+    current_signoff_role: Mapped[str | None] = mapped_column(String(32))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    submitted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # The latest return to draft, shown until the assessment is submitted again.
+    returned_at: Mapped[datetime | None] = mapped_column(DateTime)
+    returned_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    returned_comment: Mapped[str | None] = mapped_column(Text)
+
+    rated_count: Mapped[int] = mapped_column(Integer, default=0)
+    highest_gross_level: Mapped[str | None] = mapped_column(String(8))
+    highest_residual_level: Mapped[str | None] = mapped_column(String(8), index=True)
+    calculated_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    formula_version: Mapped[RaFormulaVersion] = relationship()
+    location: Mapped[RaLocation] = relationship(back_populates="assessments")
+    created_by = relationship("User", foreign_keys=[created_by_id])
+    updated_by = relationship("User", foreign_keys=[updated_by_id])
+    submitted_by = relationship("User", foreign_keys=[submitted_by_id])
+    returned_by = relationship("User", foreign_keys=[returned_by_id])
+    ratings: Mapped[list[RaRating]] = relationship(cascade="all, delete-orphan")
+    signoffs: Mapped[list[RaSignoff]] = relationship(cascade="all, delete-orphan")
+    signoff_events: Mapped[list[RaSignoffEvent]] = relationship(
+        order_by="RaSignoffEvent.id", cascade="all, delete-orphan"
+    )
+
+
+class RaRating(db.Model):
+    __tablename__ = "ra_ratings"
+    __table_args__ = (UniqueConstraint("assessment_id", "hazard_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(ForeignKey("ra_assessments.id", ondelete="CASCADE"))
+    hazard_id: Mapped[int] = mapped_column(ForeignKey("ra_hazards.id"))
+
+    historical: Mapped[int | None] = mapped_column(SmallInteger)
+    probability: Mapped[int | None] = mapped_column(SmallInteger)
+    monetary: Mapped[int | None] = mapped_column(SmallInteger)
+    human: Mapped[int | None] = mapped_column(SmallInteger)
+    reputation: Mapped[int | None] = mapped_column(SmallInteger)
+    infrastructure: Mapped[int | None] = mapped_column(SmallInteger)
+    mitigation: Mapped[str | None] = mapped_column(Text)
+    residual_probability: Mapped[int | None] = mapped_column(SmallInteger)
+    residual_monetary: Mapped[int | None] = mapped_column(SmallInteger)
+    residual_human: Mapped[int | None] = mapped_column(SmallInteger)
+    residual_reputation: Mapped[int | None] = mapped_column(SmallInteger)
+    residual_infrastructure: Mapped[int | None] = mapped_column(SmallInteger)
+    action_plan: Mapped[str | None] = mapped_column(Text)
+    cim_ref_no: Mapped[str | None] = mapped_column(String(64))
+
+    # Computed on save. The residual probability is the after-mitigation input itself.
+    gross_probability: Mapped[int | None] = mapped_column(SmallInteger)
+    gross_impact: Mapped[int | None] = mapped_column(SmallInteger)
+    gross_level: Mapped[str | None] = mapped_column(String(8))
+    residual_impact: Mapped[int | None] = mapped_column(SmallInteger)
+    residual_level: Mapped[str | None] = mapped_column(String(8))
+
+    hazard: Mapped[RaHazard] = relationship()
+
+
+class RaSignoff(db.Model):
+    """One sign-off role: the BCM Tools user assigned to it and, once given, the approval.
+    `name` keeps the signer's name as assigned; `signed_on` is the approval date."""
+
+    __tablename__ = "ra_signoffs"
+    __table_args__ = (UniqueConstraint("assessment_id", "role"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(ForeignKey("ra_assessments.id", ondelete="CASCADE"))
+    role: Mapped[str] = mapped_column(String(32))
+    signer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str | None] = mapped_column(String(255))
+    designation: Mapped[str | None] = mapped_column(String(255))
+    signed_on: Mapped[date | None] = mapped_column(Date)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Who pressed Approve: the signer, or ra.manage on their behalf.
+    approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    comment: Mapped[str | None] = mapped_column(Text)
+
+    signer = relationship("User", foreign_keys=[signer_id])
+    approved_by = relationship("User", foreign_keys=[approved_by_id])
+
+
+class RaSignoffEvent(db.Model):
+    """The sign-off history: submitted, approved (per role) and returned, with comments."""
+
+    __tablename__ = "ra_signoff_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_assessments.id", ondelete="CASCADE"), index=True
+    )
+    action: Mapped[str] = mapped_column(String(16))
+    role: Mapped[str | None] = mapped_column(String(32))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    comment: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    user = relationship("User", foreign_keys=[user_id])

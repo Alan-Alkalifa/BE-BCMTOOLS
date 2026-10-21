@@ -165,7 +165,7 @@ class _Document(BaseDocTemplate):
         canvas.drawRightString(PAGE[0] - MARGIN, PAGE[1] - MARGIN + 2, "CONFIDENTIAL")
         canvas.setFillColor(colors.grey)
         canvas.setFont("Helvetica", 6)
-        left = f"SCCA {self.data.ref_no or 'draft'} · {self.data.application_name}"
+        left = f"{self.data.ref_no or 'SCCA draft'} · {self.data.application_name}"
         canvas.drawString(MARGIN, MARGIN - 2, f"{left} · Generated {self.generated}")
         canvas.drawRightString(PAGE[0] - MARGIN, MARGIN - 2, f"Proprietary of BCM · {FORM_VERSION}")
         canvas.restoreState()
@@ -754,40 +754,38 @@ def _recovery_tables(data: ReportData, width: float) -> list:
 
 
 def _signoff_table(data: ReportData) -> Table:
+    """The steps in approval order, 5 boxes a row (V4.2: the reviewers with the BCM reviewer on
+    the first row, the approvers on the second)."""
     title_style = _style(
         "signoff_title", 6.5, bold=True, textColor=colors.white, alignment=TA_CENTER
     )
-    rows, style = (
-        [],
-        [
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.black),
-            ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
-            ("TOPPADDING", (0, 0), (-1, -1), 2),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ],
-    )
-    for start in (0, 4):
-        group = data.signoffs[start : start + 4]
+    columns = 5
+    rows: list = []
+    style = [
+        ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
+        ("TOPPADDING", (0, 0), (-1, -1), 2),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]
+    groups = [data.signoffs[i : i + columns] for i in range(0, len(data.signoffs), columns)]
+    for group in groups:
         title_row = len(rows)
-        rows.append([_p(s.title, title_style) for s in group])
-        rows.append(
-            [
-                Paragraph(
-                    "<br/>".join(
-                        escape(line)
-                        for line in (
-                            f"Name: {s.name}",
-                            f"Designation: {s.designation}",
-                            f"Sub Dir/ Dir: {s.sub_dir}",
-                        )
-                    ),
-                    TEXT,
-                )
-                for s in group
+        titles = [_p(s.title, title_style) for s in group]
+        boxes = []
+        for s in group:
+            lines = [
+                escape(f"Name: {s.name}"),
+                escape(f"Designation: {s.designation}"),
+                escape(f"Sub Dir/ Dir: {s.sub_dir}"),
             ]
-        )
-        style.append(("BACKGROUND", (0, title_row), (-1, title_row), colors.black))
+            stamp = f'<font color="#2E7D32"><b>{escape(s.stamp)}</b></font><br/>' if s.stamp else ""
+            boxes.append(Paragraph(stamp + "<br/>".join(lines), TEXT))
+        padding = columns - len(group)
+        rows.append(titles + [""] * padding)
+        rows.append(boxes + [""] * padding)
+        last = len(group) - 1
+        style.append(("GRID", (0, title_row), (last, title_row + 1), 0.5, colors.black))
+        style.append(("BACKGROUND", (0, title_row), (last, title_row), colors.black))
         style.append(("VALIGN", (0, title_row), (-1, title_row), "MIDDLE"))
-    table = Table(rows, colWidths=[WIDTH / 4] * 4, rowHeights=[None, 44, None, 44])
+    table = Table(rows, colWidths=[WIDTH / columns] * columns, rowHeights=[None, 46] * len(groups))
     table.setStyle(TableStyle(style))
     return table

@@ -5,10 +5,24 @@ from ...models import SccaFormulaVersion
 from .calculator import DIMENSIONS, FormulaConfig
 
 
+def draft_version() -> SccaFormulaVersion | None:
+    return db.session.execute(
+        db.select(SccaFormulaVersion).filter_by(status="draft").limit(1)
+    ).scalar_one_or_none()
+
+
+def version_by_code(code: str | None) -> SccaFormulaVersion | None:
+    if not code:
+        return None
+    return db.session.execute(
+        db.select(SccaFormulaVersion).filter_by(code=code)
+    ).scalar_one_or_none()
+
+
 def active_version() -> SccaFormulaVersion | None:
     return db.session.execute(
         db.select(SccaFormulaVersion)
-        .filter_by(is_active=True)
+        .filter_by(status="active")
         .order_by(SccaFormulaVersion.id.desc())
         .limit(1)
     ).scalar_one_or_none()

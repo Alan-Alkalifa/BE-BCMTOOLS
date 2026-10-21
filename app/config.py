@@ -5,8 +5,6 @@ import redis
 from sqlalchemy import URL
 
 DEPLOYED_ENVS = {"dev", "test", "prod"}
-
-GRAPH_SCOPES = ["User.Read", "Mail.Send"]
 OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 OSM_ATTRIBUTION = (
     '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -37,9 +35,14 @@ def _database_uri() -> str:
 def load_config() -> dict:
     app_env = os.getenv("APP_ENV", "local")
     deployed = app_env in DEPLOYED_ENVS
-    entra = _required if deployed else lambda name: os.getenv(name, "")
+    secret_key = _required("SECRET_KEY")
 
+    database_uri = _database_uri()
     connect_args = {}
+    if database_uri.startswith("mysql"):
+        # The app stores UTC (Python writes UTC; the API adds "Z"). Without this, columns the
+        # database fills (server_default NOW()) follow the server's time zone: WIB is 7 h off.
+        connect_args["init_command"] = "SET time_zone = '+00:00'"
     if ssl_ca := os.getenv("DB_SSL_CA"):
         connect_args["ssl"] = {"ca": ssl_ca}
 
@@ -51,9 +54,16 @@ def load_config() -> dict:
             "API_DOCS_ENABLED", "false" if app_env == "prod" else "true"
         ).lower()
         == "true",
-        "SECRET_KEY": _required("SECRET_KEY"),
+        "SECRET_KEY": secret_key,
+        # Encrypts secrets kept in the database (SMTP password). Any long random string.
+        "SETTINGS_ENCRYPTION_KEY": _required("SETTINGS_ENCRYPTION_KEY")
+        if deployed
+        else os.getenv("SETTINGS_ENCRYPTION_KEY", secret_key),
+        # Made an Administrator when migrations run; a new account's first password is printed.
+        "BOOTSTRAP_ADMIN_EMAIL": os.getenv("BOOTSTRAP_ADMIN_EMAIL", "").strip().lower(),
+        "BOOTSTRAP_ADMIN_NAME": os.getenv("BOOTSTRAP_ADMIN_NAME", "").strip() or None,
         "PUBLIC_BASE_URL": _required("PUBLIC_BASE_URL").rstrip("/"),
-        "SQLALCHEMY_DATABASE_URI": _database_uri(),
+        "SQLALCHEMY_DATABASE_URI": database_uri,
         "SQLALCHEMY_ENGINE_OPTIONS": {
             "pool_pre_ping": True,
             "pool_recycle": 280,
@@ -68,10 +78,6 @@ def load_config() -> dict:
         "SESSION_COOKIE_HTTPONLY": True,
         "SESSION_COOKIE_SAMESITE": "Lax",
         "SESSION_COOKIE_SECURE": deployed,
-        "ENTRA_TENANT_ID": entra("ENTRA_TENANT_ID"),
-        "ENTRA_CLIENT_ID": entra("ENTRA_CLIENT_ID"),
-        "ENTRA_CLIENT_SECRET": entra("ENTRA_CLIENT_SECRET"),
-        "GRAPH_SCOPES": GRAPH_SCOPES,
         # RA location maps: a raster tile server ({z}/{x}/{y} URL) and its required attribution.
         # OpenStreetMap's own tiles suit light internal use; production can point at a
         # company-approved provider without rebuilding the frontend.

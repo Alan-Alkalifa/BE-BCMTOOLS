@@ -1,0 +1,153 @@
+"""RA locations (head office buildings and branches) and their profile: Section B contacts and
+the LCP sheets (occupants, recovery team, call tree)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from typing import TYPE_CHECKING
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from ...extensions import db
+
+if TYPE_CHECKING:
+    from .assessment import RaAssessment
+
+
+class RaLocation(db.Model):
+    """An office building (head_office) or a branch (branch, with its region)."""
+
+    __tablename__ = "ra_locations"
+    __table_args__ = (UniqueConstraint("kind", "name", name="uq_ra_locations_kind_name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(
+        String(16), default="head_office", server_default="head_office", index=True
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    address: Mapped[str | None] = mapped_column(Text)
+    region: Mapped[str | None] = mapped_column(String(255))
+    # The building's pin on the map (WGS 84). Both are set, or neither. Six decimals is ~10 cm.
+    latitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
+    longitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    created_by = relationship("User", foreign_keys=[created_by_id])
+    updated_by = relationship("User", foreign_keys=[updated_by_id])
+    assessments: Mapped[list[RaAssessment]] = relationship(
+        back_populates="location",
+        order_by="[RaAssessment.period_year.desc(), RaAssessment.id.desc()]",
+    )
+    # The building's profile, kept up to date on the location and used by every RA cycle:
+    # Section B of the LRP and the LCP sheets (occupants, recovery team, call tree).
+    contacts: Mapped[list[RaContact]] = relationship(
+        order_by="[RaContact.kind, RaContact.seq]", cascade="all, delete-orphan"
+    )
+    occupants: Mapped[list[RaOccupantUnit]] = relationship(
+        order_by="RaOccupantUnit.seq", cascade="all, delete-orphan"
+    )
+    recovery_team: Mapped[list[RaRecoveryTeamMember]] = relationship(
+        order_by="RaRecoveryTeamMember.seq", cascade="all, delete-orphan"
+    )
+    call_tree: Mapped[list[RaCallTreeEntry]] = relationship(
+        order_by="[RaCallTreeEntry.level, RaCallTreeEntry.seq]", cascade="all, delete-orphan"
+    )
+
+
+class RaContact(db.Model):
+    """Section B of the LRP: floor wardens, hospital, police, fire brigade."""
+
+    __tablename__ = "ra_location_contacts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    location_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_locations.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16))
+    seq: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(255))
+    phone: Mapped[str | None] = mapped_column(String(255))
+    group_name: Mapped[str | None] = mapped_column(String(255))
+    floor: Mapped[str | None] = mapped_column(String(32))
+    address: Mapped[str | None] = mapped_column(Text)
+
+
+class RaOccupantUnit(db.Model):
+    """A unit working in the building: LCP-Profil Pengguna Gedung (Section C) and, for the same
+    rows, the business continuity strategy (Section F)."""
+
+    __tablename__ = "ra_location_occupants"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    location_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_locations.id", ondelete="CASCADE"), index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer)
+    floor: Mapped[str | None] = mapped_column(String(64))
+    directorate: Mapped[str | None] = mapped_column(String(255))
+    unit_name: Mapped[str] = mapped_column(String(500))
+    company: Mapped[str | None] = mapped_column(String(255))
+    employee_count: Mapped[int | None] = mapped_column(Integer)
+    disabled_count: Mapped[int | None] = mapped_column(Integer)
+    pregnant_count: Mapped[int | None] = mapped_column(Integer)
+    pregnant_due_dates: Mapped[str | None] = mapped_column(Text)
+    shift_work: Mapped[bool | None] = mapped_column(Boolean)
+    shift_times: Mapped[str | None] = mapped_column(String(255))
+    mtd: Mapped[str | None] = mapped_column(String(64))
+    has_bcp: Mapped[bool | None] = mapped_column(Boolean)
+    alternate_site: Mapped[bool | None] = mapped_column(Boolean)
+    remarks: Mapped[str | None] = mapped_column(Text)
+
+
+class RaRecoveryTeamMember(db.Model):
+    """LCP-Recovery Team Structure (Section D of the LCP)."""
+
+    __tablename__ = "ra_location_recovery_team"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    location_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_locations.id", ondelete="CASCADE"), index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer)
+    team: Mapped[str] = mapped_column(String(32))
+    role: Mapped[str | None] = mapped_column(String(255))
+    name: Mapped[str] = mapped_column(String(255))
+    mobile: Mapped[str | None] = mapped_column(String(255))
+    home_phone: Mapped[str | None] = mapped_column(String(255))
+
+
+class RaCallTreeEntry(db.Model):
+    """LCP-Call Tree (Section E): who calls whom at levels 1-3."""
+
+    __tablename__ = "ra_location_call_tree"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    location_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_locations.id", ondelete="CASCADE"), index=True
+    )
+    level: Mapped[int] = mapped_column(SmallInteger)
+    seq: Mapped[int] = mapped_column(Integer)
+    caller: Mapped[str | None] = mapped_column(String(255))
+    contact_name: Mapped[str] = mapped_column(String(255))
+    division: Mapped[str | None] = mapped_column(String(255))
+    mobile: Mapped[str | None] = mapped_column(String(255))
+    home_phone: Mapped[str | None] = mapped_column(String(255))

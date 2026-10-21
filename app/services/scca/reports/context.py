@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from ....models import SccaAssessment
-from ....models.scca import RECOVERY_KINDS, SIGNOFF_ROLES
+from ....models.scca import RECOVERY_KINDS
+from .. import config as scca_config
 
 DIMENSION_TITLES = {
     "C": "CONFIDENTIALITY RATING",
@@ -23,23 +24,17 @@ DIMENSION_NAMES = {
     "P": "Potential Loss Impact",
 }
 RATING_NAMES = {5: "Critical", 4: "High", 3: "Medium", 2: "Low", 1: "Insignificant"}
-REASON_LABELS = {
-    "new_application": "New application",
-    "annual_review": "Annual review",
-    "system_change": "System change",
+# Choice values print as their item's report text in the SCCA's version (config.py).
+RECOVERY_LISTS = {
+    "rto": "hours",
+    "mtd": "hours",
+    "rpo": "rpo",
+    "ha": "ha",
+    "instance_type": "instance_type",
+    "dr_type": "dr_type",
 }
-DEPLOYMENT_LABELS = {"On-premise": "On Premises"}
-BUSINESS_HOURS_LABELS = {"08-18": "08.00-18.00", "08-21": "08.00-21.00", "00-24": "00.00-24.00"}
-SIGNOFF_TITLES = {
-    "system_user_lead": "Assessment by System User/ User Lead",
-    "it_support_pic": "Assessment by IT Support PIC",
-    "enterprise_architecture": "Reviewed by Enterprise Architecture",
-    "service_level_mgmt": "Reviewed by Service Level Mgt.",
-    "app_owner_d2": "Approved by Application Owner/ Business Unit D-2",
-    "app_owner_d1": "Approved by Application Owner/ Business Unit D-1",
-    "it_support_approval": "Approved by IT Support",
-    "bcm_acknowledgement": "Acknowledged by BCM",
-}
+NOT_REQUIRED = "Not required"
+WIB_OFFSET = timedelta(hours=7)
 FORM_VERSION = "Ver3.0 (Non-MY)"
 PLEASE_SELECT = "<Please select>"
 
@@ -64,6 +59,26 @@ class Signoff:
     name: str
     designation: str
     sub_dir: str
+    status: str | None = None
+    decided_at: datetime | None = None
+    on_behalf_by: str | None = None
+    excel_box: int | None = None
+    skipped: bool = False
+
+    @property
+    def stamp(self) -> str:
+        """e.g. "Approved 19-Oct-2026 13:32 WIB (BCM Tools)"; empty until the step is decided.
+        A step BCM approved for the approver adds "on behalf, by <name>; evidence attached".
+        An optional step nobody signs reads "Not required"."""
+        if self.skipped:
+            return NOT_REQUIRED
+        if self.status not in {"approved", "rejected"} or self.decided_at is None:
+            return ""
+        local = self.decided_at + WIB_OFFSET  # stored in UTC
+        stamp = f"{self.status.capitalize()} {local:%d-%b-%Y %H:%M} WIB (BCM Tools)"
+        if self.on_behalf_by:
+            stamp += f"; on behalf, by {self.on_behalf_by}; evidence attached"
+        return stamp
 
 
 @dataclass
@@ -98,6 +113,7 @@ class ReportData:
     final_category: str | None
     matrix: dict[tuple[int, int], str]
 
+    status: str
     override_type: str | None
     override_category: str | None
     justification: str
@@ -118,6 +134,7 @@ class ReportData:
 
 def build_report_data(assessment: SccaAssessment) -> ReportData:
     version = assessment.formula_version
+    cfg = scca_config.for_version(version)
     answers = {row.question.code: row for row in assessment.answers}
     questions = []
     for question in version.questions:
@@ -140,7 +157,7 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
 
     recovery = {kind: {} for kind in RECOVERY_KINDS}
     for row in assessment.recovery_values:
-        recovery[row.kind] = {
+        values = {
             "availability_sla": row.availability_sla,
             "mtd": row.mtd,
             "rto": row.rto,
@@ -150,6 +167,12 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
             "instance_type": row.instance_type,
             "dr_type": row.dr_type,
         }
+        for key, name in RECOVERY_LISTS.items():
+            if values[key]:
+                values[key] = cfg.report(name, values[key])
+        if row.kind == "final" and values["dr_capacity"]:
+            values["dr_capacity"] = cfg.report("dr_capacity", values["dr_capacity"])
+        recovery[row.kind] = values
 
     upstream, downstream = [], []
     for row in assessment.interdependencies:
@@ -157,11 +180,13 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
             "seq": str(row.seq),
             "system_name": row.system_name or "",
             "criticality_category": row.criticality_category or "",
-            "rto": row.rto or "",
-            "rpo": row.rpo or "",
+            "rto": cfg.report("hours", row.rto) if row.rto else "",
+            "rpo": cfg.report("rpo", row.rpo) if row.rpo else "",
             "dr_capacity": row.dr_capacity or "",
-            "processing_mode": row.processing_mode or "",
-            "dependency": row.dependency or "",
+            "processing_mode": (
+                cfg.report("processing_mode", row.processing_mode) if row.processing_mode else ""
+            ),
+            "dependency": cfg.report("dependency", row.dependency) if row.dependency else "",
             "workaround": row.workaround or "",
             "gaps": row.gaps or "",
         }
@@ -169,15 +194,24 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
 
     saved_signoffs = {row.role: row for row in assessment.signoffs}
     signoffs = []
-    for role in SIGNOFF_ROLES:
-        row = saved_signoffs.get(role)
+    for step in cfg.steps:
+        row = saved_signoffs.get(step.code)
         signoffs.append(
             Signoff(
-                role=role,
-                title=SIGNOFF_TITLES[role],
+                role=step.code,
+                title=step.title,
+                excel_box=step.excel_box,
+                skipped=bool(row.skipped) if row else False,
                 name=(row.name or "") if row else "",
                 designation=(row.designation or "") if row else "",
                 sub_dir=(row.sub_dir or "") if row else "",
+                status=row.status if row else None,
+                decided_at=row.decided_at if row else None,
+                on_behalf_by=(
+                    (row.on_behalf_by.display_name or row.on_behalf_by.email)
+                    if row and row.on_behalf_by
+                    else None
+                ),
             )
         )
 
@@ -188,7 +222,11 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
         application_name=assessment.application_name or "",
         application_description=assessment.application_description or "",
         assessment_date=assessment.assessment_date,
-        assessment_reason=REASON_LABELS.get(assessment.assessment_reason or "", ""),
+        assessment_reason=(
+            cfg.report("assessment_reason", assessment.assessment_reason)
+            if assessment.assessment_reason
+            else ""
+        ),
         due_date=assessment.due_date,
         application_owner=assessment.application_owner or "",
         it_support=assessment.it_support or "",
@@ -196,13 +234,21 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
         assessor=assessment.assessor or "",
         country=assessment.country or "",
         vendor_name=assessment.vendor_name or "",
-        deployment_model=DEPLOYMENT_LABELS.get(
-            assessment.deployment_model or "", assessment.deployment_model or ""
+        deployment_model=(
+            cfg.report("deployment_model", assessment.deployment_model)
+            if assessment.deployment_model
+            else ""
         ),
         customer_facing=_yes_no(assessment.customer_facing),
-        business_days=assessment.business_days or "",
-        business_hours=BUSINESS_HOURS_LABELS.get(
-            assessment.business_hours or "", assessment.business_hours or ""
+        business_days=(
+            cfg.report("business_days", assessment.business_days)
+            if assessment.business_days
+            else ""
+        ),
+        business_hours=(
+            cfg.report("business_hours", assessment.business_hours)
+            if assessment.business_hours
+            else ""
         ),
         questions=questions,
         scores={
@@ -218,6 +264,7 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
         computed_category=assessment.computed_category,
         final_category=assessment.final_category,
         matrix={(m.cia_level, m.poloss_level): m.category for m in version.matrix},
+        status=assessment.status or "draft",
         override_type=assessment.override_type,
         override_category=assessment.override_category,
         justification=assessment.justification or "",

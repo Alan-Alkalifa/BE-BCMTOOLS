@@ -1,0 +1,133 @@
+from datetime import date
+from typing import Annotated, Literal
+
+from pydantic import Field, StringConstraints
+
+from ...models.scca import CATEGORIES, COMMENT_TABS, DIRECTIONS, OVERRIDE_TYPES, RECOVERY_KINDS
+from ..common import Long, Medium, Name, Schema, Short, text
+
+# The choice lists (reasons, deployment models, business days and hours, dependencies, ...)
+# and the sign-off steps come from the SCCA's configuration version, so these fields are
+# plain codes here and the services check them against that version (services/scca/config.py).
+
+Category = Literal[CATEGORIES]
+
+
+class AnswerIn(Schema):
+    code: Medium
+    rating: int = Field(ge=1, le=5)
+    justification: Long | None = None
+
+
+class AnswersIn(Schema):
+    answers: list[AnswerIn]
+
+
+class CalculateIn(Schema):
+    ratings: dict[str, int]
+
+
+class InterdependencyIn(Schema):
+    direction: Literal[DIRECTIONS]
+    system_name: Annotated[Name, StringConstraints(min_length=1)]
+    criticality_category: Category | None = None
+    rto: Medium | None = None
+    rpo: Medium | None = None
+    dr_capacity: Short | None = None
+    processing_mode: Medium | None = None
+    dependency: Medium | None = None
+    workaround: Long | None = None
+    gaps: Long | None = None
+
+
+class InterdependenciesIn(Schema):
+    interdependencies: list[InterdependencyIn]
+
+
+class RecoveryValueIn(Schema):
+    kind: Literal[RECOVERY_KINDS]
+    availability_sla: Short | None = None
+    mtd: Medium | None = None
+    rto: Medium | None = None
+    rpo: Medium | None = None
+    ha: Medium | None = None
+    dr_capacity: Short | None = None
+    instance_type: Short | None = None
+    dr_type: Short | None = None
+
+
+class SignoffIn(Schema):
+    """Pick a user for a sign-off step (null clears it). Name, designation and
+    sub-directorate come from the user's directory profile."""
+
+    role: text(40)
+    user_id: int | None = None
+
+
+class DecisionIn(Schema):
+    note: Long | None = None
+
+
+class CommentIn(Schema):
+    tab: Literal[COMMENT_TABS]
+    body: Annotated[Long, StringConstraints(min_length=1)]
+
+
+class AssessmentUpdate(Schema):
+    """Fields omitted from the body are left unchanged."""
+
+    application_code: Medium | None = None
+    application_name: Annotated[Name, StringConstraints(min_length=1)] = None
+    application_description: Long | None = None
+    assessment_reason: Medium | None = None
+    assessment_date: date | None = None
+    due_date: date | None = None
+    application_owner: Name | None = None
+    it_support: Name | None = None
+    business_stakeholders: Long | None = None
+    assessor: Name | None = None
+    contributor_id: int | None = None
+
+    country: Medium | None = None
+    vendor_name: Name | None = None
+    deployment_model: Short | None = None
+    customer_facing: bool | None = None
+    business_days: Medium | None = None
+    business_hours: Medium | None = None
+
+    override_type: Literal[OVERRIDE_TYPES] | None = None
+    override_category: Category | None = None
+    justification: Long | None = None
+    cim_ref_no: Medium | None = None
+
+    recovery_values: list[RecoveryValueIn] | None = None
+    signoffs: list[SignoffIn] | None = None
+
+
+class AssessmentCreate(AssessmentUpdate):
+    application_name: Annotated[Name, StringConstraints(min_length=1)]
+    answers: list[AnswerIn] = []
+    interdependencies: list[InterdependencyIn] = []
+
+
+EmailText = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=255, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"),
+]
+
+
+class ReassignIn(Schema):
+    user_id: int
+    reason: Long | None = None
+
+
+class SccaSettingsIn(Schema):
+    reminders_enabled: bool = True
+    reminder_after_days: int = Field(ge=1, le=60)
+    reminder_every_days: int = Field(ge=1, le=30)
+    escalate_after_days: int = Field(ge=1, le=90)
+    extra_escalation_emails: list[EmailText] = Field(default_factory=list, max_length=20)
+    renewal_notice_days: list[int] = Field(min_length=1, max_length=6)
+    overdue_repeat_days: int = Field(ge=1, le=365)
+    window_start_hour: int = Field(ge=0, le=23)
+    window_end_hour: int = Field(ge=1, le=24)

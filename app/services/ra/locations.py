@@ -19,8 +19,7 @@ from ...schemas.ra import (
     RecoveryTeamMemberIn,
 )
 from ..common import blank
-
-ADMIN_ROLE = "BCM.Admin"
+from .access import is_manager
 
 
 class LocationInUse(Exception):
@@ -145,9 +144,11 @@ def _save(location: RaLocation, user: User | None) -> RaLocation:
     return location
 
 
-def can_delete(location: RaLocation, entra_oid: str, roles: list[str]) -> bool:
-    creator = location.created_by
-    return ADMIN_ROLE in roles or (creator is not None and creator.entra_oid == entra_oid)
+def can_delete(location: RaLocation, user: User | None, permissions) -> bool:
+    """Its creator, or a BCM admin (ra.manage). Only while it has no assessments."""
+    if user is None:
+        return False
+    return is_manager(permissions) or location.created_by_id == user.id
 
 
 def delete(location: RaLocation) -> None:

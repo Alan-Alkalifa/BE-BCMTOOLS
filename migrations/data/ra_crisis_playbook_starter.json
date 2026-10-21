@@ -1,0 +1,539 @@
+{
+ "H01": {
+  "immediate": [
+   "Move people, documents and equipment to upper floors; keep away from flood water and electrical panels.",
+   "Ask building management to cut the power to flooded floors.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H02": {
+  "immediate": [
+   "Evacuate the side of the building facing the slope and keep people away from slopes and retaining walls.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H03": {
+  "immediate": [
+   "Drop, cover and hold on until the shaking stops, then evacuate by the stairs (not the lifts) to the assembly point.",
+   "Expect aftershocks: keep away from glass, facades and damaged structures.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H04": {
+  "immediate": [
+   "Move at once to high ground or the upper floors of a sturdy building inland; after a strong coastal earthquake don't wait for an official warning.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H05": {
+  "immediate": [
+   "Move people away from windows and glass facades to interior rooms; secure loose items outside.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H06": {
+  "immediate": [
+   "Limit outdoor work and travel; check on staff who are commuting or in the field.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H07": {
+  "immediate": [
+   "Keep everyone inside, off rooftops and away from antennas; protect critical equipment against power surges.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H08": {
+  "immediate": [
+   "Follow the authorities' exclusion zone; keep people indoors with windows shut and hand out masks against ash.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H09": {
+  "immediate": [
+   "Follow the fire brigade's instructions and be ready to evacuate if the fire or smoke comes closer.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H10": {
+  "immediate": [
+   "Keep people indoors, close windows, set air handling to recirculate and hand out masks.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H11": {
+  "immediate": [
+   "Follow the health authorities' and HR's guidance; send home and isolate staff with symptoms.",
+   "Increase cleaning, limit meetings and prepare split teams or work from home.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H12": {
+  "immediate": [
+   "Stop using tap water for drinking and food; provide bottled water.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H13": {
+  "immediate": [
+   "Evacuate upwind of the release; don't touch or clean up the material; call the fire brigade.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H14": {
+  "immediate": [
+   "Raise the alarm, call the fire brigade (113) and evacuate by the stairs to the assembly point.",
+   "Use an extinguisher only on a small fire and only if trained; close doors behind you.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H15": {
+  "immediate": [
+   "Threat: don't touch suspicious items or use radios and phones near them; evacuate and call the police (110).",
+   "After an explosion: move away from glass, watch for a second device and help the injured when it is safe.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H16": {
+  "immediate": [
+   "Don't resist: stay calm and do as told; note details; press the alarm only when it is safe.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H17": {
+  "immediate": [
+   "Get out whoever can leave safely; call the police (110); don't negotiate with or approach the hostage taker.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H18": {
+  "immediate": [
+   "Keep entrances secure and calm; involve HR and security; avoid confrontation.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H19": {
+  "immediate": [
+   "Lock down the building and keep staff away from windows and entrances; close early if needed.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H20": {
+  "immediate": [
+   "Follow government instructions and curfews; send staff home early and safely.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H21": {
+  "immediate": [
+   "Lock down or evacuate as the police instruct; avoid the area.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H22": {
+  "immediate": [
+   "Check that the generator and UPS have taken over; report to building management and IT.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H23": {
+  "immediate": [
+   "Switch to the reserve tank or a water delivery; limit water use.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H24": {
+  "immediate": [
+   "Shut off the water valve; protect equipment and documents; call building management.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H25": {
+  "immediate": [
+   "Switch to the backup link or mobile hotspots; tell IT and the network provider.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used.",
+   "Tell the IT DR coordinator which applications are affected and check their RTO in SCCA."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H26": {
+  "immediate": [
+   "Evacuate the affected area; don't go back in until an engineer has inspected it.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H27": {
+  "immediate": [
+   "Disconnect infected computers from the network; report to IT security; don't click, pay or delete anything.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used.",
+   "Tell the IT DR coordinator which applications are affected and check their RTO in SCCA."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H28": {
+  "immediate": [
+   "Report to IT security at once; keep the evidence; follow the cyber incident procedure.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used.",
+   "Tell the IT DR coordinator which applications are affected and check their RTO in SCCA."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H29": {
+  "immediate": [
+   "Report to the IT service desk; switch to the manual workaround or the DR system in the BCP.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used.",
+   "Tell the IT DR coordinator which applications are affected and check their RTO in SCCA."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H30": {
+  "immediate": [
+   "Secure the affected area and equipment; call security and keep the evidence.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H31": {
+  "immediate": [
+   "Secure the area; call security and the police (110); photograph the damage.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H32": {
+  "immediate": [
+   "Move away from the danger; call security and the police (110); give first aid when it is safe.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ },
+ "H33": {
+  "immediate": [
+   "Have security close the gap (door, lock, CCTV, access control) and add guards until it is fixed.",
+   "Call the emergency services (112) if anyone is hurt or in danger, then building management."
+  ],
+  "stabilise": [
+   "LIC: start the call tree and report the situation to the LICOM and the BCM team.",
+   "Account for every occupant, including disabled and pregnant staff on the occupant profile.",
+   "Damage assessment team: check the building and report what can still be used."
+  ],
+  "recover": [
+   "Decide with the BCM team whether units move to their alternate site, and follow each unit's BCP.",
+   "Go back into the building only after the damage assessment team clears it.",
+   "Record what happened and its impact for the next RA cycle and any CIM follow-up."
+  ]
+ }
+}

@@ -1,6 +1,20 @@
 # Local development with hot reload: `docker compose up`.
-# The frontend repo's dev server proxies /api and /auth to http://localhost:8000.
+# The frontend repo's dev server proxies /api to http://localhost:8000.
 name: bcm-backend
+
+x-backend-env: &backend-env
+  APP_ENV: local
+  SECRET_KEY: local-dev-secret
+  SETTINGS_ENCRYPTION_KEY: local-dev-settings-key
+  # Made an Administrator on start; a new account's temporary password is printed in the log.
+  BOOTSTRAP_ADMIN_EMAIL: alanalkalifa77@gmail.com
+  BOOTSTRAP_ADMIN_NAME: Alan Alkalifa
+  PUBLIC_BASE_URL: http://localhost:3000
+  DB_HOST: mysql
+  DB_NAME: bcm
+  DB_USER: bcm
+  DB_PASSWORD: bcm
+  REDIS_URL: redis://redis:6379/0
 
 services:
   mysql:
@@ -36,14 +50,7 @@ services:
       - path: .env
         required: false
     environment:
-      APP_ENV: local
-      SECRET_KEY: local-dev-secret
-      PUBLIC_BASE_URL: http://localhost:3000
-      DB_HOST: mysql
-      DB_NAME: bcm
-      DB_USER: bcm
-      DB_PASSWORD: bcm
-      REDIS_URL: redis://redis:6379/0
+      <<: *backend-env
       RUN_MIGRATIONS: "true"
     volumes:
       - .:/app
@@ -59,6 +66,24 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # Sends the SCCA approval reminders, escalations and renewal notices every 30 minutes
+  # (weekdays 08:00-17:00 WIB by default; SCCA settings). Safe to run often: nothing is sent twice.
+  scheduler:
+    build:
+      context: .
+      target: dev
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *backend-env
+    volumes:
+      - .:/app
+    command: ["sh", "-c", "while true; do flask scca run-reminders || true; sleep 1800; done"]
+    depends_on:
+      backend:
+        condition: service_healthy
 
 volumes:
   mysql-data:

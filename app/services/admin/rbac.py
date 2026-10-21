@@ -1,0 +1,368 @@
+"""Permission catalogue, default roles and menus, and the permission checks.
+
+Permission codes are `module.action` and live here, in code: admins grant them to roles but
+cannot invent new ones. `sync()` (run by `flask rbac sync` on every deploy) adds missing
+permissions, system roles and menus without touching what admins changed.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ...extensions import db
+from ...models import Menu, Permission, Role, User, UserRole
+
+PERMISSIONS: dict[str, tuple[str, str]] = {
+    "scca.access": ("scca", "See the SCCA menu and open the SCCAs you take part in"),
+    "scca.create": ("scca", "Create a new assessment"),
+    "scca.view_all": ("scca", "Open and list every SCCA"),
+    "scca.report.download": ("scca", "Download the PDF and Excel of final SCCAs"),
+    "scca.monitor": (
+        "scca",
+        "See every SCCA in Monitoring (without it, Monitoring shows only the user's own SCCAs)",
+    ),
+    "scca.approval.manage": (
+        "scca",
+        "Use the BCM approval board: nudge, reassign a step, approve on behalf",
+    ),
+    "scca.settings.manage": ("scca", "Edit the SCCA reminder, escalation and renewal rules"),
+    "scca.config.view": (
+        "scca",
+        "Read the SCCA configuration: lists, questions, guides, sign-off steps, formula",
+    ),
+    "scca.config.manage": (
+        "scca",
+        "Edit the draft SCCA configuration version and request its publish",
+    ),
+    "scca.config.publish": (
+        "scca",
+        "Approve the publish of a SCCA configuration version requested by someone else",
+    ),
+    "ra.access": (
+        "ra",
+        "See the RA menus and the location map; open assessments and locations; sign off when"
+        " assigned",
+    ),
+    "ra.edit": ("ra", "Create and edit RA locations and assessments; delete what you created"),
+    "ra.manage": (
+        "ra",
+        "Delete any RA location or assessment, approve or return on behalf of a signer, edit the"
+        " crisis playbook",
+    ),
+    "ra.crisis.declare": ("ra", "Declare, update and close crisis events on the location map"),
+    "admin.users.manage": ("admin", "Create, edit, deactivate and unlock users"),
+    "admin.roles.manage": ("admin", "Create roles and grant permissions"),
+    "admin.menus.manage": ("admin", "Edit, reorder and hide menu items"),
+    "admin.settings.mail": ("admin", "Edit the SMTP settings and send a test email"),
+    "admin.audit.view": ("admin", "Read the sign-in, admin and email logs"),
+}
+
+ADMINISTRATOR = "administrator"
+# RA permissions of the default roles (the Administrator holds every permission). The
+# migration that adds RA to an existing database grants the same.
+RA_GRANTS: dict[str, tuple[str, ...]] = {
+    "bcm_admin": ("ra.access", "ra.edit", "ra.manage", "ra.crisis.declare"),
+    "bcm_management": ("ra.access", "ra.crisis.declare"),
+    "bcm_user": ("ra.access", "ra.edit"),
+    "viewer": ("ra.access",),
+}
+
+DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
+    ADMINISTRATOR: (
+        "Administrator",
+        "Full access, including Administration.",
+        tuple(PERMISSIONS),
+        True,
+    ),
+    "bcm_admin": (
+        "BCM Admin",
+        "Works on every SCCA: monitoring, the approval board and the SCCA settings.",
+        (
+            "scca.access",
+            "scca.create",
+            "scca.view_all",
+            "scca.report.download",
+            "scca.monitor",
+            "scca.approval.manage",
+            "scca.settings.manage",
+            "scca.config.view",
+            "scca.config.manage",
+            "scca.config.publish",
+            *RA_GRANTS["bcm_admin"],
+        ),
+        False,
+    ),
+    "bcm_management": (
+        "BCM Management",
+        "Watches every SCCA in Monitoring and opens them read-only; does not edit or approve.",
+        (
+            "scca.access",
+            "scca.view_all",
+            "scca.report.download",
+            "scca.monitor",
+            "scca.config.view",
+            *RA_GRANTS["bcm_management"],
+        ),
+        False,
+    ),
+    "bcm_user": (
+        "BCM User",
+        "Creates SCCAs and works on the ones they take part in.",
+        ("scca.access", "scca.create", "scca.report.download", *RA_GRANTS["bcm_user"]),
+        False,
+    ),
+    "viewer": (
+        "Viewer",
+        "Opens the SCCAs and RAs they sign off; cannot create.",
+        ("scca.access", *RA_GRANTS["viewer"]),
+        False,
+    ),
+}
+
+# code, label, icon, route, parent code, order, permission
+DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | None], ...] = (
+    ("home", "Home", "i-lucide-house", "/", None, 10, None),
+    ("scca", "SCCA", "i-lucide-shield-check", None, None, 20, None),
+    (
+        "scca.monitoring",
+        "Monitoring",
+        "i-lucide-chart-column",
+        "/scca/monitoring",
+        "scca",
+        10,
+        "scca.access",
+    ),
+    ("scca.manage", "Manage", "i-lucide-list-checks", "/scca/manage", "scca", 20, "scca.access"),
+    (
+        "scca.approval",
+        "Approval",
+        "i-lucide-badge-check",
+        "/scca/approval",
+        "scca",
+        30,
+        "scca.access",
+    ),
+    ("ra", "RA", "i-lucide-building-2", None, None, 30, None),
+    ("ra.assessments", "Assessments", "i-lucide-clipboard-list", "/ra", "ra", 10, "ra.access"),
+    ("ra.locations", "Locations", "i-lucide-building", "/ra/locations", "ra", 20, "ra.access"),
+    ("ra.map", "Location map", "i-lucide-map", "/ra/map", "ra", 30, "ra.access"),
+    ("ra.crises", "Crises", "i-lucide-siren", "/ra/crises", "ra", 40, "ra.access"),
+    (
+        "ra.playbook",
+        "Crisis playbook",
+        "i-lucide-book-marked",
+        "/ra/playbook",
+        "ra",
+        50,
+        "ra.access",
+    ),
+    ("ra_branch", "RA Branch", "i-lucide-landmark", None, None, 40, None),
+    (
+        "ra_branch.assessments",
+        "Assessments",
+        "i-lucide-clipboard-list",
+        "/ra-branch",
+        "ra_branch",
+        10,
+        "ra.access",
+    ),
+    (
+        "ra_branch.locations",
+        "Branches",
+        "i-lucide-landmark",
+        "/ra-branch/locations",
+        "ra_branch",
+        20,
+        "ra.access",
+    ),
+    ("admin", "Administration", "i-lucide-settings", None, None, 90, None),
+    ("admin.users", "Users", "i-lucide-users", "/admin/users", "admin", 10, "admin.users.manage"),
+    (
+        "admin.roles",
+        "Roles and permissions",
+        "i-lucide-key-round",
+        "/admin/roles",
+        "admin",
+        20,
+        "admin.roles.manage",
+    ),
+    (
+        "admin.menus",
+        "Menus",
+        "i-lucide-panel-left",
+        "/admin/menus",
+        "admin",
+        30,
+        "admin.menus.manage",
+    ),
+    (
+        "admin.mail",
+        "Email settings",
+        "i-lucide-mail",
+        "/admin/settings/email",
+        "admin",
+        40,
+        "admin.settings.mail",
+    ),
+    (
+        "admin.audit",
+        "Audit log",
+        "i-lucide-scroll-text",
+        "/admin/audit",
+        "admin",
+        50,
+        "admin.audit.view",
+    ),
+    (
+        "admin.scca_config",
+        "SCCA configuration",
+        "i-lucide-file-cog",
+        "/admin/scca-config",
+        "admin",
+        47,
+        "scca.config.view",
+    ),
+)
+
+
+def permission_codes(user: User | None) -> list[str]:
+    if user is None or not user.is_active:
+        return []
+    return sorted({perm.code for role in user.roles for perm in role.permissions})
+
+
+def has(permissions: list[str] | set[str], *codes: str) -> bool:
+    """True if the user holds any of `codes`."""
+    return any(code in permissions for code in codes)
+
+
+def bump(user_ids: list[int] | None = None) -> None:
+    """Make the given users (all when None) reload their permissions on the next request."""
+    query = db.update(User).values(permissions_version=User.permissions_version + 1)
+    if user_ids is not None:
+        if not user_ids:
+            return
+        query = query.where(User.id.in_(user_ids))
+    db.session.execute(query)
+
+
+def set_user_roles(user: User, role_ids: list[int], actor: User | None) -> None:
+    roles = db.session.scalars(db.select(Role).where(Role.id.in_(role_ids))).all()
+    if len(roles) != len(set(role_ids)):
+        from ...errors import ValidationFailed
+
+        raise ValidationFailed({"role_ids": "Unknown role."})
+    db.session.execute(db.delete(UserRole).where(UserRole.user_id == user.id))
+    for role in roles:
+        db.session.add(
+            UserRole(user_id=user.id, role_id=role.id, assigned_by_id=actor.id if actor else None)
+        )
+    db.session.flush()
+    db.session.expire(user, ["roles"])
+    bump([user.id])
+
+
+def users_with(code: str):
+    """A subquery of the ids of active users holding permission `code`."""
+    from ...models import role_permissions
+
+    return (
+        db.select(UserRole.user_id)
+        .join(role_permissions, role_permissions.c.role_id == UserRole.role_id)
+        .join(Permission, Permission.id == role_permissions.c.permission_id)
+        .where(Permission.code == code)
+    )
+
+
+@dataclass
+class MenuNode:
+    menu: Menu
+    children: list[MenuNode]
+
+    def as_dict(self) -> dict:
+        return {
+            "id": self.menu.id,
+            "code": self.menu.code,
+            "label": self.menu.label,
+            "icon": self.menu.icon,
+            "route": self.menu.route,
+            "children": [child.as_dict() for child in self.children],
+        }
+
+
+def menu_tree(permissions: list[str] | None) -> list[MenuNode]:
+    """Active menus visible with `permissions` (all menus when None), as a tree. A group with
+    no route shows only when one of its children does."""
+    rows = db.session.scalars(
+        db.select(Menu).where(Menu.is_active.is_(True)).order_by(Menu.sort_order, Menu.id)
+    ).all()
+
+    def visible(menu: Menu) -> bool:
+        return permissions is None or menu.permission is None or menu.permission.code in permissions
+
+    def build(parent_id: int | None) -> list[MenuNode]:
+        nodes = []
+        for menu in rows:
+            if menu.parent_id != parent_id or not visible(menu):
+                continue
+            node = MenuNode(menu, build(menu.id))
+            if menu.route is None and not node.children:
+                continue
+            nodes.append(node)
+        return nodes
+
+    return build(None)
+
+
+def sync() -> dict[str, int]:
+    """Add missing permissions, default roles and menus. Keeps admin edits; the Administrator
+    role always holds every permission."""
+    added = {"permissions": 0, "roles": 0, "menus": 0}
+    by_code = {p.code: p for p in db.session.scalars(db.select(Permission))}
+    for code, (module, description) in PERMISSIONS.items():
+        perm = by_code.get(code)
+        if perm is None:
+            perm = Permission(code=code, module=module, description=description)
+            db.session.add(perm)
+            by_code[code] = perm
+            added["permissions"] += 1
+        else:
+            perm.module, perm.description = module, description
+    db.session.flush()
+
+    roles = {r.code: r for r in db.session.scalars(db.select(Role))}
+    for code, (name, description, codes, system) in DEFAULT_ROLES.items():
+        if code in roles:
+            continue
+        role = Role(code=code, name=name, description=description, is_system=system)
+        role.permissions = [by_code[c] for c in codes]
+        db.session.add(role)
+        roles[code] = role
+        added["roles"] += 1
+    admin = roles[ADMINISTRATOR]
+    admin.is_system = True
+    missing = [p for p in by_code.values() if p not in admin.permissions]
+    if missing:
+        admin.permissions = [*admin.permissions, *missing]
+        bump()
+    db.session.flush()
+
+    menus = {m.code: m for m in db.session.scalars(db.select(Menu))}
+    for code, label, icon, route, parent, order, perm in DEFAULT_MENUS:
+        if code in menus:
+            continue
+        menu = Menu(
+            code=code,
+            label=label,
+            icon=icon,
+            route=route,
+            parent_id=menus[parent].id if parent else None,
+            sort_order=order,
+            permission=by_code[perm] if perm else None,
+        )
+        db.session.add(menu)
+        db.session.flush()
+        menus[code] = menu
+        added["menus"] += 1
+    db.session.commit()
+    return added

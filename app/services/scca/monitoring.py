@@ -1,0 +1,525 @@
+"""SCCA Monitoring: KPIs, renewals, the application register and approval bottlenecks.
+
+Monitoring counts applications, each by its latest SCCA (by assessment date, then id); the
+status filter is the application's state: it has a final SCCA, or an open draft or approval. Two
+SCCAs belong to the same application when their application code matches, or, without a
+code, their name. Every view takes the same filters; a card on the overview is the row count
+of the view it opens, so the numbers always agree.
+
+The data is read once as plain columns (no ORM objects) and grouped in Python: a few
+thousand SCCAs take milliseconds, and it works the same on MySQL and SQLite.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from io import BytesIO
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from sqlalchemy.orm import aliased
+
+from ...extensions import db
+from ...models import SccaApprovalEvent, SccaAssessment, SccaSettings, SccaSignoff, User
+from ...models.scca import CATEGORIES
+from . import config as scca_config
+from .roles import role_title
+from .workdays import local_today, now_utc, working_days_between
+
+RENEWAL_HORIZON_DAYS = 90
+REGISTER_HISTORY = 10
+
+
+@dataclass
+class Filters:
+    date_from: date | None = None
+    date_to: date | None = None
+    categories: tuple[str, ...] = ()
+    status: str | None = None
+    department: str | None = None
+    q: str | None = None
+    # The assessments this user may see; None means every SCCA (scca.monitor or view-all).
+    scope: frozenset[int] | None = None
+
+    def describe(self) -> str:
+        parts = []
+        if self.date_from or self.date_to:
+            parts.append(f"Assessment date {self.date_from or '…'} to {self.date_to or '…'}")
+        if self.categories:
+            parts.append("Category " + ", ".join(self.categories))
+        if self.status:
+            parts.append(f"Status {self.status}")
+        if self.department:
+            parts.append(f"Department {self.department}")
+        if self.q:
+            parts.append(f'Search "{self.q}"')
+        return "; ".join(parts) or "No filters"
+
+
+@dataclass
+class Sca:
+    """One SCCA, as the views need it."""
+
+    id: int
+    ref_no: str | None
+    code: str | None
+    name: str
+    status: str
+    category: str | None
+    assessment_date: date | None
+    due_date: date | None
+    submitted_at: datetime | None
+    finalised_at: datetime | None
+    created_at: datetime | None
+    assessor: str | None
+    owner: str | None
+    department: str | None
+    it_support: str | None
+    pending_role: str | None
+
+    @property
+    def key(self) -> str:
+        code = (self.code or "").strip().upper()
+        return code or "name:" + self.name.strip().lower()
+
+    @property
+    def sort_key(self):
+        return (self.assessment_date or date.min, self.id)
+
+
+@dataclass
+class Application:
+    key: str
+    sccas: list[Sca] = field(default_factory=list)  # newest first
+
+    @property
+    def latest(self) -> Sca:
+        return self.sccas[0]
+
+    @property
+    def latest_final(self) -> Sca | None:
+        return next((row for row in self.sccas if row.status == "final"), None)
+
+    @property
+    def open(self) -> Sca | None:
+        """A draft or in-approval SCCA newer than the latest final one."""
+        final = self.latest_final
+        return next(
+            (
+                row
+                for row in self.sccas
+                if row.status != "final" and (final is None or row.sort_key > final.sort_key)
+            ),
+            None,
+        )
+
+
+def _load(filters: Filters | None = None) -> list[Sca]:
+    """Every SCCA in the user's scope (all of them for BCM and management)."""
+    owner = aliased(User)
+    assessor = aliased(User)
+    query = (
+        db.select(
+            SccaAssessment.id,
+            SccaAssessment.ref_no,
+            SccaAssessment.application_code,
+            SccaAssessment.application_name,
+            SccaAssessment.status,
+            db.func.coalesce(SccaAssessment.final_category, SccaAssessment.computed_category),
+            SccaAssessment.assessment_date,
+            SccaAssessment.due_date,
+            SccaAssessment.submitted_at,
+            SccaAssessment.finalised_at,
+            SccaAssessment.created_at,
+            assessor.display_name,
+            SccaAssessment.application_owner,
+            owner.department,
+            SccaAssessment.it_support,
+            SccaAssessment.pending_role,
+        )
+        .outerjoin(owner, owner.id == SccaAssessment.application_owner_user_id)
+        .outerjoin(assessor, assessor.id == SccaAssessment.created_by_id)
+    )
+    scope = filters.scope if filters else None
+    if scope is not None:
+        if not scope:
+            return []
+        query = query.where(SccaAssessment.id.in_(scope))
+    return [Sca(*row) for row in db.session.execute(query)]
+
+
+def _applications(rows: list[Sca]) -> list[Application]:
+    grouped: dict[str, list[Sca]] = defaultdict(list)
+    for row in rows:
+        grouped[row.key].append(row)
+    apps = [
+        Application(key, sorted(items, key=lambda r: r.sort_key, reverse=True))
+        for key, items in grouped.items()
+    ]
+    return sorted(apps, key=lambda app: app.latest.name.lower())
+
+
+def _matches(row: Sca, filters: Filters, *, status: bool = True, period: bool = True) -> bool:
+    if period and filters.date_from and (row.assessment_date or date.min) < filters.date_from:
+        return False
+    if period and filters.date_to and (row.assessment_date or date.max) > filters.date_to:
+        return False
+    if filters.categories and row.category not in filters.categories:
+        return False
+    if status and filters.status and row.status != filters.status:
+        return False
+    if filters.department and (row.department or "") != filters.department:
+        return False
+    if filters.q:
+        term = filters.q.lower()
+        haystack = " ".join(filter(None, [row.name, row.code, row.ref_no])).lower()
+        if term not in haystack:
+            return False
+    return True
+
+
+def _iso(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat() + "Z"
+    return value.isoformat()
+
+
+def _sca_ref(row: Sca | None) -> dict | None:
+    if row is None:
+        return None
+    return {
+        "id": row.id,
+        "ref_no": row.ref_no,
+        "status": row.status,
+        "category": row.category,
+        "assessment_date": _iso(row.assessment_date),
+        "finalised_at": _iso(row.finalised_at),
+        "due_date": _iso(row.due_date),
+        "pending_role": row.pending_role,
+        "pending_step": role_title(row.pending_role) or None,
+    }
+
+
+def departments(filters: Filters | None = None) -> list[str]:
+    if filters and filters.scope is not None:
+        return sorted({row.department for row in _load(filters) if row.department})
+    owner = aliased(User)
+    query = (
+        db.select(owner.department)
+        .join(SccaAssessment, SccaAssessment.application_owner_user_id == owner.id)
+        .where(owner.department.is_not(None))
+        .distinct()
+    )
+    return sorted(value for value in db.session.scalars(query) if value)
+
+
+# --- views --------------------------------------------------------------------------------
+
+
+def register(filters: Filters, rows: list[Sca] | None = None) -> list[dict]:
+    """One row per application, judged by its latest SCCA."""
+    items = []
+    for app in _applications(rows if rows is not None else _load(filters)):
+        latest, final = app.latest, app.latest_final
+        judged = Sca(**{**latest.__dict__, "category": final.category if final else None})
+        if not _matches(judged, filters, status=False):
+            continue
+        # Status = the application's state: it has a final SCCA, or an open draft / approval.
+        if filters.status == "final" and final is None:
+            continue
+        if filters.status in {"draft", "in_approval"} and (
+            app.open is None or app.open.status != filters.status
+        ):
+            continue
+        items.append(
+            {
+                "key": app.key,
+                "application_name": latest.name,
+                "application_code": latest.code,
+                "department": latest.department,
+                "category": final.category if final else None,
+                "latest_final": _sca_ref(final),
+                "renewal_date": _iso(final.due_date) if final else None,
+                "open": _sca_ref(app.open),
+                "latest_status": latest.status,
+                "assessor": latest.assessor,
+                "owner": latest.owner,
+                "it_support": latest.it_support,
+                "scca_count": len(app.sccas),
+                "history": [_sca_ref(row) for row in app.sccas[:REGISTER_HISTORY]],
+            }
+        )
+    return items
+
+
+def renewals(filters: Filters, rows: list[Sca] | None = None, today: date | None = None):
+    """Applications whose latest final SCCA is due within 90 days or overdue."""
+    today = today or local_today()
+    horizon = today + timedelta(days=RENEWAL_HORIZON_DAYS)
+    items = []
+    for app in _applications(rows if rows is not None else _load(filters)):
+        final = app.latest_final
+        if final is None or final.due_date is None or final.due_date > horizon:
+            continue
+        if not _matches(final, filters, status=False, period=False):
+            continue
+        days_left = (final.due_date - today).days
+        bucket = "overdue" if days_left < 0 else "due_30" if days_left <= 30 else "due_90"
+        renewal = app.open
+        items.append(
+            {
+                "key": app.key,
+                "application_name": final.name,
+                "application_code": final.code,
+                "department": final.department,
+                "category": final.category,
+                "last_final": _sca_ref(final),
+                "renewal_date": _iso(final.due_date),
+                "days_left": days_left,
+                "bucket": bucket,
+                "assessor": final.assessor,
+                "owner": final.owner,
+                "renewal": _sca_ref(renewal),
+                "renewal_status": renewal.status if renewal else "not_started",
+            }
+        )
+    order = {"overdue": 0, "due_30": 1, "due_90": 2}
+    return sorted(items, key=lambda row: (order[row["bucket"]], row["days_left"]))
+
+
+def bottlenecks(filters: Filters, now: datetime | None = None) -> list[dict]:
+    """Every SCCA in approval, longest-waiting step first."""
+    now = now or now_utc()
+    rows = {row.id: row for row in _load(filters) if row.status == "in_approval"}
+    if not rows:
+        return []
+    approver = aliased(User)
+    steps = db.session.execute(
+        db.select(SccaSignoff, approver.display_name, approver.email)
+        .join(SccaAssessment, SccaAssessment.id == SccaSignoff.assessment_id)
+        .outerjoin(approver, approver.id == SccaSignoff.user_id)
+        .where(
+            SccaAssessment.status == "in_approval",
+            SccaSignoff.role == SccaAssessment.pending_role,
+        )
+    ).all()
+    settings = db.session.scalars(db.select(SccaSettings)).first()
+    escalate = settings.escalate_after_days if settings else 7
+    remind = settings.reminder_after_days if settings else 3
+    items = []
+    for step, name, email in steps:
+        row = rows.get(step.assessment_id)
+        if row is None or not _matches(row, filters, status=False):
+            continue
+        waiting = working_days_between(step.pending_since or row.submitted_at, now)
+        items.append(
+            {
+                "id": row.id,
+                "ref_no": row.ref_no,
+                "application_name": row.name,
+                "application_code": row.code,
+                "department": row.department,
+                "category": row.category,
+                "step": step.role,
+                "step_title": role_title(step.role),
+                "approver": name or step.name,
+                "approver_email": email,
+                "approver_id": step.user_id,
+                "waiting_since": _iso(step.pending_since or row.submitted_at),
+                "working_days_waiting": waiting,
+                "level": "escalated"
+                if waiting >= escalate
+                else "reminder"
+                if waiting >= remind
+                else "ok",
+                "reminders_sent": step.reminders_sent or 0,
+                "escalated_at": _iso(step.escalated_at),
+                "submitted_at": _iso(row.submitted_at),
+                "working_days_in_approval": working_days_between(row.submitted_at, now),
+            }
+        )
+    return sorted(items, key=lambda row: -row["working_days_waiting"])
+
+
+def step_averages(filters: Filters, now: datetime | None = None) -> list[dict]:
+    """Average working days each sign-off step took, over the approvals in the period."""
+    now = now or now_utc()
+    start = (
+        datetime.combine(filters.date_from, datetime.min.time())
+        if filters.date_from
+        else now - timedelta(days=365)
+    )
+    end = datetime.combine(filters.date_to, datetime.max.time()) if filters.date_to else now
+    allowed = {
+        row.id for row in _load(filters) if _matches(row, filters, status=False, period=False)
+    }
+    events = db.session.execute(
+        db.select(
+            SccaApprovalEvent.assessment_id,
+            SccaApprovalEvent.action,
+            SccaApprovalEvent.role,
+            SccaApprovalEvent.created_at,
+        ).order_by(SccaApprovalEvent.assessment_id, SccaApprovalEvent.id)
+    ).all()
+    durations: dict[str, list[int]] = defaultdict(list)
+    started: dict[int, datetime] = {}
+    for assessment_id, action, role, at in events:
+        if action in {"submitted", "reassigned"}:
+            started[assessment_id] = at
+        elif action in {"approved", "approved_on_behalf"} and assessment_id in started:
+            if assessment_id in allowed and start <= at <= end and role:
+                durations[role].append(working_days_between(started[assessment_id], at))
+            started[assessment_id] = at
+        elif action in {"rejected", "recalled", "finalised"}:
+            started.pop(assessment_id, None)
+    return [
+        {
+            "step": role,
+            "step_title": role_title(role),
+            "approvals": len(durations[role]),
+            "average_working_days": (
+                round(sum(durations[role]) / len(durations[role]), 1) if durations[role] else None
+            ),
+        }
+        for role in scca_config.known_step_codes()
+    ]
+
+
+def overview(filters: Filters, now: datetime | None = None) -> dict:
+    now = now or now_utc()
+    rows = _load(filters)
+    apps = register(filters, rows)
+    renewal_rows = renewals(filters, rows, local_today(now))
+    stuck = bottlenecks(filters, now)
+    finals = [app for app in apps if app["latest_final"]]
+    by_category = {category: 0 for category in CATEGORIES}
+    for app in finals:
+        if app["category"] in by_category:
+            by_category[app["category"]] += 1
+    months = _months(filters, now)
+    finalised = {month: 0 for month in months}
+    for row in rows:
+        if (
+            row.status == "final"
+            and row.finalised_at
+            and _matches(row, filters, status=False, period=False)
+        ):
+            month = row.finalised_at.strftime("%Y-%m")
+            if month in finalised:
+                finalised[month] += 1
+    return {
+        "cards": {
+            "applications_assessed": len(finals),
+            "in_approval": len(stuck),
+            "drafts": sum(1 for app in apps if (app["open"] or {}).get("status") == "draft"),
+            "overdue_renewals": sum(1 for row in renewal_rows if row["bucket"] == "overdue"),
+            "due_in_90_days": sum(1 for row in renewal_rows if row["bucket"] != "overdue"),
+            "stuck_approvals": sum(1 for row in stuck if row["level"] == "escalated"),
+        },
+        "by_category": [
+            {"category": key, "applications": value} for key, value in by_category.items()
+        ],
+        "finalised_per_month": [{"month": key, "sccas": value} for key, value in finalised.items()],
+    }
+
+
+def _months(filters: Filters, now: datetime) -> list[str]:
+    end = filters.date_to or local_today(now)
+    start = filters.date_from or (end.replace(day=1) - timedelta(days=334)).replace(day=1)
+    months, cursor = [], start.replace(day=1)
+    while cursor <= end and len(months) < 60:
+        months.append(cursor.strftime("%Y-%m"))
+        cursor = (cursor + timedelta(days=32)).replace(day=1)
+    return months
+
+
+# --- Excel ----------------------------------------------------------------------------------
+
+EXPORTS = {
+    "register": (
+        "Application register",
+        [
+            ("Application", lambda r: r["application_name"]),
+            ("Code", lambda r: r["application_code"]),
+            ("Department", lambda r: r["department"]),
+            ("Category", lambda r: r["category"]),
+            ("Latest final SCCA", lambda r: (r["latest_final"] or {}).get("ref_no")),
+            (
+                "Final on",
+                lambda r: ((r["latest_final"] or {}).get("finalised_at") or "")[:10] or None,
+            ),
+            ("Renewal date", lambda r: r["renewal_date"]),
+            ("Open SCCA", lambda r: (r["open"] or {}).get("ref_no")),
+            ("Open status", lambda r: (r["open"] or {}).get("status")),
+            ("Assessor", lambda r: r["assessor"]),
+            ("Application owner", lambda r: r["owner"]),
+            ("IT support", lambda r: r["it_support"]),
+            ("SCCAs", lambda r: r["scca_count"]),
+        ],
+    ),
+    "renewals": (
+        "Renewals due",
+        [
+            ("Application", lambda r: r["application_name"]),
+            ("Code", lambda r: r["application_code"]),
+            ("Category", lambda r: r["category"]),
+            ("Last final SCCA", lambda r: r["last_final"]["ref_no"]),
+            ("Renewal date", lambda r: r["renewal_date"]),
+            ("Days left", lambda r: r["days_left"]),
+            ("Assessor", lambda r: r["assessor"]),
+            ("Application owner", lambda r: r["owner"]),
+            ("Renewal", lambda r: (r["renewal"] or {}).get("ref_no")),
+            ("Renewal status", lambda r: r["renewal_status"].replace("_", " ")),
+        ],
+    ),
+    "bottlenecks": (
+        "Approval bottlenecks",
+        [
+            ("Ref. no.", lambda r: r["ref_no"]),
+            ("Application", lambda r: r["application_name"]),
+            ("Category", lambda r: r["category"]),
+            ("Current step", lambda r: r["step_title"]),
+            ("Approver", lambda r: r["approver"]),
+            ("Waiting since", lambda r: (r["waiting_since"] or "")[:10] or None),
+            ("Working days waiting", lambda r: r["working_days_waiting"]),
+            ("Reminders sent", lambda r: r["reminders_sent"]),
+            ("Escalated on", lambda r: (r["escalated_at"] or "")[:10] or None),
+            ("Working days in approval", lambda r: r["working_days_in_approval"]),
+        ],
+    ),
+}
+
+
+def export(view: str, filters: Filters) -> tuple[bytes, int]:
+    title, columns = EXPORTS[view]
+    rows = {"register": register, "renewals": renewals, "bottlenecks": bottlenecks}[view](filters)
+    book = Workbook()
+    sheet = book.active
+    sheet.title = title[:31]
+    sheet.append([f"SCCA {title}"])
+    sheet["A1"].font = Font(bold=True, size=13)
+    sheet.append([f"Filters: {filters.describe()}"])
+    sheet.append([f"Exported {local_today().isoformat()} · {len(rows)} rows"])
+    sheet.append([])
+    sheet.append([name for name, _ in columns])
+    header = sheet.max_row
+    for cell in sheet[header]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="790008")
+        cell.alignment = Alignment(vertical="center")
+    for row in rows:
+        sheet.append([value(row) for _, value in columns])
+    sheet.freeze_panes = sheet.cell(row=header + 1, column=1)
+    for index, (name, _) in enumerate(columns, start=1):
+        width = max(
+            [len(name)]
+            + [len(str(sheet.cell(r, index).value or "")) for r in range(header, sheet.max_row + 1)]
+        )
+        sheet.column_dimensions[sheet.cell(header, index).column_letter].width = min(width + 2, 48)
+    buffer = BytesIO()
+    book.save(buffer)
+    return buffer.getvalue(), len(rows)

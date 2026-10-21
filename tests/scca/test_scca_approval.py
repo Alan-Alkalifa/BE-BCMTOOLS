@@ -1,0 +1,404 @@
+import io
+import zipfile
+
+import openpyxl
+import pytest
+from pypdf import PdfReader
+
+from app.models.scca import SIGNOFF_ROLES
+from app.services.auth import users
+from app.services.scca import notifications
+from tests.conftest import ALAN, RINA, make_user, sign_in
+from tests.scca.scca_seed import SAMPLE_APPLICATION, SAMPLE_RATINGS, create_signers, signer_claims
+
+ANSWERS = [{"code": code, "rating": rating} for code, rating in SAMPLE_RATINGS.items()]
+
+
+@pytest.fixture
+def mails(monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        notifications,
+        "send_mail",
+        lambda to, subject, html, **kw: (
+            sent.append({"to": to, "subject": subject, "html": html}) or True
+        ),
+    )
+    return sent
+
+
+def create(client, **fields) -> dict:
+    response = client.post(
+        "/api/scca/assessments", json={**SAMPLE_APPLICATION, "answers": ANSWERS, **fields}
+    )
+    assert response.status_code == 201, response.json
+    return response.json
+
+
+def url(assessment: dict, action: str = "") -> str:
+    return f"/api/scca/assessments/{assessment['id']}" + (f"/{action}" if action else "")
+
+
+def ready(client) -> dict:
+    """A complete draft with every sign-off step assigned."""
+    draft = create(client)
+    response = client.put(url(draft), json={"signoffs": create_signers()})
+    assert response.status_code == 200, response.json
+    return response.json
+
+
+def as_signer(client, role: str):
+    sign_in(client, signer_claims(role))
+
+
+def rina_user():
+    return make_user(RINA)
+
+
+# --- access and contributor ----------------------------------------------------------------
+
+
+def test_only_assessor_contributor_signers_and_admins_can_open(signed_in):
+    rina = rina_user()
+    draft = create(signed_in)
+    assert draft["permissions"]["can_edit"] is True
+    assert draft["assessor_user"]["display_name"] == "Alan Alkalifa"
+
+    sign_in(signed_in, RINA)
+    assert signed_in.get(url(draft)).status_code == 403
+    assert signed_in.get("/api/scca/assessments").json["total"] == 0
+    assert signed_in.get(url(draft, "report.pdf")).status_code == 403
+
+    sign_in(signed_in, RINA, roles=["bcm_admin"])
+    admin_view = signed_in.get(url(draft)).json
+    assert admin_view["permissions"]["can_edit"] is False
+    assert admin_view["permissions"]["can_view"] is True
+
+    sign_in(signed_in, ALAN)
+    signed_in.put(url(draft), json={"signoffs": [{"role": "bcm_reviewer", "user_id": rina.id}]})
+    sign_in(signed_in, RINA)
+    signer_view = signed_in.get(url(draft)).json
+    assert signer_view["permissions"]["can_view"] is True
+    assert signer_view["permissions"]["can_edit"] is False
+    assert signed_in.put(url(draft), json={"country": "ID"}).status_code == 403
+
+
+def test_assessor_adds_one_contributor_who_can_edit(signed_in):
+    rina = rina_user()
+    draft = create(signed_in, contributor_id=rina.id)
+    assert draft["contributor"]["display_name"] == "Rina"
+    assert draft["contributor_id"] == rina.id
+
+    sign_in(signed_in, RINA)
+    view = signed_in.get(url(draft)).json
+    assert view["permissions"]["can_edit"] is True
+    assert view["permissions"]["can_set_contributor"] is False
+    assert signed_in.get("/api/scca/assessments").json["total"] == 1
+    saved = signed_in.put(url(draft), json={"country": "Indonesia", "contributor_id": rina.id})
+    assert saved.status_code == 200
+    assert signed_in.put(url(draft, "answers"), json={"answers": ANSWERS}).status_code == 200
+
+    other = make_user({"email": "other@example.co.id", "name": "Other"})
+    response = signed_in.put(url(draft), json={"contributor_id": other.id})
+    assert response.status_code == 422
+    assert "Only the assessor" in response.json["details"]["contributor_id"]
+
+    sign_in(signed_in, ALAN)
+    alan = users.get_by_username(ALAN["email"])
+    response = signed_in.put(url(draft), json={"contributor_id": alan.id})
+    assert response.json["details"]["contributor_id"] == "The assessor is already an editor."
+    assert signed_in.put(url(draft), json={"contributor_id": 999}).status_code == 422
+    cleared = signed_in.put(url(draft), json={"contributor_id": None}).json
+    assert cleared["contributor"] is None
+
+
+# --- approval flow -------------------------------------------------------------------------
+
+
+def test_submit_needs_ratings_and_every_signer(signed_in, mails):
+    incomplete = create(signed_in, answers=ANSWERS[:3])
+    response = signed_in.post(url(incomplete, "submit"))
+    assert response.status_code == 422
+    assert set(response.json["details"]) == {"answers", "signoffs"}
+    assert "BCM Reviewer" in response.json["details"]["signoffs"]
+    assert mails == []
+
+
+def test_full_sequential_approval(signed_in, mails):
+    draft = ready(signed_in)
+    submitted = signed_in.post(url(draft, "submit")).json
+    assert submitted["status"] == "in_approval"
+    assert submitted["pending_role"] == "system_user_lead"
+    assert submitted["email_sent"] is True
+    assert mails[-1]["to"] == ["kurniawati@example.co.id"]
+    assert "Approval needed" in mails[-1]["subject"]
+    assert f"/scca/{draft['id']}?tab=result" in mails[-1]["html"]
+    assert [s["status"] for s in submitted["signoffs"]] == ["pending"] * 9
+
+    # Locked while in approval.
+    assert signed_in.put(url(draft), json={"country": "X"}).status_code == 409
+    assert signed_in.put(url(draft, "answers"), json={"answers": ANSWERS}).status_code == 409
+
+    # Only the current step's user can decide.
+    as_signer(signed_in, "it_support_pic")
+    assert signed_in.post(url(draft, "approve")).status_code == 403
+    waiting = signed_in.get("/api/scca/assessments?waiting=1").json
+    assert waiting["total"] == 0
+
+    for index, role in enumerate(SIGNOFF_ROLES):
+        as_signer(signed_in, role)
+        waiting = signed_in.get("/api/scca/assessments?waiting=1").json
+        assert [item["id"] for item in waiting["items"]] == [draft["id"]]
+        assert waiting["items"][0]["waiting_for_me"] is True
+        body = signed_in.post(url(draft, "approve"), json={"note": f"OK {role}"}).json
+        assert body["signoffs"][index]["status"] == "approved"
+        assert body["signoffs"][index]["decision_note"] == f"OK {role}"
+
+    assert body["status"] == "final"
+    assert body["pending_role"] is None
+    assert body["finalised_at"]
+    assert body["permissions"]["can_edit"] is False
+    assert mails[-1]["subject"].startswith("Approved:")
+    assert mails[-1]["to"] == ["alan@example.co.id"]
+    assert [e["action"] for e in body["events"]] == ["submitted", *["approved"] * 9, "finalised"]
+    assert len(mails) == 1 + 8 + 1
+
+    # The reports carry the decisions.
+    workbook = signed_in.get(url(draft, "report.xlsx")).data
+    result = openpyxl.load_workbook(io.BytesIO(workbook), data_only=True)["SCC_Result"]
+    assert result["E40"].value.startswith("Approved ")
+    assert result["L48"].value.startswith("Approved ")
+    assert result["E42"].value == "Name: Kurniawati"
+    assert result["E44"].value == "Designation: CCBD Head"
+    pdf = PdfReader(io.BytesIO(signed_in.get(url(draft, "report.pdf")).data))
+    text = "\n".join(page.extract_text() for page in pdf.pages)
+    assert "Reviewed by BCM Reviewer" in text
+    assert "Bima Reviewer" in text
+    assert "Approved" in text
+
+
+def test_reject_returns_to_draft_and_resubmit_starts_again(signed_in, mails):
+    rina = rina_user()
+    draft = ready(signed_in)
+    signed_in.put(url(draft), json={"contributor_id": rina.id})
+    signed_in.post(url(draft, "submit"))
+    as_signer(signed_in, "system_user_lead")
+    signed_in.post(url(draft, "approve"))
+    as_signer(signed_in, "it_support_pic")
+
+    response = signed_in.post(url(draft, "reject"), json={"note": "  "})
+    assert response.status_code == 422
+    body = signed_in.post(url(draft, "reject"), json={"note": "RTO is wrong"}).json
+    assert body["status"] == "draft"
+    assert body["signoffs"][1]["status"] == "rejected"
+    assert body["signoffs"][1]["decision_note"] == "RTO is wrong"
+    assert mails[-1]["subject"].startswith("Rejected:")
+    assert mails[-1]["to"] == ["alan@example.co.id", "rina@example.co.id"]
+    assert "RTO is wrong" in mails[-1]["html"]
+
+    sign_in(signed_in, RINA)
+    assert signed_in.put(url(draft), json={"country": "Indonesia"}).status_code == 200
+    again = signed_in.post(url(draft, "submit")).json
+    assert again["pending_role"] == "system_user_lead"
+    assert {s["status"] for s in again["signoffs"]} == {"pending"}
+
+
+def test_there_is_no_recall_once_submitted(signed_in, mails):
+    """Only an approver's rejection returns a submitted SCCA to draft."""
+    draft = ready(signed_in)
+    body = signed_in.post(url(draft, "submit")).json
+    assert "can_recall" not in body["permissions"]
+    assert signed_in.post(url(draft, "recall"), json={"note": "Fix A3"}).status_code == 404
+    assert signed_in.get(url(draft)).json["status"] == "in_approval"
+
+
+def test_email_failure_does_not_block(signed_in, monkeypatch):
+    def fail(*_args):
+        raise RuntimeError("Graph unavailable")
+
+    monkeypatch.setattr(notifications, "send_mail", fail)
+    draft = ready(signed_in)
+    response = signed_in.post(url(draft, "submit"))
+    assert response.status_code == 200
+    assert response.json["status"] == "in_approval"
+    assert response.json["email_sent"] is False
+
+
+# --- comments ------------------------------------------------------------------------------
+
+
+def comment(client, assessment, tab, body="Please check"):
+    return client.post(url(assessment, "comments"), json={"tab": tab, "body": body})
+
+
+def approve_until(client, assessment, role):
+    """Approve every step before `role`."""
+    for step in SIGNOFF_ROLES[: SIGNOFF_ROLES.index(role)]:
+        as_signer(client, step)
+        assert client.post(url(assessment, "approve")).status_code == 200
+
+
+def test_comments_follow_the_reviewer_rule(signed_in, mails):
+    draft = ready(signed_in)
+    assert comment(signed_in, draft, "result").status_code == 409  # not in approval yet
+    signed_in.post(url(draft, "submit"))
+
+    # Before the BCM reviewer step, even the BCM reviewer comments on Result only.
+    as_signer(signed_in, "bcm_reviewer")
+    assert signed_in.get(url(draft)).json["permissions"]["comment_tabs"] == ["result"]
+    assert comment(signed_in, draft, "details").status_code == 403
+
+    approve_until(signed_in, draft, "bcm_reviewer")
+    as_signer(signed_in, "bcm_reviewer")
+    view = signed_in.get(url(draft)).json
+    assert view["permissions"]["comment_tabs"] == [
+        "details",
+        "rating",
+        "interdependencies",
+        "recovery",
+        "result",
+    ]
+    for tab in ("details", "rating", "interdependencies", "recovery", "result"):
+        assert comment(signed_in, draft, tab, f"Reviewer on {tab}").status_code == 201
+
+    # Every other signer: Result and sign-off only.
+    as_signer(signed_in, "enterprise_architecture")
+    assert signed_in.get(url(draft)).json["permissions"]["comment_tabs"] == ["result"]
+    for tab in ("details", "rating", "interdependencies", "recovery"):
+        assert comment(signed_in, draft, tab).status_code == 403
+    assert comment(signed_in, draft, "result", "EA note").status_code == 201
+
+    body = comment(signed_in, draft, "result", "Answered").json
+    assert comment(signed_in, draft, "result", "   ").status_code == 422
+    assert comment(signed_in, draft, "other").status_code == 422
+
+    # The assessor reads the comments but cannot add any, on any tab.
+    sign_in(signed_in, ALAN)
+    view = signed_in.get(url(draft)).json
+    assert view["permissions"]["comment_tabs"] == [] and len(view["comments"]) == 7
+    refused = comment(signed_in, draft, "result")
+    assert refused.status_code == 403 and "read the review comments" in refused.json["message"]
+
+    comments = body["comments"]
+    assert [(c["tab"], c["author_role"]) for c in comments] == [
+        ("details", "bcm_reviewer"),
+        ("rating", "bcm_reviewer"),
+        ("interdependencies", "bcm_reviewer"),
+        ("recovery", "bcm_reviewer"),
+        ("result", "bcm_reviewer"),
+        ("result", "enterprise_architecture"),
+        ("result", "enterprise_architecture"),
+    ]
+    assert comments[0]["author"] == "Bima Reviewer"
+
+    # After the BCM reviewer approves, they are back to Result only.
+    as_signer(signed_in, "bcm_reviewer")
+    signed_in.post(url(draft, "approve"))
+    assert signed_in.get(url(draft)).json["permissions"]["comment_tabs"] == ["result"]
+
+    sign_in(signed_in, RINA)
+    assert comment(signed_in, draft, "result").status_code == 403
+
+
+def test_one_person_on_two_steps_comments_as_the_step_whose_turn_it_is(signed_in, mails):
+    """Someone who is both IT Support PIC and BCM reviewer comments on Result only during the
+    other steps, and on every tab only at the BCM reviewer step."""
+    signers = create_signers()
+    pic = next(row["user_id"] for row in signers if row["role"] == "it_support_pic")
+    signers = [{**row, "user_id": pic} if row["role"] == "bcm_reviewer" else row for row in signers]
+    draft = create(signed_in)
+    signed_in.put(url(draft), json={"signoffs": signers})
+    signed_in.post(url(draft, "submit"))
+
+    as_signer(signed_in, "it_support_pic")
+    assert signed_in.get(url(draft)).json["permissions"]["comment_tabs"] == ["result"]
+    assert comment(signed_in, draft, "details").status_code == 403
+
+    approve_until(signed_in, draft, "it_support_pic")
+    as_signer(signed_in, "it_support_pic")
+    assert signed_in.get(url(draft)).json["permissions"]["comment_tabs"] == ["result"]
+    signed_in.post(url(draft, "approve"))  # IT Support PIC step done; now the BCM reviewer step
+    assert len(signed_in.get(url(draft)).json["permissions"]["comment_tabs"]) == 5
+    assert comment(signed_in, draft, "details").status_code == 201
+
+
+def test_bcm_reviewer_is_in_the_pdf_but_not_the_workbook(signed_in):
+    from tests.scca.test_scca_reports import finalise
+
+    draft = ready(signed_in)
+    finalise(draft["id"])
+    data = signed_in.get(url(draft, "report.xlsx")).data
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        assert "Bima" not in archive.read("xl/worksheets/sheet5.xml").decode()
+
+
+def test_other_tabs_save_even_if_the_application_tab_is_incomplete(signed_in, mails):
+    """An older assessment can miss a header field or a CIM reference. Saving Recovery or
+    sign-offs must still work; submitting is what reports the gaps."""
+    from app.extensions import db
+    from app.models import SccaAssessment
+
+    draft = ready(signed_in)
+    row = db.session.get(SccaAssessment, draft["id"])
+    row.it_support = None
+    row.override_type, row.override_category, row.cim_ref_no = "downgrade", "Important", None
+    row.justification = "Legacy"
+    db.session.commit()
+
+    recovery = {
+        "customer_facing": True,
+        "recovery_values": [{"kind": "current_it", "availability_sla": "99.5", "rto": "2"}],
+    }
+    assert signed_in.put(url(draft), json=recovery).status_code == 200
+    assert signed_in.put(url(draft), json={"signoffs": create_signers()}).status_code == 200
+
+    response = signed_in.post(url(draft, "submit"))
+    assert response.status_code == 422
+    assert response.json["details"]["application"] == "Complete the Application tab: IT support."
+    assert "CIM / MKK / RA" not in response.json["details"]["override"]
+    assert "Required for an upgrade or downgrade." in response.json["details"]["override"]
+
+    # The Application tab itself still checks the whole header.
+    header = {**SAMPLE_APPLICATION, "it_support": None}
+    assert signed_in.put(url(draft), json=header).json["details"] == {"it_support": "Required."}
+
+
+# --- roles ---------------------------------------------------------------------------------
+
+
+def test_contributor_and_signers_need_a_role_with_scca_access(signed_in):
+    nobody = make_user(RINA, roles=[])
+    response = signed_in.post(
+        "/api/scca/assessments",
+        json={**SAMPLE_APPLICATION, "contributor_id": nobody.id},
+    )
+    assert response.status_code == 422
+    assert "no SCCA access" in response.json["details"]["contributor_id"]
+
+    draft = create(signed_in)
+    response = signed_in.put(
+        url(draft), json={"signoffs": [{"role": "bcm_reviewer", "user_id": nobody.id}]}
+    )
+    assert response.status_code == 422
+    assert "no SCCA access" in response.json["details"]["signoffs.0.user_id"]
+
+    make_user(RINA, roles=["viewer"])
+    ok = signed_in.put(
+        url(draft), json={"signoffs": [{"role": "bcm_reviewer", "user_id": nobody.id}]}
+    )
+    assert ok.status_code == 200
+
+
+def test_a_signer_whose_role_is_removed_loses_access(signed_in):
+    draft = ready(signed_in)
+    as_signer(signed_in, "system_user_lead")
+    assert signed_in.get(url(draft)).status_code == 200
+    sign_in(signed_in, signer_claims("system_user_lead"), roles=[])
+    assert signed_in.get(url(draft)).status_code == 403
+
+
+def test_viewers_cannot_create_or_download(signed_in):
+    sign_in(signed_in, ALAN, roles=["viewer"])
+    assert signed_in.post("/api/scca/assessments", json=SAMPLE_APPLICATION).status_code == 403
+    assert signed_in.get("/api/scca/applications").status_code == 403
+    assert signed_in.get("/api/scca/assessments/1/report.pdf").status_code == 403

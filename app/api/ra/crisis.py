@@ -1,0 +1,272 @@
+"""The location map (every head office building and branch), crisis events and the crisis
+playbook."""
+
+from __future__ import annotations
+
+from flask import jsonify, request
+
+from ...auth import current_permissions, current_user, require_permission
+from ...extensions import db
+from ...models import RaCrisisEvent, RaHazard, RaLocation
+from ...models.ra import CALL_TREE_FIELDS, CRISIS_STATUSES, KINDS, RECOVERY_TEAM_FIELDS
+from ...schemas.ra import CrisisCloseIn, CrisisCreate, CrisisNoteIn, CrisisUpdate, PlaybookIn
+from ...services.ra import assessments, crisis, playbook
+from ...services.ra.access import ACCESS, DECLARE, MANAGE
+from .. import api_bp
+from .common import CONTACT_FIELDS, body, display_name, json_value, pick
+
+PLACE_FIELDS = ("id", "kind", "name", "region", "address", "latitude", "longitude")
+
+
+def _hazard(code: str, known: dict[str, RaHazard]) -> dict:
+    hazard = known.get(code)
+    if hazard is None:
+        return {"code": code, "no": None, "short_name": code, "name": code, "category": None}
+    return {
+        "code": hazard.code,
+        "no": hazard.no,
+        "short_name": hazard.short_name,
+        "name": hazard.name,
+        "category": {"code": hazard.category.code, "label": hazard.category.label},
+    }
+
+
+def _place(location: RaLocation) -> dict:
+    return pick(location, PLACE_FIELDS)
+
+
+def _latest(assessment) -> dict | None:
+    if assessment is None:
+        return None
+    return {
+        "id": assessment.id,
+        **pick(assessment, ("ref_no", "period_year", "status", "highest_residual_level")),
+    }
+
+
+def _summary(event: RaCrisisEvent, known, places) -> dict:
+    return {
+        "id": event.id,
+        **pick(
+            event,
+            (
+                "ref_no",
+                "hazard_code",
+                "latitude",
+                "longitude",
+                "radius_m",
+                "description",
+                "started_at",
+                "status",
+                "closed_at",
+            ),
+        ),
+        "hazard": _hazard(event.hazard_code, known),
+        "location": pick(event.location, ("id", "kind", "name")) if event.location else None,
+        "affected_count": len(crisis.affected(event, places)),
+        "declared_by": display_name(event.declared_by),
+    }
+
+
+def _steps(row) -> dict:
+    return {
+        "reviewed": bool(row and row.reviewed),
+        "steps": playbook.steps(row),
+        "updated_at": json_value(row.updated_at) if row and row.reviewed else None,
+        "updated_by": display_name(row.updated_by) if row and row.reviewed else None,
+    }
+
+
+def _levels(assessment, code: str) -> dict:
+    rated = assessments.evaluate(assessment).results.get(code)
+    if rated is None:
+        return {}
+    return {
+        "gross_level": rated.gross_level,
+        "residual_probability": rated.residual_probability,
+        "residual_impact": rated.residual_impact,
+        "residual_level": rated.residual_level,
+    }
+
+
+def _instructions(event: RaCrisisEvent, location: RaLocation, places) -> dict:
+    """What this location does: its RA for the hazard, contacts, call tree, recovery team and
+    the nearest places outside the affected area."""
+    assessment = crisis.latest_assessment(location)
+    rating = crisis.rating_for(assessment, event.hazard_code) if assessment else None
+    return {
+        "assessment": None
+        if assessment is None
+        else {
+            "id": assessment.id,
+            "kind": location.kind,
+            **pick(assessment, ("ref_no", "period_year", "status")),
+            "rating": None
+            if rating is None
+            else {
+                **pick(rating, ("mitigation", "action_plan", "cim_ref_no")),
+                **_levels(assessment, event.hazard_code),
+            },
+        },
+        "contacts": [pick(row, CONTACT_FIELDS) for row in location.contacts],
+        "call_tree": [pick(row, ("seq", *CALL_TREE_FIELDS)) for row in location.call_tree],
+        "recovery_team": [
+            pick(row, ("seq", *RECOVERY_TEAM_FIELDS)) for row in location.recovery_team
+        ],
+        "alternates": [
+            {"location": _place(item.location), "distance_m": round(item.distance_m)}
+            for item in crisis.alternates(location, event, places)
+        ],
+    }
+
+
+def _detail(event: RaCrisisEvent) -> dict:
+    known = crisis.hazards()
+    places = crisis.pinned_locations()
+    permissions = current_permissions()
+    return {
+        **_summary(event, known, places),
+        "closing_note": event.closing_note,
+        "closed_by": display_name(event.closed_by),
+        "updated_at": json_value(event.updated_at),
+        "can_manage": DECLARE in permissions,
+        "can_delete": MANAGE in permissions,
+        "playbook": _steps(playbook.get(event.hazard_code)),
+        "affected": [
+            {
+                "location": _place(item.location),
+                "distance_m": round(item.distance_m),
+                **_instructions(event, item.location, places),
+            }
+            for item in crisis.affected(event, places)
+        ],
+        "history": [
+            {
+                "action": row.action,
+                "note": row.note,
+                "user": display_name(row.user),
+                "at": json_value(row.created_at),
+            }
+            for row in event.updates
+        ],
+    }
+
+
+def _event(event_id: int) -> RaCrisisEvent:
+    return db.get_or_404(RaCrisisEvent, event_id)
+
+
+@api_bp.get("/ra/map")
+@require_permission(ACCESS)
+def ra_map():
+    """Every active, pinned head office building and branch with its latest RA, the open
+    crises, and how many active locations have no pin yet."""
+    places = crisis.pinned_locations()
+    latest = crisis.latest_levels(places)
+    known = crisis.hazards()
+    unpinned = dict.fromkeys(KINDS, 0)
+    rows = db.session.execute(
+        db.select(RaLocation.kind, db.func.count())
+        .where(RaLocation.is_active.is_(True), RaLocation.latitude.is_(None))
+        .group_by(RaLocation.kind)
+    )
+    for kind, count in rows:
+        unpinned[kind] = count
+    return jsonify(
+        places=[{**_place(row), "latest": _latest(latest.get(row.id))} for row in places],
+        unpinned=unpinned,
+        crises=[_summary(event, known, places) for event in crisis.open_events()],
+        can_declare=DECLARE in current_permissions(),
+    )
+
+
+@api_bp.get("/ra/crises")
+@require_permission(ACCESS)
+def ra_list_crises():
+    status = request.args.get("status") or None
+    page = crisis.list_events(
+        status=status if status in CRISIS_STATUSES else None,
+        q=request.args.get("q", "").strip() or None,
+        page=request.args.get("page", 1, type=int),
+        per_page=request.args.get("per_page", 20, type=int),
+    )
+    known = crisis.hazards()
+    places = crisis.pinned_locations()
+    return jsonify(
+        items=[_summary(event, known, places) for event in page.items],
+        page=page.page,
+        per_page=page.per_page,
+        total=page.total,
+        pages=page.pages,
+    )
+
+
+@api_bp.post("/ra/crises")
+@require_permission(DECLARE)
+def ra_declare_crisis():
+    event = crisis.create(body(CrisisCreate), current_user())
+    return jsonify(_detail(event)), 201
+
+
+@api_bp.get("/ra/crises/<int:event_id>")
+@require_permission(ACCESS)
+def ra_get_crisis(event_id: int):
+    return jsonify(_detail(_event(event_id)))
+
+
+@api_bp.put("/ra/crises/<int:event_id>")
+@require_permission(DECLARE)
+def ra_update_crisis(event_id: int):
+    event = crisis.update(_event(event_id), body(CrisisUpdate), current_user())
+    return jsonify(_detail(event))
+
+
+@api_bp.post("/ra/crises/<int:event_id>/notes")
+@require_permission(ACCESS)
+def ra_add_crisis_note(event_id: int):
+    data = body(CrisisNoteIn)
+    return jsonify(_detail(crisis.add_note(_event(event_id), data.note, current_user())))
+
+
+@api_bp.post("/ra/crises/<int:event_id>/close")
+@require_permission(DECLARE)
+def ra_close_crisis(event_id: int):
+    data = body(CrisisCloseIn)
+    return jsonify(_detail(crisis.close(_event(event_id), data.note, current_user())))
+
+
+@api_bp.post("/ra/crises/<int:event_id>/reopen")
+@require_permission(DECLARE)
+def ra_reopen_crisis(event_id: int):
+    data = body(CrisisCloseIn)
+    return jsonify(_detail(crisis.reopen(_event(event_id), data.note, current_user())))
+
+
+@api_bp.delete("/ra/crises/<int:event_id>")
+@require_permission(MANAGE)
+def ra_delete_crisis(event_id: int):
+    """For a crisis declared by mistake; a real one is closed instead, keeping its history."""
+    crisis.delete(_event(event_id))
+    return "", 204
+
+
+def _playbook_item(hazard: RaHazard, row) -> dict:
+    return {**_hazard(hazard.code, {hazard.code: hazard}), **_steps(row)}
+
+
+@api_bp.get("/ra/playbook")
+@require_permission(ACCESS)
+def ra_list_playbook():
+    rows = playbook.all_by_code()
+    return jsonify(
+        items=[_playbook_item(hazard, rows.get(code)) for code, hazard in crisis.hazards().items()],
+        can_edit=MANAGE in current_permissions(),
+    )
+
+
+@api_bp.put("/ra/playbook/<code>")
+@require_permission(MANAGE)
+def ra_save_playbook(code: str):
+    data = body(PlaybookIn)
+    row = playbook.save(code, data.steps, current_user())
+    return jsonify(_playbook_item(crisis.hazards()[code], row))

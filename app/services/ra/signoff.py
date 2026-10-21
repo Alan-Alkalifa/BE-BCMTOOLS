@@ -6,10 +6,11 @@ draft --submit--> in_signoff --approve (each role, in order)--> approved
 - A draft is editable. Each sign-off role gets a BCM Tools user before submitting.
 - Submitting needs a complete assessment (every hazard rated without open issues) and a signer
   for every role. It locks the assessment and clears earlier approvals.
-- Only the signer of the current role (or a BCM.Admin on their behalf) approves it; the next role
-  is then up. The last approval makes the assessment approved.
-- The current signer (or a BCM.Admin) can return it to draft with a comment; a BCM.Admin can
-  also return an approved assessment. Approvals start over after the next submission.
+- Only the signer of the current role (or someone with ra.manage, on their behalf) approves
+  it; the next role is then up. The last approval makes the assessment approved.
+- The current signer (or someone with ra.manage) can return it to draft with a comment;
+  ra.manage can also return an approved assessment. Approvals start over after the next
+  submission.
 """
 
 from datetime import UTC, datetime
@@ -19,8 +20,8 @@ from ...extensions import db
 from ...models import RaAssessment, RaSignoff, RaSignoffEvent, User
 from ...models.ra import KIND_SIGNOFF_ROLES
 from ..common import reject_duplicates
+from .access import is_manager
 
-ADMIN_ROLE = "BCM.Admin"
 LOCKED = {
     "in_signoff": "This assessment is in sign-off. The current signer can return it for changes.",
     "approved": "This assessment is approved and can no longer be changed.",
@@ -115,22 +116,22 @@ def submit(assessment: RaAssessment, complete: bool, user: User | None) -> None:
     db.session.commit()
 
 
-def can_approve(assessment: RaAssessment, entra_oid: str, roles: list[str]) -> bool:
-    if assessment.status != "in_signoff":
+def can_approve(assessment: RaAssessment, user: User | None, permissions) -> bool:
+    if assessment.status != "in_signoff" or user is None:
         return False
     row = signoff(assessment, assessment.current_signoff_role)
-    signer = row.signer if row else None
-    return ADMIN_ROLE in roles or (signer is not None and signer.entra_oid == entra_oid)
+    signer_id = row.signer_id if row else None
+    return is_manager(permissions) or signer_id == user.id
 
 
-def can_return(assessment: RaAssessment, entra_oid: str, roles: list[str]) -> bool:
+def can_return(assessment: RaAssessment, user: User | None, permissions) -> bool:
     if assessment.status == "approved":
-        return ADMIN_ROLE in roles
-    return can_approve(assessment, entra_oid, roles)
+        return user is not None and is_manager(permissions)
+    return can_approve(assessment, user, permissions)
 
 
-def approve(assessment, comment: str | None, user: User | None, entra_oid: str, roles) -> None:
-    if not can_approve(assessment, entra_oid, roles):
+def approve(assessment, comment: str | None, user: User | None, permissions) -> None:
+    if not can_approve(assessment, user, permissions):
         raise NotAllowed
     role = assessment.current_signoff_role
     row = signoff(assessment, role)
@@ -152,8 +153,8 @@ def approve(assessment, comment: str | None, user: User | None, entra_oid: str, 
     db.session.commit()
 
 
-def return_to_draft(assessment, comment: str, user: User | None, entra_oid: str, roles) -> None:
-    if not can_return(assessment, entra_oid, roles):
+def return_to_draft(assessment, comment: str, user: User | None, permissions) -> None:
+    if not can_return(assessment, user, permissions):
         raise NotAllowed
     role = assessment.current_signoff_role
     for row in assessment.signoffs:
