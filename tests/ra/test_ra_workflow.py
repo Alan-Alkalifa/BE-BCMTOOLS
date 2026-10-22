@@ -1,7 +1,9 @@
 """RA Monitoring (overview, renewals, register, bottlenecks) and the Approval lists."""
 
+import io
 from datetime import date, timedelta
 
+import openpyxl
 import pytest
 
 from app.extensions import db
@@ -75,6 +77,7 @@ def test_overview(ra, portfolio):
         "overdue_renewals": 0,
         "due_in_90_days": 1,
         "high_residual": data["cards"]["high_residual"],
+        "stuck_approvals": 0,
     }
     assert sum(row["locations"] for row in data["by_level"]) == 1
     assert len(data["approved_per_month"]) == 12
@@ -163,10 +166,66 @@ def test_manage_lists_drafts_and_mine(ra, portfolio):
     assert rina.get(f"{ASSESSMENTS}?status=draft").json["total"] == 2
 
 
+def test_escalation_level_and_assessment_period(ra, portfolio):
+    # Graha has waited three weeks at its first step: past the escalation threshold (7 days).
+    pending = db.session.get(RaAssessment, portfolio["pending"]["id"])
+    pending.submitted_at -= timedelta(days=21)
+    db.session.commit()
+    row = ra.get(f"{MONITORING}/bottlenecks").json["items"][0]
+    assert (row["level"], row["reminders_sent"], row["escalated_at"]) == ("escalated", 0, None)
+    assert ra.get(f"{MONITORING}/overview").json["cards"]["stuck_approvals"] == 1
+    # The inbox still lists it: the period filter only applies when one is given.
+    assert ra.get(f"{APPROVALS}/inbox").json["total"] == 1
+
+    # Graha's RA is dated 10 March 2025.
+    in_2025 = ra.get(f"{MONITORING}/bottlenecks?from=2025-01-01&to=2025-12-31").json
+    assert in_2025["total"] == 1
+    assert ra.get(f"{MONITORING}/bottlenecks?date_from=2026-01-01").json["total"] == 0
+    assert ra.get(f"{MONITORING}/overview?from=2026-01-01").json["cards"]["stuck_approvals"] == 0
+
+
+def test_step_averages(ra, portfolio):
+    items = ra.get(f"{MONITORING}/bottlenecks/step-averages").json["items"]
+    # Griya's RA went through the four head office steps.
+    assert [item["step"] for item in items] == [
+        "prepared_by",
+        "acknowledged_by_unit",
+        "reviewed_by",
+        "acknowledged_by_bcm",
+    ]
+    assert all(item["approvals"] == 1 for item in items)
+    assert all(item["average_working_days"] is not None for item in items)
+    branch = ra.get(f"{MONITORING}/bottlenecks/step-averages?kind=branch").json["items"]
+    assert [item["approvals"] for item in branch] == [0, 0, 0]
+
+
+def test_excel_exports(ra, portfolio):
+    response = ra.get(f"{MONITORING}/register.xlsx?state=none")
+    assert response.status_code == 200
+    assert response.mimetype.endswith("spreadsheetml.sheet")
+    assert "ra_register_head_office_all_all.xlsx" in response.headers["Content-Disposition"]
+    sheet = openpyxl.load_workbook(io.BytesIO(response.data)).active
+    assert sheet["A1"].value == "RA Register"
+    assert sheet["A2"].value == "Filters: Status none"
+    assert sheet["A5"].value == "Location"
+    assert [sheet.cell(row, 1).value for row in range(6, sheet.max_row + 1)] == [
+        "Graha",
+        "Menara",
+        "Sentraya",
+    ]
+    stuck = openpyxl.load_workbook(io.BytesIO(ra.get(f"{MONITORING}/bottlenecks.xlsx").data))
+    assert stuck.active["A6"].value == portfolio["pending"]["ref_no"]
+    renewals = ra.get(f"{MONITORING}/renewals.xlsx")
+    assert openpyxl.load_workbook(io.BytesIO(renewals.data)).active["A6"].value == "Griya"
+    assert ra.get(f"{MONITORING}/crises.xlsx").status_code == 400
+
+
 @pytest.mark.parametrize(
     "path",
     [
         f"{MONITORING}/overview",
+        f"{MONITORING}/bottlenecks/step-averages",
+        f"{MONITORING}/register.xlsx",
         f"{MONITORING}/renewals",
         f"{MONITORING}/register",
         f"{MONITORING}/bottlenecks",

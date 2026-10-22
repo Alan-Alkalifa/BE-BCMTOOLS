@@ -12,6 +12,7 @@ Two workbooks share these tables, told apart by `kind`:
 from .assessment import (
     RaAssessment,
     RaRating,
+    RaSettings,
     RaSignoff,
     RaSignoffEvent,
 )
@@ -108,6 +109,7 @@ __all__ = [
     "RaRating",
     "RaRatingGuide",
     "RaRecoveryTeamMember",
+    "RaSettings",
     "RaRiskMatrix",
     "RaSignoff",
     "RaSignoffEvent",

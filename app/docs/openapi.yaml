@@ -3064,12 +3064,15 @@ paths:
       summary: Monitoring KPIs and charts
       description: |
         Cards (locations, assessed, not assessed, drafts, in sign-off, overdue renewals, due in
-        90 days, High residual risk), locations by the highest residual level of the RA in force,
-        and RAs approved in each of the last 12 months.
+        90 days, High residual risk, and stuck approvals: RAs whose current step has waited past
+        the escalation threshold in `ra_settings`), locations by the highest residual level of
+        the RA in force, and RAs approved in each of the last 12 months.
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, description: "Location name, region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - name: level
@@ -3100,6 +3103,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, description: "Location name, region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - name: level
@@ -3136,6 +3141,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, description: "Location name, region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - name: level
@@ -3173,6 +3180,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, schema: { type: string } }
         - { name: step, in: query, description: "A sign-off role of the kind.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
@@ -3188,6 +3197,73 @@ paths:
                   - type: object
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/RaSignoffWaiting" } }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/monitoring/bottlenecks/step-averages:
+    get:
+      tags: [RA monitoring and approval]
+      summary: Average working days per sign-off step
+      description: |
+        For each sign-off role of the kind, in order: how many approvals it had in the period and
+        their average wait in working days (since the submission or the previous approval).
+        Without `from`/`to` the period is the last 365 days.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: region, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: One row per sign-off role.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        step: { type: string }
+                        step_title: { type: string }
+                        approvals: { type: integer }
+                        average_working_days: { type: number, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/monitoring/{view}.xlsx:
+    get:
+      tags: [RA monitoring and approval]
+      summary: A Monitoring view as an Excel file
+      description: Every row of the Register, Renewals or Bottlenecks view with the same filters (not paged), with the filters written above the table.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: view, in: path, required: true, schema: { type: string, enum: [register, renewals, bottlenecks] } }
+        - $ref: "#/components/parameters/RaKind"
+        - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: region, in: query, schema: { type: string } }
+        - { name: level, in: query, schema: { type: string, enum: [Low, Medium, High, none] } }
+        - { name: state, in: query, schema: { type: string, enum: [approved, draft, in_signoff, none] } }
+      responses:
+        "200":
+          description: The workbook, as an attachment named `ra_<view>_<kind>_<from>_<to>.xlsx`.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "400":
+          description: Not one of the three views.
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -4894,6 +4970,9 @@ components:
             working_days_in_signoff: { type: integer }
             submitted_at: { type: string, format: date-time, nullable: true }
             submitted_by: { type: string, nullable: true }
+            reminders_sent: { type: integer }
+            escalated_at: { type: string, format: date-time, nullable: true }
+            level: { type: string, enum: [ok, reminder, escalated], description: "Against the `ra_settings` thresholds (default: reminder after 3 working days, escalated after 7)." }
     RaPlace:
       type: object
       required: [id, kind, name, latitude, longitude]

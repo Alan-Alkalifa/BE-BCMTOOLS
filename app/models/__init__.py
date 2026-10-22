@@ -23,6 +23,7 @@ from .ra import (
     RaRatingGuide,
     RaRecoveryTeamMember,
     RaRiskMatrix,
+    RaSettings,
     RaSignoff,
     RaSignoffEvent,
 )
@@ -68,6 +69,7 @@ __all__ = [
     "RaRatingGuide",
     "RaRecoveryTeamMember",
     "RaRiskMatrix",
+    "RaSettings",
     "RaSignoff",
     "RaSignoffEvent",
     "AuditEvent",

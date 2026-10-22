@@ -11,6 +11,9 @@ x-backend-env: &backend-env
   BOOTSTRAP_ADMIN_NAME: Alan Alkalifa
   PUBLIC_BASE_URL: http://localhost:3000
   DB_HOST: mysql
+  # MySQL's port inside the compose network. Set here so a DB_PORT in .env (the published
+  # host port, e.g. 3308 for running Flask outside Docker) can't point the containers at it.
+  DB_PORT: "3306"
   DB_NAME: bcm
   DB_USER: bcm
   DB_PASSWORD: bcm

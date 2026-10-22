@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from sqlalchemy import (
+    JSON,
+    Boolean,
     Date,
     DateTime,
     ForeignKey,
@@ -133,6 +135,9 @@ class RaSignoff(db.Model):
     # Who pressed Approve: the signer, or ra.manage on their behalf.
     approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     comment: Mapped[str | None] = mapped_column(Text)
+    # Escalation tracking (like SCCA).
+    reminders_sent: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime)
 
     signer = relationship("User", foreign_keys=[signer_id])
     approved_by = relationship("User", foreign_keys=[approved_by_id])
@@ -155,3 +160,17 @@ class RaSignoffEvent(db.Model):
 
     user = relationship("User", foreign_keys=[user_id])
     assessment: Mapped[RaAssessment] = relationship(viewonly=True)
+
+
+class RaSettings(db.Model):
+    """Reminder, escalation and renewal-notice rules. One row, edited in Administration."""
+
+    __tablename__ = "ra_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    reminders_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    reminder_after_days: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
+    reminder_every_days: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    escalate_after_days: Mapped[int] = mapped_column(Integer, default=7, server_default="7")
+    # JSON column without DEFAULT (MySQL limitation); Python default used on insert
+    extra_escalation_emails: Mapped[list] = mapped_column(JSON, default=list)

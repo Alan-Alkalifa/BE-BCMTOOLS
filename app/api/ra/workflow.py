@@ -3,7 +3,10 @@ coming up, history, BCM board), for RA and RA Branch (`kind`)."""
 
 from __future__ import annotations
 
-from flask import jsonify, request
+from datetime import date
+from io import BytesIO
+
+from flask import jsonify, request, send_file
 
 from ...auth import current_user, require_permission
 from ...models.ra import KIND_SIGNOFF_ROLES, LEVELS
@@ -15,6 +18,16 @@ from .common import display_name, json_value, kind_arg, pick, user_ref
 PAGE_SIZE = 25  # docs/design-system.md > Tables
 # Register filter: has an approved RA, has a draft / one in sign-off, never approved.
 STATES = ("approved", "draft", "in_signoff", "none")
+
+
+def _parse_date(value: str | None) -> date | None:
+    """Parse YYYY-MM-DD date string."""
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 def _page(rows: list, serialise, default: int = PAGE_SIZE) -> dict:
@@ -33,12 +46,17 @@ def _page(rows: list, serialise, default: int = PAGE_SIZE) -> dict:
 def _filters() -> monitoring.Filters:
     level = request.args.get("level") or None
     state = request.args.get("state") or None
+    # Accept both 'from'/'to' (frontend) and 'date_from'/'date_to' (SCCA convention)
+    date_from = request.args.get("date_from") or request.args.get("from")
+    date_to = request.args.get("date_to") or request.args.get("to")
     return monitoring.Filters(
         kind=kind_arg(),
         q=request.args.get("q", "").strip() or None,
         region=request.args.get("region") or None,
         level=level if level in (*LEVELS, "none") else None,
         state=state if state in STATES else None,
+        date_from=_parse_date(date_from),
+        date_to=_parse_date(date_to),
     )
 
 
@@ -88,6 +106,9 @@ def _signoff(row: monitoring.SignoffRow) -> dict:
         "working_days_in_signoff": row.working_days_in_signoff,
         "submitted_at": json_value(assessment.submitted_at),
         "submitted_by": display_name(assessment.submitted_by),
+        "reminders_sent": row.reminders_sent,
+        "escalated_at": json_value(row.escalated_at),
+        "level": row.level,
     }
 
 
@@ -118,12 +139,34 @@ def ra_monitoring_register():
 def ra_monitoring_bottlenecks():
     kind = kind_arg()
     role = request.args.get("step") or None
+    filters = _filters()
     rows = monitoring.bottlenecks(
         kind,
-        q=request.args.get("q", "").strip() or None,
+        q=filters.q,
         role=role if role in KIND_SIGNOFF_ROLES[kind] else None,
+        date_from=filters.date_from,
+        date_to=filters.date_to,
     )
     return jsonify(_page(rows, _signoff))
+
+
+@api_bp.get("/ra/monitoring/bottlenecks/step-averages")
+@require_permission(ACCESS)
+def ra_monitoring_bottlenecks_step_averages():
+    """Average working days per sign-off step, over approvals in the period."""
+    filters = _filters()
+    averages = monitoring.step_averages(filters)
+    return jsonify(
+        items=[
+            {
+                "step": avg.step,
+                "step_title": avg.step_title,
+                "approvals": avg.approvals,
+                "average_working_days": avg.average_working_days,
+            }
+            for avg in averages
+        ]
+    )
 
 
 @api_bp.get("/ra/monitoring/regions")
@@ -175,3 +218,28 @@ def ra_approvals_board():
     role = request.args.get("step") or None
     rows = monitoring.bottlenecks(kind, role=role if role in KIND_SIGNOFF_ROLES[kind] else None)
     return jsonify(_page(rows, _signoff))
+
+
+# --- Export ---------------------------------------------------------------------------------
+
+
+@api_bp.get("/ra/monitoring/<view>.xlsx")
+@require_permission(ACCESS)
+def ra_monitoring_export(view: str):
+    """Export monitoring data to Excel. View: register, renewals, bottlenecks."""
+    if view not in {"register", "renewals", "bottlenecks"}:
+        return jsonify(error="Invalid view"), 400
+    filters = _filters()
+    try:
+        data, count = monitoring.export(view, filters)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    filename = (
+        f"ra_{view}_{filters.kind}_{filters.date_from or 'all'}_{filters.date_to or 'all'}.xlsx"
+    )
+    return send_file(
+        BytesIO(data),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=filename,
+    )
