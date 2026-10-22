@@ -362,7 +362,8 @@ def test_renewal_notices_go_once_and_stop_with_a_renewal(signed_in, mails):  # n
     db.session.commit()
     assert reminders.run(noon).overdue_notices == 1
     assert reminders.run(noon).overdue_notices == 0
-    assert reminders.run(noon + timedelta(days=31)).overdue_notices == 1
+    # Five weeks on: past the 30-day repeat and still a weekday (+31 days can be a weekend).
+    assert reminders.run(noon + timedelta(days=35)).overdue_notices == 1
 
     row.due_date = date.today() + timedelta(days=5)
     db.session.commit()
