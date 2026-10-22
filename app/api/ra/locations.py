@@ -21,13 +21,30 @@ from .common import body, can_delete, get_location, kind_arg, location_detail, l
 @api_bp.get("/ra/locations")
 @require_permission(ACCESS)
 def ra_list_locations():
+    """Locations of a kind (`kind=all`: buildings and branches together). With `page`, one
+    page of them; without it, all of them (for the pickers)."""
     active = request.args.get("active")
-    rows = locations.list_locations(
-        kind=kind_arg(),
-        q=request.args.get("q", "").strip() or None,
-        active=None if active in (None, "") else active.lower() in ("1", "true", "yes"),
+    filters = {
+        "kind": None if request.args.get("kind") == "all" else kind_arg(),
+        "q": request.args.get("q", "").strip() or None,
+        "active": None if active in (None, "") else active.lower() in ("1", "true", "yes"),
+        "region": request.args.get("region", "").strip() or None,
+    }
+    if "page" not in request.args:
+        rows = locations.list_locations(**filters)
+        return jsonify(items=[location_summary(row) for row in rows])
+    page = locations.page_locations(
+        **filters,
+        page=request.args.get("page", 1, type=int),
+        per_page=request.args.get("per_page", 25, type=int),
     )
-    return jsonify(items=[location_summary(row) for row in rows])
+    return jsonify(
+        items=[location_summary(row) for row in page.items],
+        page=page.page,
+        per_page=page.per_page,
+        total=page.total,
+        pages=page.pages,
+    )
 
 
 @api_bp.post("/ra/locations")

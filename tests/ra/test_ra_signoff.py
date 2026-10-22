@@ -29,7 +29,13 @@ def complete_assessment(client, **fields) -> dict:
 
 
 def assign(client, assessment, signers: dict) -> dict:
-    body = {"signoffs": [{"role": role, "signer_id": uid} for role, uid in signers.items()]}
+    """Prepared by and Reviewed by are signed by the LIC and LICOM, so they are set as the
+    location incident team; the other roles are assigned directly."""
+    team = {"prepared_by": "lic_user_id", "reviewed_by": "licom_user_id"}
+    body = {team[role]: uid for role, uid in signers.items() if role in team}
+    body["signoffs"] = [
+        {"role": role, "signer_id": uid} for role, uid in signers.items() if role not in team
+    ]
     response = client.put(f"{ASSESSMENTS}/{assessment['id']}", json=body)
     assert response.status_code == 200, response.json
     return response.json
@@ -70,7 +76,11 @@ def test_submit_needs_a_complete_assessment_and_every_signer(ra):
     assert response.status_code == 422
     assert response.json["details"] == {
         "status": "Rate every hazard without open issues before submitting.",
-        **{f"signoffs.{role}": "Choose who signs this role." for role in HO_ROLES},
+        # Prepared by and Reviewed by already follow the LIC and LICOM picked at creation.
+        **{
+            f"signoffs.{role}": "Choose who signs this role."
+            for role in ("acknowledged_by_unit", "acknowledged_by_bcm")
+        },
     }
     assert ra.get(f"{ASSESSMENTS}/{assessment['id']}").json["status"] == "draft"
 
@@ -89,7 +99,7 @@ def test_full_sign_off(ra):
     assert (submitted["can_edit"], submitted["can_approve"]) == (False, True)
 
     # Locked while in sign-off.
-    locked = ra.put(url, json={"lic_name": "Someone else"})
+    locked = ra.put(url, json={"lic_phone": "0800"})
     assert locked.status_code == 422
     assert "in sign-off" in locked.json["details"]["status"]
     ratings = ra.put(f"{url}/ratings", json={"ratings": [{"code": "H01", "mitigation": "x"}]})
@@ -127,7 +137,7 @@ def test_full_sign_off(ra):
 
     # Approved: locked for good, nothing left to approve, only an admin can reopen it.
     assert (
-        dewi.put(url, json={"lic_name": "X"})
+        dewi.put(url, json={"lic_phone": "X"})
         .json["details"]["status"]
         .startswith("This assessment is approved")
     )

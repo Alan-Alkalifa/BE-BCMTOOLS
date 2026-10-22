@@ -3,7 +3,9 @@
 draft --submit--> in_signoff --approve (each role, in order)--> approved
              <--return (with a comment)--
 
-- A draft is editable. Each sign-off role gets a BCM Tools user before submitting.
+- A draft is editable. Each sign-off role gets a BCM Tools user before submitting. Prepared by
+  is the LIC and Reviewed by the LICOM picked on the assessment (TEAM_SIGNOFF_ROLES); the other
+  roles are picked on the Sign-off tab.
 - Submitting needs a complete assessment (every hazard rated without open issues) and a signer
   for every role. It locks the assessment and clears earlier approvals.
 - Only the signer of the current role (or someone with ra.manage, on their behalf) approves
@@ -18,7 +20,7 @@ from datetime import UTC, datetime
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaAssessment, RaSignoff, RaSignoffEvent, User
-from ...models.ra import KIND_SIGNOFF_ROLES
+from ...models.ra import KIND_SIGNOFF_ROLES, TEAM_SIGNOFF_ROLES
 from ..common import reject_duplicates
 from .access import is_manager
 
@@ -50,7 +52,7 @@ def signoff(assessment: RaAssessment, role: str) -> RaSignoff | None:
 
 
 def assign(assessment: RaAssessment, items) -> None:
-    """Set who signs each role sent (and their designation). Draft only."""
+    """Set who signs each role sent; the designation is the signer's job title. Draft only."""
     ensure_draft(assessment)
     reject_duplicates("signoffs", [item.role for item in items])
     roles = roles_of(assessment)
@@ -59,6 +61,9 @@ def assign(assessment: RaAssessment, items) -> None:
     for item in items:
         if item.role not in roles:
             errors[f"signoffs.{item.role}"] = "Not a sign-off role of this assessment."
+        elif item.role in TEAM_SIGNOFF_ROLES:
+            member = "LIC" if TEAM_SIGNOFF_ROLES[item.role] == "lic_user" else "LICOM"
+            errors[f"signoffs.{item.role}"] = f"Signed by the {member}: change the {member}."
         elif item.signer_id is not None:
             signers[item.role] = db.session.get(User, item.signer_id)
             if signers[item.role] is None:
@@ -71,15 +76,28 @@ def assign(assessment: RaAssessment, items) -> None:
         if row is None:
             row = RaSignoff(role=item.role)
             assessment.signoffs.append(row)
-        fields = item.model_fields_set
-        if "signer_id" in fields:
-            signer = signers.get(item.role)
-            row.signer = signer
-            row.name = signer.display_name if signer else None
-            if "designation" not in fields:
-                row.designation = signer.job_title if signer else None
-        if "designation" in fields:
-            row.designation = item.designation
+        if "signer_id" in item.model_fields_set:
+            _set_signer(row, signers.get(item.role))
+
+
+def _set_signer(row: RaSignoff, signer: User | None) -> None:
+    row.signer = signer
+    row.name = signer.display_name if signer else None
+    row.designation = signer.job_title if signer else None
+
+
+def follow_team(assessment: RaAssessment) -> None:
+    """Prepared by is signed by the LIC, Reviewed by by the LICOM (draft only)."""
+    for role, member in TEAM_SIGNOFF_ROLES.items():
+        user = getattr(assessment, member)
+        if user is None or role not in roles_of(assessment):
+            continue  # an older assessment without a picked user keeps its signer
+        row = signoff(assessment, role)
+        if row is None:
+            row = RaSignoff(role=role)
+            assessment.signoffs.append(row)
+        if row.signer is not user:
+            _set_signer(row, user)
 
 
 def copy_signers(assessment: RaAssessment, source: RaAssessment) -> None:
@@ -87,8 +105,8 @@ def copy_signers(assessment: RaAssessment, source: RaAssessment) -> None:
     roles = roles_of(assessment)
     for row in source.signoffs:
         if row.role in roles and row.signer is not None:
-            copy = RaSignoff(role=row.role, signer=row.signer, name=row.name)
-            copy.designation = row.designation
+            copy = RaSignoff(role=row.role, signer=row.signer, name=row.signer.display_name)
+            copy.designation = row.signer.job_title
             assessment.signoffs.append(copy)
 
 

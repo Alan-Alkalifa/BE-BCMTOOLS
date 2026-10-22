@@ -13,7 +13,7 @@ from app.services.ra.calculator import (
 )
 from tests.conftest import ALAN
 from tests.ra.ra_seed import BRANCH_SEED, SEED, config_from_seed, seed_ra_formula
-from tests.ra.test_ra_api import ASSESSMENTS, TEAM, create, heat_map_cells, user_id
+from tests.ra.test_ra_api import ASSESSMENTS, create, heat_map_cells, team, user_id
 
 CONFIG = config_from_seed("branch")
 NA = NOT_APPLICABLE
@@ -158,6 +158,37 @@ def test_branch_locations_are_a_separate_register(ra):
     assert ra.get(f"{LOCATIONS}?kind=branch&q=jabar").json["items"][0]["id"] == branch["id"]
 
 
+def test_one_register_of_buildings_and_branches(ra):
+    """`kind=all` lists both kinds, by name; region and status filter; `page` pages it."""
+    bogor = create_branch(ra, name="KCP Bogor Pajajaran")
+    bandung = create_branch(ra, name="KC Bandung Asia Afrika", region="Region Jawa Barat")
+    griya = ra.post(LOCATIONS, json={"name": "Griya CIMB Niaga 2"}).json
+    graha = ra.post(LOCATIONS, json={"name": "Graha CIMB Niaga"}).json
+    ra.put(f"{LOCATIONS}/{graha['id']}", json={"is_active": False})
+
+    rows = ra.get(f"{LOCATIONS}?kind=all").json["items"]
+    assert [(row["name"], row["kind"]) for row in rows] == [
+        ("Graha CIMB Niaga", "head_office"),
+        ("Griya CIMB Niaga 2", "head_office"),
+        ("KC Bandung Asia Afrika", "branch"),
+        ("KCP Bogor Pajajaran", "branch"),
+    ]
+    region = ra.get(f"{LOCATIONS}?kind=all&region=Region Jabar").json["items"]
+    assert [row["id"] for row in region] == [bogor["id"]]
+    active = ra.get(f"{LOCATIONS}?kind=all&active=true").json["items"]
+    assert graha["id"] not in [row["id"] for row in active]
+    inactive = ra.get(f"{LOCATIONS}?kind=all&active=false").json["items"]
+    assert [row["id"] for row in inactive] == [graha["id"]]
+
+    page = ra.get(f"{LOCATIONS}?kind=all&page=2&per_page=3").json
+    assert (page["page"], page["per_page"], page["total"], page["pages"]) == (2, 3, 4, 2)
+    assert [row["id"] for row in page["items"]] == [bogor["id"]]
+    assert ra.get(f"{LOCATIONS}?kind=branch&page=1").json["total"] == 2
+    assert bandung["id"] in [r["id"] for r in ra.get(f"{LOCATIONS}?kind=branch").json["items"]]
+    assert griya["id"] in [r["id"] for r in ra.get(LOCATIONS).json["items"]]  # default: HO
+    assert ra.get(f"{LOCATIONS}?kind=shop").status_code == 422
+
+
 def test_branch_region_is_required(ra):
     missing = ra.post(LOCATIONS, json={**BRANCH, "region": " "})
     assert missing.status_code == 422
@@ -257,14 +288,15 @@ def test_branch_signoff_roles(ra):
     branch = create(ra, location_id=create_branch(ra)["id"])
     url = f"{ASSESSMENTS}/{branch['id']}"
     alan = user_id(ALAN)
-    signoffs = [
-        {"role": "prepared_by", "signer_id": alan, "designation": "BOSM"},
-        {"role": "approved_by", "signer_id": alan, "designation": "BM"},
-        {"role": "reviewed_by", "signer_id": alan, "designation": "NRSOH"},
-    ]
-    saved = ra.put(url, json={"signoffs": signoffs})
+    # The BOSM (LIC) prepares and the NRSOH (LICOM) reviews; the branch manager is picked.
+    saved = ra.put(url, json={"signoffs": [{"role": "approved_by", "signer_id": alan}]})
     assert saved.status_code == 200
-    assert {row["role"] for row in saved.json["signoffs"]} == {s["role"] for s in signoffs}
+    signers = {row["role"]: row["name"] for row in saved.json["signoffs"]}
+    assert signers == {
+        "prepared_by": "Budi Santoso",
+        "approved_by": ALAN["name"],
+        "reviewed_by": "Sari Dewi",
+    }
     wrong = ra.put(url, json={"signoffs": [{"role": "acknowledged_by_bcm", "signer_id": alan}]})
     assert wrong.json["details"] == {
         "signoffs.acknowledged_by_bcm": "Not a sign-off role of this assessment."
@@ -288,7 +320,7 @@ def test_branch_copy_from_previous_cycle(ra):
         copy_from_id=first["id"],
     )
     assert second["ref_no"] == "RAB-2026-0001"
-    assert second["lic_name"] == TEAM["lic_name"]
+    assert second["lic_name"] == "Budi Santoso"
     assert second["ratings"][0]["probability"] == 2
 
 
@@ -304,4 +336,4 @@ def test_assessment_needs_the_formula_of_its_kind(signed_in):
     seed_ra_formula()
     branch = signed_in.post(LOCATIONS, json=BRANCH).json
     body = {"location_id": branch["id"], "period_year": 2025, "assessment_date": "2025-03-10"}
-    assert signed_in.post(ASSESSMENTS, json={**body, **TEAM}).status_code == 503
+    assert signed_in.post(ASSESSMENTS, json={**body, **team()}).status_code == 503

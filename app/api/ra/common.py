@@ -203,6 +203,8 @@ def detail(assessment: RaAssessment) -> dict:
         "formula_version": version.code,
         "can_delete": can_delete(assessment, assessments),
         **pick(assessment, HEADER_FIELDS),
+        "lic_user": user_ref(assessment.lic_user),
+        "licom_user": user_ref(assessment.licom_user),
         "location": pick(assessment.location, LOCATION_FIELDS),
         "ratings": [
             {

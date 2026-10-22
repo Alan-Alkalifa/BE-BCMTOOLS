@@ -7,12 +7,15 @@ from tests.ra.ra_seed import SAMPLE, sample_ratings_body, seed_ra_formula
 from tests.ra.test_ra_calculator import GROSS_HEAT_MAP, RESIDUAL_HEAT_MAP
 
 ASSESSMENTS = "/api/ra/assessments"
-TEAM = {
-    "lic_name": "Budi Santoso",
-    "lic_phone": "0812-1111-2222",
-    "licom_name": "Sari Dewi",
-    "licom_phone": "0813-3333-4444",
-}
+# The location incident team: users from the directory, with their mobile numbers.
+LIC = {"email": "budi.santoso@example.co.id", "name": "Budi Santoso"}
+LICOM = {"email": "sari.dewi@example.co.id", "name": "Sari Dewi"}
+PHONES = {"lic_phone": "0812-1111-2222", "licom_phone": "0813-3333-4444"}
+
+
+def team(lic=LIC, licom=LICOM) -> dict:
+    """The team as the app sends it: a users.id each, and their mobile numbers."""
+    return {"lic_user_id": user_id(lic), "licom_user_id": user_id(licom), **PHONES}
 
 
 @pytest.fixture
@@ -34,7 +37,7 @@ def create(client, location_id=None, **fields):
         location_id = create_location(client)["id"]
     body = {"location_id": location_id, "period_year": 2025, "assessment_date": "2025-03-10"}
     if "copy_from_id" not in fields:  # a copy brings the team of the earlier cycle
-        body.update(TEAM)
+        body.update(team())
     response = client.post(ASSESSMENTS, json={**body, **fields})
     assert response.status_code == 201, response.json
     return response.json
@@ -134,10 +137,12 @@ def test_location_in_use_cannot_be_deleted(ra):
 
 
 def test_create_assessment_defaults(ra):
-    assessment = create(ra, lic_name="Legiran", lic_phone="081312262739")
+    assessment = create(ra, lic_phone="081312262739")
     assert assessment["ref_no"] == "RA-2025-0001"
     assert assessment["due_date"] == "2026-03-10"
-    assert assessment["lic_name"] == "Legiran"
+    assert (assessment["lic_name"], assessment["lic_phone"]) == ("Budi Santoso", "081312262739")
+    assert assessment["lic_user"]["email"] == LIC["email"]
+    assert assessment["licom_user"]["name"] == "Sari Dewi"
     assert assessment["ratings"] == []
     assert assessment["summary"]["rated"] == 0
     assert assessment["summary"]["counts"]["residual"]["unrated"] == 33
@@ -164,7 +169,7 @@ def test_create_validation(ra):
             "location_id": location["id"],
             "period_year": 2025,
             "assessment_date": "2025-06-01",
-            **TEAM,
+            **team(),
         },
     )
     assert again.status_code == 422
@@ -177,7 +182,7 @@ def test_create_validation(ra):
             "period_year": 2026,
             "assessment_date": "2026-03-01",
             "due_date": "2026-01-01",
-            **TEAM,
+            **team(),
         },
     )
     assert "due_date" in early.json["details"]
@@ -258,42 +263,61 @@ def user_id(person) -> int:
 
 def test_update_header_and_signers(ra):
     url = f"{ASSESSMENTS}/{create(ra)['id']}"
-    alan, rina = user_id(ALAN), user_id(RINA)
-    signoffs = [
-        {"role": "prepared_by", "signer_id": alan, "designation": "LIC"},
-        {"role": "acknowledged_by_bcm", "signer_id": rina},
-    ]
-    updated = ra.put(
-        url,
-        json={"licom_name": "Crispina Arumardi", "signoffs": signoffs, "due_date": "2025-12-31"},
-    ).json
+    rina = user_id(RINA)
+    crispina = make_user(
+        {"email": "crispina@example.co.id", "name": "Crispina Arumardi"},
+        job_title="Head of General Affairs",
+        mobile_phone="0811-0000-9999",
+    ).id
+    body = {
+        "licom_user_id": crispina,
+        "signoffs": [{"role": "acknowledged_by_bcm", "signer_id": rina}],
+        "due_date": "2025-12-31",
+    }
+    updated = ra.put(url, json=body).json
+    # The LICOM's name comes from the directory; their number stays as typed.
     assert updated["licom_name"] == "Crispina Arumardi"
+    assert updated["licom_phone"] == "0813-3333-4444"
+    assert updated["licom_user"]["id"] == crispina
     assert updated["due_date"] == "2025-12-31"
     rows = {s["role"]: s for s in updated["signoffs"]}
-    assert rows["prepared_by"]["name"] == ALAN["name"]
-    assert rows["prepared_by"]["designation"] == "LIC"
-    assert rows["prepared_by"]["signer"]["email"] == ALAN["email"]
+    # Prepared by follows the LIC and Reviewed by the LICOM; designations are job titles.
+    assert rows["prepared_by"]["signer"]["email"] == LIC["email"]
+    assert (rows["reviewed_by"]["name"], rows["reviewed_by"]["designation"]) == (
+        "Crispina Arumardi",
+        "Head of General Affairs",
+    )
     assert rows["acknowledged_by_bcm"]["signer"]["id"] == rina
+    assert rows["acknowledged_by_bcm"]["designation"] is None
     assert rows["acknowledged_by_bcm"]["approved_at"] is None
 
-    # Only the fields sent change; a signer can be cleared.
-    updated = ra.put(url, json={"signoffs": [{"role": "prepared_by", "designation": "BCM"}]}).json
-    rows = {s["role"]: s for s in updated["signoffs"]}
-    assert (rows["prepared_by"]["name"], rows["prepared_by"]["designation"]) == (
-        ALAN["name"],
-        "BCM",
+    # A designation can't be typed, nor a followed role picked; a signer can be cleared.
+    typed = ra.put(url, json={"signoffs": [{"role": "acknowledged_by_bcm", "designation": "X"}]})
+    assert typed.status_code == 422
+    followed = ra.put(url, json={"signoffs": [{"role": "reviewed_by", "signer_id": rina}]})
+    assert followed.json["details"] == {
+        "signoffs.reviewed_by": "Signed by the LICOM: change the LICOM."
+    }
+    cleared = [{"role": "acknowledged_by_bcm", "signer_id": None}]
+    rows = {s["role"]: s for s in ra.put(url, json={"signoffs": cleared}).json["signoffs"]}
+    assert (rows["acknowledged_by_bcm"]["signer"], rows["acknowledged_by_bcm"]["designation"]) == (
+        None,
+        None,
     )
-    updated = ra.put(url, json={"signoffs": [{"role": "prepared_by", "signer_id": None}]}).json
-    assert {s["role"]: s["signer"] for s in updated["signoffs"]}["prepared_by"] is None
-    assert len(updated["signoffs"]) == 2
+    assert rows["reviewed_by"]["signer"]["id"] == crispina
 
     assert ra.put(url, json={"signoffs": [{"role": "boss"}]}).status_code == 422
-    unknown = ra.put(url, json={"signoffs": [{"role": "reviewed_by", "signer_id": 999}]})
-    assert unknown.json["details"] == {"signoffs.reviewed_by.signer_id": "Choose a BCM Tools user."}
+    unknown = ra.put(url, json={"signoffs": [{"role": "acknowledged_by_unit", "signer_id": 999}]})
+    assert unknown.json["details"] == {
+        "signoffs.acknowledged_by_unit.signer_id": "Choose a BCM Tools user."
+    }
+    assert ra.put(url, json={"lic_user_id": 999}).json["details"] == {
+        "lic_user_id": "Choose a BCM Tools user."
+    }
 
 
 def test_copy_from_previous_cycle(ra):
-    first = create(ra, lic_name="Legiran")
+    first = create(ra, **team(lic=ALAN))
     ra.put(f"{ASSESSMENTS}/{first['id']}/ratings", json={"ratings": sample_ratings_body()})
 
     second = create(
@@ -304,10 +328,12 @@ def test_copy_from_previous_cycle(ra):
         copy_from_id=first["id"],
     )
     assert second["ref_no"] == "RA-2026-0001"
-    assert second["lic_name"] == "Legiran"
+    assert (second["lic_name"], second["lic_user"]["email"]) == (ALAN["name"], ALAN["email"])
     assert len(second["ratings"]) == 33
     assert second["summary"]["highest_residual_level"] == "Medium"
-    assert second["signoffs"] == []
+    # The team comes along, and with it the two signers who follow it.
+    signers = {row["role"]: row["name"] for row in second["signoffs"]}
+    assert signers == {"prepared_by": ALAN["name"], "reviewed_by": "Sari Dewi"}
 
     other = create_location(ra, name="Graha CIMB Niaga")
     wrong = ra.post(
@@ -365,19 +391,31 @@ def test_delete_permissions(ra):
 def test_location_incident_team_is_required(ra):
     location = create_location(ra)
     body = {"location_id": location["id"], "period_year": 2025, "assessment_date": "2025-03-10"}
-    missing = ra.post(ASSESSMENTS, json={**body, "lic_name": "Budi"})
+    missing = ra.post(ASSESSMENTS, json={**body, "lic_user_id": user_id(LIC)})
     assert missing.status_code == 422
-    assert set(missing.json["details"]) == {"lic_phone", "licom_name", "licom_phone"}
-    blank = ra.post(ASSESSMENTS, json={**body, **TEAM, "licom_phone": "  "})
+    assert set(missing.json["details"]) == {"lic_phone", "licom_user_id", "licom_phone"}
+    blank = ra.post(ASSESSMENTS, json={**body, **team(), "licom_phone": "  "})
     assert set(blank.json["details"]) == {"licom_phone"}
+    # A typed name is not accepted: the LIC and LICOM are picked from the directory.
+    typed = ra.post(ASSESSMENTS, json={**body, **team(), "lic_name": "Budi"})
+    assert typed.status_code == 422
     assert db.session.scalar(db.select(db.func.count(RaAssessment.id))) == 0
 
+    # A picked user's mobile number fills in a number left empty.
+    make_user(LIC, mobile_phone="0812-9999-0000")
+    no_phone = {key: value for key, value in team().items() if key != "lic_phone"}
+    filled = ra.post(ASSESSMENTS, json={**body, **no_phone, "period_year": 2024})
+    assert filled.status_code == 201, filled.json
+    assert filled.json["lic_phone"] == "0812-9999-0000"
+
     created = create(ra, location_id=location["id"])
-    for field in TEAM:
-        cleared = ra.put(f"{ASSESSMENTS}/{created['id']}", json={field: ""})
+    url = f"{ASSESSMENTS}/{created['id']}"
+    for field in PHONES:
+        cleared = ra.put(url, json={field: ""})
         assert cleared.status_code == 422
         assert field in cleared.json["details"]
-    assert ra.put(f"{ASSESSMENTS}/{created['id']}", json={"lic_name": None}).status_code == 422
+    for field in ("lic_user_id", "licom_user_id"):
+        assert ra.put(url, json={field: None}).status_code == 422
 
     # Copying from an earlier cycle brings the team along.
     copied = create(
@@ -387,7 +425,8 @@ def test_location_incident_team_is_required(ra):
         assessment_date="2026-03-10",
         copy_from_id=created["id"],
     )
-    assert {field: copied[field] for field in TEAM} == TEAM
+    assert {field: copied[field] for field in PHONES} == PHONES
+    assert (copied["lic_name"], copied["licom_name"]) == ("Budi Santoso", "Sari Dewi")
 
 
 def test_map_settings(ra):

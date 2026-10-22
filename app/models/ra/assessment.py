@@ -34,8 +34,11 @@ class RaAssessment(db.Model):
     period_year: Mapped[int] = mapped_column(Integer, index=True)
     assessment_date: Mapped[date | None] = mapped_column(Date)
     due_date: Mapped[date | None] = mapped_column(Date)
+    # The location incident team: BCM Tools users, with their names copied for the reports.
+    lic_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     lic_name: Mapped[str | None] = mapped_column(String(255))
     lic_phone: Mapped[str | None] = mapped_column(String(64))
+    licom_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     licom_name: Mapped[str | None] = mapped_column(String(255))
     licom_phone: Mapped[str | None] = mapped_column(String(64))
 
@@ -70,6 +73,8 @@ class RaAssessment(db.Model):
     updated_by = relationship("User", foreign_keys=[updated_by_id])
     submitted_by = relationship("User", foreign_keys=[submitted_by_id])
     returned_by = relationship("User", foreign_keys=[returned_by_id])
+    lic_user = relationship("User", foreign_keys=[lic_user_id])
+    licom_user = relationship("User", foreign_keys=[licom_user_id])
     ratings: Mapped[list[RaRating]] = relationship(cascade="all, delete-orphan")
     signoffs: Mapped[list[RaSignoff]] = relationship(cascade="all, delete-orphan")
     signoff_events: Mapped[list[RaSignoffEvent]] = relationship(

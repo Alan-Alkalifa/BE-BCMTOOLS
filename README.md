@@ -648,7 +648,7 @@ The Risk Assessment Location module reproduces the workbook *HO Risk Assessment 
 
 Because the profile lives on the location, an assessment always shows the building's current profile; it isn't frozen per year. An assessment downloads as the filled official workbook or as a PDF (see *Reports*).
 
-The location incident team — LIC and LICOM, name and phone — is required on every assessment: it is asked for when the assessment is created (or copied from the earlier cycle) and can be changed but not cleared.
+The location incident team — LIC and LICOM — is required on every assessment: each is a BCM Tools user picked from the directory (`lic_user_id`, `licom_user_id`; the name is copied for the reports) with a mobile number (the directory's mobile number when left empty). It is asked for when the assessment is created (or copied from the earlier cycle) and can be changed but not cleared. The LIC signs as **Prepared by** and the LICOM as **Reviewed by** (`TEAM_SIGNOFF_ROLES`); assessments from before keep their typed names until a user is picked.
 
 **RA Branch** is the same module for branches, from the workbook *Risk Assessment Location – Version 2025-2026 – Cabang rev4*. It shares every table and endpoint; formula versions and locations have a `kind` (`head_office` or `branch`) and list endpoints take `?kind=branch`. The differences, all decided by the kind:
 
@@ -716,18 +716,20 @@ Each hazard has eleven ratings: Historical occurrence, Probability of occurrence
 
 | Permission | Allows | Default roles |
 |---|---|---|
-| `ra.access` | The RA and RA Branch menus, the location map and crises; opening assessments and locations; approving or returning a step assigned to you | Every default role |
+| `ra.access` | The RA, RA Branch and Locations menus (the location register, map, crises and guidebook); opening assessments and locations; approving or returning a step assigned to you | Every default role |
 | `ra.edit` | Creating and editing locations and assessments, submitting; deleting what you created | BCM Admin, BCM User |
 | `ra.manage` | Deleting any location or assessment, approving or returning on a signer's behalf, editing the crisis guidebook, deleting a crisis declared by mistake | BCM Admin |
 | `ra.crisis.declare` | Declaring, updating, closing and reopening crises | BCM Admin, BCM Management |
 
 The codes live in `app/services/ra/access.py` and `app/services/admin/rbac.py` (`RA_GRANTS`). The migration `8f3c2d6e1a94` adds them, the grants and the RA and RA Branch menus to an existing database; `flask rbac sync` does the same for a fresh one.
 
+**Menus.** RA and RA Branch each have Monitoring, Manage and Approval. The places both share sit in a third group, **Locations**: Locations (`/locations`, one register of head office buildings and branches), Location map (`/locations/map`), Crises (`/crises`) and Crisis guidebook (`/crises/guidebook`). The migration `7b2e4d9a1c63` moves those menus out of RA into the new group (keeping a label or visibility an admin changed) and removes RA Branch > Branches; downgrading puts them back.
+
 ### Sign-off workflow
 
 An assessment is `draft`, `in_signoff` or `approved` (`app/services/ra/signoff.py`).
 
-1. **Assign signers (draft).** Each sign-off role gets a BCM Tools user holding `ra.access`, with a designation (their job title by default), through `PUT /api/ra/assessments/{id}` `signoffs: [{role, signer_id, designation}]`. "Copy from previous assessment" keeps last cycle's signers.
+1. **Assign signers (draft).** Each sign-off role gets a BCM Tools user holding `ra.access`, whose designation is their job title in the user directory. Prepared by and Reviewed by are the LIC and the LICOM (`lic_user_id`, `licom_user_id`); the other roles are set through `PUT /api/ra/assessments/{id}` `signoffs: [{role, signer_id}]` (sending Prepared by or Reviewed by there is a 422). "Copy from previous assessment" keeps last cycle's team and signers.
 2. **Submit.** `POST …/submit` needs a complete assessment (every hazard rated without open issues) and a signer for every role. The assessment is locked: details, LIC/LICOM, ratings and signers can't change (422 with `details.status`). The location profile stays editable; it belongs to the location.
 3. **Approve in order.** HO: prepared by → acknowledged by (unit) → reviewed by → acknowledged by (BCM). Branch: prepared by (BOSM) → approved by (BM) → reviewed by (NRSOH). `POST …/approve` (optional comment) is allowed for the signer of the current role or someone with `ra.manage` on their behalf (403 otherwise); it records the approval time and date and who pressed it. The last approval makes the assessment `approved`, locked for good.
 4. **Return.** `POST …/return` with a required comment, by the current signer or someone with `ra.manage` (who can also reopen an approved assessment), sends it back to `draft`, clears the approvals and keeps the signers. The comment shows on the assessment until it is submitted again.
@@ -736,7 +738,7 @@ Every step is kept in `ra_signoff_events`. `GET /api/ra/assessments?awaiting=me`
 
 ### Location map and crises
 
-`/ra/map` in the frontend shows every active head office building and branch that has a map pin (`GET /api/ra/map`), with its latest RA, and measures the straight-line distance between any two places. A pin is set on the location's Map tab.
+`/locations/map` in the frontend shows every active head office building and branch that has a map pin (`GET /api/ra/map`), with its latest RA, and measures the straight-line distance between any two places. A pin is set on the location's Map tab.
 
 A **crisis** (`ra_crisis_events`) is one of the 33 hazards happening at a point — a location's pin, or coordinates — with an affected radius (50 m to 200 km) and a start time; its reference is `CR-<year>-NNNN`. It shows on the map for everyone until it is closed. Every active pinned location inside the radius, and the crisis's own location, is affected. For each, `GET /api/ra/crises/{id}` gives the instructions:
 
@@ -749,7 +751,7 @@ Updating a crisis records what changed (hazard, place, radius, start time, descr
 
 ### Reports (Excel and PDF)
 
-`GET /api/ra/assessments/{id}/report.xlsx` and `report.pdf` (`ra.access`, any status) are built by `app/services/ra/reports/` from one `ReportData` (`context.py`), so both always agree:
+`GET /api/ra/assessments/{id}/report.xlsx` and `report.pdf` (`ra.access`; only once the assessment is approved, 409 before) are built by `app/services/ra/reports/` from one `ReportData` (`context.py`), so both always agree:
 
 | Module | Role |
 |---|---|
@@ -788,7 +790,7 @@ Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), th
 | `GET` | `/api/ra/formula` | Active version of a kind (`?kind=branch`; default `head_office`): its inputs, sign-off roles, categories, hazards, rating guides, matrix and mitigation examples |
 | `POST` | `/api/ra/calculate` | Preview hazard results, issues and warnings without saving (`?kind=`) |
 | `GET` | `/api/ra/map-settings` | Tile server URL, attribution and max zoom for the location maps |
-| `GET` / `POST` | `/api/ra/locations` | List (`kind`, `q`, `active`) / create (`kind`, `region` for branches) |
+| `GET` / `POST` | `/api/ra/locations` | List (`kind` — `head_office` by default, `branch`, or `all` for both; `q`, `region`, `active`; `page`/`per_page` to page it, otherwise every match) / create (`kind`, `region` for branches) |
 | `GET` / `PUT` / `DELETE` | `/api/ra/locations/{id}` | Detail with its profile and assessments / update / delete (creator or `ra.manage`; `409` while it has assessments — deactivate it instead) |
 | `PUT` | `/api/ra/locations/{id}/contacts` | Replace the emergency contacts |
 | `PUT` | `/api/ra/locations/{id}/occupants` | Replace the occupants and their continuity strategy (Sections C and F); disabled and pregnant counts can't exceed employees |

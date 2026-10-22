@@ -26,8 +26,16 @@ class LocationInUse(Exception):
     """The location has assessments, so it can only be deactivated."""
 
 
-def list_locations(kind: str, q: str | None, active: bool | None) -> list[RaLocation]:
-    query = db.select(RaLocation).where(RaLocation.kind == kind).order_by(RaLocation.name)
+def location_query(
+    kind: str | None,
+    q: str | None = None,
+    active: bool | None = None,
+    region: str | None = None,
+):
+    """Locations of one kind (None: head office buildings and branches together), by name."""
+    query = db.select(RaLocation).order_by(RaLocation.name, RaLocation.kind, RaLocation.id)
+    if kind:
+        query = query.where(RaLocation.kind == kind)
     if q:
         term = f"%{q}%"
         query = query.where(
@@ -37,7 +45,28 @@ def list_locations(kind: str, q: str | None, active: bool | None) -> list[RaLoca
         )
     if active is not None:
         query = query.where(RaLocation.is_active == active)
-    return list(db.session.scalars(query))
+    if region:
+        query = query.where(RaLocation.region == region)
+    return query
+
+
+def list_locations(
+    kind: str | None,
+    q: str | None = None,
+    active: bool | None = None,
+    region: str | None = None,
+) -> list[RaLocation]:
+    return list(db.session.scalars(location_query(kind, q, active, region)))
+
+
+def page_locations(kind, q, active, region, page: int, per_page: int):
+    return db.paginate(
+        location_query(kind, q, active, region),
+        page=page,
+        per_page=per_page,
+        max_per_page=100,
+        error_out=False,
+    )
 
 
 def create(data: LocationCreate, user: User | None) -> RaLocation:

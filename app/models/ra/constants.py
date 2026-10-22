@@ -24,6 +24,9 @@ KIND_SIGNOFF_ROLES = {
     "branch": ("prepared_by", "approved_by", "reviewed_by"),
 }
 SIGNOFF_ROLES = tuple(dict.fromkeys(r for roles in KIND_SIGNOFF_ROLES.values() for r in roles))
+# Sign-off roles whose signer is the location incident team member picked on the assessment:
+# the LIC (BOSM for branches) prepares it, the LICOM (NRSOH for branches) reviews it.
+TEAM_SIGNOFF_ROLES = {"prepared_by": "lic_user", "reviewed_by": "licom_user"}
 REF_PREFIXES = {"head_office": "RA", "branch": "RAB"}
 # Sign-off workflow. A draft is editable; submitting locks it and the signers approve one after
 # another in KIND_SIGNOFF_ROLES order; returning it (with a comment) unlocks it and clears the

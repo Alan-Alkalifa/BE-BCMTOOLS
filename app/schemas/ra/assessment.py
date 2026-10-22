@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from ...models.ra import SIGNOFF_ROLES
-from .types import Long, Medium, Name, Rating, Required, Schema, text
+from .types import Long, Medium, Rating, Schema, text
 
 
 class RatingIn(Schema):
@@ -34,12 +34,11 @@ class RatingsIn(Schema):
 
 
 class SignoffIn(Schema):
-    """Who signs a role: a BCM Tools user (users.id). The designation defaults to their job
-    title. Approvals are given through the sign-off endpoints, not here."""
+    """Who signs a role: a BCM Tools user (users.id). Their designation is their job title in
+    the user directory. Approvals are given through the sign-off endpoints, not here."""
 
     role: Literal[SIGNOFF_ROLES]
     signer_id: int | None = None
-    designation: Name | None = None
 
 
 class ApproveIn(Schema):
@@ -52,14 +51,15 @@ class ReturnIn(Schema):
 
 class AssessmentUpdate(Schema):
     """Fields omitted from the body are left unchanged. The location incident team (LIC and
-    LICOM, name and phone) is required: it can be changed but not cleared."""
+    LICOM: a BCM Tools user each, users.id, and a mobile number) is required: it can be changed
+    but not cleared. Their names come from the user directory."""
 
     period_year: Annotated[int, Field(ge=2000, le=2100)] = None
     assessment_date: date = None
     due_date: date | None = None
-    lic_name: Required = None
+    lic_user_id: int = None
     lic_phone: text(64, min_length=1) = None
-    licom_name: Required = None
+    licom_user_id: int = None
     licom_phone: text(64, min_length=1) = None
     signoffs: list[SignoffIn] | None = None
 

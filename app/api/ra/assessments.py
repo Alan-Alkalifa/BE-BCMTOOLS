@@ -3,6 +3,7 @@
 from io import BytesIO
 
 from flask import abort, jsonify, request, send_file
+from werkzeug.exceptions import Conflict
 
 from ...auth import current_permissions, current_user, require_permission
 from ...extensions import db
@@ -68,11 +69,12 @@ REPORT_FORMATS = {
 @api_bp.get("/ra/assessments/<int:assessment_id>/report.<fmt>")
 @require_permission(ACCESS)
 def ra_download_report(assessment_id: int, fmt: str):
-    """The assessment as the filled official workbook (.xlsx) or as a PDF, at any status; the
-    PDF says when it is not approved yet."""
+    """The approved assessment as the filled official workbook (.xlsx) or as a PDF."""
     if fmt not in REPORT_FORMATS:
         abort(404)
     assessment = get_assessment(assessment_id)
+    if assessment.status != "approved":
+        raise Conflict("Reports can be downloaded once every signer has approved the assessment.")
     build, mimetype = REPORT_FORMATS[fmt]
     filename = reports.report_filename(reports.build_report_data(assessment), fmt)
     return send_file(
