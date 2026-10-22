@@ -18,6 +18,7 @@ The companion frontend lives in a separate repository (`bcm-frontend`). In every
 - [Email (SMTP)](#email-smtp)
 - [API reference](#api-reference)
 - [SCCA module](#scca-module)
+- [RA module](#ra-module)
 - [Database and migrations](#database-and-migrations)
 - [Testing and linting](#testing-and-linting)
 - [Docker images](#docker-images)
@@ -77,6 +78,8 @@ backend/
 │   │   ├── __init__.py    #   api_bp; imports the route modules
 │   │   ├── auth/          #   users.py: /api/auth/*, /api/me*, /api/users · health.py: /api/health*
 │   │   ├── admin/         #   users, roles, menus, mail (SMTP providers), audit; common.py helpers
+│   │   ├── ra/            #   config.py (formula, calculate, map settings), locations.py,
+│   │   │                  #   assessments.py (incl. sign-off), crisis.py (map, crises, guidebook)
 │   │   └── scca/          #   assessments.py: /api/scca/assessments, formula, calculate, config
 │   │                      #   workflow.py: monitoring, approvals, BCM board, settings
 │   │                      #   config.py: /api/admin/scca-config/*, signers
@@ -94,6 +97,9 @@ backend/
 │   │   ├── auth/          #   users.py (sign-in, lockout, reset links, admin changes), passwords.py, ratelimit.py
 │   │   ├── admin/         #   rbac.py (permission catalogue, default roles and menus, sync()),
 │   │   │                  #   mail.py (SMTP, outbox, layout), audit.py, secrets.py (settings encryption)
+│   │   ├── common.py      #   Helpers shared by the assessment modules (RA uses them)
+│   │   ├── ra/            #   calculator.py (pure scoring), formula.py, assessments.py, locations.py,
+│   │   │                  #   signoff.py, access.py (permission codes), crisis.py, playbook.py
 │   │   └── scca/
 │   │       ├── assessments.py   # Create/update, recompute, validation
 │   │       ├── calculator.py    # Pure scoring (no Flask, no database)
@@ -106,7 +112,7 @@ backend/
 │   └── migrate.py         # Runs migrations under a MySQL lock (used at startup)
 ├── migrations/            # Alembic environment; revisions in migrations/versions/,
 │   │                      # named YYYY_MM_DD_HHMM-<revision>_<slug>.py so they sort by date
-│   └── data/              # Seed data loaded by data migrations (SCCA formula and configuration V4.2)
+│   └── data/              # Seed data loaded by data migrations (SCCA V4.2, RA 2025-r4 HO and branch, RA starter crisis guidebook)
 ├── tests/                 # pytest suite (no MySQL/Redis/SMTP needed)
 │   ├── conftest.py        # app, client, make_user(), sign_in(), signed_in and outbox fixtures
 │   ├── test_config.py, test_docs.py, test_errors.py  # app-wide
@@ -244,6 +250,9 @@ All configuration comes from environment variables, read once in `app/config.py`
 | `API_DOCS_ENABLED` | No | `true` | Serve Swagger UI at `/api/docs/`. Default `true`, except `false` when `APP_ENV=prod`. |
 | `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Applies to the app and gunicorn. Default `INFO`. |
 | `APP_VERSION` | No | | Set at image build time to the git commit; returned by `/api/health`. |
+| `MAP_TILE_URL` | No | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Raster tile server for the RA location maps (`{z}/{x}/{y}` template). Default OpenStreetMap, which suits light internal use; point it at a company-approved provider for production. The frontend reads it from `/api/ra/map-settings`, so no rebuild is needed. |
+| `MAP_TILE_ATTRIBUTION` | No | | HTML attribution the tile provider requires. Default the OpenStreetMap credit. |
+| `MAP_MAX_ZOOM` | No | `19` | Highest zoom the tile server offers. |
 
 ¹ Unless `DATABASE_URL` is set. ² In `dev`, `test` and `prod`.
 
@@ -349,10 +358,10 @@ Permission codes are `module.action` and are defined in code, in `app/services/a
 | Default role | Permissions |
 |---|---|
 | Administrator (system role) | All |
-| BCM Admin | `scca.access`, `scca.create`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.approval.manage`, `scca.settings.manage`, `scca.config.view`, `scca.config.manage`, `scca.config.publish` |
-| BCM Management (read-only) | `scca.access`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.config.view` |
-| BCM User | `scca.access`, `scca.create`, `scca.report.download` |
-| Viewer | `scca.access` (sign-off users who only approve) |
+| BCM Admin | `scca.access`, `scca.create`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.approval.manage`, `scca.settings.manage`, `scca.config.view`, `scca.config.manage`, `scca.config.publish`, `ra.access`, `ra.edit`, `ra.manage`, `ra.crisis.declare` |
+| BCM Management (read-only) | `scca.access`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.config.view`, `ra.access`, `ra.crisis.declare` |
+| BCM User | `scca.access`, `scca.create`, `scca.report.download`, `ra.access`, `ra.edit` |
+| Viewer | `scca.access`, `ra.access` (sign-off users who only approve) |
 
 **Menus** (`menus`): code, label, icon, route, parent (one level), order, active flag and permission. `GET /api/me/menu` returns the active items the user's permissions allow; a group without a route shows only when one of its children does. Built-in items can be renamed, reordered and hidden but not deleted. Hiding an item never grants or removes access: the API checks the permission.
 
@@ -444,6 +453,7 @@ Gmail allows a personal account about 500 recipients a day; Resend's limit depen
 | `GET` | `/api/users` | Signed in | Active users for pickers (`q`; `permission=scca.access` for SCCA participants) |
 | | `/api/admin/*` | `admin.*` permissions | Users, roles, permissions, menus, email settings, audit log |
 | | `/api/scca/*` | `scca.*` permissions | SCCA assessments; see [SCCA module](#scca-module) |
+| | `/api/ra/*` | `ra.*` permissions | RA locations, assessments, the location map and crises; see [RA module](#ra-module) |
 
 Every error response is JSON of the form `{"error": "<code>"}`, often with a `message` to show: `unauthenticated` (401), `forbidden`, `csrf_failed` or `password_change_required` (403), `too_many_requests` (429), `not_found` (404), `method_not_allowed` (405), and so on, with `internal_server_error` (500) for unhandled exceptions (the traceback is logged, never returned). Invalid request bodies return `422` with `{"error": "validation_failed", "details": {"<field>": "<message>"}}`. All responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
 
@@ -620,17 +630,190 @@ Request and response fields are documented in Swagger UI.
 
 ### Reports (Excel and PDF)
 
-Both downloads are built from the saved assessment by `app/services/scca/reports/`:
+Both downloads are built from the saved assessment by `app/services/scca/reports/` (the workbook tools in `app/services/reports/` are shared with RA):
 
 | Module | Role |
 |---|---|
 | `context.py` | Reads the assessment into one `ReportData` object and holds the workbook's wording (hours as "2 hours", business hours as "08.00-18.00", ...) |
 | `excel.py` | Cell map of the V4.2 workbook: header C1–C7, ratings E/F on `SCC_Rating`, 50 upstream + 50 downstream rows on `A3 Interdependency`, recovery values, application details, override tick boxes and sign-offs on `SCC_Result` |
-| `xlsx_template.py` | Writes those cells straight into the workbook's XML, so charts, tick boxes, comments, drop-downs and print settings are kept (openpyxl would drop some of them) |
-| `formula_engine.py` | Evaluates the workbook's 162 formulas and stores the results as cached values, so Excel shows the right numbers immediately, including in Protected View; the file also recalculates on open |
+| `app/services/reports/xlsx_template.py` (shared with RA) | Writes those cells straight into the workbook's XML, so charts, tick boxes, comments, drop-downs and print settings are kept (openpyxl would drop some of them) |
+| `app/services/reports/formula_engine.py` (shared with RA) | Evaluates the workbook's 162 formulas and stores the results as cached values, so Excel shows the right numbers immediately, including in Protected View; the file also recalculates on open |
 | `pdf.py` | ReportLab layout in the workbook's print order: `SCC_Rating` (with all rating guides, the chosen one highlighted), `A3 Interdependency`, then `SCC_Result` with the four rating charts, the categorisation matrix, recovery blocks and the eight sign-off boxes |
 
 The template is the official workbook, `app/services/scca/reports/templates/scca_tools_v4_2.xlsx`. Every input cell is overwritten (blank when the assessment has no value), so its sample data never leaks into a report. To move to a newer workbook, replace the file and check the cell map in `excel.py`; `tests/scca/test_scca_reports.py` checks that the engine reproduces every cached value in the template and that the workbook's Computation sheet agrees with `calculator.py` for 150 random rating sets.
+
+## RA module
+
+The Risk Assessment Location module reproduces the workbook *HO Risk Assessment Location – Version 2025 – r4* (the Location Risk Profile, LRP, scorecard). A **location** (an office building such as Griya CIMB Niaga 2) is kept once, with its **building profile**: the emergency contacts of Section B and the Location Continuity Plan (LCP) sheets — the units working in the building (Section C) with their business continuity strategy (Section F, same rows), the recovery team and the call tree. The profile is kept up to date on the location and shared by all of its RA cycles. Each RA cycle is an **assessment** of that location for a period (year), with the Location Incident Coordinator (LIC) and Commander (LICOM), the 33-hazard questionnaire of Section D, the gross and residual heat maps, the risk summary and four sign-offs, approved in turn by assigned BCM Tools users (see *Sign-off workflow*).
+
+Because the profile lives on the location, an assessment always shows the building's current profile; it isn't frozen per year. An assessment downloads as the filled official workbook or as a PDF (see *Reports*).
+
+The location incident team — LIC and LICOM, name and phone — is required on every assessment: it is asked for when the assessment is created (or copied from the earlier cycle) and can be changed but not cleared.
+
+**RA Branch** is the same module for branches, from the workbook *Risk Assessment Location – Version 2025-2026 – Cabang rev4*. It shares every table and endpoint; formula versions and locations have a `kind` (`head_office` or `branch`) and list endpoints take `?kind=branch`. The differences, all decided by the kind:
+
+| | RA (`head_office`) | RA Branch (`branch`) |
+|---|---|---|
+| Location | Building: name, address | Branch: name, address, region (required) |
+| Profile | Contacts and the LCP sheets | The same: contacts, occupants, recovery team and call tree |
+| LIC / LICOM | Location incident commander / alternate | The BOSM / the NRSOH |
+| Ratings | Gross and after mitigation (eleven inputs) | One risk: Historical, Probability and the four impacts after mitigation (six inputs) |
+| Matrix | RA Summary sheet | Rating Code sheet |
+| Sign-offs | Prepared, acknowledged by unit, reviewed, acknowledged by BCM | Prepared (BOSM), approved (BM), reviewed (NRSOH) |
+| Reference | `RA-<period>-NNNN` | `RAB-<period>-NNNN` |
+
+### Monitoring, Manage and Approval
+
+RA and RA Branch each have three menus, as SCCA does; every list takes `?kind=` (`head_office` by default) and is read-only for everyone with `ra.access`.
+
+| Menu | Route | Needs | Backend |
+|---|---|---|---|
+| Monitoring | `/ra/monitoring`, `/ra-branch/monitoring` | `ra.access` | `services/ra/monitoring.py`, `GET /api/ra/monitoring/*` |
+| Manage | `/ra/manage`, `/ra-branch/manage` | `ra.access` (New assessment: `ra.edit`) | `GET /api/ra/assessments?status=draft` (`mine=1`: created by me) |
+| Approval | `/ra/approval`, `/ra-branch/approval` | `ra.access` (BCM board: `ra.manage`) | `GET /api/ra/approvals/*`, then `…/approve` and `…/return` on the assessment |
+
+- **Monitoring** works per location: its RA in force (the latest approved one), its renewal date (the due date, else the assessment date plus one year) and the RA being worked on (a draft or one in sign-off). Filters: `q` (name or reference), `region` (branches), `level` (highest residual of the RA in force, or `none`), `state` (`approved`, `draft`, `in_signoff`, `none` = never approved). **Overview**: locations, assessed, never approved, drafts, in sign-off, overdue renewals, due in 90 days, high residual; locations by residual level; RAs approved per month (12 months). **Renewals**: overdue or due within 90 days, with counts per bucket (`overdue`, `due_30`, `due_90`). **Register**: every active location. **Bottlenecks**: every RA in sign-off by working days waiting at its current step (`step=` filters a role).
+- **Manage** lists the drafts, including those returned for changes. A record opens at `/ra/manage/{id}` (editable); Monitoring opens any RA read-only at `/ra/monitoring/{id}`; Approval opens it on the Sign-off tab at `/ra/approval/{id}`. The old `/ra`, `/ra/new` and `/ra/{id}` links redirect (`/ra/{id}` picks the section from the RA's status and what the reader may do).
+- **Approval**: **my inbox** (`/inbox`, steps whose signer is me, longest-waiting first), **coming up** (`/upcoming`, RAs where I sign a later step; 10 per page), **my history** (`/history`, what I submitted, approved or returned; `action=` filters) and the **BCM board** (`/board`, `ra.manage`: every RA in sign-off, `step=` filter; approve or return on the signer's behalf from the record).
+
+Working days are counted in WIB without weekends (`services/scca/workdays.py`). Every list is server-paginated (`page`, `per_page`, default 25, at most 100). The migration `d5a3c9e1f7b4` renames the *Assessments* menus to *Manage* (`/ra/manage`, `/ra-branch/manage`) and adds *Monitoring* and *Approval* to an existing database; `flask rbac sync` does the same for a fresh one.
+
+### Scoring
+
+Each hazard has eleven ratings: Historical occurrence, Probability of occurrence and four impacts (Monetary, Human, Reputation, Infrastructure), then the probability and the four impacts after the existing mitigation. Every rating is `"N/A"`, 1–5, or empty.
+
+1. Gross probability = the higher of Historical and Probability; gross impact = the highest of the four impacts. Residual probability is the after-mitigation probability; residual impact = the highest after-mitigation impact.
+2. As with Excel's `MAX`, `N/A` is ignored, and a group that is all `N/A` rates 0 (not applicable). If any rating in a group is empty, that rating stays `null`.
+3. The level comes from the RA Summary matrix (probability × impact → Low, Medium or High) when both ratings are at least 1. Not-applicable hazards are left off the heat maps.
+
+   | Probability \ Impact | 1 | 2 | 3 | 4 | 5 |
+   |---|---|---|---|---|---|
+   | 5 | Medium | Medium | High | High | High |
+   | 4 | Medium | Medium | Medium | High | High |
+   | 3 | Low | Medium | Medium | High | High |
+   | 2 | Low | Low | Medium | Medium | Medium |
+   | 1 | Low | Low | Medium | Medium | Medium |
+
+   The workbook's heat map colours Probability 2 × Impact 5 red, but its RA Summary table (used here, as agreed with BCM) says Medium.
+4. Issues: an empty rating; a probability without an impact (or the reverse); and missing existing mitigation, unless the gross risk is 1 × 1 or not applicable (the workbook's note under the questionnaire). The action plan is optional, also for a High residual risk; the summary still points High residual risks to CIM follow-up (the workbook's Risk Summary note). Issues never block saving. An assessment is **complete** when all 33 hazards are rated without issues.
+5. Warnings (informational): an after-mitigation rating higher than the gross one.
+
+**RA Branch** rates one risk per hazard (the Cabang workbook's LRP(rating) sheet): probability = the higher of Historical and Probability (column J), impact = the highest of the four impacts after mitigation (column O), and the level from the branch matrix (Rating Code sheet). The same `N/A` and empty rules apply. Existing mitigation is needed for every applicable hazard (the branch workbook has no 1 × 1 exception); the action plan is optional. There are no warnings. Branch ratings are stored in the same columns: `historical`, `probability` and `residual_monetary` … `residual_infrastructure`; the gross impact and after-mitigation probability columns stay empty.
+
+   | Probability \ Impact | 1 | 2 | 3 | 4 | 5 |
+   |---|---|---|---|---|---|
+   | 5 | Medium | High | High | High | High |
+   | 4 | Medium | Medium | High | High | High |
+   | 3 | Medium | Medium | Medium | Medium | High |
+   | 2 | Low | Low | Medium | Medium | Medium |
+   | 1 | Low | Low | Low | Medium | Medium |
+
+`tests/ra/test_ra_branch.py` checks every cell of the branch matrix and the branch rules end to end.
+
+`app/services/ra/calculator.py` is pure (no Flask or database). `tests/ra/test_ra_calculator.py` checks every matrix cell and that the Griya CIMB Niaga 2 sample (`tests/data/ra_sample_griya_niaga_2.json`, taken from the workbook) lands in the same cells of both heat maps as in the workbook. `tests/ra/test_ra_lcp.py` saves the sample's contacts, occupants, recovery team and call tree on a location and checks the employee total against the workbook's TOTAL row (1,725).
+
+### Access
+
+| Permission | Allows | Default roles |
+|---|---|---|
+| `ra.access` | The RA and RA Branch menus, the location map and crises; opening assessments and locations; approving or returning a step assigned to you | Every default role |
+| `ra.edit` | Creating and editing locations and assessments, submitting; deleting what you created | BCM Admin, BCM User |
+| `ra.manage` | Deleting any location or assessment, approving or returning on a signer's behalf, editing the crisis guidebook, deleting a crisis declared by mistake | BCM Admin |
+| `ra.crisis.declare` | Declaring, updating, closing and reopening crises | BCM Admin, BCM Management |
+
+The codes live in `app/services/ra/access.py` and `app/services/admin/rbac.py` (`RA_GRANTS`). The migration `8f3c2d6e1a94` adds them, the grants and the RA and RA Branch menus to an existing database; `flask rbac sync` does the same for a fresh one.
+
+### Sign-off workflow
+
+An assessment is `draft`, `in_signoff` or `approved` (`app/services/ra/signoff.py`).
+
+1. **Assign signers (draft).** Each sign-off role gets a BCM Tools user holding `ra.access`, with a designation (their job title by default), through `PUT /api/ra/assessments/{id}` `signoffs: [{role, signer_id, designation}]`. "Copy from previous assessment" keeps last cycle's signers.
+2. **Submit.** `POST …/submit` needs a complete assessment (every hazard rated without open issues) and a signer for every role. The assessment is locked: details, LIC/LICOM, ratings and signers can't change (422 with `details.status`). The location profile stays editable; it belongs to the location.
+3. **Approve in order.** HO: prepared by → acknowledged by (unit) → reviewed by → acknowledged by (BCM). Branch: prepared by (BOSM) → approved by (BM) → reviewed by (NRSOH). `POST …/approve` (optional comment) is allowed for the signer of the current role or someone with `ra.manage` on their behalf (403 otherwise); it records the approval time and date and who pressed it. The last approval makes the assessment `approved`, locked for good.
+4. **Return.** `POST …/return` with a required comment, by the current signer or someone with `ra.manage` (who can also reopen an approved assessment), sends it back to `draft`, clears the approvals and keeps the signers. The comment shows on the assessment until it is submitted again.
+
+Every step is kept in `ra_signoff_events`. `GET /api/ra/assessments?awaiting=me` lists the assessments whose current step is the signed-in user's; `?status=` filters by status. Only drafts can be deleted by their creator; `ra.manage` can delete any assessment. There are no e-mail notifications yet.
+
+### Location map and crises
+
+`/ra/map` in the frontend shows every active head office building and branch that has a map pin (`GET /api/ra/map`), with its latest RA, and measures the straight-line distance between any two places. A pin is set on the location's Map tab.
+
+A **crisis** (`ra_crisis_events`) is one of the 33 hazards happening at a point — a location's pin, or coordinates — with an affected radius (50 m to 200 km) and a start time; its reference is `CR-<year>-NNNN`. It shows on the map for everyone until it is closed. Every active pinned location inside the radius, and the crisis's own location, is affected. For each, `GET /api/ra/crises/{id}` gives the instructions:
+
+1. The **guidebook** steps for the hazard (the crisis guidebook; in the code and API it is the *playbook*): what to do right away, within the first hours, and in recovery (`ra_playbooks`, `ra_playbook_steps`). The module ships starter steps (`migrations/data/ra_crisis_playbook_starter.json`, marked *not reviewed*); BCM replaces them per hazard (`ra.manage`).
+2. The location's own **RA** for that hazard: the latest approved assessment, else the latest one — its residual level, existing mitigation and action plan.
+3. Its **emergency contacts**, **call tree** and **recovery team**.
+4. The **nearest alternate places** outside the affected area, measured from it (three, any kind).
+
+Updating a crisis records what changed (hazard, place, radius, start time, description) in `ra_crisis_updates`, with notes anyone with `ra.access` can add; closing and reopening are kept too. Distances are great-circle (haversine), not road distances; the frontend links to Google Maps for directions.
+
+### Reports (Excel and PDF)
+
+`GET /api/ra/assessments/{id}/report.xlsx` and `report.pdf` (`ra.access`, any status) are built by `app/services/ra/reports/` from one `ReportData` (`context.py`), so both always agree:
+
+| Module | Role |
+|---|---|
+| `excel.py` | The official workbook filled in: `templates/ra_head_office_2025_r4.xlsx` (*HO Risk Assessment Location 2025 r4*) or `templates/ra_branch_2025_r4.xlsx` (*Cabang rev4*), with the cell map of each (`LAYOUTS`). LRP (front): building or branch, region, LIC/LICOM, the sign-off statement and boxes (name, designation, date, and "Approved in BCM Tools …" with any comment), five floor-warden slots (more go to "Floor Warden 6 dst"), hospitals, police and fire brigade (several are numbered in one slot), other contacts under the note. LRP(rating): the inputs, mitigation and action plan (with the CIM reference) of every hazard, matched to the template's rows by number, and the risk summary (High / Medium / Low). HO only: RA Report (rebuilt from RA Summary), and the LCP sheets — occupants (Section C), continuity strategy (Section F), recovery team and call tree — whose tables grow or shrink with the location's rows, totals and print area following. The branch workbook has no LCP sheets |
+| `pdf.py` | ReportLab, in the workbook's order: Sections A and B with the sign-off boxes, Section D (gross and residual levels coloured), the risk summary and heat maps (residual only for branches), the location continuity plan (for branches too) and the sign-off history. A header marks an assessment that is not approved yet |
+| `app/services/reports/xlsx_editor.py` | XML-level edits openpyxl can't make without losing drawings and drop-down extensions: write cells, rebuild a block of rows (styles, heights and merges copied from template rows), estimate row heights for wrapped text, drop parts |
+
+Before filling, a copy of each template is cleaned of what belongs to the sample it was saved with: reviewers' comments and their authors, the RA Report pivot cache, the links to other files (their formulas now read this workbook's own sheets, e.g. `[1]Rating Code` → `Rating Code`) and the signature pasted into the sample's sign-off box; the document properties name BCM Tools. Every formula is then re-cached by the shared engine, which reproduces every value saved in both templates (`tests/ra/test_ra_reports.py`). Building a workbook takes about 2 seconds.
+
+### Formula versions
+
+Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), the risk matrix and the suggested mitigation strategies (Table 4) are stored in `ra_formula_versions` and its child tables. The migration `2026_10_19_0350-5b7e3d2c9a41_seed_ra_formula_2025_r4` loads `migrations/data/ra_formula_v2025_4.json`, extracted from the workbook. Hazards have stable codes (`H01`–`H33`), so "copy from the previous assessment" also works across versions. RA Branch has its own version, `branch-2025-r4`, seeded by `2026_10_20_0310-3fa9b6e0c172_seed_ra_branch_formula_2025_r4` from `migrations/data/ra_formula_branch_v2025_4.json` (the HO hazards and Lampiran tables, which are identical in both workbooks, with the branch short names, instructions, sign-off statement, CIM note and matrix). Each kind has one active version.
+
+### Tables
+
+| Table | Contents |
+|---|---|
+| `ra_formula_versions` | Code, kind, name, active flag, instructions, sign-off statement, risk summary note |
+| `ra_locations` | Kind, name (unique per kind), address, region (branches), map pin (`latitude`, `longitude`, WGS 84, six decimals, both or neither), active flag |
+| `ra_assessments` | Location, period, `RA-<period>-NNNN` / `RAB-<period>-NNNN` reference, dates, LIC/LICOM, result snapshot (rated count, highest gross and residual level, completed at), sign-off status, current role, submitted / approved / returned (with comment) |
+| `ra_ratings` | One row per hazard: the eleven ratings (0 = N/A, `NULL` = empty), mitigation, action plan, CIM reference, computed gross and residual ratings and levels |
+| `ra_signoffs` | One row per role — HO: prepared by (LIC), acknowledged by (unit), reviewed by (Alt. LICOM), acknowledged by (BCM); branch: prepared by (BOSM), approved by (BM), reviewed by (NRSOH) — with the assigned signer (`users`), designation, and the approval (time, date, who pressed it, comment) |
+| `ra_signoff_events` | Sign-off history: submitted, approved (per role), returned, with user, comment and time |
+| `ra_location_contacts` | Section B: floor wardens, hospital, police, fire brigade, other |
+| `ra_location_occupants` | Section C (floor, directorate, unit, company, employees, disabled, pregnant and due dates, shift work) and Section F (MTD, BCP yes/no, alternate work location yes/no, remarks) for the same unit |
+| `ra_location_recovery_team` | Team (Location Recovery Team = level 1; Damage Assessment, Emergency Response and Core Support teams = level 2), role, name, mobile, home phone |
+| `ra_location_call_tree` | Level 1–3, caller, contact, division, mobile, home phone |
+| `ra_crisis_events` | `CR-<year>-NNNN`, hazard code, location (optional), point, radius in metres, description, start, open/closed, closed by/at with a note, declared by |
+| `ra_crisis_updates` | Crisis history: declared, updated (what changed), note, closed, reopened — user, note, time |
+| `ra_playbooks` / `ra_playbook_steps` | Per hazard code: reviewed flag, who saved it; steps by phase (immediate, stabilise, recover) in order |
+
+### Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/ra/formula` | Active version of a kind (`?kind=branch`; default `head_office`): its inputs, sign-off roles, categories, hazards, rating guides, matrix and mitigation examples |
+| `POST` | `/api/ra/calculate` | Preview hazard results, issues and warnings without saving (`?kind=`) |
+| `GET` | `/api/ra/map-settings` | Tile server URL, attribution and max zoom for the location maps |
+| `GET` / `POST` | `/api/ra/locations` | List (`kind`, `q`, `active`) / create (`kind`, `region` for branches) |
+| `GET` / `PUT` / `DELETE` | `/api/ra/locations/{id}` | Detail with its profile and assessments / update / delete (creator or `ra.manage`; `409` while it has assessments — deactivate it instead) |
+| `PUT` | `/api/ra/locations/{id}/contacts` | Replace the emergency contacts |
+| `PUT` | `/api/ra/locations/{id}/occupants` | Replace the occupants and their continuity strategy (Sections C and F); disabled and pregnant counts can't exceed employees |
+| `PUT` | `/api/ra/locations/{id}/recovery-team` | Replace the recovery team |
+| `PUT` | `/api/ra/locations/{id}/call-tree` | Replace the call tree |
+| `GET` | `/api/ra/assessments` | Paginated list of a kind; filters `q` (location or reference), `location_id`, `year`, `level` (highest residual), `status`, `awaiting=me`, `mine=1` (created by me) |
+| `POST` | `/api/ra/assessments` | Create, on the formula of the location's kind; one per location and period; LIC/LICOM required unless `copy_from_id` copies them with the ratings, mitigation and action plans |
+| `GET` / `PUT` / `DELETE` | `/api/ra/assessments/{id}` | Full assessment with summary and heat maps / header, LIC/LICOM and signers (draft only) / delete (creator while a draft, or `ra.manage`) |
+| `PUT` | `/api/ra/assessments/{id}/ratings` | Save hazard ratings (only the fields sent), then recompute. Draft only |
+| `POST` | `/api/ra/assessments/{id}/submit` | Submit a complete draft with every signer assigned |
+| `POST` | `/api/ra/assessments/{id}/approve` | Approve the current step (its signer or `ra.manage`) |
+| `POST` | `/api/ra/assessments/{id}/return` | Back to draft with a comment (current signer or `ra.manage`) |
+| `GET` | `/api/ra/monitoring/overview` | Monitoring cards and charts (`kind`, `q`, `region`, `level`, `state`) |
+| `GET` | `/api/ra/monitoring/renewals`, `/register` | Locations with their RA in force, renewal date and open RA (same filters, paginated; renewals with `counts` per bucket) |
+| `GET` | `/api/ra/monitoring/bottlenecks` | RAs in sign-off by working days waiting (`kind`, `q`, `step`, paginated) |
+| `GET` | `/api/ra/monitoring/regions` | The branch regions, for the filter |
+| `GET` | `/api/ra/approvals/inbox`, `/upcoming`, `/history` | My steps waiting, the ones coming to me, my own actions (`kind`, `action` for history, paginated) |
+| `GET` | `/api/ra/approvals/board` | Every RA in sign-off (`ra.manage`; `kind`, `step`, paginated) |
+| `GET` | `/api/ra/assessments/{id}/report.xlsx`, `report.pdf` | The filled official workbook or the PDF report (see *Reports*) |
+| `GET` | `/api/ra/map` | Every active pinned building and branch with its latest RA, the open crises, and how many locations have no pin |
+| `GET` / `POST` | `/api/ra/crises` | Crisis history (`status`, `q`, paginated) / declare a crisis (`ra.crisis.declare`) |
+| `GET` / `PUT` / `DELETE` | `/api/ra/crises/{id}` | The crisis with instructions per affected place / update an open one / delete one declared by mistake (`ra.manage`) |
+| `POST` | `/api/ra/crises/{id}/notes`, `/close`, `/reopen` | Add an update (`ra.access`) / close / reopen (`ra.crisis.declare`) |
+| `GET` | `/api/ra/playbook` | The crisis guidebook: every hazard with its steps |
+| `PUT` | `/api/ra/playbook/{code}` | Replace one hazard's steps (`ra.manage`) |
 
 ## Database and migrations
 

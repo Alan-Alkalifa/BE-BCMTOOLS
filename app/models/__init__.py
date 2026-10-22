@@ -5,6 +5,27 @@ from .admin.mail import EmailOutbox, SmtpProvider
 from .admin.rbac import Menu, Permission, Role, UserRole, role_permissions
 from .auth.passwords import PasswordHistory, PasswordResetToken
 from .auth.user import User
+from .ra import (
+    RaAssessment,
+    RaCallTreeEntry,
+    RaContact,
+    RaCrisisEvent,
+    RaCrisisUpdate,
+    RaFormulaVersion,
+    RaHazard,
+    RaHazardCategory,
+    RaLocation,
+    RaMitigationExample,
+    RaOccupantUnit,
+    RaPlaybook,
+    RaPlaybookStep,
+    RaRating,
+    RaRatingGuide,
+    RaRecoveryTeamMember,
+    RaRiskMatrix,
+    RaSignoff,
+    RaSignoffEvent,
+)
 from .scca import (
     SccaAnswer,
     SccaApprovalEvent,
@@ -30,6 +51,25 @@ from .scca import (
 )
 
 __all__ = [
+    "RaAssessment",
+    "RaCallTreeEntry",
+    "RaContact",
+    "RaCrisisEvent",
+    "RaCrisisUpdate",
+    "RaFormulaVersion",
+    "RaHazard",
+    "RaHazardCategory",
+    "RaLocation",
+    "RaMitigationExample",
+    "RaOccupantUnit",
+    "RaPlaybook",
+    "RaPlaybookStep",
+    "RaRating",
+    "RaRatingGuide",
+    "RaRecoveryTeamMember",
+    "RaRiskMatrix",
+    "RaSignoff",
+    "RaSignoffEvent",
     "AuditEvent",
     "EmailOutbox",
     "Menu",

@@ -12,8 +12,8 @@ from functools import cache
 from pathlib import Path
 
 from ....models import SccaAssessment
+from ...reports.xlsx_template import XlsxTemplate
 from .context import PLEASE_SELECT, ReportData, build_report_data, hours_text, percent_number
-from .xlsx_template import XlsxTemplate
 
 TEMPLATE_PATH = Path(__file__).parent / "templates" / "scca_tools_v4_2.xlsx"
 MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

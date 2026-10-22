@@ -1,0 +1,474 @@
+"""The RA workbook download: the official workbook filled with one assessment.
+
+The templates are the workbooks BCM fills in by hand — *HO Risk Assessment Location – Version
+2025 – r4* for head office buildings and *Risk Assessment Location – Version 2025-2026 – Cabang
+rev4* for branches — so the download looks exactly like them: same sheets, layout, heat maps,
+drop-downs and print settings. Before filling, a copy of the template is cleaned of what belongs
+to the sample it was saved with: reviewers' comments, the RA Report pivot cache and the links to
+other people's files (their formulas now point at this workbook's own sheets).
+
+Every input cell is written (blank when the assessment has none), the tables of the location
+profile grow or shrink with its rows, and every formula is re-cached, so Excel shows the right
+results straight away, also in Protected View.
+"""
+
+from __future__ import annotations
+
+from functools import cache
+from pathlib import Path
+
+from ....models import RaAssessment
+from ....models.ra import LEVELS
+from ...reports.xlsx_editor import Copy, Formula, Row, SheetEditor, XlsxPackage
+from ...reports.xlsx_template import XlsxTemplate
+from .context import (
+    CALL_TREE_LABELS,
+    RECOVERY_TEAM_LABELS,
+    Contact,
+    ReportData,
+    build_report_data,
+    day_text,
+)
+
+MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+TEMPLATES = Path(__file__).parent / "templates"
+TEMPLATE_FILES = {
+    "head_office": "ra_head_office_2025_r4.xlsx",
+    "branch": "ra_branch_2025_r4.xlsx",
+}
+
+FRONT = "LRP (front)"
+RATING = "LRP(rating)"
+
+
+# --- layouts ---------------------------------------------------------------------------------
+
+# Where each workbook keeps things. Rows of the hazards come from the template's "No." column.
+LAYOUTS = {
+    "head_office": {
+        "name": "F10",
+        "address": "M10",
+        "region": None,
+        "lic": "F13",
+        "licom": "M13",
+        "statement": "F16",
+        "boxes": ("F17", "G17", "K17", "N17"),
+        "wardens": (21, 25, 29, 33, 37),
+        "more_wardens": 41,
+        "hospital": 45,
+        "police": 49,
+        "fire_brigade": 53,
+        "note": "D57",
+        "no_column": "C",
+        "short_column": "D",
+        "name_column": "E",
+        "inputs": {
+            "historical": "G",
+            "probability": "H",
+            "monetary": "J",
+            "human": "K",
+            "reputation": "L",
+            "infrastructure": "M",
+            "residual_probability": "Q",
+            "residual_monetary": "S",
+            "residual_human": "T",
+            "residual_reputation": "U",
+            "residual_infrastructure": "V",
+        },
+        "mitigation": "O",
+        "action": "X",
+        "summary": "G54",
+        "summary_prefix": "",
+    },
+    "branch": {
+        "name": "F10",
+        "address": "M10",
+        "region": "F11",
+        "lic": "F12",
+        "licom": "M12",
+        "statement": "F15",
+        "boxes": ("F16", "G16", "K16"),
+        "wardens": (20, 24, 28, 32, 36),
+        "more_wardens": 40,
+        "hospital": 44,
+        "police": 48,
+        "fire_brigade": 52,
+        "note": "D56",
+        "no_column": "D",
+        "short_column": "E",
+        "name_column": "F",
+        "inputs": {
+            "historical": "H",
+            "probability": "I",
+            "residual_monetary": "K",
+            "residual_human": "L",
+            "residual_reputation": "M",
+            "residual_infrastructure": "N",
+        },
+        "mitigation": "P",
+        "action": "Q",
+        "summary": "H54",
+        "summary_prefix": "RISK SUMMARY:\n\n",
+    },
+}
+CONTACT_SLOTS = {
+    "hospital": "Rumah Sakit",
+    "police": "POLISI",
+    "fire_brigade": "DAMKAR",
+}
+
+
+@cache
+def _clean_template(kind: str) -> bytes:
+    """The template without the sample's comments, pivot cache and external links."""
+    package = XlsxPackage((TEMPLATES / TEMPLATE_FILES[kind]).read_bytes())
+    package.drop_comments()
+    package.drop_pivot_tables()
+    package.drop_external_links()
+    package.remove_pictures(FRONT, from_row=6)  # a signature in the sample's sign-off box
+    return package.to_bytes()
+
+
+def build_excel(assessment: RaAssessment) -> bytes:
+    return render_excel(build_report_data(assessment))
+
+
+def render_excel(data: ReportData) -> bytes:
+    package = XlsxPackage(_clean_template(data.kind))
+    layout = LAYOUTS[data.kind]
+    _front(package.sheet(FRONT), data, layout)
+    _rating(package.sheet(RATING), data, layout)
+    if data.kind == "head_office":
+        _ra_report(package.sheet("RA Report"), data)
+        _occupants(package.sheet("LCP-Profil Pengguna Gedung"), data)
+        last = _strategy(package.sheet("Strategi Keberlanjutan Bisnis"), data)
+        package.set_print_area("Strategi Keberlanjutan Bisnis", f"$A$1:$I${last}")
+        _recovery_team(package.sheet("LCP-Recovery Team Structure"), data)
+        _call_tree(package.sheet("LCP-Call Tree"), data)
+    package.set_properties(
+        title=f"Risk Assessment {data.ref_no} – {data.location_name}",
+        author="BCM Tools",
+        when=data.generated_at,
+    )
+    return XlsxTemplate(package.to_bytes()).fill({})
+
+
+# --- LRP (front) -----------------------------------------------------------------------------
+
+
+def _number_or_text(value: str | None):
+    if value is None or value == "":
+        return None
+    text = value.strip()
+    return int(text) if text.isdigit() and len(text) < 6 else text
+
+
+def _person(name: str | None, phone: str | None) -> str | None:
+    if not name and not phone:
+        return None
+    return f"{name or ''} HP: {phone}" if phone else name
+
+
+def _box(template: str | None, signoff) -> str:
+    """A sign-off box in the workbook's own layout: heading, space to sign, the line, then
+    name, designation and date. An approval in BCM Tools is written above the line."""
+    lines = (template or "").split("\n")
+    rule = next((line for line in lines if line.startswith("__")), "_" * 25)
+    space = signoff.stamp_lines + ([f"Comment: {signoff.comment}"] if signoff.comment else [])
+    space += [""] * (4 - len(space))
+    return "\n".join(
+        [
+            "",
+            f"{signoff.heading},",
+            *space,
+            rule,
+            f"Name: {signoff.name or ''}",
+            f"Designation: {signoff.designation or signoff.role_title}",
+            f"Date: {day_text(signoff.signed_on)}",
+        ]
+    )
+
+
+def _numbered(values: list[str | None]) -> str | None:
+    if not any(values):
+        return None
+    if len(values) == 1:
+        return values[0]
+    return "\n".join(f"{index}. {value or '-'}" for index, value in enumerate(values, 1))
+
+
+def _front(sheet: SheetEditor, data: ReportData, layout: dict) -> None:
+    sheet.set(layout["name"], data.location_name)
+    sheet.set(layout["address"], data.location_address)
+    if layout["region"]:
+        sheet.set(layout["region"], data.region)
+    sheet.set(layout["lic"], _person(data.lic_name, data.lic_phone))
+    sheet.set(layout["licom"], _person(data.licom_name, data.licom_phone))
+    if data.signoff_statement:
+        sheet.set(layout["statement"], data.signoff_statement)
+    for ref, signoff in zip(layout["boxes"], data.signoffs, strict=True):
+        sheet.set(ref, _box(sheet.text(ref), signoff))
+
+    wardens = data.contacts_of("floor_warden")
+    for index, row in enumerate(layout["wardens"], 1):
+        warden = wardens[index - 1] if index <= len(wardens) else None
+        sheet.set(
+            f"D{row}", f"Floor Warden {index}\n{warden.name}" if warden else f"Floor Warden {index}"
+        )
+        sheet.set(f"F{row}", warden.phone if warden else None)
+        sheet.set(f"F{row + 1}", warden.group_name if warden else None)
+        sheet.set(f"F{row + 2}", _number_or_text(warden.floor) if warden else None)
+        sheet.fit_row(row, minimum=sheet.row_height(row))
+    more = layout["more_wardens"]
+    extra = wardens[len(layout["wardens"]) :]
+    sheet.set(f"D{more}", "Floor Warden 6 dst")
+    sheet.set(f"F{more}", _numbered([_warden_line(w) for w in extra]) if extra else None)
+    sheet.set(f"F{more + 1}", None)
+    if data.kind == "branch":
+        sheet.set(f"F{more + 2}", None)
+    sheet.fit_row(more, minimum=sheet.row_height(more))
+
+    for kind, label in CONTACT_SLOTS.items():
+        row = layout[kind]
+        contacts = data.contacts_of(kind)
+        if len(contacts) <= 1:
+            name = contacts[0].name if contacts else ""
+            sheet.set(f"D{row}", f"{label} 1\n{name}".rstrip())
+        else:
+            names = "\n".join(f"{i}. {c.name}" for i, c in enumerate(contacts, 1))
+            sheet.set(f"D{row}", f"{label}\n{names}")
+        sheet.set(f"F{row}", _numbered([c.phone for c in contacts]))
+        sheet.set(f"F{row + 1}", _numbered([c.address for c in contacts]))
+        for offset in (0, 1):
+            sheet.fit_row(row + offset, minimum=sheet.row_height(row + offset))
+
+    others = data.contacts_of("other")
+    if others:
+        note = sheet.text(layout["note"]) or ""
+        lines = "; ".join(_other_line(c) for c in others)
+        sheet.set(layout["note"], f"{note}\nKontak lain: {lines}".strip())
+        number = int(layout["note"][1:])
+        sheet.fit_row(number, minimum=sheet.row_height(number))
+
+
+def _warden_line(contact: Contact) -> str:
+    details = [
+        part
+        for part in (contact.group_name, f"Lantai {contact.floor}" if contact.floor else None)
+        if part
+    ]
+    text = contact.name
+    if contact.phone:
+        text += f" – HP {contact.phone}"
+    if details:
+        text += f" ({', '.join(details)})"
+    return text
+
+
+def _other_line(contact: Contact) -> str:
+    details = [part for part in (contact.phone, contact.address) if part]
+    return f"{contact.name} ({', '.join(details)})" if details else contact.name
+
+
+# --- LRP(rating) -----------------------------------------------------------------------------
+
+
+def _hazard_rows(sheet: SheetEditor, column: str) -> dict[int, int]:
+    """Hazard number -> row, from the template's "No." column."""
+    rows = {}
+    for number in range(12, 60):
+        text = sheet.text(f"{column}{number}")
+        if text and text.strip().isdigit():
+            rows[int(text)] = number
+    return rows
+
+
+def _rating(sheet: SheetEditor, data: ReportData, layout: dict) -> None:
+    rows = _hazard_rows(sheet, layout["no_column"])
+    for hazard in data.hazards:
+        row = rows.get(hazard.no)
+        if row is None:
+            raise ValueError(f"The workbook template has no row for hazard {hazard.no}")
+        sheet.set(f"{layout['short_column']}{row}", hazard.short_name)
+        sheet.set(f"{layout['name_column']}{row}", hazard.name)
+        for name, column in layout["inputs"].items():
+            sheet.set(f"{column}{row}", hazard.value(name))
+        sheet.set(f"{layout['mitigation']}{row}", hazard.mitigation)
+        sheet.set(f"{layout['action']}{row}", hazard.action_text)
+        sheet.fit_row(row, minimum=24)
+    sheet.set(layout["summary"], layout["summary_prefix"] + data.risk_summary())
+
+
+# --- RA Report (head office) -----------------------------------------------------------------
+
+
+def _ra_report(sheet: SheetEditor, data: ReportData) -> None:
+    """The workbook's pivot of RA Summary: per residual level, the heat-map cells that hold
+    hazards, as formulas on RA Summary (rows 3-27 are the 25 cells, probability then impact)."""
+    summary_rows: dict[str, list[int]] = {level: [] for level in LEVELS}
+    summary = sheet.package.sheet("RA Summary")
+    cells = data.heat_maps.get("residual", {})
+    for number in range(3, 28):
+        level = summary.text(f"C{number}")
+        cell = ((number - 3) // 5 + 1, (number - 3) % 5 + 1)
+        if level in summary_rows and cells.get(cell):
+            summary_rows[level].append(number)
+    items: list[Row | Copy] = [Copy(3, 3)]
+    for index, level in enumerate(("Low", "Medium", "High"), 1):
+        items.append(Row(4, {"A": str(index), "B": level}))
+        for number in summary_rows[level]:
+            items.append(
+                Row(
+                    5,
+                    {"C": Formula(f"IF('RA Summary'!G{number}=\"\",\"\",'RA Summary'!G{number})")},
+                )
+            )
+    sheet.rebuild(3, sheet.last_row(), items)
+
+
+# --- LCP sheets (head office) ----------------------------------------------------------------
+
+
+def _yes_no(value: bool | None, yes: str = "Ya", no: str = "Tidak") -> str | None:
+    if value is None:
+        return None
+    return yes if value else no
+
+
+def _occupants(sheet: SheetEditor, data: ReportData) -> None:
+    items: list[Row | Copy] = []
+    for unit in data.occupants or [None]:
+        values = {}
+        if unit is not None:
+            values = {
+                "B": _number_or_text(unit.floor),
+                "C": unit.directorate,
+                "D": unit.unit_name,
+                "E": unit.employee_count,
+                "F": unit.disabled_count,
+                "G": unit.pregnant_count,
+                "H": unit.pregnant_due_dates,
+                "I": _yes_no(unit.shift_work),
+                "J": unit.shift_times or ("N/A" if unit.shift_work is False else None),
+                "K": unit.company,
+            }
+        items.append(Row(7, values))
+    count = len(items)
+    items.append(Row(47, {"E": Formula(f"SUM(E6:E{5 + count})")}, keep_values=True))
+    items.append(Copy(48, 50))
+    starts = sheet.rebuild(6, sheet.last_row(), items)
+    _wrap_rows(sheet, starts[:count], "BCDHJK", minimum=13.4)
+
+
+def _strategy(sheet: SheetEditor, data: ReportData) -> int:
+    items: list[Row | Copy] = []
+    for unit in data.occupants or [None]:
+        values = {}
+        if unit is not None:
+            values = {
+                "B": _number_or_text(unit.floor),
+                "C": unit.directorate,
+                "D": unit.unit_name,
+                "E": unit.employee_count,
+                "F": unit.mtd,
+                "G": _yes_no(unit.has_bcp),
+                "H": _yes_no(unit.alternate_site, "Y", "N"),
+                "I": unit.remarks,
+            }
+        items.append(Row(9, values))
+    count = len(items)
+    items.append(Row(48, {}))
+    items.append(Row(49, {"E": Formula(f"SUM(E8:E{7 + count})")}, keep_values=True))
+    items.append(Copy(50, 51))
+    starts = sheet.rebuild(8, sheet.last_row(), items)
+    _wrap_rows(sheet, starts[:count], "BCDFI", minimum=13)
+    return sheet.last_row()
+
+
+def _recovery_team(sheet: SheetEditor, data: ReportData) -> None:
+    members = {team: [] for team in RECOVERY_TEAM_LABELS}
+    for member in data.recovery_team:
+        members.setdefault(member.team, []).append(member)
+
+    items: list[Row | Copy] = []
+    vertical: list[tuple[int, int]] = []  # item indexes of a level-2 team (heading .. last)
+    member_items: list[int] = []
+    for team, (label, level) in RECOVERY_TEAM_LABELS.items():
+        rows = members.get(team, [])
+        if level == 1:
+            for member in rows or [None]:
+                member_items.append(len(items))
+                items.append(Row(29, _member_values(member, level=1)))
+            continue
+        first = len(items)
+        items.append(Row(36, {"B": 2, "C": f"{label}:"}))
+        for member in rows:
+            member_items.append(len(items))
+            items.append(Row(29, _member_values(member)))
+        vertical.append((first, len(items) - 1))
+    starts = sheet.rebuild(29, sheet.last_row(), items)
+    for first, last in vertical:
+        if last > first:
+            sheet.add_merge(f"B{starts[first]}:B{starts[last]}")
+    _wrap_rows(sheet, [starts[index] for index in member_items], "CFIJ", minimum=13)
+
+
+def _wrap_rows(sheet: SheetEditor, rows: list[int], columns: str, minimum: float) -> None:
+    """Long names and divisions wrap instead of being cut off, and the rows grow to fit."""
+    for number in rows:
+        for column in columns:
+            sheet.wrap(f"{column}{number}")
+        sheet.fit_row(number, minimum=minimum)
+
+
+def _member_values(member, level: int | None = None) -> dict:
+    values: dict = {"B": level}
+    if member is not None:
+        values.update(
+            {"C": member.role, "F": member.name, "I": member.mobile, "J": member.home_phone}
+        )
+    return values
+
+
+def _call_tree(sheet: SheetEditor, data: ReportData) -> None:
+    sections = {23: 1, 37: 2, 55: 3}  # title row of each level in the template
+    entries = {level: [] for level in CALL_TREE_LABELS}
+    for entry in data.call_tree:
+        entries.setdefault(entry.level, []).append(entry)
+
+    items: list[Row | Copy] = []
+    groups: list[tuple[int, int]] = []  # item indexes sharing one caller
+    data_items: list[int] = []
+    for title, level in sections.items():
+        if items:
+            items.append(Row(36, {}))
+        items.append(Copy(title, title + 2))
+        rows = entries.get(level) or [None]
+        start = len(items)
+        previous = object()
+        group_start = start
+        for entry in rows:
+            caller = entry.caller if entry else None
+            same = entry is not None and caller and caller == previous
+            if not same:
+                if len(items) - 1 > group_start:
+                    groups.append((group_start, len(items) - 1))
+                group_start = len(items)
+            values = {}
+            if entry is not None:
+                values = {
+                    "B": None if same else caller,
+                    "C": entry.contact_name,
+                    "D": entry.division,
+                    "E": entry.mobile,
+                    "F": entry.home_phone,
+                }
+            data_items.append(len(items))
+            items.append(Row(28, values))
+            previous = caller
+        if len(items) - 1 > group_start:
+            groups.append((group_start, len(items) - 1))
+    starts = sheet.rebuild(23, sheet.last_row(), items)
+    for first, last in groups:
+        sheet.add_merge(f"B{starts[first]}:B{starts[last]}")
+    _wrap_rows(sheet, [starts[index] for index in data_items], "BCDEF", minimum=14.5)

@@ -38,6 +38,18 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "scca",
         "Approve the publish of a SCCA configuration version requested by someone else",
     ),
+    "ra.access": (
+        "ra",
+        "See the RA menus and the location map; open assessments and locations; sign off when"
+        " assigned",
+    ),
+    "ra.edit": ("ra", "Create and edit RA locations and assessments; delete what you created"),
+    "ra.manage": (
+        "ra",
+        "Delete any RA location or assessment, approve or return on behalf of a signer, edit the"
+        " crisis guidebook",
+    ),
+    "ra.crisis.declare": ("ra", "Declare, update and close crisis events on the location map"),
     "admin.users.manage": ("admin", "Create, edit, deactivate and unlock users"),
     "admin.roles.manage": ("admin", "Create roles and grant permissions"),
     "admin.menus.manage": ("admin", "Edit, reorder and hide menu items"),
@@ -46,6 +58,14 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
 }
 
 ADMINISTRATOR = "administrator"
+# RA permissions of the default roles (the Administrator holds every permission). The
+# migration that adds RA to an existing database grants the same.
+RA_GRANTS: dict[str, tuple[str, ...]] = {
+    "bcm_admin": ("ra.access", "ra.edit", "ra.manage", "ra.crisis.declare"),
+    "bcm_management": ("ra.access", "ra.crisis.declare"),
+    "bcm_user": ("ra.access", "ra.edit"),
+    "viewer": ("ra.access",),
+}
 
 DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ADMINISTRATOR: (
@@ -56,7 +76,8 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ),
     "bcm_admin": (
         "BCM Admin",
-        "Works on every SCCA: monitoring, the approval board and the SCCA settings.",
+        "Works on every SCCA and RA: monitoring, the approval board, the settings, crises and"
+        " the crisis guidebook.",
         (
             "scca.access",
             "scca.create",
@@ -68,28 +89,36 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.config.view",
             "scca.config.manage",
             "scca.config.publish",
+            *RA_GRANTS["bcm_admin"],
         ),
         False,
     ),
     "bcm_management": (
         "BCM Management",
-        "Watches every SCCA in Monitoring and opens them read-only; does not edit or approve.",
+        "Watches every SCCA in Monitoring and opens SCCAs and RAs read-only; declares and closes"
+        " crises.",
         (
             "scca.access",
             "scca.view_all",
             "scca.report.download",
             "scca.monitor",
             "scca.config.view",
+            *RA_GRANTS["bcm_management"],
         ),
         False,
     ),
     "bcm_user": (
         "BCM User",
-        "Creates SCCAs and works on the ones they take part in.",
-        ("scca.access", "scca.create", "scca.report.download"),
+        "Creates SCCAs and RAs and works on the ones they take part in.",
+        ("scca.access", "scca.create", "scca.report.download", *RA_GRANTS["bcm_user"]),
         False,
     ),
-    "viewer": ("Viewer", "Opens the SCCAs they sign off; cannot create.", ("scca.access",), False),
+    "viewer": (
+        "Viewer",
+        "Opens the SCCAs and RAs they sign off; cannot create.",
+        ("scca.access", *RA_GRANTS["viewer"]),
+        False,
+    ),
 }
 
 # code, label, icon, route, parent code, order, permission
@@ -114,6 +143,67 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "scca",
         30,
         "scca.access",
+    ),
+    ("ra", "RA", "i-lucide-building-2", None, None, 30, None),
+    (
+        "ra.monitoring",
+        "Monitoring",
+        "i-lucide-chart-column",
+        "/ra/monitoring",
+        "ra",
+        10,
+        "ra.access",
+    ),
+    ("ra.manage", "Manage", "i-lucide-list-checks", "/ra/manage", "ra", 20, "ra.access"),
+    ("ra.approval", "Approval", "i-lucide-badge-check", "/ra/approval", "ra", 30, "ra.access"),
+    ("ra.locations", "Locations", "i-lucide-building", "/ra/locations", "ra", 40, "ra.access"),
+    ("ra.map", "Location map", "i-lucide-map", "/ra/map", "ra", 50, "ra.access"),
+    ("ra.crises", "Crises", "i-lucide-siren", "/ra/crises", "ra", 60, "ra.access"),
+    (
+        "ra.playbook",
+        "Crisis guidebook",
+        "i-lucide-book-marked",
+        "/ra/guidebook",
+        "ra",
+        70,
+        "ra.access",
+    ),
+    ("ra_branch", "RA Branch", "i-lucide-landmark", None, None, 40, None),
+    (
+        "ra_branch.monitoring",
+        "Monitoring",
+        "i-lucide-chart-column",
+        "/ra-branch/monitoring",
+        "ra_branch",
+        10,
+        "ra.access",
+    ),
+    (
+        "ra_branch.manage",
+        "Manage",
+        "i-lucide-list-checks",
+        "/ra-branch/manage",
+        "ra_branch",
+        20,
+        "ra.access",
+    ),
+    (
+        "ra_branch.approval",
+        "Approval",
+        "i-lucide-badge-check",
+        "/ra-branch/approval",
+        "ra_branch",
+        30,
+        "ra.access",
+    ),
+    (
+        "ra_branch.locations",
+        "Branches",
+        "i-lucide-landmark",
+        "/ra-branch/locations",
+        "ra_branch",
+        40,
+        "ra.access",
     ),
     ("admin", "Administration", "i-lucide-settings", None, None, 90, None),
     ("admin.users", "Users", "i-lucide-users", "/admin/users", "admin", 10, "admin.users.manage"),

@@ -6,9 +6,9 @@ import openpyxl
 import pytest
 from pypdf import PdfReader
 
+from app.services.reports.formula_engine import Workbook
 from app.services.scca.calculator import calculate
 from app.services.scca.reports.excel import load_template
-from app.services.scca.reports.formula_engine import Workbook
 from tests.scca.scca_seed import (
     SAMPLE_APPLICATION,
     SAMPLE_INTERDEPENDENCIES,

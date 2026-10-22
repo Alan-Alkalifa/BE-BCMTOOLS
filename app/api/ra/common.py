@@ -1,0 +1,264 @@
+"""Request helpers and the response shapes shared by the RA route files."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from flask import abort, request
+
+from ...auth import current_permissions, current_user
+from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import RaAssessment, RaFormulaVersion, RaLocation, User
+from ...models.ra import (
+    CALL_TREE_FIELDS,
+    KIND_INPUTS,
+    KINDS,
+    OCCUPANT_FIELDS,
+    RATING_TEXT_FIELDS,
+    RECOVERY_TEAM_FIELDS,
+)
+from ...services.ra import assessments, locations, signoff
+from ...services.ra.calculator import HazardResult, Issue
+from ...services.ra.formula import active_version, load_config
+
+LOCATION_FIELDS = (
+    "id",
+    "kind",
+    "name",
+    "address",
+    "region",
+    "latitude",
+    "longitude",
+    "is_active",
+)
+HEADER_FIELDS = (
+    "ref_no",
+    "period_year",
+    "assessment_date",
+    "due_date",
+    "lic_name",
+    "lic_phone",
+    "licom_name",
+    "licom_phone",
+)
+CONTACT_FIELDS = ("kind", "seq", "name", "phone", "group_name", "floor", "address")
+SIGNOFF_FIELDS = ("role", "name", "designation", "signed_on", "approved_at", "comment")
+
+
+def json_value(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, datetime):
+        return value.isoformat() + "Z"
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def pick(obj, fields) -> dict:
+    return {field: json_value(getattr(obj, field)) for field in fields}
+
+
+def body(schema):
+    """The JSON body validated against a Pydantic schema (invalid input becomes a 422)."""
+    return schema.model_validate(request.get_json(silent=True) or {})
+
+
+def display_name(user: User | None) -> str | None:
+    return user.name if user else None
+
+
+def user_ref(user: User | None) -> dict | None:
+    if user is None:
+        return None
+    return {"id": user.id, "name": user.name, "email": user.email, "job_title": user.job_title}
+
+
+def kind_arg() -> str:
+    kind = request.args.get("kind") or "head_office"
+    if kind not in KINDS:
+        raise ValidationFailed({"kind": f"Use one of: {', '.join(KINDS)}."})
+    return kind
+
+
+def require_version(kind: str) -> RaFormulaVersion:
+    version = active_version(kind)
+    if version is None:
+        abort(503)
+    return version
+
+
+def get_assessment(assessment_id: int) -> RaAssessment:
+    return db.get_or_404(RaAssessment, assessment_id)
+
+
+def get_location(location_id: int) -> RaLocation:
+    return db.get_or_404(RaLocation, location_id)
+
+
+def can_delete(record, module) -> bool:
+    return module.can_delete(record, current_user(), current_permissions())
+
+
+def workflow(assessment: RaAssessment) -> dict:
+    """Status, who is up next, what the current user may do, and the sign-off history."""
+    user, permissions = current_user(), current_permissions()
+    awaiting = signoff.awaiting(assessment)
+    editable = assessment.status == "draft" and "ra.edit" in permissions
+    return {
+        "status": assessment.status,
+        "current_signoff_role": assessment.current_signoff_role,
+        "awaiting_signer": user_ref(awaiting.signer) if awaiting else None,
+        "can_edit": editable,
+        "can_submit": editable,
+        "can_approve": signoff.can_approve(assessment, user, permissions),
+        "can_return": signoff.can_return(assessment, user, permissions),
+        "submitted_at": json_value(assessment.submitted_at),
+        "submitted_by": display_name(assessment.submitted_by),
+        "approved_at": json_value(assessment.approved_at),
+        "returned_at": json_value(assessment.returned_at),
+        "returned_by": display_name(assessment.returned_by),
+        "returned_comment": assessment.returned_comment,
+        "signoff_history": [
+            {
+                "action": event.action,
+                "role": event.role,
+                "user": display_name(event.user),
+                "comment": event.comment,
+                "at": json_value(event.created_at),
+            }
+            for event in assessment.signoff_events
+        ],
+    }
+
+
+def signoff_row(row) -> dict:
+    return {
+        **pick(row, SIGNOFF_FIELDS),
+        "signer": user_ref(row.signer),
+        "approved_by": display_name(row.approved_by),
+    }
+
+
+def issues(items: list[Issue]) -> list[dict]:
+    return [{"field": item.field, "message": item.message} for item in items]
+
+
+def result(value: HazardResult) -> dict:
+    return {
+        "gross_probability": value.gross_probability,
+        "gross_impact": value.gross_impact,
+        "gross_level": value.gross_level,
+        "residual_probability": value.residual_probability,
+        "residual_impact": value.residual_impact,
+        "residual_level": value.residual_level,
+        "is_rated": value.is_rated,
+    }
+
+
+def heat_map(cells: dict, matrix: dict) -> list[dict]:
+    """All 25 cells, probability 5 to 1 and impact 1 to 5, with the hazards in each."""
+    return [
+        {
+            "probability": probability,
+            "impact": impact,
+            "level": matrix[(probability, impact)],
+            "hazards": cells.get((probability, impact), []),
+        }
+        for probability in range(5, 0, -1)
+        for impact in range(1, 6)
+    ]
+
+
+def summary(assessment: RaAssessment) -> dict:
+    return {
+        "id": assessment.id,
+        **pick(assessment, ("ref_no", "period_year", "assessment_date", "due_date")),
+        "location": pick(assessment.location, ("id", "kind", "name", "region")),
+        "rated_count": assessment.rated_count,
+        "hazard_count": len(assessment.formula_version.hazards),
+        "highest_gross_level": assessment.highest_gross_level,
+        "highest_residual_level": assessment.highest_residual_level,
+        "is_complete": assessment.calculated_at is not None,
+        "status": assessment.status,
+        "current_signoff_role": assessment.current_signoff_role,
+        "is_returned": assessment.status == "draft" and assessment.returned_at is not None,
+        "created_by": display_name(assessment.created_by),
+        "updated_at": json_value(assessment.updated_at),
+    }
+
+
+def detail(assessment: RaAssessment) -> dict:
+    evaluation = assessments.evaluate(assessment)
+    totals = evaluation.summary
+    version = assessment.formula_version
+    matrix = load_config(version).matrix
+    inputs = KIND_INPUTS[version.kind]
+    rows = sorted(assessment.ratings, key=lambda row: row.hazard.no)
+    return {
+        "id": assessment.id,
+        "kind": version.kind,
+        "formula_version": version.code,
+        "can_delete": can_delete(assessment, assessments),
+        **pick(assessment, HEADER_FIELDS),
+        "location": pick(assessment.location, LOCATION_FIELDS),
+        "ratings": [
+            {
+                "code": row.hazard.code,
+                **{name: assessments.to_api(getattr(row, name)) for name in inputs},
+                **{name: getattr(row, name) for name in RATING_TEXT_FIELDS},
+                "result": result(evaluation.results[row.hazard.code]),
+                "issues": issues(evaluation.issues[row.hazard.code]),
+                "warnings": issues(evaluation.warnings[row.hazard.code]),
+            }
+            for row in rows
+        ],
+        "summary": {
+            "total": totals.total,
+            "rated": totals.rated,
+            "complete": totals.complete,
+            "counts": totals.counts,
+            "highest_gross_level": totals.highest_gross_level,
+            "highest_residual_level": totals.highest_residual_level,
+            "heat_maps": {
+                kind: heat_map(cells, matrix) for kind, cells in totals.heat_maps.items()
+            },
+        },
+        "signoffs": [signoff_row(row) for row in assessment.signoffs],
+        **workflow(assessment),
+        "is_complete": assessment.calculated_at is not None,
+        "calculated_at": json_value(assessment.calculated_at),
+        "created_by": display_name(assessment.created_by),
+        "updated_by": display_name(assessment.updated_by),
+        "created_at": json_value(assessment.created_at),
+        "updated_at": json_value(assessment.updated_at),
+    }
+
+
+def location_summary(location: RaLocation) -> dict:
+    latest = location.assessments[0] if location.assessments else None
+    return {
+        **pick(location, LOCATION_FIELDS),
+        "assessment_count": len(location.assessments),
+        "latest_assessment": summary(latest) if latest else None,
+        "updated_at": json_value(location.updated_at),
+    }
+
+
+def location_detail(location: RaLocation) -> dict:
+    return {
+        **location_summary(location),
+        "can_delete": can_delete(location, locations),
+        "assessments": [summary(row) for row in location.assessments],
+        "contacts": [pick(row, CONTACT_FIELDS) for row in location.contacts],
+        "occupants": [pick(row, ("seq", *OCCUPANT_FIELDS)) for row in location.occupants],
+        "occupant_summary": locations.occupant_summary(location),
+        "recovery_team": [
+            pick(row, ("seq", *RECOVERY_TEAM_FIELDS)) for row in location.recovery_team
+        ],
+        "call_tree": [pick(row, ("seq", *CALL_TREE_FIELDS)) for row in location.call_tree],
+        "created_by": display_name(location.created_by),
+        "updated_by": display_name(location.updated_by),
+    }
