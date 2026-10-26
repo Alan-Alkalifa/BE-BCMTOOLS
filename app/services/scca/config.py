@@ -31,7 +31,7 @@ LIST_LABELS = {
 }
 # Which rule attributes each list's items may carry (validated by the admin service).
 LIST_ATTRS = {
-    "assessment_reason": {"renewal": bool, "custom_due_date": bool},
+    "assessment_reason": {"renewal": bool, "custom_due_date": bool, "lookup": bool},
     "category": {"rank": int, "a3_rating": int, "color": str},
     "hours": {"hours": float},
     "rpo": {"rank": int},

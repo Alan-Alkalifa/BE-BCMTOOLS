@@ -7,14 +7,17 @@
     "code": "new_application",
     "label": "New application",
     "report_text": "New application",
-    "attrs": {}
+    "attrs": {
+     "lookup": false
+    }
    },
    {
     "code": "annual_review",
     "label": "Annual review",
     "report_text": "Annual review",
     "attrs": {
-     "renewal": true
+     "renewal": true,
+     "lookup": true
     }
    },
    {
@@ -22,7 +25,8 @@
     "label": "System change",
     "report_text": "System change",
     "attrs": {
-     "custom_due_date": true
+     "custom_due_date": true,
+     "lookup": true
     }
    }
   ],

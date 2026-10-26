@@ -19,6 +19,34 @@ from .common import _body, _slug
 
 # --- menus -------------------------------------------------------------------------------
 
+# A group can hold pages and other groups: group > group > group > page at most.
+MAX_DEPTH = 4
+
+
+def _check_tree(
+    menus: dict[int, Menu], parents: dict[int, int | None], routes: dict[int, str | None]
+):
+    """Errors in the tree `parents` (menu id -> parent id) would make: a menu under itself or
+    its own child, a parent that is a page, or nesting deeper than group > group > group > page."""
+    for menu_id, parent_id in parents.items():
+        if parent_id is None:
+            continue
+        if parent_id not in parents:
+            return f"Unknown parent {parent_id}."
+        if routes.get(parent_id):
+            name = menus[parent_id].label if parent_id in menus else parent_id
+            return f"{name} is a page. Pick a group (a menu without a route) as the parent."
+        seen, depth, current = {menu_id}, 1, parent_id
+        while current is not None:
+            if current in seen:
+                return "A menu can't be moved under itself or one of its own items."
+            seen.add(current)
+            depth += 1
+            current = parents.get(current)
+        if depth > MAX_DEPTH:
+            return "Menus nest at most three groups deep (group > group > group > page)."
+    return None
+
 
 def _menu(menu: Menu) -> dict:
     return {
@@ -39,8 +67,14 @@ def _apply_menu(menu: Menu, data: MenuIn) -> None:
         parent = db.session.get(Menu, data.parent_id)
         if parent is None or parent.id == menu.id:
             raise ValidationFailed({"parent_id": "Choose another parent."})
-        if parent.parent_id is not None:
-            raise ValidationFailed({"parent_id": "Menus nest one level deep."})
+    menus = {row.id: row for row in db.session.scalars(db.select(Menu))}
+    parents = {row.id: row.parent_id for row in menus.values()}
+    routes = {row.id: row.route for row in menus.values()}
+    key = menu.id or 0  # a new menu
+    parents[key], routes[key] = data.parent_id, data.route or None
+    problem = _check_tree(menus, parents, routes)
+    if problem:
+        raise ValidationFailed({"parent_id": problem})
     perm = None
     if data.permission:
         perm = db.session.scalars(db.select(Permission).filter_by(code=data.permission)).first()
@@ -83,13 +117,18 @@ def admin_create_menu():
 def admin_order_menus():
     data = _body(MenuOrderIn)
     rows = {menu.id: menu for menu in db.session.scalars(db.select(Menu))}
+    parents = {menu.id: menu.parent_id for menu in rows.values()}
     for item in data.items:
-        menu = rows.get(item.id)
-        if menu is None:
+        if item.id not in rows:
             raise ValidationFailed({"items": f"Unknown menu {item.id}."})
         if item.parent_id is not None and item.parent_id not in rows:
             raise ValidationFailed({"items": f"Unknown parent {item.parent_id}."})
-        menu.parent_id, menu.sort_order = item.parent_id, item.sort_order
+        parents[item.id] = item.parent_id
+    problem = _check_tree(rows, parents, {menu.id: menu.route for menu in rows.values()})
+    if problem:
+        raise ValidationFailed({"items": problem})
+    for item in data.items:
+        rows[item.id].parent_id, rows[item.id].sort_order = item.parent_id, item.sort_order
     audit.record("admin.menus_reordered", current_user(), detail={"items": len(data.items)})
     db.session.commit()
     return jsonify(

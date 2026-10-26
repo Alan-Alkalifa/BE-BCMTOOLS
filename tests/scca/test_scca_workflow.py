@@ -15,7 +15,14 @@ from app.services.scca import reminders
 from app.services.scca.workdays import working_days_between
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.scca.scca_seed import SAMPLE_APPLICATION, signer_claims
-from tests.scca.test_scca_approval import ANSWERS, as_signer, create, mails, ready, url  # noqa: F401
+from tests.scca.test_scca_approval import (  # noqa: F401
+    ANSWERS,
+    as_signer,
+    create,
+    mails,
+    ready,
+    url,
+)
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
 CSRF = {"X-CSRF-Token": "csrf-test"}
@@ -55,7 +62,7 @@ def as_bcm(client):
 
 def test_manage_lists_my_sccas_with_the_next_step(signed_in, mails):  # noqa: F811
     rina = make_user(RINA)
-    mine = create(signed_in, answers=ANSWERS[:3])
+    mine = create(signed_in, answers=ANSWERS[:3], application_code="MINE")
     shared = create(signed_in, application_code="HRP", application_name="HR Portal")
     signed_in.put(url(shared), json={"contributor_id": rina.id})
     sign_in(signed_in, RINA)
@@ -121,7 +128,8 @@ def test_start_renewal_copies_the_final_scca(signed_in, mails):  # noqa: F811
 def test_monitoring_counts_applications_and_agrees_with_its_views(signed_in, mails):  # noqa: F811
     make_user(OWNER, roles=(), department="DBCC")
     final = final_scca(signed_in)
-    create(signed_in)  # a second SCCA of the same application: counted once
+    # A second SCCA of the same application: counted once.
+    create(signed_in, application_id=final["application_id"], assessment_reason="annual_review")
     create(
         signed_in,
         application_code="HRP",
@@ -129,8 +137,7 @@ def test_monitoring_counts_applications_and_agrees_with_its_views(signed_in, mai
         application_owner="HR Head",
         answers=ANSWERS[:3],
     )
-    in_approval = ready(signed_in)
-    signed_in.put(url(in_approval), json={"application_code": "PAY", "application_name": "Pay"})
+    in_approval = ready(signed_in, application_code="PAY", application_name="Pay")
     signed_in.post(url(in_approval, "submit"))
     row = db.session.get(SccaAssessment, final["id"])
     row.due_date = date.today() - timedelta(days=3)
@@ -422,3 +429,67 @@ def test_evidence_files_are_checked_by_content(data, name, ok):
 def test_signer_claims_helper_is_stable():
     assert signer_claims("bcm_reviewer")["name"] == "Bima Reviewer"
     assert CSRF
+
+
+def test_step_averages_count_working_time_to_the_second(signed_in, mails):  # noqa: F811
+    from app.models import SccaApprovalEvent
+    from app.services.scca.workdays import working_time
+
+    # Tuesday 09:00 to 14:00 WIB (02:00 to 07:00 UTC) is 5 hours; a weekend doesn't count.
+    assert working_time(datetime(2026, 10, 20, 2), datetime(2026, 10, 20, 7)) == 5 / 24
+    friday_evening, monday_morning = datetime(2026, 10, 23, 11), datetime(2026, 10, 26, 2)
+    assert working_time(friday_evening, monday_morning) == (6 + 9) / 24
+
+    final = final_scca(signed_in)  # every step approved within seconds
+    events = db.session.scalars(
+        db.select(SccaApprovalEvent)
+        .filter_by(assessment_id=final["id"])
+        .order_by(SccaApprovalEvent.id)
+    ).all()
+    # Spread the approvals: each step takes one more working hour than the one before.
+    moment = datetime(2026, 10, 19, 2)  # Monday 09:00 WIB
+    for index, event in enumerate(events):
+        moment += timedelta(hours=index)
+        event.created_at = moment
+    db.session.commit()
+
+    as_bcm(signed_in)
+    body = signed_in.get("/api/scca/monitoring/bottlenecks?from=2026-10-01&to=2026-10-31").json
+    averages = {row["step"]: row for row in body["step_averages"]}
+    assert all(row["approvals"] == 1 for row in averages.values())
+    first, last = SIGNOFF_ROLES[0], SIGNOFF_ROLES[-1]
+    assert averages[first]["average_working_days"] == round(1 / 24, 2)
+    assert averages[last]["average_working_days"] == round(len(SIGNOFF_ROLES) / 24, 2)
+    assert averages[last]["average_working_days"] > averages[first]["average_working_days"] > 0
+
+
+def test_history_and_board_filters(signed_in, mails):  # noqa: F811
+    final = final_scca(signed_in)
+    other = ready(signed_in, application_code="PAY2", application_name="Payments")
+    signed_in.post(url(other, "submit"))
+
+    role = SIGNOFF_ROLES[0]
+    as_signer(signed_in, role)
+    every = signed_in.get("/api/scca/approvals/history").json["items"]
+    assert [row["ref_no"] for row in every] == [final["ref_no"]]
+    category = final["result"]["final_category"]
+    assert every[0]["category"] == category and every[0]["reason"] == final["assessment_reason"]
+    for query, count in (
+        (f"step={role}", 1),
+        (f"step={SIGNOFF_ROLES[1]}", 0),
+        (f"category={category}", 1),
+        ("category=Other" if category != "Other" else "category=Critical", 0),
+        (f"reason={final['assessment_reason']}", 1),
+        ("reason=system_change", 0),
+        (f"q={final['application_code'].lower()}", 1),
+        ("q=nothing-like-it", 0),
+    ):
+        assert signed_in.get(f"/api/scca/approvals/history?{query}").json["total"] == count, query
+
+    as_bcm(signed_in)
+    board = signed_in.get("/api/scca/approvals/board").json
+    assert board["total"] == 1 and board["items"][0]["reason"] == "new_application"
+    assert signed_in.get("/api/scca/approvals/board?level=ok").json["total"] == 1
+    assert signed_in.get("/api/scca/approvals/board?level=escalated").json["total"] == 0
+    assert signed_in.get("/api/scca/approvals/board?reason=annual_review").json["total"] == 0
+    assert signed_in.get("/api/scca/approvals/board?q=pay2").json["total"] == 1

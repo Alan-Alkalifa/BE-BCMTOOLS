@@ -45,6 +45,23 @@ def working_days_between(start: datetime | None, end: datetime | None) -> int:
     return _weekdays_after(local(start).date(), local(end).date())
 
 
+def working_time(start: datetime | None, end: datetime | None) -> float:
+    """Working days from `start` to `end`, to the second: the time that falls on Monday to
+    Friday (WIB), in days. Five hours on a Tuesday is 0.21; Friday 18:00 to Monday 09:00 is
+    0.625 (Friday's last 6 h and Monday's first 9 h)."""
+    if start is None or end is None or end <= start:
+        return 0.0
+    moment, finish = local(start), local(end)
+    seconds = 0.0
+    while moment < finish:
+        midnight = datetime.combine(moment.date() + timedelta(days=1), datetime.min.time())
+        upto = min(midnight, finish)
+        if moment.weekday() < 5:
+            seconds += (upto - moment).total_seconds()
+        moment = upto
+    return seconds / 86400
+
+
 def in_window(now: datetime, start_hour: int, end_hour: int) -> bool:
     """True on a weekday between `start_hour` and `end_hour` WIB."""
     moment = local(now)

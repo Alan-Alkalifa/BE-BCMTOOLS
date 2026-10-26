@@ -1,5 +1,6 @@
 # Local development with hot reload: `docker compose up`.
 # The frontend repo's dev server proxies /api to http://localhost:8000.
+# Host ports are configurable in .env: BACKEND_HOST_PORT (default 8000), MYSQL_HOST_PORT (default 3307).
 name: bcm-backend
 
 x-backend-env: &backend-env
@@ -10,7 +11,10 @@ x-backend-env: &backend-env
   BOOTSTRAP_ADMIN_EMAIL: alanalkalifa77@gmail.com
   BOOTSTRAP_ADMIN_NAME: Alan Alkalifa
   PUBLIC_BASE_URL: http://localhost:3000
+  # Inside Docker the database is always mysql:3306; DB_PORT is pinned so a DB_PORT in .env
+  # (meant for running without Docker) can't point the container at the host port.
   DB_HOST: mysql
+  DB_PORT: "3306"
   DB_NAME: bcm
   DB_USER: bcm
   DB_PASSWORD: bcm
@@ -55,7 +59,7 @@ services:
     volumes:
       - .:/app
     ports:
-      - "8000:8000"
+      - "${BACKEND_HOST_PORT:-8000}:8000"
     depends_on:
       mysql:
         condition: service_healthy

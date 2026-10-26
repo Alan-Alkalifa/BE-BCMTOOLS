@@ -24,6 +24,7 @@ from ...schemas.scca.assessment import (
     InterdependencyIn,
     SignoffIn,
 )
+from ..admin import applications
 from . import access, activity, signers
 from . import config as scca_config
 from .calculator import FormulaConfig, calculate, validate_ratings
@@ -42,7 +43,14 @@ CHOICE_FIELDS = {
 # Start renewal opens this many days before the renewal date.
 RENEWAL_WINDOW_DAYS = 90
 CHILD_FIELDS = {"answers", "interdependencies", "recovery_values", "signoffs"}
-LOCKED_FIELDS = {"assessor", "ref_no", "contributor_id"}
+LOCKED_FIELDS = {"assessor", "ref_no", "contributor_id", "application_id"}
+# Saving any of these (the Application tab) links the SCCA to its application again.
+APPLICATION_LINK_FIELDS = {
+    "application_id",
+    "application_code",
+    "application_name",
+    "assessment_reason",
+}
 DUE_DATE_FIELDS = {"assessment_date", "assessment_reason", "due_date"}
 OVERRIDE_FIELDS = {"override_type", "override_category", "justification", "cim_ref_no"}
 RESULT_FIELDS = (
@@ -80,8 +88,11 @@ def list_assessments(
     waiting_for_me: bool = False,
     mine: bool = False,
     needs_action: bool = False,
+    reason: str | None = None,
 ):
     query = access.visible_to(db.select(SccaAssessment), user, roles or [])
+    if reason:
+        query = query.where(SccaAssessment.assessment_reason == reason)
     if waiting_for_me:
         query = access.waiting_for(query, user)
     if mine:
@@ -140,36 +151,12 @@ APPLICATION_FIELDS = (
 )
 
 
-def _application_key(assessment: SccaAssessment) -> str:
-    code = (assessment.application_code or "").strip().lower()
-    return f"code:{code}" if code else f"name:{assessment.application_name.strip().lower()}"
-
-
-def search_applications(q: str | None, limit: int = 20) -> list[SccaAssessment]:
-    """Applications already assessed in SCCA, one per application code (or name when there is
-    no code). The latest SCCA of each application wins, so its header can prefill a new one.
-
-    Only the application header is shared, so the search covers every SCCA, not just the ones
-    the user can open: someone re-assessing an application may not have done the last SCCA.
-    """
-    query = db.select(SccaAssessment)
-    if q:
-        term = f"%{q}%"
-        query = query.where(
-            SccaAssessment.application_name.ilike(term)
-            | SccaAssessment.application_code.ilike(term)
-        )
-    query = query.order_by(
-        SccaAssessment.assessment_date.desc(),
-        SccaAssessment.created_at.desc(),
-        SccaAssessment.id.desc(),
-    ).limit(500)
-    latest: dict[str, SccaAssessment] = {}
-    for assessment in db.session.scalars(query):
-        latest.setdefault(_application_key(assessment), assessment)
-        if len(latest) >= limit:
-            break
-    return sorted(latest.values(), key=lambda row: row.application_name.lower())
+def search_applications(q: str | None, limit: int = 20):
+    """Active applications of the master matching `q`, each with its latest SCCA (whose
+    application tab prefills a new SCCA). Only the header is shared, so the search covers
+    every SCCA, not just the ones the user can open."""
+    rows = db.session.scalars(applications.search(q, active=True).limit(limit)).all()
+    return [(row, applications.latest_assessment(row)) for row in rows]
 
 
 def create(
@@ -184,10 +171,13 @@ def create(
     _assign_creator(assessment, user)
     if data.contributor_id is not None:
         set_contributor(assessment, data.contributor_id, user)
+    if assessment.assessment_reason:
+        applications.link(assessment, data.application_id, cfg, user)
     _apply_due_date(assessment, required=True, cfg=cfg)
     assessment.ref_no = _next_ref_no(assessment.assessment_date or date.today())
     _upsert_answers(assessment, data.answers, config)
     validate_interdependencies(data.interdependencies, cfg)
+    _link_interdependencies(assessment, data.interdependencies)
     _replace_interdependencies(assessment, data.interdependencies, cfg)
     signers.prefill(assessment, cfg)
     _recompute(assessment, config)
@@ -226,6 +216,8 @@ def update(
     # The Application tab sends the whole header (with the name), so it is checked as a whole.
     # Other tabs send only their own fields (the Recovery tab sends customer_facing), and must
     # not fail on a header field that belongs to the Application tab.
+    if APPLICATION_LINK_FIELDS & sent and assessment.assessment_reason:
+        applications.link(assessment, data.application_id, cfg, user)
     if "application_name" in sent:
         _apply_due_date(assessment, required=True, cfg=cfg)
     elif DUE_DATE_FIELDS & sent:
@@ -254,9 +246,68 @@ def set_interdependencies(
     before, category = activity.snapshot(assessment), assessment.final_category
     cfg = scca_config.for_assessment(assessment)
     validate_interdependencies(items, cfg, assessment.interdependencies)
+    _link_interdependencies(assessment, items)
     _replace_interdependencies(assessment, items, cfg)
     activity.log_changes("interdependencies_saved", assessment, user, before, category)
     return _save(assessment, user)
+
+
+INTERDEPENDENCY_REQUIRED = {
+    "criticality_category": "category",
+    "rto": "RTO (hours)",
+    "rpo": "RPO",
+    "dr_capacity": "DR capacity (%)",
+    "processing_mode": "processing mode",
+    "dependency": "dependency",
+}
+
+
+def _link_interdependencies(assessment: SccaAssessment, items: list[InterdependencyIn]) -> None:
+    """Each upstream/downstream application comes from the application master: an active one
+    (or one this SCCA already lists), not the SCCA's own, once per direction. Every field but
+    the workaround and the gap notes is required. The row keeps the application's name."""
+    from ...models import Application
+
+    stored = {row.application_id for row in assessment.interdependencies if row.application_id}
+    seen: set[tuple[str, int]] = set()
+    errors: dict[str, str] = {}
+    for index, item in enumerate(items):
+        prefix = f"interdependencies.{index}"
+        application = (
+            db.session.get(Application, item.application_id) if item.application_id else None
+        )
+        if application is None and item.application_id is None and item.system_name:
+            # Older clients send only the name: link it when it is a code or name in the list.
+            application = (
+                applications.by_code(item.system_name)
+                or db.session.scalars(
+                    db.select(Application).where(
+                        func.lower(Application.application_name) == item.system_name.strip().lower()
+                    )
+                ).first()
+            )
+        if application is None:
+            errors[f"{prefix}.application_id"] = "Pick the application from the application list."
+            continue
+        if assessment.application_id and application.id == assessment.application_id:
+            errors[f"{prefix}.application_id"] = "This is the SCCA's own application."
+        elif not application.is_active and application.id not in stored:
+            errors[f"{prefix}.application_id"] = (
+                f"{application.application_code} is inactive. Pick another application."
+            )
+        elif (item.direction, application.id) in seen:
+            errors[f"{prefix}.application_id"] = (
+                f"{application.application_code} is already a {item.direction} application."
+            )
+        seen.add((item.direction, application.id))
+        item.application_id = application.id
+        item.system_name = application.application_name
+        for field, label in INTERDEPENDENCY_REQUIRED.items():
+            value = getattr(item, field)
+            if value is None or (isinstance(value, str) and not value.strip()):
+                errors[f"{prefix}.{field}"] = f"Enter the {label}."
+    if errors:
+        raise ValidationFailed(errors)
 
 
 def _link_owner(assessment: SccaAssessment) -> None:
@@ -330,6 +381,10 @@ def renew(source: SccaAssessment, version: SccaFormulaVersion, user: User | None
     )
     for field in APPLICATION_FIELDS:
         setattr(assessment, field, getattr(source, field))
+    assessment.application = source.application
+    if source.application is not None:
+        assessment.application_code = source.application.application_code
+        assessment.application_name = source.application.application_name
     assessment.application_owner_user_id = source.application_owner_user_id
     assessment.assessment_reason = renewal_reason(cfg)
     assessment.assessment_date = local_today()
@@ -539,6 +594,7 @@ def _committed_rto(assessment: SccaAssessment) -> str | None:
 def _interdependency_gap_values(row: SccaInterdependency) -> dict:
     return {
         "system_name": row.system_name,
+        "processing_mode": row.processing_mode,
         "criticality_category": row.criticality_category,
         "rto": row.rto,
         "rpo": row.rpo,

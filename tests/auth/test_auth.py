@@ -218,6 +218,7 @@ def test_menu_follows_permissions(app, client):
         "admin.roles",
         "admin.menus",
         "admin.mail",
+        "admin.applications",
         "admin.scca_config",
         "admin.audit",
     ]

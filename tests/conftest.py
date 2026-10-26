@@ -18,7 +18,7 @@ from app.extensions import db  # noqa: E402
 from app.models import Role, User  # noqa: E402
 from app.services.admin import mail, rbac  # noqa: E402
 from app.services.auth import ratelimit  # noqa: E402
-from tests.scca.scca_seed import seed_formula  # noqa: E402
+from tests.scca.scca_seed import seed_applications, seed_formula  # noqa: E402
 
 CSRF = "test-csrf-token"
 PASSWORD = "Sample-password-2026"
@@ -92,6 +92,7 @@ def client(app):
 def signed_in(app, client):
     """A client signed in as Alan (BCM User), with the SCCA V4.2 formula seeded."""
     seed_formula()
+    seed_applications()
     sign_in(client, ALAN)
     return client
 

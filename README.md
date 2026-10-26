@@ -73,11 +73,11 @@ backend/
 │   ├── log.py             # Logging to stdout, level from LOG_LEVEL
 │   ├── errors.py          # JSON error responses for every 4xx/5xx
 │   ├── auth.py            # Session guard: login_required, require_permission, CSRF, current_user()
-│   ├── cli.py             # flask rbac / users / mail / settings commands
+│   ├── cli.py             # flask rbac / users / mail / settings / scca commands
 │   ├── api/               # /api blueprint. Each layer below has one sub-folder per module:
 │   │   ├── __init__.py    #   api_bp; imports the route modules
 │   │   ├── auth/          #   users.py: /api/auth/*, /api/me*, /api/users · health.py: /api/health*
-│   │   ├── admin/         #   users, roles, menus, mail (SMTP providers), audit; common.py helpers
+│   │   ├── admin/         #   users, roles, menus, mail (SMTP providers), audit, applications; common.py
 │   │   ├── ra/            #   config.py (formula, calculate, map settings), locations.py,
 │   │   │                  #   assessments.py (incl. sign-off), crisis.py (map, crises, guidebook)
 │   │   └── scca/          #   assessments.py: /api/scca/assessments, formula, calculate, config
@@ -86,17 +86,19 @@ backend/
 │   ├── docs/              # Swagger UI at /api/docs; openapi.yaml is the API spec
 │   ├── models/            # SQLAlchemy models (__init__.py imports them all, for Alembic)
 │   │   ├── auth/          #   user.py, passwords.py (history, reset links)
-│   │   ├── admin/         #   rbac.py (roles, permissions, menus), mail.py (SMTP, outbox), audit.py
+│   │   ├── admin/         #   rbac.py (roles, permissions, menus), mail.py (SMTP, outbox), audit.py,
+│   │   │                  #   application.py (the application master)
 │   │   └── scca/          #   constants.py, config.py (versions and their parts), assessment.py
 │   ├── schemas/           # Pydantic request bodies (invalid input → 422)
 │   │   ├── common.py      #   Schema base and text types
 │   │   ├── auth/          #   account.py (sign-in, passwords)
-│   │   ├── admin/         #   users, roles, menus, mail
+│   │   ├── admin/         #   users, roles, menus, mail, applications
 │   │   └── scca/          #   assessment.py, config.py
 │   ├── services/          # Business logic, independent of Flask request/session
 │   │   ├── auth/          #   users.py (sign-in, lockout, reset links, admin changes), passwords.py, ratelimit.py
 │   │   ├── admin/         #   rbac.py (permission catalogue, default roles and menus, sync()),
-│   │   │                  #   mail.py (SMTP, outbox, layout), audit.py, secrets.py (settings encryption)
+│   │   │                  #   mail.py (SMTP, outbox, layout), audit.py, secrets.py (settings encryption),
+│   │   │                  #   applications.py (application master, its link to SCCA)
 │   │   ├── common.py      #   Helpers shared by the assessment modules (RA uses them)
 │   │   ├── ra/            #   calculator.py (pure scoring), formula.py, assessments.py, locations.py,
 │   │   │                  #   signoff.py, access.py (permission codes), crisis.py, playbook.py
@@ -108,6 +110,7 @@ backend/
 │   │       ├── admin_config.py  # Versions, the draft's edits, four-eyes publish, impact, diff
 │   │       ├── signers.py       # Who may sign; live default and fixed signers
 │   │       ├── recovery.py      # Allowed recovery values and gap checks
+│   │       ├── demo.py          # flask scca seed-demo: demo applications and SCCAs (not in production)
 │   │       └── reports/         # Excel and PDF exports (see "Reports" below)
 │   └── migrate.py         # Runs migrations under a MySQL lock (used at startup)
 ├── migrations/            # Alembic environment; revisions in migrations/versions/,
@@ -154,7 +157,7 @@ All text files use LF line endings (`.gitattributes`).
 
 ### 1. Configure (optional)
 
-Everything (database, Redis, secret keys, the first administrator `alanalkalifa77@gmail.com`) is preset for local use in `compose.yaml`. To override anything, `Copy-Item .env.example .env` and edit it; `.env` is git-ignored — never commit it.
+Everything (database, Redis, secret keys, the first administrator `alanalkalifa77@gmail.com`) is preset for local use in `compose.yaml`. For host ports and optional settings, `Copy-Item .env.example.dev .env` and edit it; `.env` is git-ignored — never commit it. Values set in `compose.yaml` win over `.env`.
 
 ### 2. Start the stack
 
@@ -166,7 +169,7 @@ This starts:
 
 | Service | Host port | Notes |
 |---|---|---|
-| `backend` | 8000 | Flask dev server with auto-reload; source is bind-mounted |
+| `backend` | 8000 | Flask dev server with auto-reload; source is bind-mounted. Host port is configurable with `BACKEND_HOST_PORT` (default 8000) |
 | `mysql` | 3307 | Host port is configurable with `MYSQL_HOST_PORT` (default 3307 avoids clashing with a locally installed MySQL on 3306) |
 | `redis` | — | Internal only |
 
@@ -222,7 +225,7 @@ docker compose down -v                                 # stop and wipe the datab
 
 ## Configuration
 
-All configuration comes from environment variables, read once in `app/config.py`.
+All configuration comes from environment variables, read once in `app/config.py`. Templates: `.env.example.dev` (local development) and `.env.example.production` (deployed environments, every variable below).
 
 `APP_ENV` controls strictness:
 
@@ -363,7 +366,7 @@ Permission codes are `module.action` and are defined in code, in `app/services/a
 | BCM User | `scca.access`, `scca.create`, `scca.report.download`, `ra.access`, `ra.edit` |
 | Viewer | `scca.access`, `ra.access` (sign-off users who only approve) |
 
-**Menus** (`menus`): code, label, icon, route, parent (one level), order, active flag and permission. `GET /api/me/menu` returns the active items the user's permissions allow; a group without a route shows only when one of its children does. Built-in items can be renamed, reordered and hidden but not deleted. Hiding an item never grants or removes access: the API checks the permission.
+**Menus** (`menus`): code, label, icon, route, parent, order, active flag and permission. A group (a menu without a route) can hold pages and other groups, three groups deep (group > group > group > page); a menu can't move under itself or its own items, and a page can't be a parent. `GET /api/me/menu` returns the active items the user's permissions allow, as a tree; a group shows only when something under it does. Built-in items can be renamed, reordered and hidden but not deleted. Hiding an item never grants or removes access: the API checks the permission.
 
 **Adding a module:** add its permission codes to `PERMISSIONS` (and to a default role if needed), its menu items to `DEFAULT_MENUS`, protect its endpoints with `require_permission`, and run `flask rbac sync` (or deploy: migrations run it).
 
@@ -438,6 +441,8 @@ Gmail allows a personal account about 500 recipients a day; Resend's limit depen
 | `flask mail retry` | Send queued and failed emails again |
 | `flask settings rotate-key` | Re-encrypt stored secrets after changing `SETTINGS_ENCRYPTION_KEY` |
 | `flask scca run-reminders [--ignore-window]` | Send the approval reminders, escalations and renewal notices that are due (every 30 minutes) |
+| `flask scca seed-demo --signer EMAIL [--reset]` | Demo applications (`DEMO-…`) and 13 SCCAs covering every case in Manage, Approval and Monitoring; EMAIL sees the Approval cases. Prompts for the demo users' password. Refused when `APP_ENV=production` |
+| `flask scca reset-demo` | Delete the demo SCCAs and `DEMO-` applications (the demo users stay) |
 
 ## API reference
 
@@ -473,7 +478,7 @@ Docs are off in `prod` by default (`API_DOCS_ENABLED`).
 
 ## SCCA module
 
-The System Criticality Categorisation Assessment reproduces the workbook *SCCA Tools V4.2 for CIMB Niaga*. Each assessment has the application header, 18 rated questions with justifications (`SCC_Rating`), upstream and downstream systems (`A3 Interdependency`), and the result with an optional upgrade/downgrade, application details, five recovery-value blocks and the sign-off steps (`SCC_Result`), followed by a sequential approval flow.
+The System Criticality Categorisation Assessment reproduces the workbook *SCCA Tools V4.2 for CIMB Niaga*. Each assessment has the application header, 18 rated questions with justifications (`SCC_Rating`), upstream and downstream applications (`A3 Interdependency`), and the result with an optional upgrade/downgrade, application details, five recovery-value blocks and the sign-off steps (`SCC_Result`), followed by a sequential approval flow.
 
 The SCCA menu has three items, each for one job:
 
@@ -483,14 +488,31 @@ The SCCA menu has three items, each for one job:
 | Manage | `/scca/manage` | `scca.access` | `GET /api/scca/assessments?mine=1`, `POST …/{id}/renew` |
 | Approval | `/scca/approval` | `scca.access` (BCM board: `scca.approval.manage`) | `services/scca/approvals.py`, `GET /api/scca/approvals/*` and the BCM actions |
 
+### Application master
+
+`applications` (Administration > Applications, `scca.application.view` / `scca.application.manage`; `GET/POST /api/applications`, `GET/PATCH/DELETE /api/applications/{id}`) holds one row per application, with or without an SCCA: code (unique, upper case), name, category, RTO (hours), RPO (LDB / LST / NA), description, active. `services/admin/applications.py`:
+
+- **The reason decides how an SCCA gets its application** (the reason's `lookup` rule in SCCA configuration > Lists). Annual review and System change pick an existing, active application (`application_id`; code and name are copied from the master). New application types a code that must not exist yet; the SCCA gets a new **inactive** row that follows the draft's code and name and becomes active when the SCCA is final. Switching a draft from New application to a review drops that row.
+- **Upstream and downstream applications** (`scca_interdependencies.application_id`) are picked from the master too: active, not the SCCA's own, once per direction, every field required except workaround and the gap notes (`gaps_note`, kept next to the automatic `gaps`).
+- **A final SCCA writes its final characteristics** (category, RTO, RPO) to its application and logs `application.final_characteristics`. A manual edit is overwritten by the next final SCCA. The code can't change once an SCCA uses the application; an application in use can be deactivated, not deleted.
+- `GET /api/scca/applications` (the Application tab's lookup, `scca.access`) returns active applications with the header of their latest SCCA and their final characteristics (`characteristics`: category, RTO, RPO, DR capacity in % from the latest final SCCA), which the forms fill in.
+
+The migration `e3b7c1a9d4f2` started SCCA clean: it deleted every SCCA (with its children and its activity in the audit log) and kept the configuration, users, roles, menus and email settings. **Take a backup before running it on a database with SCCAs.**
+
+### Submit checks and gaps
+
+`approval.submit_problems` refuses Submit (`422`, keyed by tab) until every mandatory field is filled: the Application tab header, all 18 ratings, every interdependency field but workaround and gap notes, every recovery block except Regulatory requirements (`Current IT`, `Business`, `CIMBN standard`, `Final`), the override fields when the category is changed, and a user on every required sign-off step. Gaps (rating-note warnings, interdependency gaps, recovery gaps against the business, regulatory and CIMBN standard values) never block Submit; the frontend shows the same gap check in Manage, Approval and Monitoring.
+
+Long SCCA text (descriptions, justifications, workarounds, gap notes, comments, approval notes) is limited to 2,000 characters; the forms show a counter on every text field.
+
 ### Monitoring
 
 Counts **applications**, each by its latest SCCA (same application = same code, or the same name without a code). With `scca.monitor` (BCM, management) over every SCCA; everyone else sees the SCCAs they assess, contribute to or sign (`Filters.scope`, from `access.visible_to`). Filters (all views): assessment-date period, category, status (the application's state: has a final SCCA, or an open draft / approval), the application owner's department, search. Each overview card is the total of the view it opens.
 
 - **Overview**: applications assessed, in approval, drafts, overdue renewals, due in 90 days, stuck approvals (waiting ≥ the escalation threshold); applications by final category; SCCAs finalised per month (last 12 months by default).
-- **Renewals**: applications whose latest final SCCA is due within 90 days or overdue, with the renewal's status.
+- **Renewals**: applications whose latest final SCCA is due within 90 days or overdue, with the renewal's status. `bucket=overdue|due_30|due_90` lists one bucket (the KPI cards); `counts` always covers all three.
 - **Register**: one row per application with its latest final SCCA, renewal date, open SCCA and history.
-- **Bottlenecks**: every SCCA in approval by working days waiting, plus the average working days per sign-off step.
+- **Bottlenecks**: every SCCA in approval by working days waiting, plus the average working days per sign-off step: from when the step became current (submit, the previous approval, or a reassign) to its approval, counted to the second on weekdays (`workdays.working_time`), over the approvals in the period (default the last 12 months).
 - **Export**: `GET /api/scca/monitoring/{register|renewals|bottlenecks}.xlsx` with the same filters, all rows.
 
 The application owner's department comes from `scca_assessments.application_owner_user_id`, set when the owner's name (or email) matches exactly one active user.
@@ -505,8 +527,8 @@ Manage is for **drafts**: the frontend lists `GET /api/scca/assessments?mine=1&s
 
 Every list endpoint is **server-paginated**: `page` (default 1) and `per_page` (default 25, at most 100; Coming up 10), and the response has `items`, `page`, `per_page`, `total` and `pages`.
 
-- **My inbox** (`/api/scca/approvals/inbox`): steps waiting for me, longest first, with working days waiting. **Coming up**: SCCAs where I sign a later step. **My history**: my approvals, rejections, steps approved on my behalf or reassigned away, and my comments.
-- **BCM board** (`scca.approval.manage`): every SCCA in approval. **Nudge** emails the approver now (counts as a reminder, once per day). **Reassign** moves the step to another active user with `scca.access` (reason required) and restarts its clock. **Approve on behalf** needs a reason and an evidence file (PDF, PNG, JPG, Outlook .msg or .eml, checked by content, ≤ 10 MB, stored in `scca_attachments`); the step shows "on behalf, by …; evidence attached" in the PDF and Excel reports. Nobody acts on an SCCA they assess or contribute to (`403` with the reason).
+- **My inbox** (`/api/scca/approvals/inbox`): steps waiting for me, longest first, with working days waiting. **Coming up**: SCCAs where I sign a later step. **My history**: my approvals, rejections, steps approved on my behalf or reassigned away, and my comments; filters `decision`, `step`, `category`, `reason`, `q` (code, name or ref. no.), `from`, `to`.
+- **BCM board** (`scca.approval.manage`): every SCCA in approval; filters `step`, `level` (ok, reminder, escalated), `approver_id`, `category`, `reason`, `q` and the Monitoring ones. **Nudge** emails the approver now (counts as a reminder, once per day). **Reassign** moves the step to another active user with `scca.access` (reason required) and restarts its clock. **Approve on behalf** needs a reason and an evidence file (PDF, PNG, JPG, Outlook .msg or .eml, checked by content, ≤ 10 MB, stored in `scca_attachments`); the step shows "on behalf, by …; evidence attached" in the PDF and Excel reports. Nobody acts on an SCCA they assess or contribute to (`403` with the reason).
 
 ### Reminders, escalation and renewal notices
 
@@ -578,7 +600,8 @@ The migrations load V4.2 from `migrations/data/scca_formula_v4_2.json` (`7c2f5a1
 |---|---|
 | `scca_assessments` | Header, application details, override, result snapshot, created/updated by |
 | `scca_answers` | One rating and justification per question |
-| `scca_interdependencies` | Upstream and downstream systems |
+| `applications` | The application master (see Application master) |
+| `scca_interdependencies` | Upstream and downstream applications (`application_id`), with the automatic `gaps` and the assessor's `gaps_note` |
 | `scca_recovery_values` | `current_it`, `business`, `regulatory`, `cimbn_standard` and `final` blocks |
 | `scca_signoffs` | Picked user, profile snapshot (name, designation, sub-directorate), decision and note per sign-off step |
 | `scca_comments` | Review comments per tab, written during approval |
@@ -597,13 +620,15 @@ The migrations load V4.2 from `migrations/data/scca_formula_v4_2.json` (`7c2f5a1
 | `GET` | `/api/scca/formula` | A version's questions, allowed ratings and guidance (`?version=`) |
 | `GET` | `/api/scca/recovery-standards` | CIMBN Recovery Architecture Standard per category (`?version=`) |
 | `POST` | `/api/scca/calculate` | Preview a result from `{"ratings": {...}}` without saving (`?version=`) |
-| `GET` | `/api/scca/applications` | Applications assessed before (`q` = name or code), one per code with the header of its latest SCCA, to prefill a new assessment |
-| `GET` | `/api/scca/assessments` | Paginated list of what the user may open; filters `q`, `category`, `status`, `waiting=1` (my turn), `mine=1` (Manage), `needs_action=1` |
+| `GET` | `/api/scca/applications` | Active applications of the master (`q` = code or name), with the header of their latest SCCA and their final characteristics |
+| `GET`, `POST` | `/api/applications` | The application master, paged (`q`, `active`, `category`, `exclude`, `characteristics=1`); add (`scca.application.manage`) |
+| `GET`, `PATCH`, `DELETE` | `/api/applications/{id}` | One application with its final characteristics; edit; delete one nothing refers to |
+| `GET` | `/api/scca/assessments` | Paginated list of what the user may open; filters `q`, `category`, `reason`, `status`, `waiting=1` (my turn), `mine=1` (Manage), `needs_action=1` |
 | `POST` | `/api/scca/assessments` | Create; answers and interdependencies are optional |
 | `GET` | `/api/scca/assessments/{id}` | Full assessment and result |
 | `PUT` | `/api/scca/assessments/{id}` | Update header, details, override, recovery values, sign-offs (only fields sent) |
 | `PUT` | `/api/scca/assessments/{id}/answers` | Save ratings and justifications, then recompute |
-| `PUT` | `/api/scca/assessments/{id}/interdependencies` | Replace upstream and downstream systems |
+| `PUT` | `/api/scca/assessments/{id}/interdependencies` | Replace upstream and downstream applications |
 | `POST` | `/api/scca/assessments/{id}/move-version` | Move a draft to the active configuration version; returns `cleared` |
 | `GET` | `/api/scca/assessments/{id}/report.xlsx` | Download the filled SCCA Tools V4.2 workbook (final only, else `409`) |
 | `GET` | `/api/scca/assessments/{id}/report.pdf` | Download the PDF report, workbook print layout (final only, else `409`) |
@@ -1020,6 +1045,7 @@ The frontend and backend deploy independently, so at any moment production may r
 | Symptom | Cause and fix |
 |---|---|
 | Container exits immediately with `set: Illegal option -` | `docker-entrypoint.sh` has Windows (CRLF) line endings. `.gitattributes` keeps files LF in git; if your editor converted it, re-save it with LF line endings. |
+| `ports are not available ... 8000` (`bind: An attempt was made to access a socket in a way forbidden by its access permissions`) | Windows reserved port 8000 (WinNAT/Hyper-V excluded range; check with `netsh interface ipv4 show excludedportrange protocol=tcp`) or another program uses it. Add `BACKEND_HOST_PORT=8001` (any free port) to `backend/.env` **and** `frontend/.env`, then `docker compose up -d` in both repos. Or, as Administrator, `net stop winnat; net start winnat`. |
 | `ports are not available ... 3306` | A local MySQL already uses 3306. The stack defaults to host port 3307; override with `$env:MYSQL_HOST_PORT = "3308"`. |
 | DBeaver: ``Access denied for user 'bcm'@'localhost'`` | A local MySQL/MariaDB is listening on the same port, so DBeaver reached it instead of the container. Set `MYSQL_HOST_PORT=3308` in `.env`, `docker compose up -d`, and connect on 3308. See [Connect with DBeaver](#connect-with-dbeaver-local). |
 | DBeaver: `Public Key Retrieval is not allowed` | Set driver property `allowPublicKeyRetrieval=true` (and `useSSL=false`). |
