@@ -1,15 +1,25 @@
 """RA locations and their profile: Section B contacts and the LCP sheets."""
 
-from typing import Literal
+from typing import Annotated, Literal
+
+from pydantic import StringConstraints
 
 from ...models.ra import CALL_TREE_LEVELS, CONTACT_KINDS, KINDS, RECOVERY_TEAMS
 from .types import Count, Latitude, Long, Longitude, Medium, Name, Required, Schema, Short, text
+
+ZipCode = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=10, pattern=r"^[0-9A-Za-z -]*$")
+]
 
 
 class LocationCreate(Schema):
     kind: Literal[KINDS] = "head_office"
     name: Required
     address: Long | None = None
+    province: Name | None = None
+    city: Name | None = None
+    district: Name | None = None
+    zip_code: ZipCode | None = None
     region: Name | None = None
     latitude: Latitude | None = None
     longitude: Longitude | None = None
@@ -22,6 +32,10 @@ class LocationUpdate(Schema):
 
     name: Required = None
     address: Long | None = None
+    province: Name | None = None
+    city: Name | None = None
+    district: Name | None = None
+    zip_code: ZipCode | None = None
     region: Name | None = None
     latitude: Latitude | None = None
     longitude: Longitude | None = None
@@ -42,11 +56,14 @@ class ContactsIn(Schema):
 
 
 class OccupantIn(Schema):
-    """One unit in the building (Section C) with its continuity strategy (Section F)."""
+    """One unit in the building (Section C) with its continuity strategy (Section F). A unit
+    picked from the division list (`division_id`) takes the division's name and MTD; the
+    `unit_name` and `mtd` sent are then ignored."""
 
+    division_id: int | None = None
     floor: Medium | None = None
     directorate: Name | None = None
-    unit_name: text(500, min_length=1)
+    unit_name: text(500) | None = None
     company: Name | None = None
     employee_count: Count | None = None
     disabled_count: Count | None = None

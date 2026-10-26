@@ -135,8 +135,10 @@ class RaSignoff(db.Model):
     # Who pressed Approve: the signer, or ra.manage on their behalf.
     approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     comment: Mapped[str | None] = mapped_column(Text)
-    # Escalation tracking (like SCCA).
+    # The reminder clock of the waiting step (services/ra/reminders.py), like SCCA. Cleared
+    # when the assessment is submitted again or returned.
     reminders_sent: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_reminded_at: Mapped[datetime | None] = mapped_column(DateTime)
     escalated_at: Mapped[datetime | None] = mapped_column(DateTime)
 
     signer = relationship("User", foreign_keys=[signer_id])
@@ -162,8 +164,23 @@ class RaSignoffEvent(db.Model):
     assessment: Mapped[RaAssessment] = relationship(viewonly=True)
 
 
+class RaNotice(db.Model):
+    """A renewal or overdue notice sent for an approved assessment, so each goes out once."""
+
+    __tablename__ = "ra_notices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_assessments.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20))
+    sent_at: Mapped[datetime] = mapped_column(DateTime)
+    email_outbox_id: Mapped[int | None] = mapped_column(Integer)
+
+
 class RaSettings(db.Model):
-    """Reminder, escalation and renewal-notice rules. One row, edited in Administration."""
+    """Reminder, escalation and renewal-notice rules, like SCCA's. One row, edited in
+    Administration > RA configuration > Reminders."""
 
     __tablename__ = "ra_settings"
 
@@ -172,5 +189,15 @@ class RaSettings(db.Model):
     reminder_after_days: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
     reminder_every_days: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
     escalate_after_days: Mapped[int] = mapped_column(Integer, default=7, server_default="7")
-    # JSON column without DEFAULT (MySQL limitation); Python default used on insert
+    # JSON columns without DEFAULT (MySQL limitation); Python defaults used on insert.
     extra_escalation_emails: Mapped[list] = mapped_column(JSON, default=list)
+    renewal_notice_days: Mapped[list | None] = mapped_column(JSON, default=lambda: [90, 30, 7])
+    overdue_repeat_days: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    window_start_hour: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
+    window_end_hour: Mapped[int] = mapped_column(Integer, default=17, server_default="17")
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    updated_by = relationship("User")

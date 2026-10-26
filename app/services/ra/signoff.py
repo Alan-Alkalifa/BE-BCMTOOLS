@@ -195,6 +195,8 @@ def awaiting(assessment: RaAssessment) -> RaSignoff | None:
 
 def _clear_approval(row: RaSignoff) -> None:
     row.approved_at = row.signed_on = row.approved_by = row.comment = None
+    # The reminder clock starts again when the assessment is (re)submitted.
+    row.reminders_sent, row.last_reminded_at, row.escalated_at = 0, None, None
 
 
 def _event(assessment, action: str, role: str | None, user: User | None, comment: str | None):

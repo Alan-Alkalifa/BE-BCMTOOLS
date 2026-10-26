@@ -83,7 +83,7 @@ services:
       <<: *backend-env
     volumes:
       - .:/app
-    command: ["sh", "-c", "while true; do flask scca run-reminders || true; sleep 1800; done"]
+    command: ["sh", "-c", "while true; do flask scca run-reminders || true; flask ra run-reminders || true; sleep 1800; done"]
     depends_on:
       backend:
         condition: service_healthy

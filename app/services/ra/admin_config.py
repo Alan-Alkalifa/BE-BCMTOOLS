@@ -1,0 +1,615 @@
+"""Administration > RA configuration: versions per kind (RA and RA Branch), the draft, the
+four-eyes publish and the changes against the version it was copied from.
+
+- Per kind one version is active, at most one is a draft, the others are retired.
+- A draft starts as a full copy of the active version of its kind: hazard groups and hazards,
+  rating guides, mitigation examples, risk matrix, sign-off role titles and the texts. Only the
+  draft can be edited; any edit withdraws a publish request.
+- Publishing takes two people: one with `ra.config.manage` requests it, another with
+  `ra.config.publish` approves it. The active version of the kind then retires.
+- Assessments keep the version they were created on; new ones use the active version.
+- Hazard codes are kept (crises and the guidebook refer to them); a new hazard gets the next
+  free code. The risk matrix is not edited here.
+
+Every change is in the audit log: ra.config_draft_started, ra.config_changed,
+ra.config_publish_requested, ra.config_publish_withdrawn, ra.config_published,
+ra.config_discarded.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime
+
+from werkzeug.exceptions import Conflict, Forbidden, NotFound
+
+from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import (
+    RaAssessment,
+    RaFormulaVersion,
+    RaHazard,
+    RaHazardCategory,
+    RaMitigationExample,
+    RaRatingGuide,
+    RaRiskMatrix,
+    RaSettings,
+    User,
+)
+from ...models.ra import GUIDE_SCALES, KIND_SIGNOFF_ROLES
+from ...schemas.ra import (
+    GuidesIn,
+    HazardsIn,
+    MitigationExamplesIn,
+    RolesIn,
+    SettingsIn,
+    TextsIn,
+    VersionUpdate,
+)
+from ..admin import audit
+from . import texts
+from .formula import active_version
+
+KIND_TITLES = {"head_office": "RA", "branch": "RA Branch"}
+
+
+def _now() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def _name(user: User | None) -> str | None:
+    return (user.display_name or user.email) if user else None
+
+
+def _iso(value) -> str | None:
+    return value.isoformat() + "Z" if value else None
+
+
+# --- listing --------------------------------------------------------------------------------
+
+
+def _usage() -> dict[int, int]:
+    return dict(
+        db.session.execute(
+            db.select(RaAssessment.formula_version_id, db.func.count()).group_by(
+                RaAssessment.formula_version_id
+            )
+        ).all()
+    )
+
+
+def versions(kind: str | None = None) -> list[dict]:
+    counts = _usage()
+    query = db.select(RaFormulaVersion).order_by(RaFormulaVersion.id.desc())
+    if kind:
+        query = query.where(RaFormulaVersion.kind == kind)
+    return [meta(row, counts.get(row.id, 0)) for row in db.session.scalars(query)]
+
+
+def draft_version(kind: str) -> RaFormulaVersion | None:
+    return db.session.scalars(
+        db.select(RaFormulaVersion).filter_by(kind=kind, status="draft")
+    ).first()
+
+
+def meta(version: RaFormulaVersion, used_by: int | None = None) -> dict:
+    if used_by is None:
+        used_by = _usage().get(version.id, 0)
+    return {
+        "id": version.id,
+        "code": version.code,
+        "kind": version.kind,
+        "name": version.name,
+        "status": version.status,
+        "notes": version.notes,
+        "based_on": version.based_on.code if version.based_on else None,
+        "created_by": _name(version.created_by),
+        "created_at": _iso(version.created_at),
+        "requested_by": _name(version.requested_by),
+        "requested_by_id": version.requested_by_id,
+        "requested_at": _iso(version.requested_at),
+        "published_by": _name(version.published_by),
+        "published_at": _iso(version.published_at),
+        "used_by": used_by,
+    }
+
+
+def get(code: str) -> RaFormulaVersion:
+    row = db.session.scalars(db.select(RaFormulaVersion).filter_by(code=code)).first()
+    if row is None:
+        raise NotFound(f"No RA configuration version {code}.")
+    return row
+
+
+def _editable(version: RaFormulaVersion) -> RaFormulaVersion:
+    if version.status != "draft":
+        raise Conflict(f"{version.code} is {version.status}. Only the draft can be changed.")
+    return version
+
+
+def _changed(version: RaFormulaVersion, actor: User | None, part: str, **detail) -> None:
+    """After an edit: a pending publish request is withdrawn (the approver must see the final
+    content) and the change is audited."""
+    withdrawn = version.requested_by_id is not None
+    version.requested_by, version.requested_at = None, None
+    audit.record(
+        "ra.config_changed",
+        actor,
+        target=version,
+        detail={"version": version.code, "part": part, "request_withdrawn": withdrawn, **detail},
+    )
+
+
+# --- draft lifecycle ------------------------------------------------------------------------
+
+
+def _next_code(code: str) -> str:
+    match = re.match(r"^(.*?)(\d+)$", code)
+    base, number = (match.group(1), int(match.group(2))) if match else (f"{code}.", 0)
+    while True:
+        number += 1
+        candidate = f"{base}{number}"
+        if not db.session.scalar(db.select(RaFormulaVersion.id).filter_by(code=candidate)):
+            return candidate
+
+
+def start_draft(
+    kind: str,
+    actor: User | None,
+    code: str | None = None,
+    name: str | None = None,
+    notes: str | None = None,
+) -> RaFormulaVersion:
+    if draft_version(kind) is not None:
+        raise Conflict(
+            f"A draft {KIND_TITLES[kind]} version already exists. Edit it, publish it or"
+            " discard it."
+        )
+    source = active_version(kind)
+    if source is None:
+        raise Conflict("There is no active version to copy.")
+    code = code or _next_code(source.code)
+    if db.session.scalar(db.select(RaFormulaVersion.id).filter_by(code=code)):
+        raise ValidationFailed({"code": f"{code} is already used."})
+    draft = copy_version(source, code, name or source.name)
+    draft.notes = notes
+    draft.created_by = actor
+    db.session.add(draft)
+    db.session.flush()
+    audit.record(
+        "ra.config_draft_started",
+        actor,
+        target=draft,
+        detail={"version": draft.code, "kind": kind, "copied_from": source.code},
+    )
+    db.session.commit()
+    return draft
+
+
+def copy_version(source: RaFormulaVersion, code: str, name: str) -> RaFormulaVersion:
+    draft = RaFormulaVersion(
+        code=code,
+        kind=source.kind,
+        name=name[:255],
+        status="draft",
+        is_active=False,
+        based_on=source,
+        signoff_roles=dict(source.signoff_roles or {}) or None,
+        **{field: getattr(source, field) for field in texts.TEXT_FIELDS},
+    )
+    categories = {}
+    for category in source.categories:
+        categories[category.id] = RaHazardCategory(
+            code=category.code,
+            name=category.name,
+            label=category.label,
+            sort_order=category.sort_order,
+        )
+        draft.categories.append(categories[category.id])
+    for hazard in source.hazards:
+        draft.hazards.append(
+            RaHazard(
+                category=categories[hazard.category_id],
+                code=hazard.code,
+                no=hazard.no,
+                short_name=hazard.short_name,
+                name=hazard.name,
+            )
+        )
+    draft.guides = [
+        RaRatingGuide(scale=g.scale, rating=g.rating, label=g.label, guidance=g.guidance)
+        for g in source.guides
+    ]
+    draft.matrix = [
+        RaRiskMatrix(probability=m.probability, impact=m.impact, level=m.level)
+        for m in source.matrix
+    ]
+    draft.mitigation_examples = [
+        RaMitigationExample(sort_order=e.sort_order, area=e.area, example=e.example)
+        for e in source.mitigation_examples
+    ]
+    return draft
+
+
+def discard(version: RaFormulaVersion, actor: User | None) -> None:
+    _editable(version)
+    if _usage().get(version.id):
+        raise Conflict("Assessments use this version, so it can't be discarded.")
+    audit.record("ra.config_discarded", actor, target=version, detail={"version": version.code})
+    db.session.delete(version)
+    db.session.commit()
+
+
+def update_meta(version: RaFormulaVersion, data: VersionUpdate, actor: User | None):
+    _editable(version)
+    changes = {}
+    for field in data.model_fields_set:
+        value = getattr(data, field)
+        if field == "name" and value is None:
+            continue
+        if getattr(version, field) != value:
+            changes[field] = {"from": getattr(version, field), "to": value}
+            setattr(version, field, value)
+    if changes:
+        _changed(version, actor, "version", changes=changes)
+    db.session.commit()
+    return version
+
+
+# --- edits ----------------------------------------------------------------------------------
+
+
+def _next_number(prefix: str, codes: set[str]) -> int:
+    numbers = [int(code[len(prefix) :]) for code in codes if re.fullmatch(rf"{prefix}\d+", code)]
+    return max(numbers, default=0) + 1
+
+
+def set_hazards(version: RaFormulaVersion, data: HazardsIn, actor: User | None):
+    """Hazard groups and their hazards (Type of Hazard), in order. Existing codes are kept,
+    new hazards get the next free code; hazards left out are removed from the draft."""
+    _editable(version)
+    errors: dict[str, str] = {}
+    categories = {category.code: category for category in version.categories}
+    hazards = {hazard.code: hazard for hazard in version.hazards}
+    seen_categories: set[str] = set()
+    seen_hazards: set[str] = set()
+    for c_index, category in enumerate(data.categories):
+        if category.code is not None:
+            if category.code not in categories:
+                errors[f"categories.{c_index}.code"] = "Not a hazard group of this version."
+            elif category.code in seen_categories:
+                errors[f"categories.{c_index}.code"] = "Listed twice."
+            seen_categories.add(category.code)
+        for h_index, hazard in enumerate(category.hazards):
+            if hazard.code is None:
+                continue
+            field = f"categories.{c_index}.hazards.{h_index}.code"
+            if hazard.code not in hazards:
+                errors[field] = "Not a hazard of this version."
+            elif hazard.code in seen_hazards:
+                errors[field] = "Listed twice."
+            seen_hazards.add(hazard.code)
+    if errors:
+        raise ValidationFailed(errors)
+
+    # Codes are unique per kind across versions, so a removed code is never reused for
+    # another hazard (crises and the guidebook refer to hazards by code).
+    used_codes = set(
+        db.session.scalars(
+            db.select(RaHazard.code)
+            .join(RaFormulaVersion, RaHazard.formula_version_id == RaFormulaVersion.id)
+            .where(RaFormulaVersion.kind == version.kind)
+        )
+    )
+    used_groups = set(
+        db.session.scalars(
+            db.select(RaHazardCategory.code)
+            .join(RaFormulaVersion, RaHazardCategory.formula_version_id == RaFormulaVersion.id)
+            .where(RaFormulaVersion.kind == version.kind)
+        )
+    )
+    next_hazard = _next_number("H", used_codes)
+    next_group = _next_number("G", used_groups)
+
+    before = _hazard_snapshot(version)
+    keep_categories = []
+    keep_hazards = []
+    number = 0
+    for c_order, item in enumerate(data.categories, start=1):
+        if item.code is not None:
+            category = categories[item.code]
+        else:
+            category = RaHazardCategory(code=f"G{next_group:02d}")
+            next_group += 1
+            version.categories.append(category)
+        category.name, category.label, category.sort_order = item.name, item.label, c_order
+        keep_categories.append(category)
+        for hazard_item in item.hazards:
+            number += 1
+            if hazard_item.code is not None:
+                hazard = hazards[hazard_item.code]
+            else:
+                hazard = RaHazard(code=f"H{next_hazard:02d}")
+                next_hazard += 1
+                version.hazards.append(hazard)
+            hazard.category = category
+            hazard.no = number
+            hazard.short_name = hazard_item.short_name
+            hazard.name = hazard_item.name
+            keep_hazards.append(hazard)
+    for hazard in list(version.hazards):
+        if hazard not in keep_hazards:
+            version.hazards.remove(hazard)
+    db.session.flush()
+    for category in list(version.categories):
+        if category not in keep_categories:
+            version.categories.remove(category)
+    db.session.flush()
+    after = _hazard_snapshot(version)
+    _changed(
+        version,
+        actor,
+        "hazards",
+        added=sorted(set(after) - set(before)),
+        removed=sorted(set(before) - set(after)),
+    )
+    db.session.commit()
+    db.session.refresh(version)
+    return version
+
+
+def _hazard_snapshot(version: RaFormulaVersion) -> dict[str, tuple]:
+    return {hazard.code: (hazard.short_name, hazard.name) for hazard in version.hazards}
+
+
+def set_guides(version: RaFormulaVersion, data: GuidesIn, actor: User | None):
+    """The Lampiran rating guides: for each scale sent, the guidance of ratings 1-5."""
+    _editable(version)
+    errors = {}
+    for scale, rows in data.guides.items():
+        ratings = sorted(row.rating for row in rows)
+        if ratings != [1, 2, 3, 4, 5]:
+            errors[f"guides.{scale}"] = "Give the guidance of each rating, 1 to 5, once."
+    if errors:
+        raise ValidationFailed(errors)
+    existing = {(guide.scale, guide.rating): guide for guide in version.guides}
+    changed = []
+    for scale, rows in data.guides.items():
+        for row in rows:
+            guide = existing.get((scale, row.rating))
+            if guide is None:
+                guide = RaRatingGuide(scale=scale, rating=row.rating, guidance=row.guidance)
+                version.guides.append(guide)
+            if (guide.label, guide.guidance) != (row.label, row.guidance):
+                changed.append(f"{scale}.{row.rating}")
+            guide.label, guide.guidance = row.label, row.guidance
+    if changed:
+        _changed(version, actor, "guides", ratings=changed)
+    db.session.commit()
+    return version
+
+
+def set_mitigation_examples(
+    version: RaFormulaVersion, data: MitigationExamplesIn, actor: User | None
+):
+    _editable(version)
+    version.mitigation_examples = [
+        RaMitigationExample(sort_order=index, area=row.area, example=row.example)
+        for index, row in enumerate(data.examples, start=1)
+    ]
+    _changed(version, actor, "mitigation_examples", count=len(data.examples))
+    db.session.commit()
+    return version
+
+
+def set_roles(version: RaFormulaVersion, data: RolesIn, actor: User | None):
+    """The label and title of each sign-off role. The roles and their order are fixed."""
+    _editable(version)
+    expected = list(KIND_SIGNOFF_ROLES[version.kind])
+    sent = [row.role for row in data.roles]
+    if sorted(sent) != sorted(expected):
+        raise ValidationFailed({"roles": f"Send each of these roles once: {', '.join(expected)}."})
+    stored = {row.role: {"label": row.label, "title": row.title} for row in data.roles}
+    if stored != (version.signoff_roles or {}):
+        version.signoff_roles = stored
+        _changed(version, actor, "roles")
+    db.session.commit()
+    return version
+
+
+def set_texts(version: RaFormulaVersion, data: TextsIn, actor: User | None):
+    _editable(version)
+    changes = []
+    for field in data.model_fields_set:
+        value = getattr(data, field)
+        value = value if value and value.strip() else None
+        if getattr(version, field) != value:
+            changes.append(field)
+            setattr(version, field, value)
+    if changes:
+        _changed(version, actor, "texts", fields=sorted(changes))
+    db.session.commit()
+    return version
+
+
+def problems(version: RaFormulaVersion) -> list[str]:
+    found = []
+    if not version.hazards:
+        found.append("Add at least one hazard.")
+    for scale in GUIDE_SCALES:
+        ratings = sorted(g.rating for g in version.guides if g.scale == scale)
+        if ratings != [1, 2, 3, 4, 5]:
+            found.append(f"The {scale} guide needs ratings 1 to 5.")
+    return found
+
+
+# --- changes against another version ---------------------------------------------------------
+
+
+def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None]:
+    """Every editable value as (part, item, field) -> value."""
+    values: dict[tuple[str, str, str], str | None] = {("Version", "", "Name"): version.name}
+    for field, value in texts.texts(version).items():
+        values[("Statements and notes", field, "Text")] = value
+    for row in texts.roles(version):
+        values[("Sign-off roles", row["role"], "Label")] = row["label"]
+        values[("Sign-off roles", row["role"], "Title")] = row["title"]
+    for category in version.categories:
+        item = category.code
+        values[("Hazard groups", item, "Name")] = category.name
+        values[("Hazard groups", item, "English label")] = category.label
+    for hazard in version.hazards:
+        item = hazard.code
+        values[("Hazards", item, "Hazard group")] = hazard.category.code
+        values[("Hazards", item, "Type of hazard")] = hazard.short_name
+        values[("Hazards", item, "Full name")] = hazard.name
+    for guide in version.guides:
+        values[("Rating guides", f"{guide.scale} {guide.rating}", "Guidance")] = guide.guidance
+    for example in version.mitigation_examples:
+        item = str(example.sort_order)
+        values[("Mitigation examples", item, "Area")] = example.area
+        values[("Mitigation examples", item, "Example")] = example.example
+    return values
+
+
+def diff(version: RaFormulaVersion, other: RaFormulaVersion | None = None) -> dict:
+    """What changed from `other` (default: the version it was copied from, else the active)."""
+    other = other or version.based_on or active_version(version.kind)
+    if other is None or other.id == version.id:
+        return {"against": None, "changes": []}
+    mine, theirs = _flatten(version), _flatten(other)
+    changes = []
+    for key in sorted(set(mine) | set(theirs), key=lambda k: (k[0], k[1], k[2])):
+        before, after = theirs.get(key), mine.get(key)
+        if before != after:
+            part, item, field = key
+            changes.append(
+                {"part": part, "item": item, "field": field, "from": before, "to": after}
+            )
+    return {"against": other.code, "changes": changes}
+
+
+# --- publish (four eyes) --------------------------------------------------------------------
+
+
+def request_publish(version: RaFormulaVersion, actor: User | None) -> RaFormulaVersion:
+    _editable(version)
+    found = problems(version)
+    if found:
+        raise ValidationFailed({"version": " ".join(found)})
+    if version.requested_by_id is not None:
+        raise Conflict("Publishing is already requested.")
+    version.requested_by, version.requested_at = actor, _now()
+    audit.record(
+        "ra.config_publish_requested",
+        actor,
+        target=version,
+        detail={"version": version.code, "changes": len(diff(version)["changes"])},
+    )
+    db.session.commit()
+    return version
+
+
+def withdraw_request(version: RaFormulaVersion, actor: User | None) -> RaFormulaVersion:
+    _editable(version)
+    if version.requested_by_id is None:
+        raise Conflict("Publishing is not requested.")
+    version.requested_by, version.requested_at = None, None
+    audit.record(
+        "ra.config_publish_withdrawn", actor, target=version, detail={"version": version.code}
+    )
+    db.session.commit()
+    return version
+
+
+def publish(version: RaFormulaVersion, actor: User | None) -> RaFormulaVersion:
+    """The second person approves the request: the draft becomes the active version of its
+    kind and the previous one retires."""
+    _editable(version)
+    if version.requested_by_id is None:
+        raise Conflict("Request the publish first; someone else then approves it.")
+    if actor is not None and actor.id == version.requested_by_id:
+        raise Forbidden("You requested this publish, so someone else must approve it.")
+    found = problems(version)
+    if found:
+        raise ValidationFailed({"version": " ".join(found)})
+    previous = active_version(version.kind)
+    if previous is not None:
+        previous.status, previous.is_active = "retired", False
+    version.status, version.is_active = "active", True
+    version.published_by, version.published_at = actor, _now()
+    db.session.flush()
+    audit.record(
+        "ra.config_published",
+        actor,
+        target=version,
+        detail={
+            "version": version.code,
+            "retired": previous.code if previous else None,
+            "requested_by": _name(version.requested_by),
+        },
+    )
+    db.session.commit()
+    return version
+
+
+# --- reminder and escalation rules (like SCCA's) ---------------------------------------------
+
+SETTINGS_FIELDS = (
+    "reminders_enabled",
+    "reminder_after_days",
+    "reminder_every_days",
+    "escalate_after_days",
+    "extra_escalation_emails",
+    "renewal_notice_days",
+    "overdue_repeat_days",
+    "window_start_hour",
+    "window_end_hour",
+)
+
+
+def settings() -> RaSettings:
+    row = db.session.scalars(db.select(RaSettings).order_by(RaSettings.id)).first()
+    if row is None:
+        row = RaSettings(extra_escalation_emails=[], renewal_notice_days=[90, 30, 7])
+        db.session.add(row)
+        db.session.flush()
+    return row
+
+
+def settings_view(row: RaSettings) -> dict:
+    view = {field: getattr(row, field) for field in SETTINGS_FIELDS}
+    view["extra_escalation_emails"] = list(row.extra_escalation_emails or [])
+    view["renewal_notice_days"] = list(row.renewal_notice_days or [90, 30, 7])
+    return {
+        **view,
+        "updated_at": _iso(row.updated_at),
+        "updated_by": _name(row.updated_by),
+    }
+
+
+def set_settings(data: SettingsIn, actor: User | None) -> RaSettings:
+    if data.escalate_after_days < data.reminder_after_days:
+        raise ValidationFailed({"escalate_after_days": "Escalate on or after the first reminder."})
+    if data.window_end_hour <= data.window_start_hour:
+        raise ValidationFailed({"window_end_hour": "End the window after it starts."})
+    if any(day < 0 or day > 365 for day in data.renewal_notice_days):
+        raise ValidationFailed({"renewal_notice_days": "Use 0 to 365 days."})
+    row = settings()
+    before = settings_view(row)
+    values = data.model_dump()
+    values["renewal_notice_days"] = sorted(set(values["renewal_notice_days"]), reverse=True)
+    for field in SETTINGS_FIELDS:
+        setattr(row, field, values[field])
+    row.updated_by = actor
+    db.session.flush()
+    after = settings_view(row)
+    changed = {
+        key: {"from": before[key], "to": after[key]}
+        for key in SETTINGS_FIELDS
+        if before[key] != after[key]
+    }
+    if changed:
+        audit.record("ra.settings_updated", actor, target=row, detail={"changed": changed})
+    db.session.commit()
+    return row

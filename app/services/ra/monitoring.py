@@ -22,6 +22,8 @@ from ...models import RaAssessment, RaLocation, RaSettings, RaSignoffEvent, User
 from ...models.ra import KIND_SIGNOFF_ROLES, LEVELS
 from ..common import add_years
 from ..scca.workdays import local_today, now_utc, working_days_between
+from .formula import active_version
+from .texts import role_title
 
 RENEWAL_WINDOW_DAYS = 90
 SOON_DAYS = 30
@@ -371,10 +373,11 @@ def step_averages(filters: Filters, now: datetime | None = None) -> list[RaStepA
             started.pop(assessment_id, None)
 
     order = KIND_SIGNOFF_ROLES[filters.kind]
+    version = active_version(filters.kind)
     return [
         RaStepAverage(
             step=role,
-            step_title=role.replace("_", " ").title(),
+            step_title=role_title(version, role) if version else role,
             approvals=len(durations[role]),
             average_working_days=(
                 round(sum(durations[role]) / len(durations[role]), 1) if durations[role] else None
@@ -437,7 +440,7 @@ EXPORTS = {
     "register": (
         "Register",
         [
-            ("Location", lambda r: r["location"]["name"]),
+            ("Building", lambda r: r["location"]["name"]),
             ("Region", lambda r: r["location"]["region"]),
             (
                 "Status",
@@ -466,7 +469,7 @@ EXPORTS = {
     "renewals": (
         "Renewals due",
         [
-            ("Location", lambda r: r["location"]["name"]),
+            ("Building", lambda r: r["location"]["name"]),
             ("Region", lambda r: r["location"]["region"]),
             ("Period Year", lambda r: r["approved"]["period_year"]),
             ("Assessment Date", lambda r: r["approved"]["assessment_date"]),
@@ -481,9 +484,9 @@ EXPORTS = {
         "Approval bottlenecks",
         [
             ("Ref. no.", lambda r: r["ref_no"]),
-            ("Location", lambda r: r["location"]["name"]),
+            ("Building", lambda r: r["location"]["name"]),
             ("Region", lambda r: r["location"]["region"]),
-            ("Current step", lambda r: r["step"]),
+            ("Current step", lambda r: r.get("step_title") or r["step"]),
             ("Signer", lambda r: r["signer"]["display_name"] if r.get("signer") else None),
             (
                 "Waiting since",
@@ -586,6 +589,7 @@ def _signoff_serialized(row: SignoffRow) -> dict:
             "region": assessment.location.region,
         },
         "step": row.role,
+        "step_title": role_title(assessment.formula_version, row.role),
         "signer": {
             "id": row.signer.id,
             "display_name": row.signer.display_name,

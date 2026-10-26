@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     DateTime,
     ForeignKey,
@@ -22,6 +23,10 @@ from ...extensions import db
 
 
 class RaFormulaVersion(db.Model):
+    """One RA configuration version of a kind (RA or RA Branch): hazards and guides, sign-off
+    role titles, statements and notes. Per kind one is active (`is_active`, status "active"), at
+    most one is a draft and the others are retired. An assessment keeps its version."""
+
     __tablename__ = "ra_formula_versions"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -31,10 +36,35 @@ class RaFormulaVersion(db.Model):
     )
     name: Mapped[str] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(
+        String(10), default="draft", server_default="draft", index=True
+    )
+    notes: Mapped[str | None] = mapped_column(Text)
     instructions: Mapped[str | None] = mapped_column(Text)
+    # Texts shown on the assessment; NULL falls back to the defaults (services/ra/texts.py).
     signoff_statement: Mapped[str | None] = mapped_column(Text)
+    signoff_statement_en: Mapped[str | None] = mapped_column(Text)
     risk_summary_note: Mapped[str | None] = mapped_column(Text)
+    risk_summary_note_en: Mapped[str | None] = mapped_column(Text)
+    hazard_intro: Mapped[str | None] = mapped_column(Text)
+    type_description: Mapped[str | None] = mapped_column(Text)
+    # {role: {"label": "Prepared by", "title": "Location Incident Coordinator (LIC)"}}.
+    # JSON without DEFAULT (MySQL); NULL or a missing role uses the default titles.
+    signoff_roles: Mapped[dict | None] = mapped_column(JSON)
+    based_on_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ra_formula_versions.id", ondelete="SET NULL")
+    )
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    requested_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime)
+    published_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    based_on = relationship("RaFormulaVersion", remote_side=[id])
+    created_by = relationship("User", foreign_keys=[created_by_id])
+    requested_by = relationship("User", foreign_keys=[requested_by_id])
+    published_by = relationship("User", foreign_keys=[published_by_id])
 
     categories: Mapped[list[RaHazardCategory]] = relationship(
         order_by="RaHazardCategory.sort_order", cascade="all, delete-orphan"

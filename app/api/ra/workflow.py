@@ -12,6 +12,7 @@ from ...auth import current_user, require_permission
 from ...models.ra import KIND_SIGNOFF_ROLES, LEVELS
 from ...services.ra import monitoring
 from ...services.ra.access import ACCESS, MANAGE
+from ...services.ra.texts import role_title
 from .. import api_bp
 from .common import display_name, json_value, kind_arg, pick, user_ref
 
@@ -78,6 +79,9 @@ def _ref(assessment) -> dict | None:
             ),
         ),
         "is_returned": assessment.status == "draft" and assessment.returned_at is not None,
+        "current_step_title": role_title(
+            assessment.formula_version, assessment.current_signoff_role
+        ),
     }
 
 
@@ -100,6 +104,7 @@ def _signoff(row: monitoring.SignoffRow) -> dict:
         **_ref(assessment),
         "location": pick(assessment.location, ("id", "kind", "name", "region")),
         "step": row.role,
+        "step_title": role_title(assessment.formula_version, row.role),
         "signer": user_ref(row.signer),
         "waiting_since": json_value(row.waiting_since),
         "working_days_waiting": row.working_days_waiting,
@@ -200,6 +205,7 @@ def ra_approvals_history():
         return {
             "action": event.action,
             "role": event.role,
+            "role_title": role_title(assessment.formula_version, event.role),
             "comment": event.comment,
             "at": json_value(event.created_at),
             "assessment": {

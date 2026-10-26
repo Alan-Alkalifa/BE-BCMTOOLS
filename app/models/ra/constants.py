@@ -27,6 +27,13 @@ SIGNOFF_ROLES = tuple(dict.fromkeys(r for roles in KIND_SIGNOFF_ROLES.values() f
 # Sign-off roles whose signer is the location incident team member picked on the assessment:
 # the LIC (BOSM for branches) prepares it, the LICOM (NRSOH for branches) reviews it.
 TEAM_SIGNOFF_ROLES = {"prepared_by": "lic_user", "reviewed_by": "licom_user"}
+# Configuration versions (RA configuration): one active per kind, at most one draft per kind,
+# the others retired. Assessments keep the version they were created on.
+CONFIG_STATUSES = ("draft", "active", "retired")
+# A division (the unit working in a building): its critical rating, the SCCA categories, and
+# its maximum tolerable downtime band. Both are set once, in RA configuration.
+CRITICAL_RATINGS = ("Critical", "Very Important", "Important", "Necessary", "Other")
+MTD_BANDS = ("0-4 hours", "4-12 hours", "12-24 hours", "24-48 hours", "> 48 hours")
 REF_PREFIXES = {"head_office": "RA", "branch": "RAB"}
 # Sign-off workflow. A draft is editable; submitting locks it and the signers approve one after
 # another in KIND_SIGNOFF_ROLES order; returning it (with a comment) unlocks it and clears the
@@ -42,6 +49,7 @@ RECOVERY_TEAMS = (
 )
 CALL_TREE_LEVELS = (1, 2, 3)
 OCCUPANT_FIELDS = (
+    "division_id",
     "floor",
     "directorate",
     "unit_name",

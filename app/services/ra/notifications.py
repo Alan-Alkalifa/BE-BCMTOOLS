@@ -1,0 +1,170 @@
+"""RA reminder emails, sent over SMTP from the sender in Administration > Email settings, like
+SCCA's: a reminder to the signer whose step is waiting, an escalation to BCM, renewal notices
+before an approved RA must be renewed and an overdue notice after.
+
+A failed email never blocks anything: it stays in the email outbox with its error.
+"""
+
+from __future__ import annotations
+
+import logging
+from html import escape
+
+from flask import current_app
+
+from ...models import RaAssessment, User
+from ..admin import mail
+from .texts import role_title
+
+logger = logging.getLogger(__name__)
+
+MODULES = {"head_office": ("RA", "ra"), "branch": ("RA Branch", "ra-branch")}
+
+
+def _module(assessment: RaAssessment) -> tuple[str, str]:
+    return MODULES[assessment.formula_version.kind]
+
+
+def _link(assessment: RaAssessment, section: str) -> str:
+    base = current_app.config["PUBLIC_BASE_URL"]
+    path = _module(assessment)[1]
+    tab = "?tab=signoff" if section == "approval" else ""
+    return f"{base}/{path}/{section}/{assessment.id}{tab}"
+
+
+def _title(assessment: RaAssessment) -> str:
+    ref = assessment.ref_no or f"{_module(assessment)[0]} #{assessment.id}"
+    return f"{ref} – {assessment.location.name} {assessment.period_year}"
+
+
+def _details(assessment: RaAssessment) -> str:
+    level = assessment.highest_residual_level or "—"
+    return (
+        f"<p><b>Building:</b> {escape(assessment.location.name)}<br>"
+        f"<b>Ref. no.:</b> {escape(assessment.ref_no or '—')}<br>"
+        f"<b>Period:</b> {assessment.period_year}<br>"
+        f"<b>Highest residual risk:</b> {escape(level)}</p>"
+    )
+
+
+def _step(assessment: RaAssessment) -> str:
+    return escape(
+        role_title(assessment.formula_version, assessment.current_signoff_role) or "the next step"
+    )
+
+
+def _who(user: User | None, fallback: str) -> str:
+    return escape((user.display_name or user.email) if user else fallback)
+
+
+def _send(
+    recipients: list[User | None],
+    subject: str,
+    html_body: str,
+    extra: list[str] | None = None,
+    actor: User | None = None,
+    related: object | None = None,
+) -> bool:
+    to = sorted(
+        {user.email for user in recipients if user is not None and user.email}
+        | {address.strip().lower() for address in (extra or []) if address and "@" in address}
+    )
+    if not to:
+        return False
+    try:
+        return bool(
+            mail.send(
+                to, subject, html_body, reply_to=actor.email if actor else None, related=related
+            )
+        )
+    except Exception as error:  # noqa: BLE001 (never block the run)
+        logger.warning("Could not send the RA email to %s: %s", to, error)
+        return False
+
+
+def reminder(
+    assessment: RaAssessment, signer: User | None, working_days: int, actor: User | None = None
+) -> bool:
+    """To the signer of the waiting step; from BCM (`actor`) when sent from the BCM board."""
+    if actor is not None:
+        lines = f"<p>{_who(actor, 'BCM')} asks you to review this risk assessment.</p>"
+        subject = f"Reminder from BCM: {_title(assessment)}"
+    else:
+        lines = (
+            f"<p>This risk assessment has waited <b>{working_days} working days</b> for your"
+            " sign-off.</p>"
+        )
+        subject = f"Reminder: {_title(assessment)} waits for you"
+    body = mail.layout(
+        _title(assessment),
+        f"{lines}<p>Your step: <b>{_step(assessment)}</b>. Please approve it or return it for"
+        f" changes.</p>{_details(assessment)}",
+        _link(assessment, "approval"),
+        "Open the sign-off",
+    )
+    return _send([signer], subject, body, actor=actor, related=assessment)
+
+
+def escalation(
+    assessment: RaAssessment,
+    signer: User | None,
+    working_days: int,
+    bcm: list[User],
+    extra: list[str],
+) -> bool:
+    body = mail.layout(
+        f"Escalation: {_title(assessment)}",
+        f"<p>The step <b>{_step(assessment)}</b> with {_who(signer, 'its signer')} has waited"
+        f" <b>{working_days} working days</b>.</p>"
+        "<p>BCM can send a reminder, or approve or return it on the signer's behalf, from"
+        " Approval &gt; BCM board.</p>" + _details(assessment),
+        _link(assessment, "approval"),
+        "Open the sign-off",
+    )
+    return _send(
+        [signer, *bcm],
+        f"Escalation: {_title(assessment)} has waited {working_days} working days",
+        body,
+        extra,
+        related=assessment,
+    )
+
+
+def _team(assessment: RaAssessment) -> list[User | None]:
+    return [assessment.lic_user, assessment.licom_user, assessment.created_by]
+
+
+def renewal_notice(assessment: RaAssessment, renewal: str, days_left: int) -> bool:
+    body = mail.layout(
+        f"Renewal due: {_title(assessment)}",
+        f"<p>The risk assessment of this building must be renewed by <b>{renewal}</b>, in"
+        f" {days_left} days.</p><p>Start the new assessment from Manage &gt; New assessment;"
+        " it can copy this one to review and update.</p>" + _details(assessment),
+        _link(assessment, "monitoring"),
+        "Open the assessment",
+    )
+    return _send(
+        _team(assessment),
+        f"{_module(assessment)[0]} renewal due in {days_left} days: {assessment.location.name}",
+        body,
+        related=assessment,
+    )
+
+
+def overdue_notice(
+    assessment: RaAssessment, renewal: str, days_overdue: int, bcm: list[User], extra: list[str]
+) -> bool:
+    body = mail.layout(
+        f"Renewal overdue: {_title(assessment)}",
+        f"<p>The risk assessment of this building was due for renewal on <b>{renewal}</b> and"
+        f" is {days_overdue} days overdue. No renewal is approved yet.</p>" + _details(assessment),
+        _link(assessment, "monitoring"),
+        "Open the assessment",
+    )
+    return _send(
+        [*_team(assessment), *bcm],
+        f"{_module(assessment)[0]} renewal overdue: {assessment.location.name}",
+        body,
+        extra,
+        related=assessment,
+    )

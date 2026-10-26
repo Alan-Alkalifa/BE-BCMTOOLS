@@ -438,6 +438,7 @@ Gmail allows a personal account about 500 recipients a day; Resend's limit depen
 | `flask mail retry` | Send queued and failed emails again |
 | `flask settings rotate-key` | Re-encrypt stored secrets after changing `SETTINGS_ENCRYPTION_KEY` |
 | `flask scca run-reminders [--ignore-window]` | Send the approval reminders, escalations and renewal notices that are due (every 30 minutes) |
+| `flask ra run-reminders [--ignore-window]` | The same for RA and RA Branch: sign-off reminders, escalations, renewal and overdue notices (every 30 minutes) |
 
 ## API reference
 
@@ -654,7 +655,7 @@ The location incident team — LIC and LICOM — is required on every assessment
 
 | | RA (`head_office`) | RA Branch (`branch`) |
 |---|---|---|
-| Location | Building: name, address | Branch: name, address, region (required) |
+| Building | Head office building: name, address, province, city, district, zip code | Branch: the same, plus region (required) |
 | Profile | Contacts and the LCP sheets | The same: contacts, occupants, recovery team and call tree |
 | LIC / LICOM | Location incident commander / alternate | The BOSM / the NRSOH |
 | Ratings | Gross and after mitigation (eleven inputs) | One risk: Historical, Probability and the four impacts after mitigation (six inputs) |
@@ -674,7 +675,8 @@ RA and RA Branch each have three menus, as SCCA does; every list takes `?kind=` 
 
 - **Monitoring** works per location: its RA in force (the latest approved one), its renewal date (the due date, else the assessment date plus one year) and the RA being worked on (a draft or one in sign-off). Filters: `q` (name or reference), `region` (branches), `level` (highest residual of the RA in force, or `none`), `state` (`approved`, `draft`, `in_signoff`, `none` = never approved). **Overview**: locations, assessed, never approved, drafts, in sign-off, overdue renewals, due in 90 days, high residual; locations by residual level; RAs approved per month (12 months). **Renewals**: overdue or due within 90 days, with counts per bucket (`overdue`, `due_30`, `due_90`). **Register**: every active location. **Bottlenecks**: every RA in sign-off by working days waiting at its current step (`step=` filters a role).
 - **Manage** lists the drafts, including those returned for changes. A record opens at `/ra/manage/{id}` (editable); Monitoring opens any RA read-only at `/ra/monitoring/{id}`; Approval opens it on the Sign-off tab at `/ra/approval/{id}`. The old `/ra`, `/ra/new` and `/ra/{id}` links redirect (`/ra/{id}` picks the section from the RA's status and what the reader may do).
-- **Approval**: **my inbox** (`/inbox`, steps whose signer is me, longest-waiting first), **coming up** (`/upcoming`, RAs where I sign a later step; 10 per page), **my history** (`/history`, what I submitted, approved or returned; `action=` filters) and the **BCM board** (`/board`, `ra.manage`: every RA in sign-off, `step=` filter; approve or return on the signer's behalf from the record).
+- **Approval**: **my inbox** (`/inbox`, steps whose signer is me, longest-waiting first), **coming up** (`/upcoming`, RAs where I sign a later step; 10 per page), **my history** (`/history`, what I submitted, approved or returned; `action=` filters) and the **BCM board** (`/board`, `ra.manage`: every RA in sign-off, `step=` filter, with the reminders sent and escalations; send the signer a reminder now with `POST /api/ra/assessments/{id}/nudge`, or approve or return on the signer's behalf from the record).
+- **Step titles.** Like SCCA, a step is shown by who signs it (`step_title`, e.g. *Location Incident Coordinator (LIC)*), taken from the assessment's configuration version (`services/ra/texts.py`); `current_step_title` does the same for the open RA of a register row and `role_title` for history rows. The Excel export uses the titles too.
 
 Working days are counted in WIB without weekends (`services/scca/workdays.py`). Every list is server-paginated (`page`, `per_page`, default 25, at most 100). The migration `d5a3c9e1f7b4` renames the *Assessments* menus to *Manage* (`/ra/manage`, `/ra-branch/manage`) and adds *Monitoring* and *Approval* to an existing database; `flask rbac sync` does the same for a fresh one.
 
@@ -716,14 +718,17 @@ Each hazard has eleven ratings: Historical occurrence, Probability of occurrence
 
 | Permission | Allows | Default roles |
 |---|---|---|
-| `ra.access` | The RA, RA Branch and Locations menus (the location register, map, crises and guidebook); opening assessments and locations; approving or returning a step assigned to you | Every default role |
+| `ra.access` | The RA, RA Branch and Location menus (the building register, map, crises and guidebook); opening assessments and buildings; approving or returning a step assigned to you | Every default role |
 | `ra.edit` | Creating and editing locations and assessments, submitting; deleting what you created | BCM Admin, BCM User |
 | `ra.manage` | Deleting any location or assessment, approving or returning on a signer's behalf, editing the crisis guidebook, deleting a crisis declared by mistake | BCM Admin |
 | `ra.crisis.declare` | Declaring, updating, closing and reopening crises | BCM Admin, BCM Management |
+| `ra.config.view` | Reading Administration > RA configuration | BCM Admin, BCM Management |
+| `ra.config.manage` | Editing the draft version, the divisions and the reminder rules; requesting the publish | BCM Admin |
+| `ra.config.publish` | Approving a publish someone else requested | BCM Admin |
 
 The codes live in `app/services/ra/access.py` and `app/services/admin/rbac.py` (`RA_GRANTS`). The migration `8f3c2d6e1a94` adds them, the grants and the RA and RA Branch menus to an existing database; `flask rbac sync` does the same for a fresh one.
 
-**Menus.** RA and RA Branch each have Monitoring, Manage and Approval. The places both share sit in a third group, **Locations**: Locations (`/locations`, one register of head office buildings and branches), Location map (`/locations/map`), Crises (`/crises`) and Crisis guidebook (`/crises/guidebook`). The migration `7b2e4d9a1c63` moves those menus out of RA into the new group (keeping a label or visibility an admin changed) and removes RA Branch > Branches; downgrading puts them back.
+**Menus.** RA and RA Branch each have Monitoring, Manage and Approval. The places both share sit in a third group, **Location**: Buildings (`/locations`, one register of head office buildings and branches), Building map (`/locations/map`), Crises (`/crises`) and Crisis guidebook (`/crises/guidebook`). The migration `7b2e4d9a1c63` moved those menus out of RA into the group (then called Locations) and removed RA Branch > Branches; `b4d8e2f6a1c3` renames its first two menus to Buildings and Building map and adds Administration > RA configuration (`/admin/ra-config`, `ra.config.view`); `d9e4a7c2b1f5` labels the group Location, as the breadcrumbs say (Home › Location › Buildings). A label an admin changed is kept. The routes and API paths keep their `locations` names.
 
 ### Sign-off workflow
 
@@ -734,7 +739,38 @@ An assessment is `draft`, `in_signoff` or `approved` (`app/services/ra/signoff.p
 3. **Approve in order.** HO: prepared by → acknowledged by (unit) → reviewed by → acknowledged by (BCM). Branch: prepared by (BOSM) → approved by (BM) → reviewed by (NRSOH). `POST …/approve` (optional comment) is allowed for the signer of the current role or someone with `ra.manage` on their behalf (403 otherwise); it records the approval time and date and who pressed it. The last approval makes the assessment `approved`, locked for good.
 4. **Return.** `POST …/return` with a required comment, by the current signer or someone with `ra.manage` (who can also reopen an approved assessment), sends it back to `draft`, clears the approvals and keeps the signers. The comment shows on the assessment until it is submitted again.
 
-Every step is kept in `ra_signoff_events`. `GET /api/ra/assessments?awaiting=me` lists the assessments whose current step is the signed-in user's; `?status=` filters by status. Only drafts can be deleted by their creator; `ra.manage` can delete any assessment. There are no e-mail notifications yet.
+Every step is kept in `ra_signoff_events`. `GET /api/ra/assessments?awaiting=me` lists the assessments whose current step is the signed-in user's; `?status=` filters by status. Only drafts can be deleted by their creator; `ra.manage` can delete any assessment. Submitting and approving send no e-mail yet; the reminders below do.
+
+### Reminders, escalation and renewal notices
+
+Like SCCA's (`app/services/ra/reminders.py`, `notifications.py`). `flask ra run-reminders` (Docker Compose runs it every 30 minutes in the `scheduler` service, after the SCCA one; on Windows without Docker, schedule it in Task Scheduler) sends what is due and records each send, so running it twice sends nothing new:
+
+- **Reminders.** A step waiting `reminder_after_days` working days (since the submission or the last approval) gets a reminder to its signer, then one every `reminder_every_days`. A reminder sent from the BCM board (`POST …/nudge`, `ra.manage`) counts as one. The count and last time are kept on the step (`ra_signoffs.reminders_sent`, `last_reminded_at`) and start over when the assessment is submitted again or returned.
+- **Escalation.** After `escalate_after_days` the signer, everyone with `ra.manage` and the extra addresses get one escalation email (`escalated_at`).
+- **Renewal notices.** The approved RA in force of each active building gets a notice `renewal_notice_days` before its renewal date (default 90, 30 and 7; the due date, else the assessment date plus a year) to its LIC, LICOM and creator, until a new assessment of the building is started; once overdue, an overdue notice every `overdue_repeat_days`, copied to BCM and the extra addresses, until a renewal is approved (`ra_notices`).
+- Emails go out on weekdays inside the sending window (`window_start_hour`–`window_end_hour`, WIB), through Administration > Email settings, and stay in the email outbox.
+
+The rules are one row in `ra_settings`, edited in RA configuration > Reminders and escalation (`GET`/`PUT /api/admin/ra-config/settings`); they are live, not part of a version.
+
+### RA configuration
+
+Administration > RA configuration (`/admin/ra-config`, `app/services/ra/admin_config.py`) works like the SCCA configuration. Each kind (RA and RA Branch) has **versions** of its configuration: one `active`, at most one `draft`, the rest `retired` (`ra_formula_versions.status`). A draft starts as a full copy of the active version of its kind; only the draft can be edited, and any edit withdraws a pending publish request. Publishing takes two people: one with `ra.config.manage` requests it, another with `ra.config.publish` approves it, and the previous active version retires. **Assessments keep the version they were created on** (`GET /api/ra/formula?version=<code>`); new ones use the active version.
+
+| Tab | What | Versioned |
+|---|---|---|
+| Versions | Name and notes of the draft; who started, requested and published each version; how many assessments use it | — |
+| Hazards and guides | Hazard groups (name, English label) and the Type of Hazard in each (short and full name), in order; the rating guides of ratings 1–5 per scale; the mitigation strategy examples. Hazard codes are kept (crises and the guidebook refer to them); a new hazard or group gets the next free code of its kind | Yes |
+| Sign-off roles | The label and title (who signs) of each role. The roles and their order are fixed by the workbook | Yes |
+| Statements and notes | Building type description (Building Data Entry), hazards introduction, instructions, the sign-off statement and the CIM note of the Risk Summary, each in Indonesian and English. An empty text uses the default (`services/ra/texts.py`) | Yes |
+| Divisions | The division list (below) | No |
+| Reminders and escalation | The reminder rules (above) | No |
+| Changes | What the version changes against the one it was copied from (`…/diff`) | — |
+
+The risk matrix is not edited here. Every change is in the audit log (`ra.config_draft_started`, `ra.config_changed`, `ra.config_publish_requested`, `ra.config_publish_withdrawn`, `ra.config_published`, `ra.config_discarded`, `ra.division_*`, `ra.settings_updated`).
+
+### Divisions
+
+The units working in a building are picked from a **division list** (`ra_divisions`: name, MTD band `0-4 hours` … `> 48 hours`, critical rating — the SCCA categories Critical, Very Important, Important, Necessary, Other). A building's unit (`ra_location_occupants.division_id`) takes the division's name and MTD; its critical rating is shown from the division. Renaming a division or changing its MTD in RA configuration updates every building that lists it. Anyone with `ra.edit` can add a division while adding a unit to a building (`POST /api/ra/divisions`; its MTD and rating are set then, once). A division in use can only be made inactive. Units typed before the list existed keep their name until a division is picked.
 
 ### Location map and crises
 
@@ -763,20 +799,23 @@ Before filling, a copy of each template is cleaned of what belongs to the sample
 
 ### Formula versions
 
-Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), the risk matrix and the suggested mitigation strategies (Table 4) are stored in `ra_formula_versions` and its child tables. The migration `2026_10_19_0350-5b7e3d2c9a41_seed_ra_formula_2025_r4` loads `migrations/data/ra_formula_v2025_4.json`, extracted from the workbook. Hazards have stable codes (`H01`–`H33`), so "copy from the previous assessment" also works across versions. RA Branch has its own version, `branch-2025-r4`, seeded by `2026_10_20_0310-3fa9b6e0c172_seed_ra_branch_formula_2025_r4` from `migrations/data/ra_formula_branch_v2025_4.json` (the HO hazards and Lampiran tables, which are identical in both workbooks, with the branch short names, instructions, sign-off statement, CIM note and matrix). Each kind has one active version.
+These are the RA configuration versions above. Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), the risk matrix and the suggested mitigation strategies (Table 4) are stored in `ra_formula_versions` and its child tables. The migration `2026_10_19_0350-5b7e3d2c9a41_seed_ra_formula_2025_r4` loads `migrations/data/ra_formula_v2025_4.json`, extracted from the workbook. Hazards have stable codes (`H01`–`H33`), so "copy from the previous assessment" also works across versions. RA Branch has its own version, `branch-2025-r4`, seeded by `2026_10_20_0310-3fa9b6e0c172_seed_ra_branch_formula_2025_r4` from `migrations/data/ra_formula_branch_v2025_4.json` (the HO hazards and Lampiran tables, which are identical in both workbooks, with the branch short names, instructions, sign-off statement, CIM note and matrix). Each kind has one active version.
 
 ### Tables
 
 | Table | Contents |
 |---|---|
-| `ra_formula_versions` | Code, kind, name, active flag, instructions, sign-off statement, risk summary note |
-| `ra_locations` | Kind, name (unique per kind), address, region (branches), map pin (`latitude`, `longitude`, WGS 84, six decimals, both or neither), active flag |
+| `ra_formula_versions` | Code, kind, name, status (draft / active / retired) and active flag, notes, copied from, started / requested / published by and when; instructions, sign-off statement and CIM note (Indonesian and English), hazards introduction, building type description, sign-off role labels and titles (JSON) |
+| `ra_divisions` | The division list: name (unique), MTD band, critical rating, active flag |
+| `ra_settings` | The reminder rules (one row): on/off, first reminder, repeat, escalation, extra addresses, renewal notice days, overdue repeat, sending window |
+| `ra_notices` | Each renewal or overdue notice sent for an approved assessment |
+| `ra_locations` | Kind, name (unique per kind), address, province, city, district, zip code, region (branches), map pin (`latitude`, `longitude`, WGS 84, six decimals, both or neither), active flag |
 | `ra_assessments` | Location, period, `RA-<period>-NNNN` / `RAB-<period>-NNNN` reference, dates, LIC/LICOM, result snapshot (rated count, highest gross and residual level, completed at), sign-off status, current role, submitted / approved / returned (with comment) |
 | `ra_ratings` | One row per hazard: the eleven ratings (0 = N/A, `NULL` = empty), mitigation, action plan, CIM reference, computed gross and residual ratings and levels |
-| `ra_signoffs` | One row per role — HO: prepared by (LIC), acknowledged by (unit), reviewed by (Alt. LICOM), acknowledged by (BCM); branch: prepared by (BOSM), approved by (BM), reviewed by (NRSOH) — with the assigned signer (`users`), designation, and the approval (time, date, who pressed it, comment) |
+| `ra_signoffs` | One row per role — HO: prepared by (LIC), acknowledged by (unit), reviewed by (Alt. LICOM), acknowledged by (BCM); branch: prepared by (BOSM), approved by (BM), reviewed by (NRSOH) — with the assigned signer (`users`), designation, the approval (time, date, who pressed it, comment) and the reminder clock (reminders sent, last reminded, escalated) |
 | `ra_signoff_events` | Sign-off history: submitted, approved (per role), returned, with user, comment and time |
 | `ra_location_contacts` | Section B: floor wardens, hospital, police, fire brigade, other |
-| `ra_location_occupants` | Section C (floor, directorate, unit, company, employees, disabled, pregnant and due dates, shift work) and Section F (MTD, BCP yes/no, alternate work location yes/no, remarks) for the same unit |
+| `ra_location_occupants` | Section C (division from the list, floor, directorate, unit name, company, employees, disabled, pregnant and due dates, shift work) and Section F (MTD, BCP yes/no, alternate work location yes/no, remarks) for the same unit |
 | `ra_location_recovery_team` | Team (Location Recovery Team = level 1; Damage Assessment, Emergency Response and Core Support teams = level 2), role, name, mobile, home phone |
 | `ra_location_call_tree` | Level 1–3, caller, contact, division, mobile, home phone |
 | `ra_crisis_events` | `CR-<year>-NNNN`, hazard code, location (optional), point, radius in metres, description, start, open/closed, closed by/at with a note, declared by |
@@ -787,7 +826,9 @@ Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), th
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/ra/formula` | Active version of a kind (`?kind=branch`; default `head_office`): its inputs, sign-off roles, categories, hazards, rating guides, matrix and mitigation examples |
+| `GET` | `/api/ra/formula` | Active version of a kind (`?kind=branch`; default `head_office`), or `?version=<code>` (the one an assessment was created on): its inputs, sign-off roles with labels and titles, categories, hazards, rating guides, matrix, mitigation examples and texts |
+| `GET` | `/api/ra/building-types` | Head office building and branch, with the description RA configuration gives each |
+| `GET` / `POST` | `/api/ra/divisions` | The active divisions / add one while adding a unit to a building (`ra.edit`) |
 | `POST` | `/api/ra/calculate` | Preview hazard results, issues and warnings without saving (`?kind=`) |
 | `GET` | `/api/ra/map-settings` | Tile server URL, attribution and max zoom for the location maps |
 | `GET` / `POST` | `/api/ra/locations` | List (`kind` — `head_office` by default, `branch`, or `all` for both; `q`, `region`, `active`; `page`/`per_page` to page it, otherwise every match) / create (`kind`, `region` for branches) |
@@ -803,6 +844,7 @@ Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), th
 | `POST` | `/api/ra/assessments/{id}/submit` | Submit a complete draft with every signer assigned |
 | `POST` | `/api/ra/assessments/{id}/approve` | Approve the current step (its signer or `ra.manage`) |
 | `POST` | `/api/ra/assessments/{id}/return` | Back to draft with a comment (current signer or `ra.manage`) |
+| `POST` | `/api/ra/assessments/{id}/nudge` | Email the waiting signer a reminder now (`ra.manage`, BCM board) |
 | `GET` | `/api/ra/monitoring/overview` | Monitoring cards and charts (`kind`, `q`, `region`, `level`, `state`) |
 | `GET` | `/api/ra/monitoring/renewals`, `/register` | Locations with their RA in force, renewal date and open RA (same filters, paginated; renewals with `counts` per bucket) |
 | `GET` | `/api/ra/monitoring/bottlenecks` | RAs in sign-off by working days waiting (`kind`, `q`, `step`, paginated) |
@@ -816,6 +858,14 @@ Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), th
 | `POST` | `/api/ra/crises/{id}/notes`, `/close`, `/reopen` | Add an update (`ra.access`) / close / reopen (`ra.crisis.declare`) |
 | `GET` | `/api/ra/playbook` | The crisis guidebook: every hazard with its steps |
 | `PUT` | `/api/ra/playbook/{code}` | Replace one hazard's steps (`ra.manage`) |
+| `GET` / `POST` | `/api/admin/ra-config/versions` | RA configuration versions of both kinds (`ra.config.view`) / start the draft of a kind (`ra.config.manage`) |
+| `GET` / `PATCH` / `DELETE` | `/api/admin/ra-config/versions/{code}` | One version with what blocks its publish and what the user can do / rename the draft / discard it |
+| `PUT` | `/api/admin/ra-config/versions/{code}/hazards`, `/guides`, `/mitigation-examples`, `/roles`, `/texts` | Edit the draft (`ra.config.manage`) |
+| `GET` | `/api/admin/ra-config/versions/{code}/diff` | Changes against the version it was copied from (`?against=`) |
+| `POST` | `/api/admin/ra-config/versions/{code}/request-publish`, `/withdraw-request`, `/publish` | The four-eyes publish (`ra.config.manage`, then `ra.config.publish` by someone else) |
+| `GET` / `POST` | `/api/admin/ra-config/divisions` | Every division with how many building units use it / add one |
+| `PATCH` / `DELETE` | `/api/admin/ra-config/divisions/{id}` | Change (the buildings' units follow) / delete one nobody uses |
+| `GET` / `PUT` | `/api/admin/ra-config/settings` | The reminder rules |
 
 ## Database and migrations
 

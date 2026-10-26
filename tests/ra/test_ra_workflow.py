@@ -207,7 +207,7 @@ def test_excel_exports(ra, portfolio):
     sheet = openpyxl.load_workbook(io.BytesIO(response.data)).active
     assert sheet["A1"].value == "RA Register"
     assert sheet["A2"].value == "Filters: Status none"
-    assert sheet["A5"].value == "Location"
+    assert sheet["A5"].value == "Building"
     assert [sheet.cell(row, 1).value for row in range(6, sheet.max_row + 1)] == [
         "Graha",
         "Menara",

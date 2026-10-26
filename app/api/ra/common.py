@@ -28,6 +28,10 @@ LOCATION_FIELDS = (
     "kind",
     "name",
     "address",
+    "province",
+    "city",
+    "district",
+    "zip_code",
     "region",
     "latitude",
     "longitude",
@@ -255,7 +259,13 @@ def location_detail(location: RaLocation) -> dict:
         "can_delete": can_delete(location, locations),
         "assessments": [summary(row) for row in location.assessments],
         "contacts": [pick(row, CONTACT_FIELDS) for row in location.contacts],
-        "occupants": [pick(row, ("seq", *OCCUPANT_FIELDS)) for row in location.occupants],
+        "occupants": [
+            {
+                **pick(row, ("seq", *OCCUPANT_FIELDS)),
+                "critical_rating": row.division.critical_rating if row.division else None,
+            }
+            for row in location.occupants
+        ],
         "occupant_summary": locations.occupant_summary(location),
         "recovery_team": [
             pick(row, ("seq", *RECOVERY_TEAM_FIELDS)) for row in location.recovery_team

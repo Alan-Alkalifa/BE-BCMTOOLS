@@ -19,6 +19,7 @@ from ...schemas.ra import (
     RecoveryTeamMemberIn,
 )
 from ..common import blank
+from . import divisions
 from .access import is_manager
 
 
@@ -42,6 +43,8 @@ def location_query(
             RaLocation.name.ilike(term)
             | RaLocation.address.ilike(term)
             | RaLocation.region.ilike(term)
+            | RaLocation.city.ilike(term)
+            | RaLocation.province.ilike(term)
         )
     if active is not None:
         query = query.where(RaLocation.is_active == active)
@@ -106,7 +109,20 @@ def set_contacts(location: RaLocation, items: list[ContactIn], user: User | None
 
 def set_occupants(location: RaLocation, items: list[OccupantIn], user: User | None):
     errors = {}
+    used = {row.division_id for row in location.occupants if row.division_id}
+    rows = []
     for index, item in enumerate(items):
+        values = item.model_dump()
+        if item.division_id is not None:
+            # The unit is a division from the list: its name and MTD follow the division.
+            field = f"occupants.{index}.division_id"
+            division = divisions.resolve(item.division_id, field)
+            if not division.is_active and division.id not in used:
+                errors[field] = "This division is no longer used. Pick another one."
+            values["unit_name"], values["mtd"] = division.name, division.mtd
+        elif blank(item.unit_name):
+            errors[f"occupants.{index}.unit_name"] = "Pick the division."
+        rows.append(RaOccupantUnit(seq=index + 1, **values))
         for field in ("disabled_count", "pregnant_count"):
             value = getattr(item, field)
             if (
@@ -119,9 +135,7 @@ def set_occupants(location: RaLocation, items: list[OccupantIn], user: User | No
                 )
     if errors:
         raise ValidationFailed(errors)
-    location.occupants = [
-        RaOccupantUnit(seq=index + 1, **item.model_dump()) for index, item in enumerate(items)
-    ]
+    location.occupants = rows
     return _save(location, user)
 
 
@@ -185,7 +199,7 @@ def _check_name(kind: str, name: str, exclude_id: int | None = None) -> None:
     if exclude_id is not None:
         query = query.where(RaLocation.id != exclude_id)
     if db.session.scalar(query) is not None:
-        noun = "branch" if kind == "branch" else "location"
+        noun = "branch" if kind == "branch" else "building"
         raise ValidationFailed({"name": f"A {noun} with this name already exists."})
 
 

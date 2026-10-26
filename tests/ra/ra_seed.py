@@ -64,6 +64,7 @@ def seed_ra_formula(kind: str = "head_office") -> RaFormulaVersion:
     SEED = SEEDS[kind]  # noqa: N806
     version = RaFormulaVersion(
         is_active=True,
+        status="active",
         instructions="\n".join(SEED["instructions"]),
         signoff_statement=SEED["signoff_statement"],
         risk_summary_note=SEED["risk_summary_note"],

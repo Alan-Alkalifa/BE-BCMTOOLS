@@ -18,6 +18,7 @@ def register_commands(app: Flask) -> None:
     app.cli.add_command(mail_group)
     app.cli.add_command(settings_group)
     app.cli.add_command(scca_group)
+    app.cli.add_command(ra_group)
 
 
 @click.group("rbac", help="Roles, permissions and menus.")
@@ -208,6 +209,34 @@ def scca_run_reminders(now_text: str | None, ignore_window: bool):
     from datetime import datetime
 
     from .services.scca import reminders
+
+    now = datetime.fromisoformat(now_text) if now_text else None
+    result = reminders.run(now, ignore_window=ignore_window)
+    if result.skipped:
+        click.echo(f"Nothing sent: {result.skipped}")
+        return
+    click.echo(
+        f"{result.reminded} reminders, {result.escalated} escalations, "
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+    )
+
+
+@click.group("ra", help="RA reminders, escalation and renewal notices.")
+def ra_group():
+    pass
+
+
+@ra_group.command(
+    "run-reminders",
+    help="Send the RA sign-off reminders, escalations and renewal notices that are due. Safe "
+    "to run often (every 30 minutes): nothing is sent twice.",
+)
+@click.option("--now", "now_text", default=None, help="Pretend it is this UTC time (testing).")
+@click.option("--ignore-window", is_flag=True, help="Send outside the weekday sending window.")
+def ra_run_reminders(now_text: str | None, ignore_window: bool):
+    from datetime import datetime
+
+    from .services.ra import reminders
 
     now = datetime.fromisoformat(now_text) if now_text else None
     result = reminders.run(now, ignore_window=ignore_window)

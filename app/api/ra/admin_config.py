@@ -1,0 +1,215 @@
+"""Administration > RA configuration: versions per kind (hazards and guides, sign-off roles,
+statements and notes), the division list and the reminder and escalation rules."""
+
+from __future__ import annotations
+
+from flask import jsonify, request
+
+from ...auth import current_permissions, current_user, require_permission
+from ...schemas.ra import (
+    DivisionIn,
+    DivisionUpdate,
+    DraftCreate,
+    GuidesIn,
+    HazardsIn,
+    MitigationExamplesIn,
+    RolesIn,
+    SettingsIn,
+    TextsIn,
+    VersionUpdate,
+)
+from ...services.ra import admin_config, divisions, texts
+from .. import api_bp
+from .common import body
+from .config import formula_payload
+
+BASE = "/admin/ra-config"
+VIEW, MANAGE, PUBLISH = "ra.config.view", "ra.config.manage", "ra.config.publish"
+
+
+def _view(version) -> dict:
+    permissions = current_permissions()
+    user = current_user()
+    draft = version.status == "draft"
+    requested = version.requested_by_id is not None
+    return {
+        **formula_payload(version),
+        **admin_config.meta(version),
+        # What is stored (empty when the default is used) and the defaults, for the editor.
+        "stored_texts": {field: getattr(version, field) for field in texts.TEXT_FIELDS},
+        "default_texts": texts.DEFAULTS.get(version.kind, {}),
+        "default_roles": [
+            {"role": role, "label": label, "title": title}
+            for role, (label, title) in texts.DEFAULT_ROLES[version.kind].items()
+        ],
+        "problems": admin_config.problems(version) if draft else [],
+        "can": {
+            "edit": draft and MANAGE in permissions,
+            "request_publish": draft and not requested and MANAGE in permissions,
+            "withdraw_request": draft and requested and MANAGE in permissions,
+            "publish": (
+                draft
+                and requested
+                and PUBLISH in permissions
+                and user is not None
+                and user.id != version.requested_by_id
+            ),
+            "discard": draft and MANAGE in permissions,
+        },
+    }
+
+
+@api_bp.get(f"{BASE}/versions")
+@require_permission(VIEW)
+def ra_config_versions():
+    kind = request.args.get("kind") or None
+    items = admin_config.versions(kind)
+    manage = MANAGE in current_permissions()
+    return jsonify(
+        items=items,
+        can_start_draft={
+            k: manage and not any(row["status"] == "draft" and row["kind"] == k for row in items)
+            for k in ("head_office", "branch")
+        },
+    )
+
+
+@api_bp.post(f"{BASE}/versions")
+@require_permission(MANAGE)
+def ra_config_start_draft():
+    data = body(DraftCreate)
+    draft = admin_config.start_draft(data.kind, current_user(), data.code, data.name, data.notes)
+    return jsonify(_view(draft)), 201
+
+
+@api_bp.get(f"{BASE}/versions/<code>")
+@require_permission(VIEW)
+def ra_config_version(code: str):
+    return jsonify(_view(admin_config.get(code)))
+
+
+@api_bp.patch(f"{BASE}/versions/<code>")
+@require_permission(MANAGE)
+def ra_config_update_version(code: str):
+    version = admin_config.update_meta(admin_config.get(code), body(VersionUpdate), current_user())
+    return jsonify(_view(version))
+
+
+@api_bp.delete(f"{BASE}/versions/<code>")
+@require_permission(MANAGE)
+def ra_config_discard(code: str):
+    admin_config.discard(admin_config.get(code), current_user())
+    return "", 204
+
+
+@api_bp.put(f"{BASE}/versions/<code>/hazards")
+@require_permission(MANAGE)
+def ra_config_set_hazards(code: str):
+    version = admin_config.set_hazards(admin_config.get(code), body(HazardsIn), current_user())
+    return jsonify(_view(version))
+
+
+@api_bp.put(f"{BASE}/versions/<code>/guides")
+@require_permission(MANAGE)
+def ra_config_set_guides(code: str):
+    version = admin_config.set_guides(admin_config.get(code), body(GuidesIn), current_user())
+    return jsonify(_view(version))
+
+
+@api_bp.put(f"{BASE}/versions/<code>/mitigation-examples")
+@require_permission(MANAGE)
+def ra_config_set_mitigation_examples(code: str):
+    version = admin_config.set_mitigation_examples(
+        admin_config.get(code), body(MitigationExamplesIn), current_user()
+    )
+    return jsonify(_view(version))
+
+
+@api_bp.put(f"{BASE}/versions/<code>/roles")
+@require_permission(MANAGE)
+def ra_config_set_roles(code: str):
+    version = admin_config.set_roles(admin_config.get(code), body(RolesIn), current_user())
+    return jsonify(_view(version))
+
+
+@api_bp.put(f"{BASE}/versions/<code>/texts")
+@require_permission(MANAGE)
+def ra_config_set_texts(code: str):
+    version = admin_config.set_texts(admin_config.get(code), body(TextsIn), current_user())
+    return jsonify(_view(version))
+
+
+@api_bp.get(f"{BASE}/versions/<code>/diff")
+@require_permission(VIEW)
+def ra_config_diff(code: str):
+    other = request.args.get("against")
+    return jsonify(
+        admin_config.diff(admin_config.get(code), admin_config.get(other) if other else None)
+    )
+
+
+@api_bp.post(f"{BASE}/versions/<code>/request-publish")
+@require_permission(MANAGE)
+def ra_config_request_publish(code: str):
+    return jsonify(_view(admin_config.request_publish(admin_config.get(code), current_user())))
+
+
+@api_bp.post(f"{BASE}/versions/<code>/withdraw-request")
+@require_permission(MANAGE)
+def ra_config_withdraw_request(code: str):
+    return jsonify(_view(admin_config.withdraw_request(admin_config.get(code), current_user())))
+
+
+@api_bp.post(f"{BASE}/versions/<code>/publish")
+@require_permission(PUBLISH)
+def ra_config_publish(code: str):
+    return jsonify(_view(admin_config.publish(admin_config.get(code), current_user())))
+
+
+# --- divisions ------------------------------------------------------------------------------
+
+
+@api_bp.get(f"{BASE}/divisions")
+@require_permission(VIEW)
+def ra_config_divisions():
+    used = divisions.usage()
+    rows = divisions.list_divisions(active=None)
+    return jsonify(items=[divisions.view(row, used.get(row.id, 0)) for row in rows])
+
+
+@api_bp.post(f"{BASE}/divisions")
+@require_permission(MANAGE)
+def ra_config_create_division():
+    division = divisions.create(body(DivisionIn), current_user())
+    return jsonify(divisions.view(division, 0)), 201
+
+
+@api_bp.patch(f"{BASE}/divisions/<int:division_id>")
+@require_permission(MANAGE)
+def ra_config_update_division(division_id: int):
+    division = divisions.update(divisions.get(division_id), body(DivisionUpdate), current_user())
+    return jsonify(divisions.view(division, divisions.usage().get(division.id, 0)))
+
+
+@api_bp.delete(f"{BASE}/divisions/<int:division_id>")
+@require_permission(MANAGE)
+def ra_config_delete_division(division_id: int):
+    divisions.delete(divisions.get(division_id), current_user())
+    return "", 204
+
+
+# --- reminder and escalation rules ----------------------------------------------------------
+
+
+@api_bp.get(f"{BASE}/settings")
+@require_permission(VIEW)
+def ra_config_settings():
+    row = admin_config.settings()
+    return jsonify(admin_config.settings_view(row))
+
+
+@api_bp.put(f"{BASE}/settings")
+@require_permission(MANAGE)
+def ra_config_set_settings():
+    row = admin_config.set_settings(body(SettingsIn), current_user())
+    return jsonify(admin_config.settings_view(row))

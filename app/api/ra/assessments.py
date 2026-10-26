@@ -10,7 +10,7 @@ from ...extensions import db
 from ...models import RaLocation
 from ...models.ra import LEVELS, STATUSES
 from ...schemas.ra import ApproveIn, AssessmentCreate, AssessmentUpdate, RatingsIn, ReturnIn
-from ...services.ra import assessments, reports, signoff
+from ...services.ra import assessments, reminders, reports, signoff
 from ...services.ra.access import ACCESS, EDIT, MANAGE
 from .. import api_bp
 from .common import body, can_delete, detail, get_assessment, kind_arg, require_version, summary
@@ -132,6 +132,17 @@ def ra_return_assessment(assessment_id: int):
     except signoff.NotAllowed:
         abort(403)
     return jsonify(detail(assessment))
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/nudge")
+@require_permission(MANAGE)
+def ra_nudge_assessment(assessment_id: int):
+    """BCM board: email the signer of the waiting step now. It counts as a reminder."""
+    assessment = get_assessment(assessment_id)
+    if assessment.status != "in_signoff":
+        raise Conflict("Only an assessment in sign-off can be nudged.")
+    sent = reminders.nudge(assessment, current_user())
+    return jsonify(sent=sent, assessment=detail(assessment))
 
 
 @api_bp.delete("/ra/assessments/<int:assessment_id>")
