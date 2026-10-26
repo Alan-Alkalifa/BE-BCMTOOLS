@@ -5,7 +5,7 @@ import pytest
 
 from app.models import AuditEvent
 from tests.conftest import ALAN, RINA, sign_in
-from tests.ra.ra_seed import seed_ra_formula
+from tests.ra.ra_seed import ADDRESS, seed_ra_formula
 from tests.ra.test_ra_signoff import act, assign, complete_assessment, ho_signers
 
 LOCATIONS = "/api/ra/locations"
@@ -24,7 +24,7 @@ def as_rina(client, roles=("bcm_management",)):
 
 
 def test_a_new_building_waits_for_someone_elses_approval(ra):
-    created = ra.post(LOCATIONS, json={"name": "Menara Sentraya"})
+    created = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara Sentraya"})
     assert created.status_code == 201
     building = created.json
     url = f"{LOCATIONS}/{building['id']}"
@@ -78,7 +78,7 @@ def test_a_new_building_waits_for_someone_elses_approval(ra):
 
 
 def test_a_rejected_building_is_fixed_and_submitted_again(ra):
-    building = ra.post(LOCATIONS, json={"name": "Menara Sentraya"}).json
+    building = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara Sentraya"}).json
     url = f"{LOCATIONS}/{building['id']}"
     rina = as_rina(ra)
     assert rina.post(f"{url}/reject", json={"note": ""}).status_code == 422
@@ -95,7 +95,7 @@ def test_a_rejected_building_is_fixed_and_submitted_again(ra):
 
 
 def test_making_a_building_inactive_waits_for_approval(ra):
-    building = ra.post(LOCATIONS, json={"name": "Menara Sentraya"}).json
+    building = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara Sentraya"}).json
     url = f"{LOCATIONS}/{building['id']}"
     as_rina(ra).post(f"{url}/approve", json={})
 

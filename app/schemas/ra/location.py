@@ -8,18 +8,26 @@ from ...models.ra import CALL_TREE_LEVELS, CONTACT_KINDS, KINDS, RECOVERY_TEAMS
 from .types import Count, Latitude, Long, Longitude, Medium, Name, Required, Schema, Short, text
 
 ZipCode = Annotated[
-    str, StringConstraints(strip_whitespace=True, max_length=10, pattern=r"^[0-9A-Za-z -]*$")
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=10, pattern=r"^[0-9A-Za-z -]+$"
+    ),
 ]
+# Building Data Entry: every field is required (the region is no longer asked for).
+Address = text(20_000, min_length=1)
 
 
 class LocationCreate(Schema):
+    """Building Data Entry: the name and the full address are required. The region is
+    optional (kept for branches added before it was dropped from the form)."""
+
     kind: Literal[KINDS] = "head_office"
     name: Required
-    address: Long | None = None
-    province: Name | None = None
-    city: Name | None = None
-    district: Name | None = None
-    zip_code: ZipCode | None = None
+    address: Address
+    province: Required
+    city: Required
+    district: Required
+    zip_code: ZipCode
     region: Name | None = None
     latitude: Latitude | None = None
     longitude: Longitude | None = None
@@ -31,11 +39,11 @@ class LocationUpdate(Schema):
     is set or cleared as a pair: latitude and longitude together."""
 
     name: Required = None
-    address: Long | None = None
-    province: Name | None = None
-    city: Name | None = None
-    district: Name | None = None
-    zip_code: ZipCode | None = None
+    address: Address = None
+    province: Required = None
+    city: Required = None
+    district: Required = None
+    zip_code: ZipCode = None
     region: Name | None = None
     latitude: Latitude | None = None
     longitude: Longitude | None = None

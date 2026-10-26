@@ -17,6 +17,14 @@ from app.models.ra import NOT_APPLICABLE, PLAYBOOK_PHASES, RATING_INPUTS, RATING
 from app.services.ra.calculator import RiskConfig
 
 ROOT = Path(__file__).resolve().parents[2]
+# Building Data Entry needs the full address.
+ADDRESS = {
+    "address": "Jl. Jend. Sudirman Kav. 25",
+    "province": "DKI Jakarta",
+    "city": "Jakarta Selatan",
+    "district": "Setiabudi",
+    "zip_code": "12920",
+}
 
 
 def approve_location(location: dict) -> dict:

@@ -83,7 +83,6 @@ def page_locations(kind, q, active, region, approval, page: int, per_page: int):
 
 def create(data: LocationCreate, user: User | None) -> RaLocation:
     _check_name(data.kind, data.name)
-    _check_region(data.kind, data.region)
     _check_pin(data.latitude, data.longitude)
     location = RaLocation(**data.model_dump(), created_by=user, updated_by=user)
     # A new building waits for someone else's approval (four-eyes).
@@ -97,8 +96,6 @@ def create(data: LocationCreate, user: User | None) -> RaLocation:
 def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaLocation:
     if "name" in data.model_fields_set:
         _check_name(location.kind, data.name, exclude_id=location.id)
-    if "region" in data.model_fields_set:
-        _check_region(location.kind, data.region)
     pin = data.model_fields_set & {"latitude", "longitude"}
     if pin:
         if pin != {"latitude", "longitude"}:
@@ -358,9 +355,3 @@ def _check_pin(latitude: float | None, longitude: float | None) -> None:
     if (latitude is None) != (longitude is None):
         field = "longitude" if longitude is None else "latitude"
         raise ValidationFailed({field: "Set both latitude and longitude, or neither."})
-
-
-def _check_region(kind: str, region: str | None) -> None:
-    # Section A of the branch workbook: Nama Region Cabang.
-    if kind == "branch" and blank(region):
-        raise ValidationFailed({"region": "Required."})

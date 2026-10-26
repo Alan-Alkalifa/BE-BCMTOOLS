@@ -3,7 +3,13 @@ import pytest
 from app.extensions import db
 from app.models import RaAssessment, RaLocation, RaRating
 from tests.conftest import ALAN, RINA, make_user, sign_in
-from tests.ra.ra_seed import SAMPLE, approve_location, sample_ratings_body, seed_ra_formula
+from tests.ra.ra_seed import (
+    ADDRESS,
+    SAMPLE,
+    approve_location,
+    sample_ratings_body,
+    seed_ra_formula,
+)
 from tests.ra.test_ra_calculator import GROSS_HEAT_MAP, RESIDUAL_HEAT_MAP
 
 ASSESSMENTS = "/api/ra/assessments"
@@ -26,7 +32,7 @@ def ra(signed_in):
 
 
 def create_location(client, name=SAMPLE["location"]["name"], **fields):
-    body = {"name": name, "address": SAMPLE["location"]["address"], **fields}
+    body = {**ADDRESS, "name": name, "address": SAMPLE["location"]["address"], **fields}
     response = client.post("/api/ra/locations", json=body)
     assert response.status_code == 201, response.json
     return approve_location(response.json)
@@ -106,7 +112,7 @@ def test_calculate_rejects_bad_input(ra):
 def test_locations_crud(ra):
     location = create_location(ra)
     assert location["assessment_count"] == 0
-    duplicate = ra.post("/api/ra/locations", json={"name": "griya cimb niaga 2"})
+    duplicate = ra.post("/api/ra/locations", json={**ADDRESS, "name": "griya cimb niaga 2"})
     assert duplicate.status_code == 422
     assert "name" in duplicate.json["details"]
 
@@ -131,7 +137,7 @@ def test_locations_crud(ra):
     assert [r["name"] for r in ra.get("/api/ra/locations?active=true").json["items"]] == [
         "Griya CIMB Niaga 2"
     ]
-    assert ra.put(url, json={"name": "Griya CIMB Niaga 2"}).status_code == 422
+    assert ra.put(url, json={**ADDRESS, "name": "Griya CIMB Niaga 2"}).status_code == 422
     assert ra.delete(url).status_code == 204
     assert ra.get(url).status_code == 404
 
@@ -465,7 +471,7 @@ def test_location_pin(ra):
     out_of_range = ra.put(url, json={"latitude": -95, "longitude": 106.7})
     assert out_of_range.status_code == 422
     assert "latitude" in out_of_range.json["details"]
-    created = ra.post("/api/ra/locations", json={"name": "Half", "longitude": 106.7})
+    created = ra.post("/api/ra/locations", json={**ADDRESS, "name": "Half", "longitude": 106.7})
     assert created.json["details"] == {"latitude": "Set both latitude and longitude, or neither."}
 
     cleared = ra.put(url, json={"latitude": None, "longitude": None}).json

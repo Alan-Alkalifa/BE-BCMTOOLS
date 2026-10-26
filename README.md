@@ -680,7 +680,7 @@ The location incident team — LIC and LICOM — is required on every assessment
 
 | | RA (`head_office`) | RA Branch (`branch`) |
 |---|---|---|
-| Building | Head office building: name, address, province, city, district, zip code | Branch: the same, plus region (required) |
+| Building | Head office building: name, address, province, city, district, zip code (all required) | Branch: the same; the region is optional and no longer asked for |
 | Profile | Contacts and the LCP sheets | The same: contacts, occupants, recovery team and call tree |
 | LIC / LICOM | Location incident commander / alternate | The BOSM / the NRSOH |
 | Ratings | Gross and after mitigation (eleven inputs) | One risk: Historical, Probability and the four impacts after mitigation (six inputs) |
