@@ -264,6 +264,7 @@ def location_summary(location: RaLocation) -> dict:
     return {
         **pick(location, LOCATION_FIELDS),
         "approval": location_approval(location),
+        "approval_can": locations.approval_actions(location, current_user(), current_permissions()),
         "assessment_count": len(location.assessments),
         "latest_assessment": summary(latest) if latest else None,
         "updated_at": json_value(location.updated_at),
@@ -274,7 +275,6 @@ def location_detail(location: RaLocation) -> dict:
     return {
         **location_summary(location),
         "can_delete": can_delete(location, locations),
-        "approval_can": locations.approval_actions(location, current_user(), current_permissions()),
         "assessments": [summary(row) for row in location.assessments],
         "contacts": [pick(row, CONTACT_FIELDS) for row in location.contacts],
         "occupants": [

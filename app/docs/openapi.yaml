@@ -65,8 +65,8 @@ tags:
       (`page`, `per_page`, 25 by default). Needs `ra.access`.
   - name: RA location map
     description: |
-      One map of every head office building and branch, crisis events and the crisis
-      guidebook. A crisis is a hazard (H01-H33) at a point with an affected radius; it shows on
+      One map of every head office building and branch, incidents and the incident
+      guidebook. An incident is a hazard (H01-H33) at a point with an affected radius; it shows on
       the map until it is closed, and its history is kept. Declaring, updating and closing needs
       `ra.crisis.declare`; editing the guidebook `ra.manage`.
   - name: Administration
@@ -4200,16 +4200,16 @@ paths:
   /api/ra/map:
     get:
       tags: [RA location map]
-      summary: Every pinned building and branch, and the open crises
+      summary: Every pinned building and branch, and the open incidents
       description: |
         Active head office buildings and branches with a map pin, each with its latest RA, the
-        open crisis events (with how many places each affects), and how many active locations
+        open incidents (with how many places each affects), and how many active locations
         still have no pin. Needs `ra.access`.
       security:
         - sessionCookie: []
       responses:
         "200":
-          description: The places and open crises.
+          description: The places and open incidents.
           content:
             application/json:
               schema:
@@ -4249,7 +4249,7 @@ paths:
   /api/ra/crises:
     get:
       tags: [RA location map]
-      summary: List crisis events (the crisis history)
+      summary: List incidents (the incident history)
       description: Newest start first. Needs `ra.access`.
       security:
         - sessionCookie: []
@@ -4269,7 +4269,7 @@ paths:
           schema: { type: integer, default: 20, maximum: 100 }
       responses:
         "200":
-          description: A page of crises.
+          description: A page of incidents.
           content:
             application/json:
               schema:
@@ -4286,7 +4286,7 @@ paths:
           $ref: "#/components/responses/Forbidden"
     post:
       tags: [RA location map]
-      summary: Declare a crisis
+      summary: Declare an incident
       description: |
         Needs `ra.crisis.declare`. The point is the location's pin (`location_id`) or explicit
         `latitude` and `longitude` (which win when both are sent). `started_at` defaults to now;
@@ -4306,7 +4306,7 @@ paths:
                   required: [hazard_code]
       responses:
         "201":
-          description: The crisis with its instructions.
+          description: The incident with its instructions.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -4322,9 +4322,9 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     get:
       tags: [RA location map]
-      summary: A crisis with its instructions per affected place
+      summary: An incident with its instructions per affected place
       description: |
-        Every active pinned location within the radius (and the crisis's own location) with
+        Every active pinned location within the radius (and the incident's own location) with
         what to do there: the guidebook steps for the hazard, the location's latest RA rating for
         it (latest approved, else latest), its emergency contacts, call tree and recovery team,
         and the nearest places outside the affected area. Needs `ra.access`.
@@ -4332,7 +4332,7 @@ paths:
         - sessionCookie: []
       responses:
         "200":
-          description: The crisis.
+          description: The incident.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -4344,10 +4344,10 @@ paths:
           $ref: "#/components/responses/NotFound"
     put:
       tags: [RA location map]
-      summary: Update an open crisis
+      summary: Update an open incident
       description: |
         Needs `ra.crisis.declare`. Fields left out are unchanged. What changed (and `note`) is
-        added to the history. A closed crisis must be reopened first.
+        added to the history. A closed incident must be reopened first.
       security:
         - sessionCookie: []
       parameters:
@@ -4359,7 +4359,7 @@ paths:
             schema: { $ref: "#/components/schemas/RaCrisisInput" }
       responses:
         "200":
-          description: The updated crisis.
+          description: The updated incident.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -4373,8 +4373,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
     delete:
       tags: [RA location map]
-      summary: Delete a crisis declared by mistake
-      description: Needs `ra.manage`. A real crisis is closed instead, which keeps its history.
+      summary: Delete an incident declared by mistake
+      description: Needs `ra.manage`. A real incident is closed instead, which keeps its history.
       security:
         - sessionCookie: []
       parameters:
@@ -4459,8 +4459,8 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     post:
       tags: [RA location map]
-      summary: Add an update to the crisis history
-      description: Needs `ra.access`, so everyone working on the crisis can log what happens.
+      summary: Add an update to the incident history
+      description: Needs `ra.access`, so everyone working on the incident can log what happens.
       security:
         - sessionCookie: []
       parameters:
@@ -4477,7 +4477,7 @@ paths:
                 note: { type: string, minLength: 1 }
       responses:
         "200":
-          description: The crisis.
+          description: The incident.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -4495,7 +4495,7 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     post:
       tags: [RA location map]
-      summary: Close a crisis
+      summary: Close an incident
       description: Needs `ra.crisis.declare`. It leaves the map and stays in the history.
       security:
         - sessionCookie: []
@@ -4507,7 +4507,7 @@ paths:
             schema: { $ref: "#/components/schemas/RaCrisisNote" }
       responses:
         "200":
-          description: The closed crisis.
+          description: The closed incident.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -4525,7 +4525,7 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     post:
       tags: [RA location map]
-      summary: Reopen a closed crisis
+      summary: Reopen a closed incident
       description: Needs `ra.crisis.declare`.
       security:
         - sessionCookie: []
@@ -4537,7 +4537,7 @@ paths:
             schema: { $ref: "#/components/schemas/RaCrisisNote" }
       responses:
         "200":
-          description: The reopened crisis.
+          description: The reopened incident.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -4553,9 +4553,9 @@ paths:
   /api/ra/playbook:
     get:
       tags: [RA location map]
-      summary: The crisis guidebook
+      summary: The incident guidebook
       description: |
-        The crisis guidebook (stored and served as the "playbook"): BCM's standard steps for each of the 33 hazards, in three phases. The module ships
+        The incident guidebook (stored and served as the "playbook"): BCM's standard steps for each of the 33 hazards, in three phases. The module ships
         starter steps (`reviewed: false`) until someone with `ra.manage` saves a hazard's steps.
         Needs `ra.access`.
       security:
@@ -6098,7 +6098,7 @@ components:
                 type: object
                 properties:
                   location: { $ref: "#/components/schemas/RaPlace" }
-                  distance_m: { type: integer, description: From the crisis point. }
+                  distance_m: { type: integer, description: From the incident point. }
                   assessment:
                     type: object
                     nullable: true

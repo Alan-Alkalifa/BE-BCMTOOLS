@@ -120,6 +120,12 @@ def test_register_and_filters(ra, portfolio):
         found = ra.get(f"{MONITORING}/register?state={state}").json["items"]
         assert [row["location"]["name"] for row in found] == names, state
     assert ra.get(f"{MONITORING}/register?q=gri").json["total"] == 1
+    # The RAs popover lists each building's RAs, newest first (like SCCA's register).
+    for row in rows["items"]:
+        assert len(row["history"]) == row["assessment_count"]
+        assert all(
+            {"id", "ref_no", "status", "is_returned"} <= set(item) for item in row["history"]
+        )
     paged = ra.get(f"{MONITORING}/register?per_page=3&page=2").json
     assert (paged["total"], paged["pages"], len(paged["items"])) == (4, 2, 1)
 

@@ -95,6 +95,11 @@ def _location(row: monitoring.LocationRow) -> dict:
         "days_left": row.days_left,
         "bucket": row.bucket,
         "lic_name": (row.approved or row.open).lic_name if (row.approved or row.open) else None,
+        # The building's newest RAs, for the RAs popover (like SCCA's register history).
+        "history": [
+            _ref(assessment)
+            for assessment in row.location.assessments[: monitoring.REGISTER_HISTORY]
+        ],
     }
 
 

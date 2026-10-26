@@ -39,6 +39,7 @@ def test_a_new_building_waits_for_someone_elses_approval(ra):
         "reject": False,
         "withdraw": False,
         "resubmit": False,
+        "own": True,
     }
     assert ra.post(f"{url}/approve", json={}).status_code == 403  # Alan asked for it
     listed = ra.get(f"{LOCATIONS}?kind=all&approval=pending&page=1").json
@@ -57,6 +58,9 @@ def test_a_new_building_waits_for_someone_elses_approval(ra):
     assert as_rina(ra, ("bcm_user",)).post(f"{url}/approve", json={}).status_code == 403
     rina = as_rina(ra)
     assert rina.get(url).json["approval_can"]["approve"] is True
+    # The register carries it, so Rina can approve from the Buildings list.
+    row = rina.get(f"{LOCATIONS}?kind=all&approval=pending&page=1").json["items"][0]
+    assert row["approval_can"] == {**row["approval_can"], "approve": True, "own": False}
     approved = rina.post(f"{url}/approve", json={"note": "Checked the address."}).json
     assert approved["approval"] == {
         **approved["approval"],

@@ -180,6 +180,8 @@ def approval_actions(location: RaLocation, user: User | None, permissions) -> di
         "reject": pending and approver and not own,
         "withdraw": pending and location.approval_action == "deactivate" and (own or approver),
         "resubmit": location.approval_status == "rejected",
+        # The user asked for it, so someone else must decide (four-eyes).
+        "own": pending and own,
     }
 
 

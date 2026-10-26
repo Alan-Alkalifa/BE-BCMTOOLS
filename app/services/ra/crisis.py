@@ -35,7 +35,7 @@ from .access import APPROVE
 from .formula import active_version
 
 EARTH_RADIUS_M = 6_371_008.8
-LOCKED = "This crisis is closed. Reopen it to change it."
+LOCKED = "This incident is closed. Reopen it to change it."
 PENDING = "This incident is waiting for approval. It can be changed once it is approved."
 
 
@@ -190,7 +190,12 @@ def approval_actions(event: RaCrisisEvent, user: User | None, permissions) -> di
     pending = event.status == "pending"
     own = user is not None and event.declared_by_id == user.id
     approver = APPROVE in (permissions or ())
-    return {"approve": pending and approver and not own, "reject": pending and approver and not own}
+    return {
+        "approve": pending and approver and not own,
+        "reject": pending and approver and not own,
+        # The user declared it, so someone else must decide (four-eyes).
+        "own": pending and own,
+    }
 
 
 def _check_decider(event: RaCrisisEvent, user: User | None) -> None:
@@ -273,7 +278,7 @@ def close(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisis
     if event.status == "pending":
         raise ValidationFailed({"status": PENDING})
     if event.status != "open":
-        raise ValidationFailed({"status": "This crisis is already closed."})
+        raise ValidationFailed({"status": "This incident is already closed."})
     event.status = "closed"
     event.closed_at = now()
     event.closed_by = user
@@ -286,7 +291,7 @@ def close(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisis
 
 def reopen(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisisEvent:
     if event.status != "closed":
-        raise ValidationFailed({"status": "This crisis is open."})
+        raise ValidationFailed({"status": "This incident is open."})
     event.status = "open"
     event.closed_at = event.closed_by = event.closing_note = None
     event.updated_by = user

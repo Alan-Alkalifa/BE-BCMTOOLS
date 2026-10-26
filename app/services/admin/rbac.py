@@ -55,9 +55,9 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "ra.manage": (
         "ra",
         "Delete any RA building or assessment, approve or return on behalf of a signer, edit the"
-        " crisis guidebook",
+        " incident guidebook",
     ),
-    "ra.crisis.declare": ("ra", "Declare, update and close crisis events on the building map"),
+    "ra.crisis.declare": ("ra", "Declare, update and close incidents on the building map"),
     "ra.location.approve": (
         "ra",
         "Approve or reject new buildings, building deactivations and declared incidents"
@@ -111,8 +111,8 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ),
     "bcm_admin": (
         "BCM Admin",
-        "Works on every SCCA and RA: monitoring, the approval board, the settings, crises and"
-        " the crisis guidebook.",
+        "Works on every SCCA and RA: monitoring, the approval board, the settings, incidents and"
+        " the incident guidebook.",
         (
             "scca.access",
             "scca.create",
@@ -133,7 +133,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     "bcm_management": (
         "BCM Management",
         "Watches every SCCA in Monitoring and opens SCCAs and RAs read-only; declares and closes"
-        " crises.",
+        " incidents.",
         (
             "scca.access",
             "scca.view_all",
@@ -243,10 +243,10 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         20,
         "ra.access",
     ),
-    ("locations.crises", "Crises", "i-lucide-siren", "/crises", "locations", 30, "ra.access"),
+    ("locations.crises", "Incidents", "i-lucide-siren", "/crises", "locations", 30, "ra.access"),
     (
         "locations.guidebook",
-        "Crisis guidebook",
+        "Incident guidebook",
         "i-lucide-book-marked",
         "/crises/guidebook",
         "locations",

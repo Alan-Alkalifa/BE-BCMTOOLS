@@ -221,13 +221,16 @@ def test_a_declared_incident_waits_for_someone_elses_approval(ra, places):
     )
     assert ra.post(f"{url}/close", json={}).status_code == 422
     # Alan declared it: he can't approve it himself.
-    assert crisis["approval_can"] == {"approve": False, "reject": False}
+    assert crisis["approval_can"] == {"approve": False, "reject": False, "own": True}
     assert ra.post(f"{url}/approve", json={}).status_code == 403
     # Rina (BCM management) can; a BCM user can't.
     sign_in(ra, RINA, roles=("bcm_user",))
     assert ra.post(f"{url}/approve", json={}).status_code == 403
     sign_in(ra, RINA, roles=("bcm_management",))
-    assert ra.get(url).json["approval_can"] == {"approve": True, "reject": True}
+    assert ra.get(url).json["approval_can"] == {"approve": True, "reject": True, "own": False}
+    # The list carries it too, so the Incidents list can approve.
+    listed = ra.get(f"{CRISES}?status=pending").json["items"][0]
+    assert listed["approval_can"]["approve"] is True
     assert ra.post(f"{url}/reject", json={"note": " "}).status_code == 422
     rejected = ra.post(f"{url}/reject", json={"note": "A drill, not a flood."}).json
     assert rejected["status"] == "rejected" and rejected["decision_note"] == "A drill, not a flood."

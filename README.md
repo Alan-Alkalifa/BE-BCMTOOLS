@@ -79,7 +79,7 @@ backend/
 │   │   ├── auth/          #   users.py: /api/auth/*, /api/me*, /api/users · health.py: /api/health*
 │   │   ├── admin/         #   users, roles, menus, mail (SMTP providers), audit, applications; common.py
 │   │   ├── ra/            #   config.py (formula, calculate, map settings), locations.py,
-│   │   │                  #   assessments.py (incl. sign-off), crisis.py (map, crises, guidebook)
+│   │   │                  #   assessments.py (incl. sign-off), crisis.py (map, incidents, guidebook)
 │   │   └── scca/          #   assessments.py: /api/scca/assessments, formula, calculate, config
 │   │                      #   workflow.py: monitoring, approvals, BCM board, settings
 │   │                      #   config.py: /api/admin/scca-config/*, signers
@@ -115,7 +115,7 @@ backend/
 │   └── migrate.py         # Runs migrations under a MySQL lock (used at startup)
 ├── migrations/            # Alembic environment; revisions in migrations/versions/,
 │   │                      # named YYYY_MM_DD_HHMM-<revision>_<slug>.py so they sort by date
-│   └── data/              # Seed data loaded by data migrations (SCCA V4.2, RA 2025-r4 HO and branch, RA starter crisis guidebook)
+│   └── data/              # Seed data loaded by data migrations (SCCA V4.2, RA 2025-r4 HO and branch, RA starter incident guidebook)
 ├── tests/                 # pytest suite (no MySQL/Redis/SMTP needed)
 │   ├── conftest.py        # app, client, make_user(), sign_in(), signed_in and outbox fixtures
 │   ├── test_config.py, test_docs.py, test_errors.py  # app-wide
@@ -459,7 +459,7 @@ Gmail allows a personal account about 500 recipients a day; Resend's limit depen
 | `GET` | `/api/users` | Signed in | Active users for pickers (`q`; `permission=scca.access` for SCCA participants) |
 | | `/api/admin/*` | `admin.*` permissions | Users, roles, permissions, menus, email settings, audit log |
 | | `/api/scca/*` | `scca.*` permissions | SCCA assessments; see [SCCA module](#scca-module) |
-| | `/api/ra/*` | `ra.*` permissions | RA locations, assessments, the location map and crises; see [RA module](#ra-module) |
+| | `/api/ra/*` | `ra.*` permissions | RA locations, assessments, the location map and incidents; see [RA module](#ra-module) |
 
 Every error response is JSON of the form `{"error": "<code>"}`, often with a `message` to show: `unauthenticated` (401), `forbidden`, `csrf_failed` or `password_change_required` (403), `too_many_requests` (429), `not_found` (404), `method_not_allowed` (405), and so on, with `internal_server_error` (500) for unhandled exceptions (the traceback is logged, never returned). Invalid request bodies return `422` with `{"error": "validation_failed", "details": {"<field>": "<message>"}}`. All responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
 
@@ -743,10 +743,10 @@ Each hazard has eleven ratings: Historical occurrence, Probability of occurrence
 
 | Permission | Allows | Default roles |
 |---|---|---|
-| `ra.access` | The RA, RA Branch and Location menus (the building register, map, crises and guidebook); opening assessments and buildings; approving or returning a step assigned to you | Every default role |
+| `ra.access` | The RA, RA Branch and Location menus (the building register, map, incidents and guidebook); opening assessments and buildings; approving or returning a step assigned to you | Every default role |
 | `ra.edit` | Creating and editing locations and assessments, submitting; deleting what you created | BCM Admin, BCM User |
-| `ra.manage` | Deleting any location or assessment, approving or returning on a signer's behalf, editing the crisis guidebook, deleting a crisis declared by mistake | BCM Admin |
-| `ra.crisis.declare` | Declaring, updating, closing and reopening crises | BCM Admin, BCM Management |
+| `ra.manage` | Deleting any location or assessment, approving or returning on a signer's behalf, editing the incident guidebook, deleting an incident declared by mistake | BCM Admin |
+| `ra.crisis.declare` | Declaring, updating, closing and reopening incidents | BCM Admin, BCM Management |
 | `ra.location.approve` | Approving or rejecting a new building, a building's deactivation or a declared incident that someone else asked for (four-eyes, like a configuration publish) | BCM Admin, BCM Management |
 | `ra.config.view` | Reading Administration > RA configuration | BCM Admin, BCM Management |
 | `ra.config.manage` | Editing the draft version, the divisions and the reminder rules; requesting the publish | BCM Admin |
@@ -754,7 +754,7 @@ Each hazard has eleven ratings: Historical occurrence, Probability of occurrence
 
 The codes live in `app/services/ra/access.py` and `app/services/admin/rbac.py` (`RA_GRANTS`). The migration `8f3c2d6e1a94` adds them, the grants and the RA and RA Branch menus to an existing database; `flask rbac sync` does the same for a fresh one.
 
-**Menus.** RA and RA Branch each have Monitoring, Manage and Approval. The places both share sit in a third group, **Location**: Buildings (`/locations`, one register of head office buildings and branches), Building map (`/locations/map`), Crises (`/crises`) and Crisis guidebook (`/crises/guidebook`). The migration `7b2e4d9a1c63` moved those menus out of RA into the group (then called Locations) and removed RA Branch > Branches; `b4d8e2f6a1c3` renames its first two menus to Buildings and Building map and adds Administration > RA configuration (`/admin/ra-config`, `ra.config.view`); `d9e4a7c2b1f5` labels the group Location, as the breadcrumbs say (Home › Location › Buildings). A label an admin changed is kept. The routes and API paths keep their `locations` names. `f1c6a8e3d2b7` merges the application master's line (DEV-BCMTOOLS) with RA configuration; `a7d3f9b2c5e8` adds the four-eyes approval of buildings and incidents and `ra.location.approve`.
+**Menus.** RA and RA Branch each have Monitoring, Manage and Approval. The places both share sit in a third group, **Location**: Buildings (`/locations`, one register of head office buildings and branches), Building map (`/locations/map`), Incidents (`/crises`) and Incident guidebook (`/crises/guidebook`). The migration `7b2e4d9a1c63` moved those menus out of RA into the group (then called Locations) and removed RA Branch > Branches; `b4d8e2f6a1c3` renames its first two menus to Buildings and Building map and adds Administration > RA configuration (`/admin/ra-config`, `ra.config.view`); `d9e4a7c2b1f5` labels the group Location, as the breadcrumbs say (Home › Location › Buildings). A label an admin changed is kept. The routes and API paths keep their `locations` names. `f1c6a8e3d2b7` merges the application master's line (DEV-BCMTOOLS) with RA configuration; `a7d3f9b2c5e8` adds the four-eyes approval of buildings and incidents and `ra.location.approve`.
 
 ### Sign-off workflow
 
@@ -785,7 +785,7 @@ Administration > RA configuration (`/admin/ra-config`, `app/services/ra/admin_co
 | Tab | What | Versioned |
 |---|---|---|
 | Versions | Name and notes of the draft; who started, requested and published each version; how many assessments use it | — |
-| Hazards and guides | Hazard groups (name, English label) and the Type of Hazard in each (short and full name), in order; the rating guides of ratings 1–5 per scale; the mitigation strategy examples. Hazard codes are kept (crises and the guidebook refer to them); a new hazard or group gets the next free code of its kind | Yes |
+| Hazards and guides | Hazard groups (name, English label) and the Type of Hazard in each (short and full name), in order; the rating guides of ratings 1–5 per scale; the mitigation strategy examples. Hazard codes are kept (incidents and the guidebook refer to them); a new hazard or group gets the next free code of its kind | Yes |
 | Sign-off roles | The label and title (who signs) of each role. The roles and their order are fixed by the workbook | Yes |
 | Statements and notes | Building type description (Building Data Entry), hazards introduction, instructions, the sign-off statement and the CIM note of the Risk Summary, each in Indonesian and English. An empty text uses the default (`services/ra/texts.py`) | Yes |
 | Divisions | The division list (below) | No |
@@ -798,18 +798,18 @@ The risk matrix is not edited here. Every change is in the audit log (`ra.config
 
 The units working in a building are picked from a **division list** (`ra_divisions`: name, MTD band `0-4 hours` … `> 48 hours`, critical rating — the SCCA categories Critical, Very Important, Important, Necessary, Other). A building's unit (`ra_location_occupants.division_id`) takes the division's name and MTD; its critical rating is shown from the division. Renaming a division or changing its MTD in RA configuration updates every building that lists it. Anyone with `ra.edit` can add a division while adding a unit to a building (`POST /api/ra/divisions`; its MTD and rating are set then, once). A division in use can only be made inactive. Units typed before the list existed keep their name until a division is picked.
 
-### Location map and crises
+### Location map and incidents
 
 `/locations/map` in the frontend shows every active head office building and branch that has a map pin (`GET /api/ra/map`), with its latest RA, and measures the straight-line distance between any two places. A pin is set on the location's Map tab.
 
-A **crisis** (`ra_crisis_events`) is one of the 33 hazards happening at a point — a location's pin, or coordinates — with an affected radius (50 m to 200 km) and a start time; its reference is `CR-<year>-NNNN`. It shows on the map for everyone until it is closed. Every active pinned location inside the radius, and the crisis's own location, is affected. For each, `GET /api/ra/crises/{id}` gives the instructions:
+An **incident** (`ra_crisis_events`) is one of the 33 hazards happening at a point — a location's pin, or coordinates — with an affected radius (50 m to 200 km) and a start time; its reference is `CR-<year>-NNNN`. It shows on the map for everyone until it is closed. Every active pinned location inside the radius, and the incident's own location, is affected. For each, `GET /api/ra/crises/{id}` gives the instructions:
 
-1. The **guidebook** steps for the hazard (the crisis guidebook; in the code and API it is the *playbook*): what to do right away, within the first hours, and in recovery (`ra_playbooks`, `ra_playbook_steps`). The module ships starter steps (`migrations/data/ra_crisis_playbook_starter.json`, marked *not reviewed*); BCM replaces them per hazard (`ra.manage`).
+1. The **guidebook** steps for the hazard (the incident guidebook; in the code and API it is the *playbook*): what to do right away, within the first hours, and in recovery (`ra_playbooks`, `ra_playbook_steps`). The module ships starter steps (`migrations/data/ra_crisis_playbook_starter.json`, marked *not reviewed*); BCM replaces them per hazard (`ra.manage`).
 2. The location's own **RA** for that hazard: the latest approved assessment, else the latest one — its residual level, existing mitigation and action plan.
 3. Its **emergency contacts**, **call tree** and **recovery team**.
 4. The **nearest alternate places** outside the affected area, measured from it (three, any kind).
 
-Updating a crisis records what changed (hazard, place, radius, start time, description) in `ra_crisis_updates`, with notes anyone with `ra.access` can add; closing and reopening are kept too. Distances are great-circle (haversine), not road distances; the frontend links to Google Maps for directions.
+Updating an incident records what changed (hazard, place, radius, start time, description) in `ra_crisis_updates`, with notes anyone with `ra.access` can add; closing and reopening are kept too. Distances are great-circle (haversine), not road distances; the frontend links to Google Maps for directions.
 
 ### Reports (Excel and PDF)
 
@@ -845,7 +845,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `ra_location_recovery_team` | Team (Location Recovery Team = level 1; Damage Assessment, Emergency Response and Core Support teams = level 2), role, name, mobile, home phone |
 | `ra_location_call_tree` | Level 1–3, caller, contact, division, mobile, home phone |
 | `ra_crisis_events` | `CR-<year>-NNNN`, hazard code, location (optional), point, radius in metres, description, start, open/closed, closed by/at with a note, declared by |
-| `ra_crisis_updates` | Crisis history: declared, updated (what changed), note, closed, reopened — user, note, time |
+| `ra_crisis_updates` | Incident history: declared, updated (what changed), note, closed, reopened — user, note, time |
 | `ra_playbooks` / `ra_playbook_steps` | Per hazard code: reviewed flag, who saved it; steps by phase (immediate, stabilise, recover) in order |
 
 ### Endpoints
@@ -880,12 +880,12 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET` | `/api/ra/approvals/inbox`, `/upcoming`, `/history` | My steps waiting, the ones coming to me, my own actions (`kind`, `action` for history, paginated) |
 | `GET` | `/api/ra/approvals/board` | Every RA in sign-off (`ra.manage`; `kind`, `step`, paginated) |
 | `GET` | `/api/ra/assessments/{id}/report.xlsx`, `report.pdf` | The filled official workbook or the PDF report (see *Reports*) |
-| `GET` | `/api/ra/map` | Every active pinned building and branch with its latest RA, the open crises, and how many locations have no pin |
-| `GET` / `POST` | `/api/ra/crises` | Crisis history (`status`: pending, open, closed, rejected; `q`, paginated) / declare a crisis (`ra.crisis.declare`); it is `pending` until someone else approves it |
+| `GET` | `/api/ra/map` | Every active pinned building and branch with its latest RA, the open incidents, and how many locations have no pin |
+| `GET` / `POST` | `/api/ra/crises` | Incident history (`status`: pending, open, closed, rejected; `q`, paginated) / declare an incident (`ra.crisis.declare`); it is `pending` until someone else approves it |
 | `POST` | `/api/ra/crises/{id}/approve`, `/reject` | Approve (it opens) or reject with a reason an incident someone else declared (`ra.location.approve`) |
-| `GET` / `PUT` / `DELETE` | `/api/ra/crises/{id}` | The crisis with instructions per affected place / update an open one / delete one declared by mistake (`ra.manage`) |
+| `GET` / `PUT` / `DELETE` | `/api/ra/crises/{id}` | The incident with instructions per affected place / update an open one / delete one declared by mistake (`ra.manage`) |
 | `POST` | `/api/ra/crises/{id}/notes`, `/close`, `/reopen` | Add an update (`ra.access`) / close / reopen (`ra.crisis.declare`) |
-| `GET` | `/api/ra/playbook` | The crisis guidebook: every hazard with its steps |
+| `GET` | `/api/ra/playbook` | The incident guidebook: every hazard with its steps |
 | `PUT` | `/api/ra/playbook/{code}` | Replace one hazard's steps (`ra.manage`) |
 | `GET` / `POST` | `/api/admin/ra-config/versions` | RA configuration versions of both kinds (`ra.config.view`) / start the draft of a kind (`ra.config.manage`) |
 | `GET` / `PATCH` / `DELETE` | `/api/admin/ra-config/versions/{code}` | One version (`?kind=` when both kinds have the code) with what blocks its publish and what the user can do / change the draft's code (e.g. `V.05`), name and notes / discard it |

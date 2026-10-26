@@ -434,6 +434,10 @@ def regions(kind: str) -> list[str]:
     )
 
 
+# The newest RAs of a building in the List tab's RAs popover (SCCA's REGISTER_HISTORY).
+REGISTER_HISTORY = 10
+
+
 # --- Excel Export -----------------------------------------------------------------------
 
 EXPORTS = {
@@ -524,7 +528,7 @@ def _assessment_ref(assessment: RaAssessment | None) -> dict | None:
 
 def _location_serialized(row: LocationRow) -> dict:
     # The newest 10 assessments of the building, for the RAs popover (SCCA's REGISTER_HISTORY).
-    history = [_assessment_ref(a) for a in row.location.assessments[:10]]
+    history = [_assessment_ref(a) for a in row.location.assessments[:REGISTER_HISTORY]]
     return {
         "location": {
             "id": row.location.id,

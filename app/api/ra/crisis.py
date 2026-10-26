@@ -73,6 +73,7 @@ def _summary(event: RaCrisisEvent, known, places) -> dict:
         "location": pick(event.location, ("id", "kind", "name")) if event.location else None,
         "affected_count": len(crisis.affected(event, places)),
         "declared_by": display_name(event.declared_by),
+        "approval_can": crisis.approval_actions(event, current_user(), current_permissions()),
         "decided_by": display_name(event.decided_by),
         "decided_at": json_value(event.decided_at),
         "decision_note": event.decision_note,
@@ -141,7 +142,6 @@ def _detail(event: RaCrisisEvent) -> dict:
         "closed_by": display_name(event.closed_by),
         "updated_at": json_value(event.updated_at),
         "can_manage": DECLARE in permissions,
-        "approval_can": crisis.approval_actions(event, current_user(), permissions),
         "can_delete": MANAGE in permissions,
         "playbook": _steps(playbook.get(event.hazard_code)),
         "affected": [
