@@ -43,8 +43,8 @@ DEFAULTS: dict[str, dict[str, str]] = {
             " is updated on schedule and for informing the BCM Work Unit of the changes made."
         ),
         "risk_summary_note_en": (
-            'Risk Summary: All threats with a Residual Risk above "Medium" must be followed up'
-            " through Control Issue Management (CIM) by the unit concerned, in the form of:\n"
+            'All threats with a Residual Risk above "Medium" must be followed up through Control'
+            " Issue Management (CIM) by the unit concerned, in the form of:\n"
             "1. A follow-up / Recovery Plan after a disaster occurs.\n"
             "2. Any preventive actions being planned.\n"
             "3. Insurance coverage for possible losses."
@@ -63,22 +63,21 @@ DEFAULTS: dict[str, dict[str, str]] = {
             " changes made or of the RA results that have been approved."
         ),
         "risk_summary_note_en": (
-            'Note: All threats with a "HIGH" Residual Risk must be followed up through Control'
-            " Issue Management (CIM) by the unit concerned, in the form of:\n"
+            'All threats with a "HIGH" Residual Risk must be followed up through Control Issue'
+            " Management (CIM) by the unit concerned, in the form of:\n"
             "1. A follow-up / Recovery Plan after a disaster occurs.\n"
             "2. Any preventive actions being planned.\n"
             "3. Insurance coverage for possible losses."
         ),
     },
 }
-# The texts BCM edits on the Statements and notes tab, in the order shown there.
+# The texts BCM edits on the Statements and notes tab, in the order shown there. All English:
+# the workbook's Indonesian instructions, statement and CIM note (the instructions,
+# signoff_statement and risk_summary_note columns) are no longer edited or shown.
 TEXT_FIELDS = (
     "type_description",
     "hazard_intro",
-    "instructions",
-    "signoff_statement",
     "signoff_statement_en",
-    "risk_summary_note",
     "risk_summary_note_en",
 )
 

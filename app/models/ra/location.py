@@ -48,6 +48,18 @@ class RaLocation(db.Model):
     latitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
     longitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Four-eyes approval, like publishing an RA configuration version: a new building
+    # (approval_action "register") and making it inactive ("deactivate") wait until someone
+    # else with ra.location.approve approves. Buildings from before this were approved.
+    approval_status: Mapped[str] = mapped_column(
+        String(16), default="approved", server_default="approved", index=True
+    )
+    approval_action: Mapped[str | None] = mapped_column(String(16))
+    requested_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decision_note: Mapped[str | None] = mapped_column(Text)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -57,6 +69,8 @@ class RaLocation(db.Model):
 
     created_by = relationship("User", foreign_keys=[created_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])
+    requested_by = relationship("User", foreign_keys=[requested_by_id])
+    decided_by = relationship("User", foreign_keys=[decided_by_id])
     assessments: Mapped[list[RaAssessment]] = relationship(
         back_populates="location",
         order_by="[RaAssessment.period_year.desc(), RaAssessment.id.desc()]",

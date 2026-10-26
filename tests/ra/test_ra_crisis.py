@@ -42,10 +42,18 @@ def places(ra):
     }
 
 
-def declare(client, **fields):
+def declare(client, approved=True, **fields):
+    """Declared by Alan; approved by Rina (someone else) unless `approved` is False."""
     response = client.post(CRISES, json={"hazard_code": "H01", **fields})
     assert response.status_code == 201, response.json
-    return response.json
+    assert response.json["status"] == "pending"
+    if not approved:
+        return response.json
+    sign_in(client, RINA, roles=("bcm_management",))
+    decided = client.post(f"{CRISES}/{response.json['id']}/approve", json={})
+    assert decided.status_code == 200, decided.json
+    sign_in(client, ALAN, roles=("bcm_admin",))
+    return decided.json
 
 
 def test_distance_is_great_circle():
@@ -80,7 +88,16 @@ def test_declare_at_a_location_with_instructions(ra, places):
     assert saved.status_code == 200
     ra.put(
         f"/api/ra/locations/{places['griya']['id']}/contacts",
-        json={"contacts": [{"kind": "fire_brigade", "name": "Damkar Tangsel", "phone": "113"}]},
+        json={
+            "contacts": [
+                {
+                    "kind": "fire_brigade",
+                    "name": "Damkar Tangsel",
+                    "phone": "113",
+                    "address": "Tangsel",
+                }
+            ]
+        },
     )
 
     crisis = declare(
@@ -92,7 +109,8 @@ def test_declare_at_a_location_with_instructions(ra, places):
     assert crisis["hazard"]["short_name"] == "Banjir/ Banjir Bandang"
     assert crisis["playbook"]["reviewed"] is False
     assert crisis["playbook"]["steps"]["immediate"] == PLAYBOOK["H01"]["immediate"]
-    assert [h["action"] for h in crisis["history"]] == ["declared"]
+    assert [h["action"] for h in crisis["history"]] == ["declared", "approved"]
+    assert crisis["decided_by"] == RINA["name"]
 
     affected = {row["location"]["name"]: row for row in crisis["affected"]}
     assert list(affected) == ["Griya CIMB Niaga 2", "KCP Bintaro"]
@@ -153,6 +171,7 @@ def test_update_close_reopen_and_history(ra, places):
     assert reopened["status"] == "open" and reopened["closed_at"] is None
     assert [h["action"] for h in reopened["history"]] == [
         "declared",
+        "approved",
         "updated",
         "note",
         "closed",
@@ -188,6 +207,34 @@ def test_permissions(ra, places):
     sign_in(ra, RINA, roles=("bcm_admin",))
     assert ra.delete(url).status_code == 204
     assert ra.get(url).status_code == 404
+
+
+def test_a_declared_incident_waits_for_someone_elses_approval(ra, places):
+    crisis = declare(ra, approved=False, location_id=places["griya"]["id"])
+    url = f"{CRISES}/{crisis['id']}"
+    # On the map, flagged as pending; it can't be changed or closed yet.
+    assert [row["status"] for row in ra.get("/api/ra/map").json["crises"]] == ["pending"]
+    assert (
+        ra.put(url, json={"radius_m": 2000})
+        .json["details"]["status"]
+        .startswith("This incident is waiting for approval")
+    )
+    assert ra.post(f"{url}/close", json={}).status_code == 422
+    # Alan declared it: he can't approve it himself.
+    assert crisis["approval_can"] == {"approve": False, "reject": False}
+    assert ra.post(f"{url}/approve", json={}).status_code == 403
+    # Rina (BCM management) can; a BCM user can't.
+    sign_in(ra, RINA, roles=("bcm_user",))
+    assert ra.post(f"{url}/approve", json={}).status_code == 403
+    sign_in(ra, RINA, roles=("bcm_management",))
+    assert ra.get(url).json["approval_can"] == {"approve": True, "reject": True}
+    assert ra.post(f"{url}/reject", json={"note": " "}).status_code == 422
+    rejected = ra.post(f"{url}/reject", json={"note": "A drill, not a flood."}).json
+    assert rejected["status"] == "rejected" and rejected["decision_note"] == "A drill, not a flood."
+    assert [h["action"] for h in rejected["history"]] == ["declared", "rejected"]
+    assert ra.get("/api/ra/map").json["crises"] == []
+    assert ra.get(f"{CRISES}?status=rejected").json["total"] == 1
+    assert ra.post(f"{url}/approve", json={}).status_code == 409
 
 
 def test_requires_sign_in(client):

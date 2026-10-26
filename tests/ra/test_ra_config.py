@@ -90,8 +90,8 @@ def test_formula_carries_the_texts_and_role_titles(ra):
     }
     assert data["hazard_intro"].startswith("Identify all threats relevant to the location.")
     assert data["signoff_statement_en"].startswith("I declare that the Risk Assessment")
-    assert data["risk_summary_note"].startswith("Risk Summary : Semua Ancaman")
-    assert data["risk_summary_note_en"].startswith("Risk Summary: All threats with a Residual")
+    assert "risk_summary_note" not in data and "signoff_statement" not in data
+    assert data["risk_summary_note_en"].startswith("All threats with a Residual")
     branch = ra.get("/api/ra/formula?kind=branch").json
     assert [row["title"] for row in branch["signoff_role_labels"]] == [
         "BOSM",

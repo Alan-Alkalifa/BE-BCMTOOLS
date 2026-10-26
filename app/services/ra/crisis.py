@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from math import asin, cos, radians, sin, sqrt
 
+from werkzeug.exceptions import Conflict, Forbidden
+
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import (
@@ -29,10 +31,12 @@ from ...models import (
 from ...models.ra import ALTERNATE_COUNT, KINDS
 from ...schemas.ra import CrisisCreate, CrisisUpdate
 from ..common import next_ref_no
+from .access import APPROVE
 from .formula import active_version
 
 EARTH_RADIUS_M = 6_371_008.8
 LOCKED = "This crisis is closed. Reopen it to change it."
+PENDING = "This incident is waiting for approval. It can be changed once it is approved."
 
 
 def now() -> datetime:
@@ -101,10 +105,11 @@ def list_events(status: str | None, q: str | None, page: int, per_page: int):
 
 
 def open_events() -> list[RaCrisisEvent]:
+    """Open incidents and the ones waiting for approval (the map flags those)."""
     return list(
         db.session.scalars(
             db.select(RaCrisisEvent)
-            .where(RaCrisisEvent.status == "open")
+            .where(RaCrisisEvent.status.in_(("pending", "open")))
             .order_by(RaCrisisEvent.started_at.desc(), RaCrisisEvent.id.desc())
         )
     )
@@ -154,7 +159,8 @@ def create(data: CrisisCreate, user: User | None) -> RaCrisisEvent:
         radius_m=data.radius_m,
         description=data.description,
         started_at=_naive(data.started_at) or now(),
-        status="open",
+        # Waits for someone else's approval (four-eyes) before it is open.
+        status="pending",
         declared_by=user,
         updated_by=user,
     )
@@ -180,7 +186,45 @@ def _km(metres: int) -> str:
     return f"{km:g} km".replace(".", ",")
 
 
+def approval_actions(event: RaCrisisEvent, user: User | None, permissions) -> dict[str, bool]:
+    pending = event.status == "pending"
+    own = user is not None and event.declared_by_id == user.id
+    approver = APPROVE in (permissions or ())
+    return {"approve": pending and approver and not own, "reject": pending and approver and not own}
+
+
+def _check_decider(event: RaCrisisEvent, user: User | None) -> None:
+    if event.status != "pending":
+        raise Conflict("This incident is not waiting for approval.")
+    if user is not None and event.declared_by_id == user.id:
+        raise Forbidden("You declared this incident, so someone else must approve it.")
+
+
+def approve(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisisEvent:
+    """The incident is confirmed: it is open, and can be updated and closed."""
+    _check_decider(event, user)
+    event.status = "open"
+    event.decided_by, event.decided_at, event.decision_note = user, now(), note
+    event.updated_by = user
+    _log(event, "approved", note, user)
+    db.session.commit()
+    return event
+
+
+def reject(event: RaCrisisEvent, note: str, user: User | None) -> RaCrisisEvent:
+    """Declared by mistake or not confirmed: off the map, kept in the list with the reason."""
+    _check_decider(event, user)
+    event.status = "rejected"
+    event.decided_by, event.decided_at, event.decision_note = user, now(), note
+    event.updated_by = user
+    _log(event, "rejected", note, user)
+    db.session.commit()
+    return event
+
+
 def update(event: RaCrisisEvent, data: CrisisUpdate, user: User | None) -> RaCrisisEvent:
+    if event.status == "pending":
+        raise ValidationFailed({"status": PENDING})
     if event.status != "open":
         raise ValidationFailed({"status": LOCKED})
     fields = data.model_fields_set
@@ -226,6 +270,8 @@ def add_note(event: RaCrisisEvent, note: str, user: User | None) -> RaCrisisEven
 
 
 def close(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisisEvent:
+    if event.status == "pending":
+        raise ValidationFailed({"status": PENDING})
     if event.status != "open":
         raise ValidationFailed({"status": "This crisis is already closed."})
     event.status = "closed"

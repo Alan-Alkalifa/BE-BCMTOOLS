@@ -28,8 +28,10 @@ from .crisis import (
     CrisisCreate,
     CrisisNoteIn,
     CrisisUpdate,
+    DecisionIn,
     PlaybookIn,
     PlaybookStepIn,
+    RejectIn,
 )
 from .location import (
     CallTreeEntryIn,
@@ -57,6 +59,7 @@ __all__ = [
     "CrisisCreate",
     "CrisisNoteIn",
     "CrisisUpdate",
+    "DecisionIn",
     "DivisionIn",
     "DivisionUpdate",
     "DraftCreate",
@@ -70,6 +73,7 @@ __all__ = [
     "OccupantsIn",
     "PlaybookIn",
     "PlaybookStepIn",
+    "RejectIn",
     "RatingIn",
     "RatingsIn",
     "RecoveryTeamIn",

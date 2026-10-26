@@ -438,7 +438,7 @@ def regions(kind: str) -> list[str]:
 
 EXPORTS = {
     "register": (
-        "Register",
+        "List",
         [
             ("Building", lambda r: r["location"]["name"]),
             ("Region", lambda r: r["location"]["region"]),
@@ -481,7 +481,7 @@ EXPORTS = {
         ],
     ),
     "bottlenecks": (
-        "Approval bottlenecks",
+        "Approval",
         [
             ("Ref. no.", lambda r: r["ref_no"]),
             ("Building", lambda r: r["location"]["name"]),

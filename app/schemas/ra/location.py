@@ -43,9 +43,12 @@ class LocationUpdate(Schema):
 
 
 class ContactIn(Schema):
+    """Every field is required: the name and phone, and (checked when saving) a floor
+    warden's group and floor, any other contact's address."""
+
     kind: Literal[CONTACT_KINDS]
     name: Required
-    phone: Name | None = None
+    phone: Required
     group_name: Name | None = None
     floor: Short | None = None
     address: Long | None = None
@@ -82,10 +85,12 @@ class OccupantsIn(Schema):
 
 
 class RecoveryTeamMemberIn(Schema):
+    """Everything but the home phone is required."""
+
     team: Literal[RECOVERY_TEAMS]
-    role: Name | None = None
+    role: Required
     name: Required
-    mobile: Name | None = None
+    mobile: Required
     home_phone: Name | None = None
 
 
@@ -94,11 +99,13 @@ class RecoveryTeamIn(Schema):
 
 
 class CallTreeEntryIn(Schema):
+    """Everything but the home phone is required."""
+
     level: Literal[CALL_TREE_LEVELS]
-    caller: Name | None = None
+    caller: Required
     contact_name: Required
-    division: Name | None = None
-    mobile: Name | None = None
+    division: Required
+    mobile: Required
     home_phone: Name | None = None
 
 

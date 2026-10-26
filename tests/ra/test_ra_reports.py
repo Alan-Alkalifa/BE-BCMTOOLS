@@ -33,9 +33,11 @@ CONTACTS = [
 ] + [
     {"kind": "hospital", "name": "RS Premier Bintaro", "phone": "(021) 2762 5500",
      "address": "Jl. MH Thamrin No. 1"},
-    {"kind": "hospital", "name": "RS Pondok Indah", "phone": "(021) 765 7525"},
-    {"kind": "police", "name": "Polsek Pondok Aren", "phone": "(021) 7486 4111"},
-    {"kind": "other", "name": "PLN", "phone": "123"},
+    {"kind": "hospital", "name": "RS Pondok Indah", "phone": "(021) 765 7525",
+     "address": "Jl. Metro Duta Kav. UE"},
+    {"kind": "police", "name": "Polsek Pondok Aren", "phone": "(021) 7486 4111",
+     "address": "Jl. Ceger Raya"},
+    {"kind": "other", "name": "PLN", "phone": "123", "address": "Bintaro"},
 ]  # fmt: skip
 
 
@@ -159,7 +161,7 @@ def test_head_office_workbook(griya):
     assert front["D45"].value == "Rumah Sakit\n1. RS Premier Bintaro\n2. RS Pondok Indah"
     assert front["D49"].value == "POLISI 1\nPolsek Pondok Aren"
     assert front["D53"].value == "DAMKAR 1"
-    assert "Kontak lain: PLN (123)" in front["D57"].value
+    assert "Kontak lain: PLN (123, Bintaro)" in front["D57"].value
 
     rating = book["LRP(rating)"]
     results = {row["code"]: row["result"] for row in assessment["ratings"]}

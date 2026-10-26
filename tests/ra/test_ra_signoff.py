@@ -3,7 +3,7 @@
 import pytest
 
 from tests.conftest import ALAN, RINA, sign_in
-from tests.ra.ra_seed import sample_ratings_body, seed_ra_formula
+from tests.ra.ra_seed import approve_location, sample_ratings_body, seed_ra_formula
 from tests.ra.test_ra_api import ASSESSMENTS, create, create_location, user_id
 
 BUDI = {"email": "budi@example.co.id", "name": "Budi"}
@@ -235,9 +235,11 @@ def test_awaiting_me_and_status_filters(ra):
 
 
 def test_branch_sign_off_order(ra):
-    location = ra.post(
-        "/api/ra/locations", json={"kind": "branch", "name": "KCP Bogor", "region": "Jabar"}
-    ).json
+    location = approve_location(
+        ra.post(
+            "/api/ra/locations", json={"kind": "branch", "name": "KCP Bogor", "region": "Jabar"}
+        ).json
+    )
     assessment = create(ra, location_id=location["id"])
     alan, rina, budi = user_id(ALAN), user_id(RINA), user_id(BUDI)
     assign(ra, assessment, {"prepared_by": alan, "approved_by": rina, "reviewed_by": budi})

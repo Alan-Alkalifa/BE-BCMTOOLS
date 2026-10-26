@@ -86,10 +86,7 @@ class TextsIn(Schema):
 
     type_description: Long | None = None
     hazard_intro: Long | None = None
-    instructions: Long | None = None
-    signoff_statement: Long | None = None
     signoff_statement_en: Long | None = None
-    risk_summary_note: Long | None = None
     risk_summary_note_en: Long | None = None
 
 

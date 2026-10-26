@@ -1,9 +1,9 @@
 import pytest
 
 from app.extensions import db
-from app.models import RaAssessment, RaRating
+from app.models import RaAssessment, RaLocation, RaRating
 from tests.conftest import ALAN, RINA, make_user, sign_in
-from tests.ra.ra_seed import SAMPLE, sample_ratings_body, seed_ra_formula
+from tests.ra.ra_seed import SAMPLE, approve_location, sample_ratings_body, seed_ra_formula
 from tests.ra.test_ra_calculator import GROSS_HEAT_MAP, RESIDUAL_HEAT_MAP
 
 ASSESSMENTS = "/api/ra/assessments"
@@ -29,7 +29,7 @@ def create_location(client, name=SAMPLE["location"]["name"], **fields):
     body = {"name": name, "address": SAMPLE["location"]["address"], **fields}
     response = client.post("/api/ra/locations", json=body)
     assert response.status_code == 201, response.json
-    return response.json
+    return approve_location(response.json)
 
 
 def create(client, location_id=None, **fields):
@@ -81,7 +81,8 @@ def test_formula(ra):
     assert len(formula["matrix"]) == 25
     assert formula["matrix"][0] == {"probability": 5, "impact": 1, "level": "Medium"}
     assert len(formula["mitigation_examples"]) == 6
-    assert formula["signoff_statement"].startswith("Saya menyatakan")
+    assert formula["signoff_statement_en"].startswith("I declare")
+    assert "signoff_statement" not in formula and "instructions" not in formula
 
 
 def test_formula_without_active_version(signed_in):
@@ -117,7 +118,15 @@ def test_locations_crud(ra):
     assert len(ra.get("/api/ra/locations?q=graha").json["items"]) == 1
 
     url = f"/api/ra/locations/{other['id']}"
-    updated = ra.put(url, json={"is_active": False}).json
+    # Making it inactive waits for someone else's approval (test_ra_approval); approved here.
+    requested = ra.put(url, json={"is_active": False}).json
+    assert requested["is_active"] is True
+    assert requested["approval"]["status"] == "pending"
+    assert requested["approval"]["action"] == "deactivate"
+    row = db.session.get(RaLocation, other["id"])
+    row.is_active, row.approval_status, row.approval_action = False, "approved", None
+    db.session.commit()
+    updated = ra.get(url).json
     assert updated["is_active"] is False
     assert [r["name"] for r in ra.get("/api/ra/locations?active=true").json["items"]] == [
         "Griya CIMB Niaga 2"

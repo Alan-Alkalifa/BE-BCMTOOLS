@@ -361,8 +361,8 @@ Permission codes are `module.action` and are defined in code, in `app/services/a
 | Default role | Permissions |
 |---|---|
 | Administrator (system role) | All |
-| BCM Admin | `scca.access`, `scca.create`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.approval.manage`, `scca.settings.manage`, `scca.config.view`, `scca.config.manage`, `scca.config.publish`, `ra.access`, `ra.edit`, `ra.manage`, `ra.crisis.declare` |
-| BCM Management (read-only) | `scca.access`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.config.view`, `ra.access`, `ra.crisis.declare` |
+| BCM Admin | `scca.access`, `scca.create`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.approval.manage`, `scca.settings.manage`, `scca.config.view`, `scca.config.manage`, `scca.config.publish`, `ra.access`, `ra.edit`, `ra.manage`, `ra.crisis.declare`, `ra.location.approve` |
+| BCM Management (read-only) | `scca.access`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.config.view`, `ra.access`, `ra.crisis.declare`, `ra.location.approve` |
 | BCM User | `scca.access`, `scca.create`, `scca.report.download`, `ra.access`, `ra.edit` |
 | Viewer | `scca.access`, `ra.access` (sign-off users who only approve) |
 
@@ -747,13 +747,14 @@ Each hazard has eleven ratings: Historical occurrence, Probability of occurrence
 | `ra.edit` | Creating and editing locations and assessments, submitting; deleting what you created | BCM Admin, BCM User |
 | `ra.manage` | Deleting any location or assessment, approving or returning on a signer's behalf, editing the crisis guidebook, deleting a crisis declared by mistake | BCM Admin |
 | `ra.crisis.declare` | Declaring, updating, closing and reopening crises | BCM Admin, BCM Management |
+| `ra.location.approve` | Approving or rejecting a new building, a building's deactivation or a declared incident that someone else asked for (four-eyes, like a configuration publish) | BCM Admin, BCM Management |
 | `ra.config.view` | Reading Administration > RA configuration | BCM Admin, BCM Management |
 | `ra.config.manage` | Editing the draft version, the divisions and the reminder rules; requesting the publish | BCM Admin |
 | `ra.config.publish` | Approving a publish someone else requested | BCM Admin |
 
 The codes live in `app/services/ra/access.py` and `app/services/admin/rbac.py` (`RA_GRANTS`). The migration `8f3c2d6e1a94` adds them, the grants and the RA and RA Branch menus to an existing database; `flask rbac sync` does the same for a fresh one.
 
-**Menus.** RA and RA Branch each have Monitoring, Manage and Approval. The places both share sit in a third group, **Location**: Buildings (`/locations`, one register of head office buildings and branches), Building map (`/locations/map`), Crises (`/crises`) and Crisis guidebook (`/crises/guidebook`). The migration `7b2e4d9a1c63` moved those menus out of RA into the group (then called Locations) and removed RA Branch > Branches; `b4d8e2f6a1c3` renames its first two menus to Buildings and Building map and adds Administration > RA configuration (`/admin/ra-config`, `ra.config.view`); `d9e4a7c2b1f5` labels the group Location, as the breadcrumbs say (Home › Location › Buildings). A label an admin changed is kept. The routes and API paths keep their `locations` names.
+**Menus.** RA and RA Branch each have Monitoring, Manage and Approval. The places both share sit in a third group, **Location**: Buildings (`/locations`, one register of head office buildings and branches), Building map (`/locations/map`), Crises (`/crises`) and Crisis guidebook (`/crises/guidebook`). The migration `7b2e4d9a1c63` moved those menus out of RA into the group (then called Locations) and removed RA Branch > Branches; `b4d8e2f6a1c3` renames its first two menus to Buildings and Building map and adds Administration > RA configuration (`/admin/ra-config`, `ra.config.view`); `d9e4a7c2b1f5` labels the group Location, as the breadcrumbs say (Home › Location › Buildings). A label an admin changed is kept. The routes and API paths keep their `locations` names. `f1c6a8e3d2b7` merges the application master's line (DEV-BCMTOOLS) with RA configuration; `a7d3f9b2c5e8` adds the four-eyes approval of buildings and incidents and `ra.location.approve`.
 
 ### Sign-off workflow
 
@@ -858,10 +859,12 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET` | `/api/ra/map-settings` | Tile server URL, attribution and max zoom for the location maps |
 | `GET` / `POST` | `/api/ra/locations` | List (`kind` — `head_office` by default, `branch`, or `all` for both; `q`, `region`, `active`; `page`/`per_page` to page it, otherwise every match) / create (`kind`, `region` for branches) |
 | `GET` / `PUT` / `DELETE` | `/api/ra/locations/{id}` | Detail with its profile and assessments / update / delete (creator or `ra.manage`; `409` while it has assessments — deactivate it instead) |
-| `PUT` | `/api/ra/locations/{id}/contacts` | Replace the emergency contacts |
+| `POST` | `/api/ra/locations/{id}/approve`, `/reject` | Approve (optional `note`) or reject (`note` required) a new building or its deactivation that someone else asked for (`ra.location.approve`). A new building is `pending` until then; making one inactive (`PUT` with `is_active: false`) only asks |
+| `POST` | `/api/ra/locations/{id}/withdraw`, `/resubmit` | Withdraw a deactivation request (who asked, or an approver) / submit a rejected new building again (`ra.edit`) |
+| `PUT` | `/api/ra/locations/{id}/contacts` | Replace the emergency contacts (every field required: name, phone, and a floor warden's group and floor or another contact's address) |
 | `PUT` | `/api/ra/locations/{id}/occupants` | Replace the occupants and their continuity strategy (Sections C and F); disabled and pregnant counts can't exceed employees |
-| `PUT` | `/api/ra/locations/{id}/recovery-team` | Replace the recovery team |
-| `PUT` | `/api/ra/locations/{id}/call-tree` | Replace the call tree |
+| `PUT` | `/api/ra/locations/{id}/recovery-team` | Replace the recovery team (all but the home phone required) |
+| `PUT` | `/api/ra/locations/{id}/call-tree` | Replace the call tree (all but the home phone required) |
 | `GET` | `/api/ra/assessments` | Paginated list of a kind; filters `q` (location or reference), `location_id`, `year`, `level` (highest residual), `status`, `awaiting=me`, `mine=1` (created by me) |
 | `POST` | `/api/ra/assessments` | Create, on the formula of the location's kind; one per location and period; LIC/LICOM required unless `copy_from_id` copies them with the ratings, mitigation and action plans |
 | `GET` / `PUT` / `DELETE` | `/api/ra/assessments/{id}` | Full assessment with summary and heat maps / header, LIC/LICOM and signers (draft only) / delete (creator while a draft, or `ra.manage`) |
@@ -878,7 +881,8 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET` | `/api/ra/approvals/board` | Every RA in sign-off (`ra.manage`; `kind`, `step`, paginated) |
 | `GET` | `/api/ra/assessments/{id}/report.xlsx`, `report.pdf` | The filled official workbook or the PDF report (see *Reports*) |
 | `GET` | `/api/ra/map` | Every active pinned building and branch with its latest RA, the open crises, and how many locations have no pin |
-| `GET` / `POST` | `/api/ra/crises` | Crisis history (`status`, `q`, paginated) / declare a crisis (`ra.crisis.declare`) |
+| `GET` / `POST` | `/api/ra/crises` | Crisis history (`status`: pending, open, closed, rejected; `q`, paginated) / declare a crisis (`ra.crisis.declare`); it is `pending` until someone else approves it |
+| `POST` | `/api/ra/crises/{id}/approve`, `/reject` | Approve (it opens) or reject with a reason an incident someone else declared (`ra.location.approve`) |
 | `GET` / `PUT` / `DELETE` | `/api/ra/crises/{id}` | The crisis with instructions per affected place / update an open one / delete one declared by mistake (`ra.manage`) |
 | `POST` | `/api/ra/crises/{id}/notes`, `/close`, `/reopen` | Add an update (`ra.access`) / close / reopen (`ra.crisis.declare`) |
 | `GET` | `/api/ra/playbook` | The crisis guidebook: every hazard with its steps |

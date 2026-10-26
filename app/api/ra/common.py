@@ -117,6 +117,9 @@ def workflow(assessment: RaAssessment) -> dict:
         "awaiting_signer": user_ref(awaiting.signer) if awaiting else None,
         "can_edit": editable,
         "can_submit": editable,
+        # False while the building waits for approval (or was rejected): submitting is refused.
+        "location_approved": assessment.location is None
+        or locations.is_registered(assessment.location),
         "can_approve": signoff.can_approve(assessment, user, permissions),
         "can_return": signoff.can_return(assessment, user, permissions),
         "submitted_at": json_value(assessment.submitted_at),
@@ -243,10 +246,24 @@ def detail(assessment: RaAssessment) -> dict:
     }
 
 
+def location_approval(location: RaLocation) -> dict:
+    """Where the building's four-eyes approval stands."""
+    return {
+        "status": location.approval_status,
+        "action": location.approval_action,
+        "requested_by": display_name(location.requested_by),
+        "requested_at": json_value(location.requested_at),
+        "decided_by": display_name(location.decided_by),
+        "decided_at": json_value(location.decided_at),
+        "note": location.decision_note,
+    }
+
+
 def location_summary(location: RaLocation) -> dict:
     latest = location.assessments[0] if location.assessments else None
     return {
         **pick(location, LOCATION_FIELDS),
+        "approval": location_approval(location),
         "assessment_count": len(location.assessments),
         "latest_assessment": summary(latest) if latest else None,
         "updated_at": json_value(location.updated_at),
@@ -257,6 +274,7 @@ def location_detail(location: RaLocation) -> dict:
     return {
         **location_summary(location),
         "can_delete": can_delete(location, locations),
+        "approval_can": locations.approval_actions(location, current_user(), current_permissions()),
         "assessments": [summary(row) for row in location.assessments],
         "contacts": [pick(row, CONTACT_FIELDS) for row in location.contacts],
         "occupants": [

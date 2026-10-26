@@ -3,17 +3,21 @@ recovery team, call tree) and map pin."""
 
 from flask import abort, jsonify, request
 
-from ...auth import current_user, require_permission
+from ...auth import current_permissions, current_user, require_permission
+from ...errors import ValidationFailed
+from ...models.ra import LOCATION_APPROVAL_STATUSES
 from ...schemas.ra import (
     CallTreeIn,
     ContactsIn,
+    DecisionIn,
     LocationCreate,
     LocationUpdate,
     OccupantsIn,
     RecoveryTeamIn,
+    RejectIn,
 )
 from ...services.ra import locations
-from ...services.ra.access import ACCESS, EDIT, MANAGE
+from ...services.ra.access import ACCESS, APPROVE, EDIT, MANAGE
 from .. import api_bp
 from .common import body, can_delete, get_location, kind_arg, location_detail, location_summary
 
@@ -22,13 +26,19 @@ from .common import body, can_delete, get_location, kind_arg, location_detail, l
 @require_permission(ACCESS)
 def ra_list_locations():
     """Locations of a kind (`kind=all`: buildings and branches together). With `page`, one
-    page of them; without it, all of them (for the pickers)."""
+    page of them; without it, all of them (for the pickers). `approval=pending` lists the
+    ones waiting for approval (also rejected / approved)."""
     active = request.args.get("active")
+    approval = request.args.get("approval", "").strip() or None
+    if approval is not None and approval not in LOCATION_APPROVAL_STATUSES:
+        allowed = ", ".join(LOCATION_APPROVAL_STATUSES)
+        raise ValidationFailed({"approval": f"Use one of: {allowed}."})
     filters = {
         "kind": None if request.args.get("kind") == "all" else kind_arg(),
         "q": request.args.get("q", "").strip() or None,
         "active": None if active in (None, "") else active.lower() in ("1", "true", "yes"),
         "region": request.args.get("region", "").strip() or None,
+        "approval": approval,
     }
     if "page" not in request.args:
         rows = locations.list_locations(**filters)
@@ -64,6 +74,39 @@ def ra_get_location(location_id: int):
 @require_permission(EDIT)
 def ra_update_location(location_id: int):
     location = locations.update(get_location(location_id), body(LocationUpdate), current_user())
+    return jsonify(location_detail(location))
+
+
+@api_bp.post("/ra/locations/<int:location_id>/approve")
+@require_permission(APPROVE)
+def ra_approve_location(location_id: int):
+    """Approve a new building or its deactivation that someone else asked for."""
+    data = body(DecisionIn)
+    location = locations.approve(get_location(location_id), data.note, current_user())
+    return jsonify(location_detail(location))
+
+
+@api_bp.post("/ra/locations/<int:location_id>/reject")
+@require_permission(APPROVE)
+def ra_reject_location(location_id: int):
+    data = body(RejectIn)
+    location = locations.reject(get_location(location_id), data.note, current_user())
+    return jsonify(location_detail(location))
+
+
+@api_bp.post("/ra/locations/<int:location_id>/withdraw")
+@require_permission(EDIT, APPROVE)
+def ra_withdraw_location_request(location_id: int):
+    """Keep the building active: withdraw its deactivation request."""
+    location = locations.withdraw(get_location(location_id), current_user(), current_permissions())
+    return jsonify(location_detail(location))
+
+
+@api_bp.post("/ra/locations/<int:location_id>/resubmit")
+@require_permission(EDIT)
+def ra_resubmit_location(location_id: int):
+    """Submit a rejected new building for approval again, after fixing it."""
+    location = locations.resubmit(get_location(location_id), current_user())
     return jsonify(location_detail(location))
 
 

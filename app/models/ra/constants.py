@@ -70,7 +70,12 @@ CALL_TREE_FIELDS = ("level", "caller", "contact_name", "division", "mobile", "ho
 
 # Crisis events on the location map. A crisis is a hazard (H01-H33, the codes both workbooks
 # share) happening at a point, affecting every pinned location within its radius.
-CRISIS_STATUSES = ("open", "closed")
+# A declared incident waits for approval (pending) until someone else approves it (open) or
+# rejects it (rejected).
+CRISIS_STATUSES = ("pending", "open", "closed", "rejected")
+# A building's approval: a new building and a deactivation wait for someone else's approval.
+LOCATION_APPROVAL_STATUSES = ("pending", "approved", "rejected")
+LOCATION_APPROVAL_ACTIONS = ("register", "deactivate")
 CRISIS_ACTIONS = ("declared", "updated", "note", "closed", "reopened")
 CRISIS_MAX_RADIUS_M = 200_000
 # The crisis guidebook ("playbook" in tables and the API): BCM's standard steps per hazard,

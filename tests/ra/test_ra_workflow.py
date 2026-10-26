@@ -205,7 +205,7 @@ def test_excel_exports(ra, portfolio):
     assert response.mimetype.endswith("spreadsheetml.sheet")
     assert "ra_register_head_office_all_all.xlsx" in response.headers["Content-Disposition"]
     sheet = openpyxl.load_workbook(io.BytesIO(response.data)).active
-    assert sheet["A1"].value == "RA Register"
+    assert sheet["A1"].value == "RA List"
     assert sheet["A2"].value == "Filters: Status none"
     assert sheet["A5"].value == "Building"
     assert [sheet.cell(row, 1).value for row in range(6, sheet.max_row + 1)] == [

@@ -47,7 +47,8 @@ def test_contacts_are_replaced(ra, location_url):
     contacts = [
         {"kind": "floor_warden", "name": "Satrio Pinandito", "phone": "081905056947",
          "group_name": "SCRG", "floor": "1"},
-        {"kind": "floor_warden", "name": "Wahyu Prasetyo", "floor": "2"},
+        {"kind": "floor_warden", "name": "Wahyu Prasetyo", "phone": "0812", "group_name": "SCRG",
+         "floor": "2"},
         {"kind": "hospital", "name": "RS Premier Bintaro", "phone": "(021) 27625500",
          "address": "Jl. Moh. Husni Thamrin No.1"},
     ]  # fmt: skip
@@ -61,6 +62,25 @@ def test_contacts_are_replaced(ra, location_url):
     assert [c["name"] for c in saved] == ["RS Premier Bintaro"]
     bad = ra.put(f"{location_url}/contacts", json={"contacts": [{"kind": "pizza", "name": "x"}]})
     assert bad.status_code == 422
+
+
+def test_every_contact_field_is_required(ra, location_url):
+    url = f"{location_url}/contacts"
+    no_phone = ra.put(url, json={"contacts": [{"kind": "police", "name": "Polsek"}]})
+    assert "contacts.0.phone" in no_phone.json["details"]
+    missing = ra.put(
+        url,
+        json={
+            "contacts": [
+                {"kind": "floor_warden", "name": "Satrio", "phone": "0819", "floor": "1"},
+                {"kind": "police", "name": "Polsek", "phone": "110", "address": " "},
+            ]
+        },
+    )
+    assert missing.json["details"] == {
+        "contacts.0.group_name": "Required.",
+        "contacts.1.address": "Required.",
+    }
 
 
 def test_occupants_match_the_workbook_totals(ra, location_url):
@@ -126,6 +146,9 @@ def test_recovery_team(ra, location_url):
     bad = ra.put(url, json={"members": [{"team": "fire_team", "name": "x"}]})
     assert bad.status_code == 422
     assert ra.put(url, json={"members": [{"team": "core_support_team"}]}).status_code == 422
+    # Everything but the home phone is required.
+    no_mobile = {"team": "core_support_team", "role": "Logistics", "name": "Sari"}
+    assert "members.0.mobile" in ra.put(url, json={"members": [no_mobile]}).json["details"]
 
 
 def test_call_tree_numbers_each_level(ra, location_url):
@@ -137,6 +160,8 @@ def test_call_tree_numbers_each_level(ra, location_url):
     assert level_two[0]["seq"] == 1
     assert level_two[0]["caller"] == "LIC – LEGIRAN"
     assert ra.put(url, json={"entries": [{"level": 4, "contact_name": "x"}]}).status_code == 422
+    missing = ra.put(url, json={"entries": [{"level": 1, "contact_name": "Sari"}]}).json["details"]
+    assert set(missing) == {"entries.0.caller", "entries.0.division", "entries.0.mobile"}
 
 
 def test_profile_is_shared_by_every_assessment_of_the_location(ra, location_url):
@@ -159,4 +184,5 @@ def test_deleting_an_unused_location_removes_its_profile(ra, location_url):
 def test_anyone_signed_in_can_edit_the_profile(ra, location_url):
     sign_in(ra, RINA)
     url = f"{location_url}/contacts"
-    assert ra.put(url, json={"contacts": [{"kind": "police", "name": "Polsek"}]}).status_code == 200
+    police = {"kind": "police", "name": "Polsek", "phone": "110", "address": "Jl. Bintaro"}
+    assert ra.put(url, json={"contacts": [police]}).status_code == 200

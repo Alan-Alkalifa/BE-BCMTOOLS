@@ -3122,6 +3122,10 @@ paths:
           in: query
           description: "`true` for active locations only, `false` for inactive only."
           schema: { type: boolean }
+        - name: approval
+          in: query
+          description: "`pending`: waiting for approval; also `rejected`, `approved`."
+          schema: { type: string, enum: [pending, approved, rejected] }
         - name: page
           in: query
           description: Page the result (1-based). Without it every match is returned.
@@ -3241,6 +3245,111 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /api/ra/locations/{location_id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/LocationId"
+    post:
+      tags: [RA]
+      summary: Approve a new building or its deactivation someone else asked for
+      description: |
+        Four-eyes, like an RA configuration publish: needs `ra.location.approve`, and the
+        requester can't approve their own request (`403`). `409` when nothing is waiting.
+        Approving a deactivation makes the building inactive.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, nullable: true, description: Optional comment. }
+      responses:
+        "200":
+          description: The approved record.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaLocationDetail" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Not waiting for approval.
+  /api/ra/locations/{location_id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/LocationId"
+    post:
+      tags: [RA]
+      summary: Reject a new building or its deactivation, with the reason
+      description: Needs `ra.location.approve`; not the requester. The reason is required.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              additionalProperties: false
+              properties:
+                note: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: The rejected record.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaLocationDetail" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Not waiting for approval.
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+  /api/ra/locations/{location_id}/withdraw:
+    parameters:
+      - $ref: "#/components/parameters/LocationId"
+    post:
+      tags: [RA]
+      summary: Withdraw a deactivation request
+      description: Who asked for it, or an approver. The building stays active.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The building.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaLocationDetail" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: No deactivation request.
+  /api/ra/locations/{location_id}/resubmit:
+    parameters:
+      - $ref: "#/components/parameters/LocationId"
+    post:
+      tags: [RA]
+      summary: Submit a rejected new building for approval again
+      description: Needs `ra.edit`, after fixing what the rejection said.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The building, pending again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaLocationDetail" }
+        "409":
+          description: Not rejected.
   /api/ra/locations/{location_id}/contacts:
     parameters:
       - $ref: "#/components/parameters/LocationId"
@@ -4268,6 +4377,71 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/ra/crises/{event_id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/CrisisId"
+    post:
+      tags: [RA location map]
+      summary: Approve a declared incident someone else asked for
+      description: |
+        Four-eyes, like an RA configuration publish: needs `ra.location.approve`, and the
+        requester can't approve their own request (`403`). `409` when nothing is waiting.
+        Approved, the incident is open; rejected, it leaves the map.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, nullable: true, description: Optional comment. }
+      responses:
+        "200":
+          description: The approved record.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaCrisis" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Not waiting for approval.
+  /api/ra/crises/{event_id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/CrisisId"
+    post:
+      tags: [RA location map]
+      summary: Reject a declared incident, with the reason
+      description: Needs `ra.location.approve`; not the requester. The reason is required.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              additionalProperties: false
+              properties:
+                note: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: The rejected record.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaCrisis" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Not waiting for approval.
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
   /api/ra/crises/{event_id}/notes:
     parameters:
       - $ref: "#/components/parameters/CrisisId"
@@ -5325,6 +5499,20 @@ components:
         latitude: { type: number, nullable: true }
         longitude: { type: number, nullable: true }
         is_active: { type: boolean }
+        approval:
+          type: object
+          description: |
+            Four-eyes approval: a new building (`register`) and making it inactive
+            (`deactivate`) wait for someone else with `ra.location.approve`. While a new
+            building is pending or rejected its RAs can't be submitted.
+          properties:
+            status: { type: string, enum: [pending, approved, rejected] }
+            action: { type: string, enum: [register, deactivate], nullable: true }
+            requested_by: { type: string, nullable: true }
+            requested_at: { type: string, format: date-time, nullable: true }
+            decided_by: { type: string, nullable: true }
+            decided_at: { type: string, format: date-time, nullable: true }
+            note: { type: string, nullable: true, description: The approver's comment or the rejection reason. }
         assessment_count: { type: integer }
         latest_assessment:
           allOf:
@@ -5871,10 +6059,16 @@ components:
         radius_m: { type: integer }
         description: { type: string, nullable: true }
         started_at: { type: string, format: date-time }
-        status: { type: string, enum: [open, closed] }
+        status:
+          type: string
+          enum: [pending, open, closed, rejected]
+          description: A declared incident is pending until someone else approves (open) or rejects it.
         closed_at: { type: string, format: date-time, nullable: true }
         affected_count: { type: integer }
         declared_by: { type: string, nullable: true }
+        decided_by: { type: string, nullable: true }
+        decided_at: { type: string, format: date-time, nullable: true }
+        decision_note: { type: string, nullable: true }
     RaCrisis:
       allOf:
         - $ref: "#/components/schemas/RaCrisisSummary"

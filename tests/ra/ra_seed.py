@@ -6,6 +6,7 @@ from app.models import (
     RaFormulaVersion,
     RaHazard,
     RaHazardCategory,
+    RaLocation,
     RaMitigationExample,
     RaPlaybook,
     RaPlaybookStep,
@@ -16,6 +17,17 @@ from app.models.ra import NOT_APPLICABLE, PLAYBOOK_PHASES, RATING_INPUTS, RATING
 from app.services.ra.calculator import RiskConfig
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def approve_location(location: dict) -> dict:
+    """A building added through the API waits for someone else's approval; most tests skip
+    that step. Returns the response body with the approval applied."""
+    row = db.session.get(RaLocation, location["id"])
+    row.approval_status, row.approval_action = "approved", None
+    db.session.commit()
+    return {**location, "approval": {**location.get("approval", {}), "status": "approved"}}
+
+
 SEEDS = {
     kind: json.loads((ROOT / "migrations/data" / name).read_text(encoding="utf-8"))
     for kind, name in (
@@ -27,6 +39,14 @@ SEED = SEEDS["head_office"]
 BRANCH_SEED = SEEDS["branch"]
 # The 2025 workbook as filled in for Griya CIMB Niaga 2, with the workbook's own computed ratings.
 SAMPLE = json.loads((ROOT / "tests/data/ra_sample_griya_niaga_2.json").read_text(encoding="utf-8"))
+# The workbook leaves some of these blank; the app requires every field but the home phone.
+for _key, _fields in (
+    ("recovery_team", ("role", "name", "mobile")),
+    ("call_tree", ("caller", "contact_name", "division", "mobile")),
+):
+    for _row in SAMPLE[_key]:
+        for _field in _fields:
+            _row[_field] = _row.get(_field) or "-"
 
 
 def stored(value):

@@ -58,6 +58,11 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         " crisis guidebook",
     ),
     "ra.crisis.declare": ("ra", "Declare, update and close crisis events on the building map"),
+    "ra.location.approve": (
+        "ra",
+        "Approve or reject new buildings, building deactivations and declared incidents"
+        " requested by someone else",
+    ),
     "ra.config.view": (
         "ra",
         "Read the RA configuration: hazards, guides, sign-off roles, texts, divisions, reminders",
@@ -87,11 +92,12 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
         "ra.edit",
         "ra.manage",
         "ra.crisis.declare",
+        "ra.location.approve",
         "ra.config.view",
         "ra.config.manage",
         "ra.config.publish",
     ),
-    "bcm_management": ("ra.access", "ra.crisis.declare", "ra.config.view"),
+    "bcm_management": ("ra.access", "ra.crisis.declare", "ra.location.approve", "ra.config.view"),
     "bcm_user": ("ra.access", "ra.edit"),
     "viewer": ("ra.access",),
 }

@@ -12,7 +12,13 @@ from app.services.ra.calculator import (
     summarise,
 )
 from tests.conftest import ALAN
-from tests.ra.ra_seed import BRANCH_SEED, SEED, config_from_seed, seed_ra_formula
+from tests.ra.ra_seed import (
+    BRANCH_SEED,
+    SEED,
+    approve_location,
+    config_from_seed,
+    seed_ra_formula,
+)
 from tests.ra.test_ra_api import ASSESSMENTS, create, heat_map_cells, team, user_id
 
 CONFIG = config_from_seed("branch")
@@ -47,7 +53,7 @@ def ra(signed_in):
 def create_branch(client, **fields):
     response = client.post(LOCATIONS, json={**BRANCH, **fields})
     assert response.status_code == 201, response.json
-    return response.json
+    return approve_location(response.json)
 
 
 # --- Calculator -------------------------------------------------------------------------------
@@ -130,7 +136,7 @@ def test_branch_formula(ra):
     assert formula["signoff_roles"] == ["prepared_by", "approved_by", "reviewed_by"]
     assert formula["categories"][0]["hazards"][2]["short_name"] == "Gempabumi"
     assert formula["matrix"][1] == {"probability": 5, "impact": 2, "level": "High"}
-    assert "HIGH" in formula["risk_summary_note"]
+    assert "HIGH" in formula["risk_summary_note_en"]
 
     head_office = ra.get("/api/ra/formula").json
     assert head_office["kind"] == "head_office"
@@ -211,16 +217,31 @@ def test_branches_have_the_lcp_profile_too(ra):
     assert occupants.json["occupant_summary"]["employees"] == 6
     team = ra.put(
         f"{url}/recovery-team",
-        json={"members": [{"team": "location_recovery_team", "name": "Bayu", "role": "BOSM"}]},
+        json={
+            "members": [
+                {"team": "location_recovery_team", "name": "Bayu", "role": "BOSM", "mobile": "0811"}
+            ]
+        },
     )
     assert team.json["recovery_team"][0]["name"] == "Bayu"
-    tree = ra.put(f"{url}/call-tree", json={"entries": [{"level": 1, "contact_name": "Sari"}]})
+    entry = {
+        "level": 1,
+        "caller": "BM",
+        "contact_name": "Sari",
+        "division": "Ops",
+        "mobile": "0812",
+    }
+    tree = ra.put(f"{url}/call-tree", json={"entries": [entry]})
     assert tree.json["call_tree"][0]["contact_name"] == "Sari"
 
 
 def test_branch_contacts(ra):
     branch = create_branch(ra)
-    contacts = {"contacts": [{"kind": "police", "name": "Polsek Bogor Tengah"}]}
+    contacts = {
+        "contacts": [
+            {"kind": "police", "name": "Polsek Bogor Tengah", "phone": "110", "address": "Bogor"}
+        ]
+    }
     response = ra.put(f"{LOCATIONS}/{branch['id']}/contacts", json=contacts)
     assert response.status_code == 200
     assert response.json["contacts"][0]["name"] == "Polsek Bogor Tengah"

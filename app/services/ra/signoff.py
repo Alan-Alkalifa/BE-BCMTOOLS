@@ -115,6 +115,16 @@ def submit(assessment: RaAssessment, complete: bool, user: User | None) -> None:
     errors = {}
     if not complete:
         errors["status"] = "Rate every hazard without open issues before submitting."
+    location = assessment.location
+    if location is not None and not (
+        location.approval_status == "approved" or location.approval_action == "deactivate"
+    ):
+        noun = "branch" if location.kind == "branch" else "building"
+        errors["location_id"] = (
+            f"The {noun} is waiting for approval. Submit this RA once someone approves it."
+            if location.approval_status == "pending"
+            else f"The {noun} was rejected. Fix it and submit it for approval first."
+        )
     for role in roles_of(assessment):
         row = signoff(assessment, role)
         if row is None or row.signer is None:
