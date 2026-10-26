@@ -1,5 +1,6 @@
 """SQLAlchemy models. Import every model module here so Alembic autogenerate sees it."""
 
+from .admin.application import Application
 from .admin.audit import AuditEvent
 from .admin.mail import EmailOutbox, SmtpProvider
 from .admin.rbac import Menu, Permission, Role, UserRole, role_permissions
@@ -51,6 +52,7 @@ from .scca import (
 )
 
 __all__ = [
+    "Application",
     "RaAssessment",
     "RaCallTreeEntry",
     "RaContact",

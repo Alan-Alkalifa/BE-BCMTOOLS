@@ -29,12 +29,20 @@ from ...models import (
     SccaSignoff,
     User,
 )
-from ...models.scca import ATTACHMENT_MAX_BYTES, ATTACHMENT_TYPES, COMMENT_TABS, OPEN_COMMENT_TABS
+from ...models.scca import (
+    ATTACHMENT_MAX_BYTES,
+    ATTACHMENT_TYPES,
+    COMMENT_TABS,
+    OPEN_COMMENT_TABS,
+    RECOVERY_KIND_FIELDS,
+    RECOVERY_KIND_LABELS,
+)
+from ..admin import applications
 from . import access, activity, assessments, notifications, signers
 from . import config as scca_config
 from .workdays import local
 
-MAX_NOTE = 4_000
+MAX_NOTE = 2_000
 
 
 @dataclass
@@ -103,6 +111,24 @@ def submit_problems(assessment: SccaAssessment) -> dict[str, str]:
     if assessment.calculated_at is None:
         count = len(assessment.formula_version.questions)
         problems["answers"] = f"Rate all {count} questions before submitting."
+    incomplete = [
+        f"{row.direction} {row.seq} ({row.system_name})"
+        for row in assessment.interdependencies
+        if not row.application_id
+        or any(getattr(row, field) in (None, "") for field in assessments.INTERDEPENDENCY_REQUIRED)
+    ]
+    if incomplete:
+        problems["interdependencies"] = (
+            "Complete every upstream and downstream application (all fields but workaround and"
+            " gaps): " + ", ".join(incomplete) + "."
+        )
+    missing_recovery = recovery_missing(assessment)
+    if missing_recovery:
+        problems["recovery"] = (
+            "Complete the Recovery tab (every block but Regulatory requirements): "
+            + "; ".join(missing_recovery)
+            + "."
+        )
     cfg = scca_config.for_assessment(assessment)
     assigned = {row.role for row in assessment.signoffs if row.user_id}
     missing = [
@@ -121,6 +147,36 @@ def submit_problems(assessment: SccaAssessment) -> dict[str, str]:
             " in Administration > SCCA configuration > Sign-off steps."
         )
     return problems
+
+
+RECOVERY_LABELS = {
+    "availability_sla": "Availability/SLA (%)",
+    "mtd": "MTD (hours)",
+    "rto": "RTO (hours)",
+    "rpo": "RPO",
+    "ha": "HA (Prod / DR)",
+    "dr_capacity": "DR capacity (%)",
+    "instance_type": "Instance",
+    "dr_type": "DR type",
+}
+# Every recovery block is required at submit except the regulatory one ("leave blank if none").
+REQUIRED_RECOVERY_KINDS = ("current_it", "business", "cimbn_standard", "final")
+
+
+def recovery_missing(assessment: SccaAssessment) -> list[str]:
+    """e.g. ["Business requirements: RTO (hours), RPO"] for the empty required fields."""
+    rows = {row.kind: row for row in assessment.recovery_values}
+    missing = []
+    for kind in REQUIRED_RECOVERY_KINDS:
+        row = rows.get(kind)
+        empty = [
+            RECOVERY_LABELS[field]
+            for field in RECOVERY_KIND_FIELDS[kind]
+            if row is None or getattr(row, field) in (None, "")
+        ]
+        if empty:
+            missing.append(f"{RECOVERY_KIND_LABELS[kind]}: {', '.join(empty)}")
+    return missing
 
 
 def skipped_steps(assessment: SccaAssessment) -> set[str]:
@@ -186,6 +242,7 @@ def _advance(assessment: SccaAssessment, row, actor: User | None) -> Outcome:
         assessment.pending_role = None
         assessment.finalised_at = _now()
         _event(assessment, "finalised", None)
+        applications.apply_final(assessment, actor)
         db.session.commit()
         return Outcome(assessment, notifications.finalised(assessment))
 

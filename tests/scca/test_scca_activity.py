@@ -6,7 +6,15 @@ from app.extensions import db
 from app.models import AuditEvent
 from app.models.scca import SIGNOFF_ROLES
 from tests.conftest import ALAN, RINA, sign_in
-from tests.scca.test_scca_approval import ANSWERS, as_signer, create, mails, ready, url  # noqa: F401
+from tests.scca.scca_seed import interdependency
+from tests.scca.test_scca_approval import (  # noqa: F401
+    ANSWERS,
+    as_signer,
+    create,
+    mails,
+    ready,
+    url,
+)
 
 SCCA = "/api/admin/audit/events?kind=scca"
 
@@ -67,7 +75,7 @@ def test_every_write_is_logged_with_what_changed(signed_in):
 
     signed_in.put(
         url(draft, "interdependencies"),
-        json={"interdependencies": [{"direction": "upstream", "system_name": "Payment Gateway"}]},
+        json={"interdependencies": [interdependency("upstream", "Payment Gateway")]},
     )
     assert events(draft["id"])[-1].event == "scca.interdependencies_saved"
 
@@ -111,7 +119,7 @@ def test_the_approval_flow_comments_and_downloads_are_logged(signed_in, mails): 
 
 def test_admins_read_and_search_scca_activity(signed_in, admin_view):
     first = create(signed_in, application_name="Core Banking")
-    create(signed_in, application_name="HR Portal")
+    create(signed_in, application_code="HRP", application_name="HR Portal")
     signed_in.post("/api/auth/logout", headers={"X-CSRF-Token": "csrf-test"})
 
     everything = admin_view()

@@ -506,12 +506,11 @@ paths:
   /api/scca/applications:
     get:
       tags: [SCCA]
-      summary: Search applications already assessed
+      summary: Look up an active application for the Application tab
       description: |
-        For the Application name search on a new assessment. One entry per application code (or
-        name when there is no code), from its latest SCCA, sorted by name; at most 20. Only the
-        application header is returned, so the search covers every SCCA, not just the ones the
-        user can open.
+        Active applications of the master matching `q`, at most 20, each with the header of its
+        latest SCCA (to prefill a new one) and its final characteristics. Only the header is
+        returned, so the search covers every SCCA, not just the ones the user can open.
       security:
         - sessionCookie: []
       parameters:
@@ -544,6 +543,7 @@ paths:
       security:
         - sessionCookie: []
       parameters:
+        - { name: reason, in: query, description: "Reason for assessment code.", schema: { type: string } }
         - name: q
           in: query
           description: Part of the application name (case-insensitive).
@@ -1214,6 +1214,116 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "A system role." }
 
+  /api/applications:
+    get:
+      tags: [Administration]
+      summary: The application master, paged
+      description: |
+        Administration > Applications, and the lookup the SCCA forms use (`active=1`). Needs
+        `scca.access`, `scca.application.view` or `scca.application.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: q, in: query, description: Part of the code or name., schema: { type: string } }
+        - { name: active, in: query, description: "1 = active only, 0 = inactive only.", schema: { type: string, enum: ["1", "0"] } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: exclude, in: query, description: An application id to leave out., schema: { type: integer } }
+        - { name: characteristics, in: query, description: "1 = add each row's final characteristics.", schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: One page of applications, by code.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Application" } }
+                  page: { type: integer }
+                  per_page: { type: integer }
+                  total: { type: integer }
+                  pages: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Add an application (scca.application.manage)
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ApplicationInput" }
+      responses:
+        "201":
+          description: Created. The code is stored in upper case.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Application" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/applications/{application_id}:
+    parameters:
+      - { name: application_id, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [Administration]
+      summary: One application, with its final characteristics
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The application.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Application" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Administration]
+      summary: Edit an application (scca.application.manage)
+      description: |
+        Fields left out stay as they are. The code can't change once an SCCA uses the application.
+        A final SCCA later overwrites the category, RTO and RPO.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ApplicationInput" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Application" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Delete an application nothing refers to (scca.application.manage)
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204": { description: "Deleted." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { description: "An SCCA refers to it: deactivate it instead." }
+
   /api/admin/menus:
     get:
       tags: [Administration]
@@ -1647,6 +1757,7 @@ paths:
       security:
         - sessionCookie: []
       parameters:
+        - { name: bucket, in: query, description: "Only this bucket (the KPI card picked); `counts` still covers every bucket.", schema: { type: string, enum: [overdue, due_30, due_90] } }
         - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
@@ -1791,6 +1902,10 @@ paths:
       security:
         - sessionCookie: []
       parameters:
+        - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
+        - { name: reason, in: query, description: "Reason for assessment code.", schema: { type: string } }
+        - { name: step, in: query, description: "Sign-off step code.", schema: { type: string } }
+        - { name: q, in: query, description: "Part of the application code, name or ref. no.", schema: { type: string } }
         - { name: decision, in: query, schema: { type: string, enum: [approved, rejected, approved_on_behalf, reassigned, comment] } }
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
@@ -1809,6 +1924,8 @@ paths:
       security:
         - sessionCookie: []
       parameters:
+        - { name: reason, in: query, description: "Reason for assessment code.", schema: { type: string } }
+        - { name: level, in: query, description: "Waiting level.", schema: { type: string, enum: [ok, reminder, escalated] } }
         - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
@@ -4222,10 +4339,69 @@ components:
           type: array
           items: { $ref: "#/components/schemas/SccaSignoff" }
 
+    Application:
+      type: object
+      description: A row of the application master.
+      properties:
+        id: { type: integer }
+        application_code: { type: string, maxLength: 32 }
+        application_name: { type: string, maxLength: 255 }
+        category: { type: string, nullable: true }
+        rto_hours: { type: string, nullable: true, description: "RTO (hours): NA, 1-24, 36, 48 or 72." }
+        rpo: { type: string, nullable: true, description: "RPO code: LDB, LST or NA." }
+        description: { type: string, nullable: true, maxLength: 2000 }
+        is_active: { type: boolean }
+        final_assessment:
+          type: object
+          nullable: true
+          description: The final SCCA that last wrote the category, RTO and RPO.
+          properties:
+            id: { type: integer }
+            ref_no: { type: string }
+            finalised_at: { type: string, format: date-time, nullable: true }
+        in_use: { type: boolean, description: An SCCA or interdependency refers to it. }
+        characteristics: { $ref: "#/components/schemas/ApplicationCharacteristics" }
+        created_by: { type: string, nullable: true }
+        updated_by: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ApplicationCharacteristics:
+      type: object
+      description: What an upstream/downstream row is filled with when this application is picked.
+      properties:
+        criticality_category: { type: string, nullable: true }
+        rto: { type: string, nullable: true }
+        rpo: { type: string, nullable: true }
+        dr_capacity: { type: string, nullable: true, description: "Percent, from the latest final SCCA." }
+        final:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer }
+            ref_no: { type: string }
+            finalised_at: { type: string, format: date-time, nullable: true }
+
+    ApplicationInput:
+      type: object
+      properties:
+        application_code: { type: string, maxLength: 32 }
+        application_name: { type: string, maxLength: 255 }
+        category: { type: string, nullable: true }
+        rto_hours: { type: string, nullable: true }
+        rpo: { type: string, nullable: true }
+        description: { type: string, nullable: true, maxLength: 2000 }
+        is_active: { type: boolean }
+
     SccaApplication:
       type: object
-      description: An application's header from its latest SCCA.
+      description: An active application with the header of its latest SCCA.
       properties:
+        application_id: { type: integer }
+        category: { type: string, nullable: true }
+        rto_hours: { type: string, nullable: true }
+        rpo: { type: string, nullable: true }
+        characteristics: { $ref: "#/components/schemas/ApplicationCharacteristics" }
         application_code: { type: string, nullable: true }
         application_name: { type: string }
         application_description: { type: string, nullable: true }
@@ -4240,7 +4416,9 @@ components:
         business_hours: { type: string, nullable: true }
         last_assessment:
           type: object
+          nullable: true
           properties:
+            id: { type: integer }
             ref_no: { type: string, nullable: true }
             status: { type: string, enum: [draft, in_approval, final] }
             assessment_date: { type: string, format: date, nullable: true }

@@ -293,9 +293,9 @@ def _interdependency_section(data: ReportData) -> list:
     widths.append(WIDTH - sum(widths))
     head = [
         "No.",
-        "Name of System",
+        "Application Name",
         "System Criticality Category",
-        "RTO",
+        "RTO (hours)",
         "RPO",
         "DR Capacity (%)",
         "Online or Batch (state time)",
@@ -672,7 +672,14 @@ def _recovery_tables(data: ReportData, width: float) -> list:
     blocks = [
         _block(
             "Current IT Committed Values",
-            ["Availability/SLA", "RTO (hrs)", "RPO", "HA (Prod/DR)", "DR Capacity (%)", "Instance"],
+            [
+                "Availability/SLA",
+                "RTO (hours)",
+                "RPO",
+                "HA (Prod/DR)",
+                "DR Capacity (%)",
+                "Instance",
+            ],
             [
                 get("current_it", "availability_sla"),
                 get("current_it", "rto"),
@@ -686,7 +693,14 @@ def _recovery_tables(data: ReportData, width: float) -> list:
         ),
         _block(
             "Business Requirements",
-            ["Availability/SLA", "MTD", "RTO (hrs)", "RPO", "DR Capacity (%)", "Customer Facing"],
+            [
+                "Availability/SLA",
+                "MTD (hours)",
+                "RTO (hours)",
+                "RPO",
+                "DR Capacity (%)",
+                "Customer Facing",
+            ],
             [
                 get("business", "availability_sla"),
                 get("business", "mtd"),
@@ -713,14 +727,21 @@ def _recovery_tables(data: ReportData, width: float) -> list:
         ),
         _block(
             "Regulatory Requirements",
-            ["MTD", "RTO", "RPO"],
+            ["MTD (hours)", "RTO (hours)", "RPO"],
             [get("regulatory", "mtd"), get("regulatory", "rto"), get("regulatory", "rpo")],
             width,
             DARK_RED,
         ),
         _block(
             "Final System Characteristics",
-            ["Availability/SLA", "MTD", "RTO", "RPO", "HA (Prod/DR)", "DR Capacity (%)"],
+            [
+                "Availability/SLA",
+                "MTD (hours)",
+                "RTO (hours)",
+                "RPO",
+                "HA (Prod/DR)",
+                "DR Capacity (%)",
+            ],
             [
                 get("final", "availability_sla"),
                 get("final", "mtd"),
@@ -734,7 +755,14 @@ def _recovery_tables(data: ReportData, width: float) -> list:
         ),
         _block(
             "CIMBN Recovery Architecture Standard",
-            ["Availability/SLA", "RTO", "RPO", "HA (Prod/DR)", "DR Capacity (%)", "DR Type"],
+            [
+                "Availability/SLA (per year)",
+                "RTO (hours)",
+                "RPO",
+                "HA (Prod/DR)",
+                "DR Capacity (%)",
+                "DR Type",
+            ],
             [
                 get("cimbn_standard", "availability_sla"),
                 get("cimbn_standard", "rto"),

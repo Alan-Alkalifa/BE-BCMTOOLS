@@ -364,3 +364,47 @@ def test_bootstrap_admin_is_idempotent(app):
     assert again.id == user.id and second is None
     events = db.session.scalars(db.select(AuditEvent).filter_by(event="admin.bootstrap")).all()
     assert len(events) == 1
+
+
+def test_menu_groups_hold_groups_three_deep(admin):
+    menus = {m["code"]: m for m in admin.get("/api/admin/menus").json["items"]}
+    scca = menus["scca"]
+
+    def add(label, parent_id, route=None):
+        response = admin.post(
+            "/api/admin/menus",
+            json={"label": label, "route": route, "parent_id": parent_id, "sort_order": 90},
+        )
+        return response
+
+    reports = add("Reports", scca["id"])
+    assert reports.status_code == 201, reports.json
+    exports = add("Exports", reports.json["id"])
+    assert exports.status_code == 201, exports.json
+    page = add("Excel parity", exports.json["id"], "/scca/monitoring?tab=register")
+    assert page.status_code == 201, page.json
+
+    too_deep = add("Deeper", page.json["id"])
+    assert too_deep.status_code == 422  # a page can't hold menus
+    fourth = add("Fourth group", exports.json["id"])
+    assert fourth.status_code == 201
+    deepest = add("Too deep", fourth.json["id"], "/scca")
+    assert deepest.status_code == 422
+    assert "three groups deep" in deepest.json["details"]["parent_id"]
+
+    # A group can't move under its own child.
+    cycle = admin.put(
+        "/api/admin/menus/order",
+        json={
+            "items": [{"id": reports.json["id"], "parent_id": exports.json["id"], "sort_order": 1}]
+        },
+    )
+    assert cycle.status_code == 422
+
+    tree = admin.get("/api/me/menu").json["items"]
+    node = next(item for item in tree if item["code"] == "scca")
+    group = next(item for item in node["children"] if item["label"] == "Reports")
+    inner = group["children"][0]
+    assert inner["label"] == "Exports"
+    # The empty "Fourth group" is hidden; the page shows.
+    assert [child["label"] for child in inner["children"]] == ["Excel parity"]

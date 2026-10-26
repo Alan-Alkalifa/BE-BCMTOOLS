@@ -211,3 +211,52 @@ def create_signers() -> list[dict]:
         )
         payload.append({"role": role, "user_id": user.id})
     return payload
+
+
+def add_application(code: str, name: str, **fields):
+    """An active row of the application master (Administration > Applications)."""
+    from app.extensions import db
+    from app.models import Application
+
+    row = Application(application_code=code, application_name=name, **fields)
+    db.session.add(row)
+    db.session.commit()
+    return row
+
+
+# Upstream/downstream applications the tests use, as rows of the application master.
+SAMPLE_LINKED_APPLICATIONS = (
+    ("OCTO", "OCTO App (CTC, KYC Online, Livechat)"),
+    ("VBT", "VBT"),
+    ("CIMBONE", "CIMB One"),
+    ("SIBS", "SIBS (via ESB)"),
+    ("CBS", "Core Banking"),
+    ("DWH", "Data Warehouse"),
+    ("ESB", "ESB"),
+    ("PGW", "Payment Gateway"),
+)
+
+
+def seed_applications() -> None:
+    from app.extensions import db
+    from app.models import Application
+
+    for code, name in SAMPLE_LINKED_APPLICATIONS:
+        db.session.add(Application(application_code=code, application_name=name, is_active=True))
+    db.session.commit()
+
+
+def interdependency(direction: str, name: str, **fields) -> dict:
+    """A complete upstream/downstream row (every field but workaround and gaps is required)."""
+    row = {
+        "direction": direction,
+        "system_name": name,
+        "criticality_category": "Important",
+        "rto": "4",
+        "rpo": "LST",
+        "dr_capacity": "100",
+        "processing_mode": "Online",
+        "dependency": "No",
+    }
+    row.update(fields)
+    return row

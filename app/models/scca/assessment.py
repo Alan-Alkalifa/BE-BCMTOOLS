@@ -35,6 +35,10 @@ class SccaAssessment(db.Model):
     formula_version_id: Mapped[int] = mapped_column(ForeignKey("scca_formula_versions.id"))
 
     ref_no: Mapped[str | None] = mapped_column(String(20), unique=True)
+    # The application master row; code and name below are this SCCA's own copy.
+    application_id: Mapped[int | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="RESTRICT"), index=True
+    )
     application_code: Mapped[str | None] = mapped_column(String(64), index=True)
     application_name: Mapped[str] = mapped_column(String(255), index=True)
     application_description: Mapped[str | None] = mapped_column(Text)
@@ -95,6 +99,7 @@ class SccaAssessment(db.Model):
     )
 
     formula_version: Mapped[SccaFormulaVersion] = relationship()
+    application = relationship("Application", foreign_keys=[application_id])
     application_owner_user = relationship("User", foreign_keys=[application_owner_user_id])
     renewal_of = relationship("SccaAssessment", remote_side=[id], foreign_keys=[renewal_of_id])
     created_by = relationship("User", foreign_keys=[created_by_id])
@@ -139,6 +144,10 @@ class SccaInterdependency(db.Model):
     )
     direction: Mapped[str] = mapped_column(String(10))
     seq: Mapped[int] = mapped_column(Integer)
+    # The upstream/downstream application, picked from the application master.
+    application_id: Mapped[int | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="RESTRICT"), index=True
+    )
     system_name: Mapped[str] = mapped_column(String(255))
     criticality_category: Mapped[str | None] = mapped_column(String(32))
     rto: Mapped[str | None] = mapped_column(String(64))
@@ -147,7 +156,12 @@ class SccaInterdependency(db.Model):
     processing_mode: Mapped[str | None] = mapped_column(String(64))
     dependency: Mapped[str | None] = mapped_column(String(10))
     workaround: Mapped[str | None] = mapped_column(Text)
+    # Worked out by the app (services/scca/recovery.py).
     gaps: Mapped[str | None] = mapped_column(Text)
+    # The assessor's own gap notes, kept next to the automatic ones.
+    gaps_note: Mapped[str | None] = mapped_column(Text)
+
+    application = relationship("Application")
 
 
 class SccaRecoveryValue(db.Model):

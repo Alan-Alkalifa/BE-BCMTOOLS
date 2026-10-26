@@ -3,7 +3,7 @@ import pytest
 from app.extensions import db
 from app.models import SccaAssessment, SccaInterdependency
 from tests.conftest import ALAN, RINA, make_user, sign_in
-from tests.scca.scca_seed import SAMPLE_RATINGS
+from tests.scca.scca_seed import SAMPLE_RATINGS, add_application, interdependency
 
 SAMPLE_ANSWERS = [
     {"code": code, "rating": rating, "justification": f"Why {code}"}
@@ -165,9 +165,10 @@ def test_ref_no_reason_and_renewal_due_date(signed_in):
     assert created["assessor"] == "Alan Alkalifa"
     assert created["due_date"] == "2028-03-01"
 
+    chg = add_application("CHG", "Change app")
     sooner = create(
         signed_in,
-        application_code="CHG",
+        application_id=chg.id,
         assessment_reason="system_change",
         due_date="2027-03-01",
     )
@@ -176,7 +177,12 @@ def test_ref_no_reason_and_renewal_due_date(signed_in):
 
     too_late = signed_in.post(
         "/api/scca/assessments",
-        json={**APPLICATION, "assessment_reason": "system_change", "due_date": "2029-01-01"},
+        json={
+            **APPLICATION,
+            "application_id": chg.id,
+            "assessment_reason": "system_change",
+            "due_date": "2029-01-01",
+        },
     )
     assert too_late.status_code == 422
     assert "due_date" in too_late.json["details"]
@@ -288,9 +294,9 @@ def test_interdependencies_are_replaced(signed_in):
     draft = create(signed_in)
     url = f"/api/scca/assessments/{draft['id']}/interdependencies"
     items = [
-        {"direction": "upstream", "system_name": "Core Banking", "dependency": "Full"},
-        {"direction": "downstream", "system_name": "Data Warehouse"},
-        {"direction": "upstream", "system_name": "ESB", "criticality_category": "Critical"},
+        interdependency("upstream", "Core Banking", dependency="Full"),
+        interdependency("downstream", "Data Warehouse"),
+        interdependency("upstream", "ESB", criticality_category="Critical"),
     ]
     body = signed_in.put(url, json={"interdependencies": items}).json
     assert [(i["direction"], i["seq"], i["system_name"]) for i in body["interdependencies"]] == [
@@ -328,34 +334,48 @@ def test_list_filters_and_paginates(signed_in):
 
 
 def test_application_search_returns_the_latest_header_per_application(signed_in):
-    create(signed_in, assessment_date="2024-03-01", vendor_name="Old vendor")
-    create(signed_in, assessment_date="2026-03-01", vendor_name="KPSG", country="Indonesia")
-    create(signed_in, application_name="HR Portal", application_code="HR")
-    create(signed_in, application_name="Omni Lite", application_code="OLITE")
+    omni = add_application("CCOMNI", "CC Omni", category="Critical", rto_hours="2", rpo="LST")
+    review = {"application_id": omni.id, "assessment_reason": "annual_review"}
+    create(signed_in, **review, assessment_date="2024-03-01", vendor_name="Old vendor")
+    create(
+        signed_in, **review, assessment_date="2026-03-01", vendor_name="KPSG", country="Indonesia"
+    )
+    add_application("HR", "HR Portal")
+    add_application("OLITE", "Omni Lite")
+    add_application("OLD", "Omni Legacy", is_active=False)
 
     items = signed_in.get("/api/scca/applications?q=omni").json["items"]
-    assert [row["application_name"] for row in items] == ["CC Omni", "Omni Lite"]
-    omni = items[0]
-    assert omni["application_code"] == "CCOMNI"
-    assert omni["vendor_name"] == "KPSG"
-    assert omni["country"] == "Indonesia"
-    assert omni["deployment_model"] == "On-premise"
-    assert omni["customer_facing"] is True
-    assert omni["last_assessment"]["assessment_date"] == "2026-03-01"
-    assert omni["last_assessment"]["status"] == "draft"
-    assert "final_category" not in omni
+    assert [row["application_name"] for row in items] == ["CC Omni", "Omni Lite"]  # active only
+    found = items[0]
+    assert found["application_id"] == omni.id
+    assert found["application_code"] == "CCOMNI"
+    assert found["vendor_name"] == "KPSG"
+    assert found["country"] == "Indonesia"
+    assert found["deployment_model"] == "On-premise"
+    assert found["customer_facing"] is True
+    assert found["category"] == "Critical"
+    assert found["rto_hours"] == "2" and found["rpo"] == "LST"
+    assert found["last_assessment"]["assessment_date"] == "2026-03-01"
+    assert found["last_assessment"]["status"] == "draft"
+    assert "final_category" not in found
+    assert items[1]["last_assessment"] is None  # in the master, no SCCA yet
 
     by_code = signed_in.get("/api/scca/applications?q=hr").json["items"]
     assert [row["application_code"] for row in by_code] == ["HR"]
-    assert len(signed_in.get("/api/scca/applications").json["items"]) == 3
+    every = {
+        row["application_code"] for row in signed_in.get("/api/scca/applications").json["items"]
+    }
+    assert {"CCOMNI", "HR", "OLITE"} <= every and "OLD" not in every
 
 
 def test_application_search_covers_assessments_the_user_cannot_open(signed_in):
-    create(signed_in)
+    omni = add_application("CCOMNI", "CC Omni")
+    create(signed_in, application_id=omni.id, assessment_reason="annual_review")
     sign_in(signed_in, RINA)
     assert signed_in.get("/api/scca/assessments").json["total"] == 0
     items = signed_in.get("/api/scca/applications?q=CCOMNI").json["items"]
     assert [row["application_name"] for row in items] == ["CC Omni"]
+    assert items[0]["last_assessment"]["status"] == "draft"
 
 
 def test_get_missing_assessment(signed_in):
@@ -486,15 +506,13 @@ def test_interdependency_gaps_use_committed_rto(signed_in):
         f"{url}/interdependencies",
         json={
             "interdependencies": [
-                {
-                    "direction": "upstream",
-                    "system_name": "Core Banking",
-                    "criticality_category": "Critical",
-                    "rto": "12",
-                    "rpo": "LST",
-                    "dr_capacity": "100",
-                    "dependency": "Full",
-                }
+                interdependency(
+                    "upstream",
+                    "Core Banking",
+                    criticality_category="Critical",
+                    rto="12",
+                    dependency="Full",
+                )
             ]
         },
     ).json

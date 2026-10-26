@@ -19,6 +19,7 @@ from ...schemas.scca.assessment import (
     DecisionIn,
     InterdependenciesIn,
 )
+from ...services.admin import applications
 from ...services.scca import access, activity, approval, assessments, reports, signers
 from ...services.scca import config as scca_config
 from ...services.scca.calculator import Result, calculate, missing_codes, validate_ratings
@@ -29,6 +30,7 @@ from .. import api_bp
 
 HEADER_FIELDS = (
     "ref_no",
+    "application_id",
     "application_code",
     "application_name",
     "application_description",
@@ -64,6 +66,7 @@ RECOVERY_FIELDS = (
 INTERDEPENDENCY_FIELDS = (
     "direction",
     "seq",
+    "application_id",
     "system_name",
     "criticality_category",
     "rto",
@@ -73,6 +76,7 @@ INTERDEPENDENCY_FIELDS = (
     "dependency",
     "workaround",
     "gaps",
+    "gaps_note",
 )
 SIGNOFF_FIELDS = (
     "role",
@@ -185,6 +189,7 @@ def _summary(assessment: SccaAssessment) -> dict:
     return {
         "id": assessment.id,
         "ref_no": assessment.ref_no,
+        "application_id": assessment.application_id,
         "application_code": assessment.application_code,
         "application_name": assessment.application_name,
         "assessment_reason": assessment.assessment_reason,
@@ -450,6 +455,7 @@ def scca_list_assessments():
         waiting_for_me=request.args.get("waiting") in {"1", "true"},
         mine=request.args.get("mine") in {"1", "true"},
         needs_action=request.args.get("needs_action") in {"1", "true"},
+        reason=request.args.get("reason") or None,
     )
     return jsonify(
         items=[_summary(a) for a in page.items],
@@ -461,23 +467,40 @@ def scca_list_assessments():
 
 
 @api_bp.get("/scca/applications")
-@require_permission("scca.create")
+@require_permission("scca.access")
 def scca_search_applications():
+    """Active applications for the Application tab's lookup, with the latest SCCA's header."""
     rows = assessments.search_applications(request.args.get("q", "").strip() or None)
-    return jsonify(
-        items=[
+    cfg = scca_config.for_version(_active_version())
+    items = []
+    for application, last in rows:
+        header = _pick(last, assessments.APPLICATION_FIELDS) if last else {}
+        items.append(
             {
-                **_pick(row, assessments.APPLICATION_FIELDS),
-                "last_assessment": {
-                    "ref_no": row.ref_no,
-                    "status": row.status,
-                    "assessment_date": _json(row.assessment_date),
-                    "due_date": _json(row.due_date),
-                },
+                **header,
+                "application_id": application.id,
+                "application_code": application.application_code,
+                "application_name": application.application_name,
+                "application_description": header.get("application_description")
+                or application.description,
+                "category": application.category,
+                "rto_hours": application.rto_hours,
+                "rpo": application.rpo,
+                "characteristics": applications.characteristics(application, cfg),
+                "last_assessment": (
+                    {
+                        "id": last.id,
+                        "ref_no": last.ref_no,
+                        "status": last.status,
+                        "assessment_date": _json(last.assessment_date),
+                        "due_date": _json(last.due_date),
+                    }
+                    if last
+                    else None
+                ),
             }
-            for row in rows
-        ]
-    )
+        )
+    return jsonify(items=items)
 
 
 @api_bp.post("/scca/assessments")

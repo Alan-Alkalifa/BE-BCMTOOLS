@@ -116,13 +116,23 @@ def upcoming(user: User) -> list[dict]:
     return sorted(items, key=lambda row: row["steps_before_mine"])
 
 
+WAIT_LEVELS = ("ok", "reminder", "escalated")
+
+
 def history(
     user: User,
     decision: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    *,
+    step: str | None = None,
+    categories: tuple[str, ...] = (),
+    reason: str | None = None,
+    q: str | None = None,
 ) -> list[dict]:
-    """Every decision on a step that was mine, and my comments, newest first."""
+    """Every decision on a step that was mine, and my comments, newest first. Filters: the
+    decision, the date range, the step, the SCCA's category and reason, and a search on the
+    application code, name or ref. no."""
     events = db.session.execute(
         db.select(SccaApprovalEvent, SccaAssessment)
         .join(SccaAssessment, SccaAssessment.id == SccaApprovalEvent.assessment_id)
@@ -144,6 +154,9 @@ def history(
             "id": assessment.id,
             "ref_no": assessment.ref_no,
             "application_name": assessment.application_name,
+            "application_code": assessment.application_code,
+            "category": assessment.final_category or assessment.computed_category,
+            "reason": assessment.assessment_reason,
             "step": event.role,
             "step_title": role_title(event.role) or None,
             "note": event.note,
@@ -165,6 +178,9 @@ def history(
             "id": assessment.id,
             "ref_no": assessment.ref_no,
             "application_name": assessment.application_name,
+            "application_code": assessment.application_code,
+            "category": assessment.final_category or assessment.computed_category,
+            "reason": assessment.assessment_reason,
             "step": comment.author_role,
             "step_title": role_title(comment.author_role) or None,
             "note": comment.body,
@@ -179,6 +195,22 @@ def history(
         items = [row for row in items if row["at"] and row["at"].date() >= date_from]
     if date_to:
         items = [row for row in items if row["at"] and row["at"].date() <= date_to]
+    if step:
+        items = [row for row in items if row["step"] == step]
+    if categories:
+        items = [row for row in items if row["category"] in categories]
+    if reason:
+        items = [row for row in items if row["reason"] == reason]
+    if q:
+        term = q.lower()
+        items = [
+            row
+            for row in items
+            if term
+            in " ".join(
+                filter(None, [row["application_name"], row["application_code"], row["ref_no"]])
+            ).lower()
+        ]
     items.sort(key=lambda row: row["at"] or datetime.min, reverse=True)
     for row in items:
         row["at"] = _iso(row["at"])
@@ -190,13 +222,18 @@ def board(
     actor: User,
     step: str | None = None,
     approver_id: int | None = None,
+    level: str | None = None,
 ) -> list[dict]:
-    """Every SCCA in approval, for BCM, with what this BCM user may do on each."""
+    """Every SCCA in approval, for BCM, with what this BCM user may do on each. Filters: the
+    monitoring ones (category, reason, search, ...), the step, the approver and the waiting
+    level (ok, reminder due, escalated)."""
     rows = monitoring.bottlenecks(filters)
     if step:
         rows = [row for row in rows if row["step"] == step]
     if approver_id:
         rows = [row for row in rows if row["approver_id"] == approver_id]
+    if level:
+        rows = [row for row in rows if row["level"] == level]
     own = set(
         db.session.scalars(
             db.select(SccaAssessment.id).where(

@@ -5,12 +5,19 @@ calculator, impact and diff, live signers and moving a draft SCCA to the active 
 import pytest
 
 from app.extensions import db
-from app.models import AuditEvent, SccaAssessment, SccaFormulaVersion
+from app.models import Application, AuditEvent, SccaAssessment, SccaFormulaVersion
 from app.models.scca import SIGNOFF_ROLES
 from app.services.scca import reports
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.scca.scca_seed import SAMPLE_RATINGS, create_signers, signer_claims
-from tests.scca.test_scca_approval import ANSWERS, as_signer, create, mails, ready, url  # noqa: F401
+from tests.scca.test_scca_approval import (  # noqa: F401
+    ANSWERS,
+    as_signer,
+    create,
+    mails,
+    ready,
+    url,
+)
 
 BOB = {"email": "bob@example.co.id", "name": "Bob Publisher"}
 BASE = "/api/admin/scca-config/versions"
@@ -315,8 +322,12 @@ def test_the_renewal_period_comes_from_the_version(signed_in):
         "/api/scca/assessments",
         json={
             **{k: v for k, v in body.items() if k in {"application_owner"}},
-            "application_code": "Z",
-            "application_name": "Z",
+            "application_id": db.session.scalars(
+                db.select(Application).filter_by(application_code="CBS")
+            )
+            .one()
+            .id,
+            "application_name": "Core Banking",
             "assessment_reason": "system_change",
             "assessment_date": "2026-10-01",
             "due_date": "2028-01-01",
