@@ -9,7 +9,13 @@ from app.models.scca import SIGNOFF_ROLES
 from app.services.auth import users
 from app.services.scca import notifications
 from tests.conftest import ALAN, RINA, make_user, sign_in
-from tests.scca.scca_seed import SAMPLE_APPLICATION, SAMPLE_RATINGS, create_signers, signer_claims
+from tests.scca.scca_seed import (
+    SAMPLE_APPLICATION,
+    SAMPLE_RATINGS,
+    SAMPLE_RECOVERY,
+    create_signers,
+    signer_claims,
+)
 
 ANSWERS = [{"code": code, "rating": rating} for code, rating in SAMPLE_RATINGS.items()]
 
@@ -28,8 +34,15 @@ def mails(monkeypatch):
 
 
 def create(client, **fields) -> dict:
+    """A draft with the sample application, every rating and every recovery block."""
     response = client.post(
-        "/api/scca/assessments", json={**SAMPLE_APPLICATION, "answers": ANSWERS, **fields}
+        "/api/scca/assessments",
+        json={
+            **SAMPLE_APPLICATION,
+            "answers": ANSWERS,
+            "recovery_values": SAMPLE_RECOVERY,
+            **fields,
+        },
     )
     assert response.status_code == 201, response.json
     return response.json
@@ -39,9 +52,9 @@ def url(assessment: dict, action: str = "") -> str:
     return f"/api/scca/assessments/{assessment['id']}" + (f"/{action}" if action else "")
 
 
-def ready(client) -> dict:
+def ready(client, **fields) -> dict:
     """A complete draft with every sign-off step assigned."""
-    draft = create(client)
+    draft = create(client, **fields)
     response = client.put(url(draft), json={"signoffs": create_signers()})
     assert response.status_code == 200, response.json
     return response.json
@@ -400,5 +413,6 @@ def test_a_signer_whose_role_is_removed_loses_access(signed_in):
 def test_viewers_cannot_create_or_download(signed_in):
     sign_in(signed_in, ALAN, roles=["viewer"])
     assert signed_in.post("/api/scca/assessments", json=SAMPLE_APPLICATION).status_code == 403
-    assert signed_in.get("/api/scca/applications").status_code == 403
+    # Looking up the application master is open to every SCCA user.
+    assert signed_in.get("/api/scca/applications").status_code == 200
     assert signed_in.get("/api/scca/assessments/1/report.pdf").status_code == 403

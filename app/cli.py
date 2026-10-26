@@ -221,6 +221,61 @@ def scca_run_reminders(now_text: str | None, ignore_window: bool):
     )
 
 
+@scca_group.command(
+    "seed-demo",
+    help="Create demo applications and SCCAs for every case in Manage, Approval and "
+    "Monitoring. SIGNER is the user who sees the Approval cases. Not in production.",
+)
+@click.option("--signer", required=True, help="Email of the user who signs the demo steps.")
+@click.option("--reset", is_flag=True, help="Delete the demo data first, then create it again.")
+@click.option(
+    "--password",
+    prompt="Password for the demo users (empty: they can't sign in)",
+    hide_input=True,
+    default="",
+    show_default=False,
+    help="Password for the demo.*@example.com users.",
+)
+def scca_seed_demo(signer: str, reset: bool, password: str):
+    from flask import current_app
+
+    from .services.scca import demo
+
+    if current_app.config.get("APP_ENV") == "production":
+        raise click.ClickException("Demo data is never created in production.")
+    if reset:
+        removed = demo.reset()
+        click.echo(
+            f"Removed {removed['sccas']} demo SCCAs and {removed['applications']} applications."
+        )
+    try:
+        result = demo.seed(signer.strip().lower(), password or None)
+    except demo.DemoError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"{result['applications']} demo applications and {len(result['sccas'])} SCCAs:")
+    for case, ref_no in result["sccas"].items():
+        click.echo(f"  {case}: {ref_no}")
+    click.echo("Demo users: " + ", ".join(result["users"]))
+    if result["fixed_steps"]:
+        click.echo(
+            "Kept the fixed signer of: "
+            + ", ".join(result["fixed_steps"])
+            + ". Cases waiting on those steps wait on that signer instead of the demo one."
+        )
+
+
+@scca_group.command("reset-demo", help="Delete the demo SCCAs and DEMO- applications.")
+def scca_reset_demo():
+    from flask import current_app
+
+    from .services.scca import demo
+
+    if current_app.config.get("APP_ENV") == "production":
+        raise click.ClickException("There is no demo data in production.")
+    removed = demo.reset()
+    click.echo(f"Removed {removed['sccas']} demo SCCAs and {removed['applications']} applications.")
+
+
 @click.group("ra", help="RA reminders, escalation and renewal notices.")
 def ra_group():
     pass

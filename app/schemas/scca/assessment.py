@@ -4,7 +4,11 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints
 
 from ...models.scca import CATEGORIES, COMMENT_TABS, DIRECTIONS, OVERRIDE_TYPES, RECOVERY_KINDS
-from ..common import Long, Medium, Name, Schema, Short, text
+from ..common import Medium, Name, Schema, Short, text
+
+# Long SCCA text (descriptions, justifications, workarounds, gap notes, comments, notes): the
+# forms show a counter up to this many characters.
+Long = text(2_000)
 
 # The choice lists (reasons, deployment models, business days and hours, dependencies, ...)
 # and the sign-off steps come from the SCCA's configuration version, so these fields are
@@ -29,7 +33,9 @@ class CalculateIn(Schema):
 
 class InterdependencyIn(Schema):
     direction: Literal[DIRECTIONS]
-    system_name: Annotated[Name, StringConstraints(min_length=1)]
+    # The application from the application master; its name is stored as `system_name`.
+    application_id: int | None = None
+    system_name: Name | None = None
     criticality_category: Category | None = None
     rto: Medium | None = None
     rpo: Medium | None = None
@@ -37,7 +43,9 @@ class InterdependencyIn(Schema):
     processing_mode: Medium | None = None
     dependency: Medium | None = None
     workaround: Long | None = None
-    gaps: Long | None = None
+    # Worked out by the app; any value sent is replaced.
+    gaps: text(20_000) | None = None
+    gaps_note: Long | None = None
 
 
 class InterdependenciesIn(Schema):
@@ -76,7 +84,10 @@ class CommentIn(Schema):
 class AssessmentUpdate(Schema):
     """Fields omitted from the body are left unchanged."""
 
-    application_code: Medium | None = None
+    # The application master row (Annual review, System change). A New application types its
+    # code and name instead.
+    application_id: int | None = None
+    application_code: Short | None = None
     application_name: Annotated[Name, StringConstraints(min_length=1)] = None
     application_description: Long | None = None
     assessment_reason: Medium | None = None

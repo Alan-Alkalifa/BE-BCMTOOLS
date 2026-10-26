@@ -38,6 +38,14 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "scca",
         "Approve the publish of a SCCA configuration version requested by someone else",
     ),
+    "scca.application.view": (
+        "scca",
+        "Read Administration > Applications, the application master",
+    ),
+    "scca.application.manage": (
+        "scca",
+        "Add, edit and deactivate applications in Administration > Applications",
+    ),
     "ra.access": (
         "ra",
         "See the RA menus and the building map; open assessments and buildings; sign off when"
@@ -110,6 +118,8 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.config.view",
             "scca.config.manage",
             "scca.config.publish",
+            "scca.application.view",
+            "scca.application.manage",
             *RA_GRANTS["bcm_admin"],
         ),
         False,
@@ -124,6 +134,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.report.download",
             "scca.monitor",
             "scca.config.view",
+            "scca.application.view",
             *RA_GRANTS["bcm_management"],
         ),
         False,
@@ -273,6 +284,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "admin",
         50,
         "admin.audit.view",
+    ),
+    (
+        "admin.applications",
+        "Applications",
+        "i-lucide-app-window",
+        "/admin/applications",
+        "admin",
+        46,
+        "scca.application.view",
     ),
     (
         "admin.scca_config",

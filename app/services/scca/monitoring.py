@@ -26,7 +26,7 @@ from ...models import SccaApprovalEvent, SccaAssessment, SccaSettings, SccaSigno
 from ...models.scca import CATEGORIES
 from . import config as scca_config
 from .roles import role_title
-from .workdays import local_today, now_utc, working_days_between
+from .workdays import local_today, now_utc, working_days_between, working_time
 
 RENEWAL_HORIZON_DAYS = 90
 REGISTER_HISTORY = 10
@@ -40,6 +40,7 @@ class Filters:
     status: str | None = None
     department: str | None = None
     q: str | None = None
+    reason: str | None = None
     # The assessments this user may see; None means every SCCA (scca.monitor or view-all).
     scope: frozenset[int] | None = None
 
@@ -53,6 +54,8 @@ class Filters:
             parts.append(f"Status {self.status}")
         if self.department:
             parts.append(f"Department {self.department}")
+        if self.reason:
+            parts.append(f"Reason {self.reason}")
         if self.q:
             parts.append(f'Search "{self.q}"')
         return "; ".join(parts) or "No filters"
@@ -78,6 +81,7 @@ class Sca:
     department: str | None
     it_support: str | None
     pending_role: str | None
+    reason: str | None = None
 
     @property
     def key(self) -> str:
@@ -138,6 +142,7 @@ def _load(filters: Filters | None = None) -> list[Sca]:
             owner.department,
             SccaAssessment.it_support,
             SccaAssessment.pending_role,
+            SccaAssessment.assessment_reason,
         )
         .outerjoin(owner, owner.id == SccaAssessment.application_owner_user_id)
         .outerjoin(assessor, assessor.id == SccaAssessment.created_by_id)
@@ -171,6 +176,8 @@ def _matches(row: Sca, filters: Filters, *, status: bool = True, period: bool = 
     if status and filters.status and row.status != filters.status:
         return False
     if filters.department and (row.department or "") != filters.department:
+        return False
+    if filters.reason and row.reason != filters.reason:
         return False
     if filters.q:
         term = filters.q.lower()
@@ -324,6 +331,7 @@ def bottlenecks(filters: Filters, now: datetime | None = None) -> list[dict]:
                 "application_code": row.code,
                 "department": row.department,
                 "category": row.category,
+                "reason": row.reason,
                 "step": step.role,
                 "step_title": role_title(step.role),
                 "approver": name or step.name,
@@ -346,7 +354,13 @@ def bottlenecks(filters: Filters, now: datetime | None = None) -> list[dict]:
 
 
 def step_averages(filters: Filters, now: datetime | None = None) -> list[dict]:
-    """Average working days each sign-off step took, over the approvals in the period."""
+    """Average working days each sign-off step took, over the steps approved in the period.
+
+    A step's clock starts when it becomes current: at submit for the first step, when the
+    step before it is approved, or when BCM hands it to someone else. Time is counted to the
+    second on working days (workdays.working_time), so a step approved the same day counts
+    as a fraction of a day instead of zero.
+    """
     now = now or now_utc()
     start = (
         datetime.combine(filters.date_from, datetime.min.time())
@@ -363,29 +377,34 @@ def step_averages(filters: Filters, now: datetime | None = None) -> list[dict]:
             SccaApprovalEvent.action,
             SccaApprovalEvent.role,
             SccaApprovalEvent.created_at,
-        ).order_by(SccaApprovalEvent.assessment_id, SccaApprovalEvent.id)
+        )
+        .where(SccaApprovalEvent.assessment_id.in_(allowed or {0}))
+        .order_by(SccaApprovalEvent.assessment_id, SccaApprovalEvent.id)
     ).all()
-    durations: dict[str, list[int]] = defaultdict(list)
+    durations: dict[str, list[float]] = defaultdict(list)
     started: dict[int, datetime] = {}
     for assessment_id, action, role, at in events:
         if action in {"submitted", "reassigned"}:
             started[assessment_id] = at
-        elif action in {"approved", "approved_on_behalf"} and assessment_id in started:
-            if assessment_id in allowed and start <= at <= end and role:
-                durations[role].append(working_days_between(started[assessment_id], at))
+        elif action in {"approved", "approved_on_behalf"}:
+            begun = started.get(assessment_id)
+            if begun is not None and role and start <= at <= end:
+                durations[role].append(working_time(begun, at))
             started[assessment_id] = at
         elif action in {"rejected", "recalled", "finalised"}:
             started.pop(assessment_id, None)
+    codes = scca_config.known_step_codes()
+    codes += [role for role in durations if role not in codes]
     return [
         {
             "step": role,
             "step_title": role_title(role),
             "approvals": len(durations[role]),
             "average_working_days": (
-                round(sum(durations[role]) / len(durations[role]), 1) if durations[role] else None
+                round(sum(durations[role]) / len(durations[role]), 2) if durations[role] else None
             ),
         }
-        for role in scca_config.known_step_codes()
+        for role in codes
     ]
 
 

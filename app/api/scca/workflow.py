@@ -47,13 +47,17 @@ def _scope() -> frozenset[int] | None:
     return frozenset(db.session.scalars(query))
 
 
-def _filters() -> monitoring.Filters:
-    categories = tuple(
+def _categories() -> tuple[str, ...]:
+    return tuple(
         value
         for value in request.args.getlist("category")
         for value in value.split(",")
         if value in CATEGORIES
     )
+
+
+def _filters() -> monitoring.Filters:
+    categories = _categories()
     status = request.args.get("status")
     return monitoring.Filters(
         scope=_scope(),
@@ -63,6 +67,7 @@ def _filters() -> monitoring.Filters:
         status=status if status in STATUSES else None,
         department=request.args.get("department") or None,
         q=request.args.get("q", "").strip() or None,
+        reason=request.args.get("reason") or None,
     )
 
 
@@ -100,6 +105,10 @@ def scca_monitoring_renewals():
     rows = monitoring.renewals(_filters())
     buckets = ("overdue", "due_30", "due_90")
     counts = {bucket: sum(1 for r in rows if r["bucket"] == bucket) for bucket in buckets}
+    # The KPI cards filter the list to one bucket; the counts stay those of every bucket.
+    bucket = request.args.get("bucket")
+    if bucket in buckets:
+        rows = [row for row in rows if row["bucket"] == bucket]
     return jsonify(**_page(rows), counts=counts)
 
 
@@ -189,6 +198,10 @@ def scca_approvals_history():
         decision if decision in approvals.HISTORY_DECISIONS else None,
         _date("from"),
         _date("to"),
+        step=request.args.get("step") or None,
+        categories=_categories(),
+        reason=request.args.get("reason") or None,
+        q=request.args.get("q", "").strip() or None,
     )
     return jsonify(**_page(rows))
 
@@ -197,11 +210,13 @@ def scca_approvals_history():
 @require_permission("scca.approval.manage")
 def scca_approvals_board():
     step = request.args.get("step")
+    level = request.args.get("level")
     rows = approvals.board(
         _filters(),
         current_user(),
         step if step in known_step_codes() else None,
         request.args.get("approver_id", type=int),
+        level if level in approvals.WAIT_LEVELS else None,
     )
     return jsonify(**_page(rows))
 

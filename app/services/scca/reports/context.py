@@ -188,7 +188,8 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
             ),
             "dependency": cfg.report("dependency", row.dependency) if row.dependency else "",
             "workaround": row.workaround or "",
-            "gaps": row.gaps or "",
+            # The automatic gaps, then the assessor's own notes.
+            "gaps": "\n".join(part for part in (row.gaps, row.gaps_note) if part),
         }
         (upstream if row.direction == "upstream" else downstream).append(item)
 
