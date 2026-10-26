@@ -443,27 +443,16 @@ EXPORTS = {
             ("Building", lambda r: r["location"]["name"]),
             ("Region", lambda r: r["location"]["region"]),
             (
-                "Status",
-                lambda r: (
-                    r["approved"]["status"]
-                    if r.get("approved")
-                    else (r["open"]["status"] if r.get("open") else "none")
-                ),
+                "Highest residual",
+                lambda r: (r["approved"] or {}).get("highest_residual_level"),
             ),
-            (
-                "Highest Residual",
-                lambda r: r["approved"]["highest_residual_level"] if r.get("approved") else None,
-            ),
-            ("Period Year", lambda r: r["approved"]["period_year"] if r.get("approved") else None),
-            (
-                "Assessment Date",
-                lambda r: r["approved"]["assessment_date"] if r.get("approved") else None,
-            ),
-            ("Renewal Date", lambda r: r["renewal_date"]),
-            ("Days Left", lambda r: r["days_left"]),
-            ("Bucket", lambda r: r["bucket"]),
+            ("Last final RA", lambda r: (r["approved"] or {}).get("ref_no")),
+            ("Final on", lambda r: ((r["approved"] or {}).get("approved_at") or "")[:10] or None),
+            ("Renewal date", lambda r: r["renewal_date"]),
+            ("Open RA", lambda r: (r["open"] or {}).get("ref_no")),
+            ("Open status", lambda r: (r["open"] or {}).get("status")),
             ("LIC", lambda r: r["lic_name"]),
-            ("Assessment Count", lambda r: r["assessment_count"]),
+            ("RAs", lambda r: r["assessment_count"]),
         ],
     ),
     "renewals": (
@@ -514,13 +503,19 @@ def _iso(value) -> str | None:
 
 
 def _assessment_ref(assessment: RaAssessment | None) -> dict | None:
-    """Minimal assessment reference for history popover (like SCCA's _sca_ref)."""
+    """An assessment as the List tab shows it (like SCCA's _sca_ref): the last final RA, the
+    open one with its step, and each RA in the RAs popover."""
     if assessment is None:
         return None
+    role = assessment.current_signoff_role
     return {
         "id": assessment.id,
         "ref_no": assessment.ref_no,
+        "period_year": assessment.period_year,
         "status": assessment.status,
+        "is_returned": assessment.status == "draft" and assessment.returned_at is not None,
+        "current_signoff_role": role,
+        "current_step_title": role_title(assessment.formula_version, role) if role else None,
         "assessment_date": _iso(assessment.assessment_date),
         "highest_residual_level": assessment.highest_residual_level,
         "approved_at": _iso(assessment.approved_at),
@@ -528,7 +523,7 @@ def _assessment_ref(assessment: RaAssessment | None) -> dict | None:
 
 
 def _location_serialized(row: LocationRow) -> dict:
-    # Get history: newest 10 assessments for this location (like SCCA's REGISTER_HISTORY = 10)
+    # The newest 10 assessments of the building, for the RAs popover (SCCA's REGISTER_HISTORY).
     history = [_assessment_ref(a) for a in row.location.assessments[:10]]
     return {
         "location": {
@@ -537,30 +532,8 @@ def _location_serialized(row: LocationRow) -> dict:
             "name": row.location.name,
             "region": row.location.region,
         },
-        "approved": {
-            "id": row.approved.id,
-            "ref_no": row.approved.ref_no,
-            "period_year": row.approved.period_year,
-            "assessment_date": _iso(row.approved.assessment_date),
-            "status": row.approved.status,
-            "current_signoff_role": row.approved.current_signoff_role,
-            "highest_residual_level": row.approved.highest_residual_level,
-            "approved_at": _iso(row.approved.approved_at),
-        }
-        if row.approved
-        else None,
-        "open": {
-            "id": row.open.id,
-            "ref_no": row.open.ref_no,
-            "period_year": row.open.period_year,
-            "assessment_date": _iso(row.open.assessment_date),
-            "status": row.open.status,
-            "current_signoff_role": row.open.current_signoff_role,
-            "highest_residual_level": row.open.highest_residual_level,
-            "approved_at": _iso(row.open.approved_at),
-        }
-        if row.open
-        else None,
+        "approved": _assessment_ref(row.approved),
+        "open": _assessment_ref(row.open),
         "assessment_count": row.count,
         "renewal_date": _iso(row.renewal_date),
         "days_left": row.days_left,
