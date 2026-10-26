@@ -400,3 +400,26 @@ def test_renewal_notices_go_once_and_stop_with_a_renewal(ra, mails):
     db.session.commit()
     create(ra, location_id=assessment["location"]["id"], period_year=2026)
     assert reminders.run(noon).renewal_notices == 0  # a renewal is being worked on
+
+
+def test_version_codes_are_numbered_per_kind(admin):
+    """Codes like V.04 (what the migration renames 2025-r4 to) are unique per kind."""
+    for row in db.session.scalars(db.select(RaFormulaVersion)):
+        row.code = "V.04"
+    db.session.commit()
+    created = draft(admin)
+    assert created["code"] == "V.05"
+    # Both kinds have V.04: the kind picks one.
+    assert admin.get(f"{VERSIONS}/V.04").status_code == 422
+    assert admin.get(f"{VERSIONS}/V.04?kind=branch").json["kind"] == "branch"
+    branch = admin.get("/api/ra/formula?version=V.04&kind=branch").json
+    assert branch["kind"] == "branch"
+    # The draft's code is edited on the Versions tab; unique within its kind.
+    url = f"{VERSIONS}/V.05?kind=head_office"
+    assert admin.patch(url, json={"code": "V.04"}).json["details"] == {
+        "code": "V.04 is already used."
+    }
+    assert admin.patch(url, json={"code": "bad code"}).status_code == 422
+    renamed = admin.patch(url, json={"code": "V.06", "name": "RA V.06"}).json
+    assert (renamed["code"], renamed["name"]) == ("V.06", "RA V.06")
+    assert draft(admin, kind="branch")["code"] == "V.05"

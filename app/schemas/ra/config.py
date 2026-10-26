@@ -27,6 +27,9 @@ class DraftCreate(Schema):
 
 
 class VersionUpdate(Schema):
+    """The draft's code (e.g. V.05, unique within its kind), name and notes."""
+
+    code: VersionCode | None = None
     name: Label | None = None
     notes: Long | None = None
 

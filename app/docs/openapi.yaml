@@ -2096,7 +2096,7 @@ paths:
     post:
       tags: [Administration]
       summary: Start the draft of a kind
-      description: "A full copy of the active version of the kind (default code: the next one, e.g. 2025-r5). One draft per kind. Logged as `ra.config_draft_started`. Needs `ra.config.manage`."
+      description: "A full copy of the active version of the kind (default code: the next one, e.g. V.05). One draft per kind. Logged as `ra.config_draft_started`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -2125,7 +2125,8 @@ paths:
       security:
         - sessionCookie: []
       parameters:
-        - { name: code, in: path, required: true, schema: { type: string, example: 2025-r5 } }
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
       responses:
         "200":
           description: OK.
@@ -2143,7 +2144,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-        - { name: code, in: path, required: true, schema: { type: string, example: 2025-r5 } }
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
       requestBody:
         required: true
         content:
@@ -2168,7 +2170,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-        - { name: code, in: path, required: true, schema: { type: string, example: 2025-r5 } }
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
       responses:
         "204":
           description: Done.
@@ -2187,7 +2190,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-        - { name: code, in: path, required: true, schema: { type: string, example: 2025-r5 } }
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
       requestBody:
         required: true
         content:
@@ -2214,7 +2218,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-        - { name: code, in: path, required: true, schema: { type: string, example: 2025-r5 } }
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
       requestBody:
         required: true
         content:
@@ -2241,7 +2246,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-        - { name: code, in: path, required: true, schema: { type: string, example: 2025-r5 } }
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
       requestBody:
         required: true
         content:
@@ -2268,7 +2274,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-        - { name: code, in: path, required: true, schema: { type: string, example: 2025-r5 } }
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
       requestBody:
         required: true
         content:
@@ -2295,7 +2302,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-        - { name: code, in: path, required: true, schema: { type: string, example: 2025-r5 } }
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
       requestBody:
         required: true
         content:
@@ -2321,7 +2329,8 @@ paths:
       security:
         - sessionCookie: []
       parameters:
-        - { name: code, in: path, required: true, schema: { type: string, example: 2025-r5 } }
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
         - { name: against, in: query, schema: { type: string } }
       responses:
         "200":
@@ -2342,7 +2351,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-        - { name: code, in: path, required: true, schema: { type: string, example: 2025-r5 } }
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
       responses:
         "200":
           description: OK.
@@ -2364,7 +2374,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-        - { name: code, in: path, required: true, schema: { type: string, example: 2025-r5 } }
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
       responses:
         "200":
           description: OK.
@@ -2386,7 +2397,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-        - { name: code, in: path, required: true, schema: { type: string, example: 2025-r5 } }
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
       responses:
         "200":
           description: OK.
@@ -2939,7 +2951,7 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
-        - { name: version, in: query, description: "A version code (e.g. 2025-r4); overrides `kind`.", schema: { type: string } }
+        - { name: version, in: query, description: "A version code (e.g. V.04); with `kind` it is that kind's version (codes are numbered per kind).", schema: { type: string } }
       responses:
         "200":
           description: The configuration version.
@@ -5385,7 +5397,7 @@ components:
       type: object
       required: [code, kind, name, levels, inputs, signoff_roles, instructions, categories, guides, matrix, mitigation_examples]
       properties:
-        code: { type: string, example: 2025-r4 }
+        code: { type: string, example: V.04 }
         kind: { $ref: "#/components/schemas/RaKind" }
         name: { type: string }
         inputs:
@@ -5854,7 +5866,7 @@ components:
             id: { type: integer }
             ref_no: { type: string }
             kind: { $ref: "#/components/schemas/RaKind" }
-            formula_version: { type: string, example: 2025-r4 }
+            formula_version: { type: string, example: V.04 }
             can_delete: { type: boolean }
             lic_name: { type: string, nullable: true, description: The LIC's name, as copied from the directory (or typed, before users were picked). }
             lic_user: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
@@ -6215,7 +6227,7 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: service_unavailable }
     NoRaFormula:
-      description: No active RA formula version of this kind. Run `flask db upgrade` to seed 2025-r4 and branch-2025-r4.
+      description: No active RA formula version of this kind. Run `flask db upgrade` to seed the RA and RA Branch versions (V.04).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

@@ -28,9 +28,11 @@ class RaFormulaVersion(db.Model):
     most one is a draft and the others are retired. An assessment keeps its version."""
 
     __tablename__ = "ra_formula_versions"
+    # Codes (V.04, V.05, …) are numbered per kind, so RA and RA Branch can both have V.04.
+    __table_args__ = (UniqueConstraint("kind", "code", name="uq_ra_formula_versions_kind_code"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    code: Mapped[str] = mapped_column(String(20), unique=True)
+    code: Mapped[str] = mapped_column(String(20))
     kind: Mapped[str] = mapped_column(
         String(16), default="head_office", server_default="head_office"
     )

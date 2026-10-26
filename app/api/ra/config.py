@@ -70,12 +70,16 @@ def formula_payload(version) -> dict:
 @api_bp.get("/ra/formula")
 @require_permission(ACCESS)
 def ra_formula():
-    """The active configuration of a kind, or (`version=<code>`) the version an assessment was
-    created on. A draft is only shown to those who read RA configuration."""
+    """The active configuration of a kind, or (`version=<code>` with its `kind`) the version an
+    assessment was created on. A draft is only shown to those who read RA configuration."""
     code = request.args.get("version")
     if not code:
         return jsonify(formula_payload(require_version(kind_arg())))
-    version = db.session.scalars(db.select(RaFormulaVersion).filter_by(code=code)).first()
+    query = db.select(RaFormulaVersion).filter_by(code=code)
+    if request.args.get("kind"):
+        # Codes are numbered per kind: RA and RA Branch can both have V.04.
+        query = query.filter_by(kind=kind_arg())
+    version = db.session.scalars(query.order_by(RaFormulaVersion.kind.desc())).first()
     if version is None or (
         version.status == "draft" and "ra.config.view" not in current_permissions()
     ):

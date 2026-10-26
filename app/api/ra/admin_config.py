@@ -59,6 +59,11 @@ def _view(version) -> dict:
     }
 
 
+def _version(code: str):
+    """The version `code` of `?kind=` (codes are numbered per kind)."""
+    return admin_config.get(code, request.args.get("kind") or None)
+
+
 @api_bp.get(f"{BASE}/versions")
 @require_permission(VIEW)
 def ra_config_versions():
@@ -85,34 +90,34 @@ def ra_config_start_draft():
 @api_bp.get(f"{BASE}/versions/<code>")
 @require_permission(VIEW)
 def ra_config_version(code: str):
-    return jsonify(_view(admin_config.get(code)))
+    return jsonify(_view(_version(code)))
 
 
 @api_bp.patch(f"{BASE}/versions/<code>")
 @require_permission(MANAGE)
 def ra_config_update_version(code: str):
-    version = admin_config.update_meta(admin_config.get(code), body(VersionUpdate), current_user())
+    version = admin_config.update_meta(_version(code), body(VersionUpdate), current_user())
     return jsonify(_view(version))
 
 
 @api_bp.delete(f"{BASE}/versions/<code>")
 @require_permission(MANAGE)
 def ra_config_discard(code: str):
-    admin_config.discard(admin_config.get(code), current_user())
+    admin_config.discard(_version(code), current_user())
     return "", 204
 
 
 @api_bp.put(f"{BASE}/versions/<code>/hazards")
 @require_permission(MANAGE)
 def ra_config_set_hazards(code: str):
-    version = admin_config.set_hazards(admin_config.get(code), body(HazardsIn), current_user())
+    version = admin_config.set_hazards(_version(code), body(HazardsIn), current_user())
     return jsonify(_view(version))
 
 
 @api_bp.put(f"{BASE}/versions/<code>/guides")
 @require_permission(MANAGE)
 def ra_config_set_guides(code: str):
-    version = admin_config.set_guides(admin_config.get(code), body(GuidesIn), current_user())
+    version = admin_config.set_guides(_version(code), body(GuidesIn), current_user())
     return jsonify(_view(version))
 
 
@@ -120,7 +125,7 @@ def ra_config_set_guides(code: str):
 @require_permission(MANAGE)
 def ra_config_set_mitigation_examples(code: str):
     version = admin_config.set_mitigation_examples(
-        admin_config.get(code), body(MitigationExamplesIn), current_user()
+        _version(code), body(MitigationExamplesIn), current_user()
     )
     return jsonify(_view(version))
 
@@ -128,14 +133,14 @@ def ra_config_set_mitigation_examples(code: str):
 @api_bp.put(f"{BASE}/versions/<code>/roles")
 @require_permission(MANAGE)
 def ra_config_set_roles(code: str):
-    version = admin_config.set_roles(admin_config.get(code), body(RolesIn), current_user())
+    version = admin_config.set_roles(_version(code), body(RolesIn), current_user())
     return jsonify(_view(version))
 
 
 @api_bp.put(f"{BASE}/versions/<code>/texts")
 @require_permission(MANAGE)
 def ra_config_set_texts(code: str):
-    version = admin_config.set_texts(admin_config.get(code), body(TextsIn), current_user())
+    version = admin_config.set_texts(_version(code), body(TextsIn), current_user())
     return jsonify(_view(version))
 
 
@@ -143,27 +148,25 @@ def ra_config_set_texts(code: str):
 @require_permission(VIEW)
 def ra_config_diff(code: str):
     other = request.args.get("against")
-    return jsonify(
-        admin_config.diff(admin_config.get(code), admin_config.get(other) if other else None)
-    )
+    return jsonify(admin_config.diff(_version(code), _version(other) if other else None))
 
 
 @api_bp.post(f"{BASE}/versions/<code>/request-publish")
 @require_permission(MANAGE)
 def ra_config_request_publish(code: str):
-    return jsonify(_view(admin_config.request_publish(admin_config.get(code), current_user())))
+    return jsonify(_view(admin_config.request_publish(_version(code), current_user())))
 
 
 @api_bp.post(f"{BASE}/versions/<code>/withdraw-request")
 @require_permission(MANAGE)
 def ra_config_withdraw_request(code: str):
-    return jsonify(_view(admin_config.withdraw_request(admin_config.get(code), current_user())))
+    return jsonify(_view(admin_config.withdraw_request(_version(code), current_user())))
 
 
 @api_bp.post(f"{BASE}/versions/<code>/publish")
 @require_permission(PUBLISH)
 def ra_config_publish(code: str):
-    return jsonify(_view(admin_config.publish(admin_config.get(code), current_user())))
+    return jsonify(_view(admin_config.publish(_version(code), current_user())))
 
 
 # --- divisions ------------------------------------------------------------------------------

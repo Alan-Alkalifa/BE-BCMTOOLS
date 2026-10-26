@@ -825,7 +825,7 @@ Before filling, a copy of each template is cleaned of what belongs to the sample
 
 ### Formula versions
 
-These are the RA configuration versions above. Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), the risk matrix and the suggested mitigation strategies (Table 4) are stored in `ra_formula_versions` and its child tables. The migration `2026_10_19_0350-5b7e3d2c9a41_seed_ra_formula_2025_r4` loads `migrations/data/ra_formula_v2025_4.json`, extracted from the workbook. Hazards have stable codes (`H01`–`H33`), so "copy from the previous assessment" also works across versions. RA Branch has its own version, `branch-2025-r4`, seeded by `2026_10_20_0310-3fa9b6e0c172_seed_ra_branch_formula_2025_r4` from `migrations/data/ra_formula_branch_v2025_4.json` (the HO hazards and Lampiran tables, which are identical in both workbooks, with the branch short names, instructions, sign-off statement, CIM note and matrix). Each kind has one active version.
+These are the RA configuration versions above. Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), the risk matrix and the suggested mitigation strategies (Table 4) are stored in `ra_formula_versions` and its child tables. The migration `2026_10_19_0350-5b7e3d2c9a41_seed_ra_formula_2025_r4` loads `migrations/data/ra_formula_v2025_4.json`, extracted from the workbook. Hazards have stable codes (`H01`–`H33`), so "copy from the previous assessment" also works across versions. RA Branch has its own version, `branch-2025-r4`, seeded by `2026_10_20_0310-3fa9b6e0c172_seed_ra_branch_formula_2025_r4` from `migrations/data/ra_formula_branch_v2025_4.json` (the HO hazards and Lampiran tables, which are identical in both workbooks, with the branch short names, instructions, sign-off statement, CIM note and matrix). Each kind has one active version. Codes are numbered per kind, `V.04`, `V.05`, … (RA and RA Branch can both have V.04; the migration `c5e2b8d4f1a6` renamed `2025-r4` / `branch-2025-r4` to `V.04`); a new draft takes the next number, and its code is edited on Administration > RA configuration > Versions. The admin API takes `?kind=` with a code.
 
 ### Tables
 
@@ -888,7 +888,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET` | `/api/ra/playbook` | The crisis guidebook: every hazard with its steps |
 | `PUT` | `/api/ra/playbook/{code}` | Replace one hazard's steps (`ra.manage`) |
 | `GET` / `POST` | `/api/admin/ra-config/versions` | RA configuration versions of both kinds (`ra.config.view`) / start the draft of a kind (`ra.config.manage`) |
-| `GET` / `PATCH` / `DELETE` | `/api/admin/ra-config/versions/{code}` | One version with what blocks its publish and what the user can do / rename the draft / discard it |
+| `GET` / `PATCH` / `DELETE` | `/api/admin/ra-config/versions/{code}` | One version (`?kind=` when both kinds have the code) with what blocks its publish and what the user can do / change the draft's code (e.g. `V.05`), name and notes / discard it |
 | `PUT` | `/api/admin/ra-config/versions/{code}/hazards`, `/guides`, `/mitigation-examples`, `/roles`, `/texts` | Edit the draft (`ra.config.manage`) |
 | `GET` | `/api/admin/ra-config/versions/{code}/diff` | Changes against the version it was copied from (`?against=`) |
 | `POST` | `/api/admin/ra-config/versions/{code}/request-publish`, `/withdraw-request`, `/publish` | The four-eyes publish (`ra.config.manage`, then `ra.config.publish` by someone else) |

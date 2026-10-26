@@ -114,11 +114,25 @@ def meta(version: RaFormulaVersion, used_by: int | None = None) -> dict:
     }
 
 
-def get(code: str) -> RaFormulaVersion:
-    row = db.session.scalars(db.select(RaFormulaVersion).filter_by(code=code)).first()
-    if row is None:
+def get(code: str, kind: str | None = None) -> RaFormulaVersion:
+    """A version by its code. Codes are numbered per kind (RA and RA Branch can both have
+    V.04), so `kind` picks one when both have the code."""
+    query = db.select(RaFormulaVersion).filter_by(code=code)
+    if kind:
+        query = query.filter_by(kind=kind)
+    rows = list(db.session.scalars(query.order_by(RaFormulaVersion.kind)))
+    if not rows:
         raise NotFound(f"No RA configuration version {code}.")
-    return row
+    if len(rows) > 1:
+        raise ValidationFailed({"kind": f"RA and RA Branch both have {code}: send ?kind=."})
+    return rows[0]
+
+
+def _code_used(kind: str, code: str, exclude_id: int | None = None) -> bool:
+    query = db.select(RaFormulaVersion.id).filter_by(kind=kind, code=code)
+    if exclude_id is not None:
+        query = query.where(RaFormulaVersion.id != exclude_id)
+    return db.session.scalar(query) is not None
 
 
 def _editable(version: RaFormulaVersion) -> RaFormulaVersion:
@@ -143,13 +157,16 @@ def _changed(version: RaFormulaVersion, actor: User | None, part: str, **detail)
 # --- draft lifecycle ------------------------------------------------------------------------
 
 
-def _next_code(code: str) -> str:
+def _next_code(kind: str, code: str) -> str:
+    """The code after `code` in its kind: V.04 → V.05 (the zero padding is kept)."""
     match = re.match(r"^(.*?)(\d+)$", code)
-    base, number = (match.group(1), int(match.group(2))) if match else (f"{code}.", 0)
+    base, number, width = (
+        (match.group(1), int(match.group(2)), len(match.group(2))) if match else ("V.", 0, 2)
+    )
     while True:
         number += 1
-        candidate = f"{base}{number}"
-        if not db.session.scalar(db.select(RaFormulaVersion.id).filter_by(code=candidate)):
+        candidate = f"{base}{number:0{width}d}"
+        if not _code_used(kind, candidate):
             return candidate
 
 
@@ -168,8 +185,8 @@ def start_draft(
     source = active_version(kind)
     if source is None:
         raise Conflict("There is no active version to copy.")
-    code = code or _next_code(source.code)
-    if db.session.scalar(db.select(RaFormulaVersion.id).filter_by(code=code)):
+    code = code or _next_code(kind, source.code)
+    if _code_used(kind, code):
         raise ValidationFailed({"code": f"{code} is already used."})
     draft = copy_version(source, code, name or source.name)
     draft.notes = notes
@@ -245,8 +262,10 @@ def update_meta(version: RaFormulaVersion, data: VersionUpdate, actor: User | No
     changes = {}
     for field in data.model_fields_set:
         value = getattr(data, field)
-        if field == "name" and value is None:
+        if field in ("name", "code") and value is None:
             continue
+        if field == "code" and _code_used(version.kind, value, exclude_id=version.id):
+            raise ValidationFailed({"code": f"{value} is already used."})
         if getattr(version, field) != value:
             changes[field] = {"from": getattr(version, field), "to": value}
             setattr(version, field, value)
