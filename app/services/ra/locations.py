@@ -37,6 +37,7 @@ def location_query(
     active: bool | None = None,
     region: str | None = None,
     approval: str | None = None,
+    province: str | None = None,
 ):
     """Locations of one kind (None: head office buildings and branches together), by name.
     `approval`: pending (waiting for approval), rejected or approved."""
@@ -58,6 +59,8 @@ def location_query(
         query = query.where(RaLocation.region == region)
     if approval:
         query = query.where(RaLocation.approval_status == approval)
+    if province:
+        query = query.where(RaLocation.province == province)
     return query
 
 
@@ -67,18 +70,27 @@ def list_locations(
     active: bool | None = None,
     region: str | None = None,
     approval: str | None = None,
+    province: str | None = None,
 ) -> list[RaLocation]:
-    return list(db.session.scalars(location_query(kind, q, active, region, approval)))
+    return list(db.session.scalars(location_query(kind, q, active, region, approval, province)))
 
 
-def page_locations(kind, q, active, region, approval, page: int, per_page: int):
+def page_locations(kind, q, active, region, approval, province, page: int, per_page: int):
     return db.paginate(
-        location_query(kind, q, active, region, approval),
+        location_query(kind, q, active, region, approval, province),
         page=page,
         per_page=per_page,
         max_per_page=100,
         error_out=False,
     )
+
+
+def provinces(kind: str | None) -> list[str]:
+    """The provinces of the buildings (of a kind), for the Buildings filter."""
+    query = db.select(RaLocation.province).where(RaLocation.province.is_not(None)).distinct()
+    if kind:
+        query = query.where(RaLocation.kind == kind)
+    return sorted({value for value in db.session.scalars(query) if value and value.strip()})
 
 
 def create(data: LocationCreate, user: User | None) -> RaLocation:

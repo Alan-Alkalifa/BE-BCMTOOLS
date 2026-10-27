@@ -3138,6 +3138,10 @@ paths:
           in: query
           description: "`pending`: waiting for approval; also `rejected`, `approved`."
           schema: { type: string, enum: [pending, approved, rejected] }
+        - name: province
+          in: query
+          description: Only buildings in this province (exact).
+          schema: { type: string }
         - name: page
           in: query
           description: Page the result (1-based). Without it every match is returned.
@@ -3193,6 +3197,26 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "422":
           $ref: "#/components/responses/ValidationFailed"
+
+  /api/ra/locations/provinces:
+    get:
+      tags: [RA]
+      summary: The provinces of the buildings, for the Buildings filter
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [all, head_office, branch], default: all } }
+      responses:
+        "200":
+          description: The provinces, sorted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: string } }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
 
   /api/ra/locations/{location_id}:
     parameters:

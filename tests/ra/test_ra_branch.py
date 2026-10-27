@@ -196,6 +196,16 @@ def test_one_register_of_buildings_and_branches(ra):
     assert ra.get(f"{LOCATIONS}?kind=shop").status_code == 422
 
 
+def test_buildings_filter_by_province(ra):
+    """The Buildings register filters by province; the provinces come from the buildings."""
+    ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara Sudirman"})
+    create_branch(ra, name="KC Bandung", province="Jawa Barat", city="Bandung")
+    assert ra.get(f"{LOCATIONS}/provinces").json["items"] == ["DKI Jakarta", "Jawa Barat"]
+    assert ra.get(f"{LOCATIONS}/provinces?kind=branch").json["items"] == ["Jawa Barat"]
+    rows = ra.get(f"{LOCATIONS}?kind=all&province=Jawa Barat&page=1").json["items"]
+    assert [row["name"] for row in rows] == ["KC Bandung"]
+
+
 def test_building_data_entry_needs_the_full_address(ra):
     """Every field of Building Data Entry is required; the region is no longer asked for."""
     missing = ra.post(LOCATIONS, json={"kind": "branch", "name": "KCP Bogor"}).json["details"]

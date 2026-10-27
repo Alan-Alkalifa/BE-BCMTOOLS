@@ -861,6 +861,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET` | `/api/ra/map-settings` | Tile server URL, attribution and max zoom for the location maps |
 | `GET` / `POST` | `/api/ra/locations` | List (`kind` — `head_office` by default, `branch`, or `all` for both; `q`, `region`, `active`; `page`/`per_page` to page it, otherwise every match) / create (`kind`, `region` for branches) |
 | `GET` / `PUT` / `DELETE` | `/api/ra/locations/{id}` | Detail with its profile and assessments / update / delete (creator or `ra.manage`; `409` while it has assessments — deactivate it instead) |
+| `GET` | `/api/ra/locations/provinces` | The provinces of the buildings (`kind=all`, `head_office` or `branch`), for the Buildings filter; `GET /api/ra/locations?province=` filters by one |
 | `POST` | `/api/ra/locations/{id}/approve`, `/reject` | Approve (optional `note`) or reject (`note` required) a new building or its deactivation that someone else asked for (`ra.location.approve`). A new building is `pending` until then; making one inactive (`PUT` with `is_active: false`) only asks |
 | `POST` | `/api/ra/locations/{id}/withdraw`, `/resubmit` | Withdraw a deactivation request (who asked, or an approver) / submit a rejected new building again (`ra.edit`) |
 | `PUT` | `/api/ra/locations/{id}/contacts` | Replace the emergency contacts (every field required: name, phone, and a floor warden's group and floor or another contact's address) |

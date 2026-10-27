@@ -27,7 +27,7 @@ from .common import body, can_delete, get_location, kind_arg, location_detail, l
 def ra_list_locations():
     """Locations of a kind (`kind=all`: buildings and branches together). With `page`, one
     page of them; without it, all of them (for the pickers). `approval=pending` lists the
-    ones waiting for approval (also rejected / approved)."""
+    ones waiting for approval (also rejected / approved); `province` keeps one province."""
     active = request.args.get("active")
     approval = request.args.get("approval", "").strip() or None
     if approval is not None and approval not in LOCATION_APPROVAL_STATUSES:
@@ -39,6 +39,7 @@ def ra_list_locations():
         "active": None if active in (None, "") else active.lower() in ("1", "true", "yes"),
         "region": request.args.get("region", "").strip() or None,
         "approval": approval,
+        "province": request.args.get("province", "").strip() or None,
     }
     if "page" not in request.args:
         rows = locations.list_locations(**filters)
@@ -55,6 +56,14 @@ def ra_list_locations():
         total=page.total,
         pages=page.pages,
     )
+
+
+@api_bp.get("/ra/locations/provinces")
+@require_permission(ACCESS)
+def ra_location_provinces():
+    """The provinces of the buildings (`kind=all`: buildings and branches), for the filter."""
+    kind = None if request.args.get("kind") in (None, "", "all") else kind_arg()
+    return jsonify(items=locations.provinces(kind))
 
 
 @api_bp.post("/ra/locations")
