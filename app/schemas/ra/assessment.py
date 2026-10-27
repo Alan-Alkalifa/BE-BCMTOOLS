@@ -42,11 +42,11 @@ class SignoffIn(Schema):
 
 
 class ApproveIn(Schema):
-    comment: Long | None = None
+    comment: text(2_000) | None = None
 
 
 class ReturnIn(Schema):
-    comment: text(20_000, min_length=1)
+    comment: text(2_000, min_length=1)
 
 
 class AssessmentUpdate(Schema):

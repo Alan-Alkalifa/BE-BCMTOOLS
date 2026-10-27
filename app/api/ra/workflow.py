@@ -135,6 +135,10 @@ def ra_monitoring_overview():
 @require_permission(ACCESS)
 def ra_monitoring_renewals():
     rows, counts = monitoring.renewals(_filters())
+    # The KPI cards filter the list to one bucket; the counts stay those of every bucket (as SCCA).
+    bucket = request.args.get("bucket")
+    if bucket in counts:
+        rows = [row for row in rows if row.bucket == bucket]
     return jsonify(counts=counts, **_page(rows, _location))
 
 
