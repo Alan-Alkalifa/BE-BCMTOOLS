@@ -14,7 +14,7 @@ from ...services.ra import monitoring
 from ...services.ra.access import ACCESS, MANAGE
 from ...services.ra.texts import role_title
 from .. import api_bp
-from .common import display_name, json_value, kind_arg, pick, user_ref
+from .common import display_name, json_value, kind_arg, pick, signoff_event, user_ref
 
 PAGE_SIZE = 25  # docs/design-system.md > Tables
 # Register filter: has an approved RA, has a draft / one in sign-off, never approved.
@@ -212,11 +212,8 @@ def ra_approvals_history():
     def serialise(event) -> dict:
         assessment = event.assessment
         return {
-            "action": event.action,
-            "role": event.role,
+            **signoff_event(event),
             "role_title": role_title(assessment.formula_version, event.role),
-            "comment": event.comment,
-            "at": json_value(event.created_at),
             "assessment": {
                 **_ref(assessment),
                 "location": pick(assessment.location, ("id", "kind", "name", "region")),

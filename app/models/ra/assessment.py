@@ -11,13 +11,15 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     SmallInteger,
     String,
     Text,
     UniqueConstraint,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects import mysql
+from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
 
 from ...extensions import db
 from .config import RaFormulaVersion, RaHazard
@@ -140,13 +142,20 @@ class RaSignoff(db.Model):
     reminders_sent: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     last_reminded_at: Mapped[datetime | None] = mapped_column(DateTime)
     escalated_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Approved on the signer's behalf (ra.manage): the signer's email or memo, kept with the RA.
+    evidence_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ra_attachments.id", ondelete="SET NULL")
+    )
 
     signer = relationship("User", foreign_keys=[signer_id])
     approved_by = relationship("User", foreign_keys=[approved_by_id])
+    evidence = relationship("RaAttachment", foreign_keys=[evidence_id])
 
 
 class RaSignoffEvent(db.Model):
-    """The sign-off history: submitted, approved (per role) and returned, with comments."""
+    """The sign-off history: submitted, approved (per role), returned and signer changed
+    (reassigned), with comments. `for_user` is the signer an approval was given for (on their
+    behalf) or the signer a step was taken from; `to_user` the signer it moved to."""
 
     __tablename__ = "ra_signoff_events"
 
@@ -159,9 +168,44 @@ class RaSignoffEvent(db.Model):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     comment: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    for_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    to_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    attachment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ra_attachments.id", ondelete="SET NULL")
+    )
 
     user = relationship("User", foreign_keys=[user_id])
+    for_user = relationship("User", foreign_keys=[for_user_id])
+    to_user = relationship("User", foreign_keys=[to_user_id])
+    attachment = relationship("RaAttachment", foreign_keys=[attachment_id])
     assessment: Mapped[RaAssessment] = relationship(viewonly=True)
+
+    @property
+    def on_behalf(self) -> bool:
+        return self.action == "approved" and self.for_user_id is not None
+
+
+class RaAttachment(db.Model):
+    """A file kept with an RA: the evidence for an approval on the signer's behalf, as SCCA."""
+
+    __tablename__ = "ra_attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_assessments.id", ondelete="CASCADE"), index=True
+    )
+    purpose: Mapped[str] = mapped_column(String(32))
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = deferred(
+        mapped_column(LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql"), nullable=False)
+    )
+    uploaded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    uploaded_by = relationship("User")
 
 
 class RaNotice(db.Model):

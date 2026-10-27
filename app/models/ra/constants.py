@@ -39,7 +39,7 @@ REF_PREFIXES = {"head_office": "RA", "branch": "RAB"}
 # another in KIND_SIGNOFF_ROLES order; returning it (with a comment) unlocks it and clears the
 # approvals; the last approval makes it approved.
 STATUSES = ("draft", "in_signoff", "approved")
-SIGNOFF_ACTIONS = ("submitted", "approved", "returned")
+SIGNOFF_ACTIONS = ("submitted", "approved", "returned", "reassigned")
 # LCP-Recovery Team Structure: the Location Recovery Team is level 1, the other teams level 2.
 RECOVERY_TEAMS = (
     "location_recovery_team",

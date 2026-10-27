@@ -3834,6 +3834,97 @@ paths:
         "409":
           description: The assessment is not in sign-off.
 
+  /api/ra/assessments/{assessment_id}/change-signer:
+    post:
+      tags: [RA monitoring and approval]
+      summary: Change the signer of the waiting step (BCM board)
+      description: "Needs `ra.manage`. The new signer is an active user with `ra.access`, not the current one; a reason is required. The new signer is emailed (copy to the old one) and the reminder clock starts again. Recorded in the sign-off history as `reassigned`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                user_id: { type: integer, description: "users.id of the new signer" }
+                reason: { type: string, maxLength: 2000 }
+      responses:
+        "200":
+          description: Whether the email went out, and the assessment.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sent: { type: boolean }
+                  assessment: { $ref: "#/components/schemas/RaAssessment" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: The assessment is not in sign-off. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/assessments/{assessment_id}/approve-on-behalf:
+    post:
+      tags: [RA monitoring and approval]
+      summary: Approve the waiting step on the signer's behalf (BCM board)
+      description: "Needs `ra.manage`, and the caller is not the step's signer (they approve it themselves). For a signer who approved outside BCM Tools. Multipart: `reason` (at most 2,000 characters) and `file`, the evidence (PDF, PNG, JPG, Outlook .msg or .eml, checked by content; at most 10 MB), kept with the RA. The step is approved with the reason as its comment; the flow moves on as with a normal approval. The signer and the RA's team are emailed."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [reason, file]
+              properties:
+                reason: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Whether the email went out, and the assessment.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sent: { type: boolean }
+                  assessment: { $ref: "#/components/schemas/RaAssessment" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: The assessment is not in sign-off. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/assessments/{assessment_id}/attachments/{attachment_id}:
+    get:
+      tags: [RA monitoring and approval]
+      summary: Download the evidence of an approval on the signer's behalf
+      description: Needs `ra.access`. Sent as an attachment.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+        - { name: attachment_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/ra/assessments/{assessment_id}/return:
     parameters:
       - $ref: "#/components/parameters/AssessmentId"
@@ -4160,12 +4251,15 @@ paths:
   /api/ra/approvals/history:
     get:
       tags: [RA monitoring and approval]
-      summary: My sign-off actions, newest first
+      summary: My sign-off actions, and those BCM took for me, newest first
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
-        - { name: action, in: query, schema: { type: string, enum: [approved, returned, submitted] } }
+        - name: action
+          in: query
+          description: "`on_behalf`: approvals BCM gave on my behalf; `reassigned`: signer changes (steps taken from me, or that I made as BCM)."
+          schema: { type: string, enum: [approved, returned, submitted, reassigned, on_behalf] }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:

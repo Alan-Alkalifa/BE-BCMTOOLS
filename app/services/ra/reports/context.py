@@ -59,6 +59,7 @@ class Signoff:
     approved_by: str | None
     comment: str | None
     is_current: bool
+    has_evidence: bool = False
 
     @property
     def on_behalf(self) -> bool:
@@ -72,6 +73,8 @@ class Signoff:
         lines = ["Approved in BCM Tools", f"{wib(self.approved_at):%d-%b-%Y %H:%M} WIB"]
         if self.on_behalf:
             lines.append(f"by {self.approved_by} on their behalf")
+            if self.has_evidence:
+                lines.append("evidence attached")
         return lines
 
     @property
@@ -82,6 +85,8 @@ class Signoff:
         stamp = f"Approved {wib(self.approved_at):%d-%b-%Y %H:%M} WIB (BCM Tools)"
         if self.on_behalf:
             stamp += f", by {self.approved_by} on their behalf"
+            if self.has_evidence:
+                stamp += "; evidence attached"
         return stamp
 
 
@@ -247,6 +252,7 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
                 approved_by=row.approved_by.name if row and row.approved_by else None,
                 comment=row.comment if row else None,
                 is_current=role == current,
+                has_evidence=bool(row and row.evidence_id),
             )
         )
 

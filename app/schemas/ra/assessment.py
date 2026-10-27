@@ -49,6 +49,13 @@ class ReturnIn(Schema):
     comment: text(2_000, min_length=1)
 
 
+class ChangeSignerIn(Schema):
+    """BCM board: the new signer of the waiting step (users.id) and why."""
+
+    user_id: int | None = None
+    reason: text(2_000) | None = None
+
+
 class AssessmentUpdate(Schema):
     """Fields omitted from the body are left unchanged. The location incident team (LIC and
     LICOM: a BCM Tools user each, users.id, and a mobile number) is required: it can be changed

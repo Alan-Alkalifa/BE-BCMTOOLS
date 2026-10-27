@@ -252,13 +252,14 @@ def renewals(filters: Filters, today: date | None = None) -> tuple[list[Location
 def _signoff_row(assessment: RaAssessment, now: datetime) -> SignoffRow:
     role = assessment.current_signoff_role
     current = next((row for row in assessment.signoffs if row.role == role), None)
-    approvals = [
+    # The step waits since the last approval, or since its signer was changed.
+    starts = [
         event.created_at
         for event in assessment.signoff_events
-        if event.action == "approved" and assessment.submitted_at
+        if event.action in ("approved", "reassigned") and assessment.submitted_at
         and event.created_at >= assessment.submitted_at
     ]  # fmt: skip
-    since = max(approvals) if approvals else assessment.submitted_at
+    since = max(starts) if starts else assessment.submitted_at
     order = KIND_SIGNOFF_ROLES[assessment.formula_version.kind]
     later = list(order[order.index(role) + 1 :]) if role in order else []
 
@@ -406,19 +407,29 @@ def upcoming(kind: str, user: User) -> list[SignoffRow]:
     return rows
 
 
-HISTORY_ACTIONS = ("approved", "returned", "submitted")
+# My history filters: the user's own actions, plus approvals given on their behalf and steps
+# taken from them (signer changed).
+HISTORY_ACTIONS = ("approved", "returned", "submitted", "reassigned", "on_behalf")
 
 
 def history(kind: str, user: User, action: str | None = None) -> list[RaSignoffEvent]:
-    """The user's own sign-off actions, newest first."""
+    """The user's own sign-off actions and those taken for them by BCM (an approval on their
+    behalf, their step given to someone else), newest first. `action`: one of HISTORY_ACTIONS;
+    "on_behalf" is an approval given for the user."""
+    mine = RaSignoffEvent.user_id == user.id
+    for_me = RaSignoffEvent.for_user_id == user.id
     query = (
         db.select(RaSignoffEvent)
         .join(RaAssessment, RaAssessment.id == RaSignoffEvent.assessment_id)
         .join(RaLocation, RaLocation.id == RaAssessment.location_id)
-        .where(RaLocation.kind == kind, RaSignoffEvent.user_id == user.id)
+        .where(RaLocation.kind == kind, db.or_(mine, for_me))
         .order_by(RaSignoffEvent.created_at.desc(), RaSignoffEvent.id.desc())
     )
-    if action in HISTORY_ACTIONS:
+    if action == "on_behalf":
+        query = query.where(RaSignoffEvent.action == "approved", for_me)
+    elif action == "approved":
+        query = query.where(RaSignoffEvent.action == "approved", mine)
+    elif action in HISTORY_ACTIONS:
         query = query.where(RaSignoffEvent.action == action)
     return list(db.session.scalars(query))
 

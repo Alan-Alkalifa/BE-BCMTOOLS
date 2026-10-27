@@ -8,6 +8,7 @@ from .auth.passwords import PasswordHistory, PasswordResetToken
 from .auth.user import User
 from .ra import (
     RaAssessment,
+    RaAttachment,
     RaCallTreeEntry,
     RaContact,
     RaCrisisEvent,
@@ -57,6 +58,7 @@ from .scca import (
 __all__ = [
     "Application",
     "RaAssessment",
+    "RaAttachment",
     "RaCallTreeEntry",
     "RaContact",
     "RaCrisisEvent",

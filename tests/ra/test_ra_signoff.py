@@ -1,8 +1,13 @@
 """The RA sign-off workflow: assign signers, submit, approve in order, return with a comment."""
 
+import io
+
 import pytest
 
-from tests.conftest import ALAN, RINA, sign_in
+from app.extensions import db
+from app.models import AuditEvent
+from app.services.ra import notifications as ra_notifications
+from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import ADDRESS, approve_location, sample_ratings_body, seed_ra_formula
 from tests.ra.test_ra_api import ASSESSMENTS, create, create_location, user_id
 
@@ -10,6 +15,7 @@ BUDI = {"email": "budi@example.co.id", "name": "Budi"}
 DEWI = {"email": "dewi@example.co.id", "name": "Dewi"}
 ADMIN = {"email": "bcm@example.co.id", "name": "BCM Admin"}
 HO_ROLES = ("prepared_by", "acknowledged_by_unit", "reviewed_by", "acknowledged_by_bcm")
+PDF = b"%PDF-1.4 approved by email"
 
 
 @pytest.fixture
@@ -181,23 +187,149 @@ def test_return_with_a_comment_and_resubmit(ra):
     ]
 
 
-def test_admin_acts_for_the_signer_and_can_reopen(ra):
+@pytest.fixture
+def mails(monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        ra_notifications.mail,
+        "send",
+        lambda to, subject, html, **kw: sent.append({"to": to, "subject": subject}) or True,
+    )
+    return sent
+
+
+def on_behalf(client, assessment, reason="Approved by email on 12 Oct.", file=PDF, name="m.pdf"):
+    form = {"reason": reason}
+    if file is not None:
+        form["file"] = (io.BytesIO(file), name)
+    return client.post(
+        f"{ASSESSMENTS}/{assessment['id']}/approve-on-behalf",
+        data=form,
+        content_type="multipart/form-data",
+    )
+
+
+def test_bcm_approves_on_the_signers_behalf_with_evidence_and_can_reopen(ra, mails):
     assessment = complete_assessment(ra)
     assign(ra, assessment, ho_signers())
     act(ra, assessment, "submit")
 
     admin = as_user(ra, ADMIN, roles=("bcm_admin",))
-    for _ in HO_ROLES:
-        assert act(admin, assessment, "approve").status_code == 200
+    waiting = admin.get(f"{ASSESSMENTS}/{assessment['id']}").json
+    assert (waiting["can_approve"], waiting["can_act_for_signer"]) == (False, True)
+    # Approve is for the signer; BCM approves on their behalf, with the evidence.
+    assert act(admin, assessment, "approve").status_code == 403
+    assert on_behalf(admin, assessment, file=None).json["details"] == {
+        "file": "Attach the evidence: the signer's email or memo."
+    }
+    assert on_behalf(admin, assessment, reason=" ").status_code == 422
+    assert on_behalf(admin, assessment, file=b"MZ\x90", name="virus.pdf").status_code == 422
+    # A BCM user can't.
+    assert on_behalf(as_user(ra, RINA), assessment).status_code == 403
+
+    admin = as_user(ra, ADMIN, roles=("bcm_admin",))
+    done = on_behalf(admin, assessment)
+    assert done.status_code == 200, done.json
+    assert done.json["sent"] is True
+    after = done.json["assessment"]
+    assert after["current_signoff_role"] == "acknowledged_by_unit"
+    prepared = next(row for row in after["signoffs"] if row["role"] == "prepared_by")
+    assert (prepared["name"], prepared["approved_by"]) == (ALAN["name"], ADMIN["name"])
+    assert prepared["comment"] == "Approved by email on 12 Oct."
+    assert prepared["evidence"]["filename"] == "m.pdf"
+    assert admin.get(prepared["evidence"]["url"]).data == PDF
+    event = after["signoff_history"][-1]
+    assert (event["action"], event["on_behalf"], event["for_user"], event["user"]) == (
+        "approved",
+        True,
+        ALAN["name"],
+        ADMIN["name"],
+    )
+    assert event["attachment"]["url"] == prepared["evidence"]["url"]
+    assert mails[-1]["subject"].startswith("Approved on your behalf")
+    assert ALAN["email"] in mails[-1]["to"]
+    audit = db.session.scalars(db.select(AuditEvent).filter_by(event="ra.approved_on_behalf"))
+    assert len(audit.one().detail["attachment_sha256"]) == 64
+
+    # Alan's history shows the approval given for him.
+    alan = as_user(ra, ALAN)
+    history = alan.get("/api/ra/approvals/history?action=on_behalf").json["items"]
+    assert [(row["action"], row["user"]) for row in history] == [("approved", ADMIN["name"])]
+
+    admin = as_user(ra, ADMIN, roles=("bcm_admin",))
+    for _ in HO_ROLES[1:]:
+        assert on_behalf(admin, assessment).status_code == 200
     approved = admin.get(f"{ASSESSMENTS}/{assessment['id']}").json
     assert approved["status"] == "approved"
-    prepared = next(row for row in approved["signoffs"] if row["role"] == "prepared_by")
-    assert (prepared["name"], prepared["approved_by"]) == (ALAN["name"], ADMIN["name"])
-
     assert approved["can_return"] is True
     reopened = act(admin, assessment, "return", comment="Building renovated.").json
     assert reopened["status"] == "draft"
     assert reopened["approved_at"] is None
+    assert all(row["evidence"] is None for row in reopened["signoffs"])
+
+
+def test_bcm_approves_on_behalf_only_for_someone_else(ra):
+    assessment = complete_assessment(ra)
+    admin_id = make_user(ADMIN, ("bcm_admin",)).id
+    assign(ra, assessment, {**ho_signers(), "prepared_by": admin_id})
+    act(ra, assessment, "submit")
+    admin = as_user(ra, ADMIN, roles=("bcm_admin",))
+    response = on_behalf(admin, assessment)
+    assert response.status_code == 422
+    assert response.json["details"] == {
+        "form": "You sign this step: approve it on the Sign-off tab."
+    }
+    assert act(admin, assessment, "approve").status_code == 200
+
+
+def test_bcm_changes_the_signer_of_the_waiting_step(ra, mails):
+    assessment = complete_assessment(ra)
+    assign(ra, assessment, ho_signers())
+    act(ra, assessment, "submit")
+    act(ra, assessment, "approve")  # Alan, Prepared by: Rina's step is up
+    url = f"{ASSESSMENTS}/{assessment['id']}/change-signer"
+    stand_in = make_user({"email": "stand.in@example.co.id", "name": "Stand In"})
+    no_access = make_user({"email": "viewer@example.co.id", "name": "Viewer"}, roles=())
+
+    assert ra.post(url, json={"user_id": stand_in.id, "reason": "x"}).status_code == 403
+    admin = as_user(ra, ADMIN, roles=("bcm_admin",))
+    assert admin.post(url, json={}).json["details"] == {
+        "user_id": "Pick the new signer.",
+        "reason": "Say why the step moves to someone else.",
+    }
+    rina = make_user(RINA).id
+    same = admin.post(url, json={"user_id": rina, "reason": "x"})
+    assert same.json["details"] == {"user_id": "This user already signs the step."}
+    nobody = admin.post(url, json={"user_id": no_access.id, "reason": "x"})
+    assert nobody.json["details"] == {"user_id": "Pick an active user with RA access."}
+
+    moved = admin.post(url, json={"user_id": stand_in.id, "reason": "Rina is on leave."})
+    assert moved.status_code == 200, moved.json
+    after = moved.json["assessment"]
+    unit = next(row for row in after["signoffs"] if row["role"] == "acknowledged_by_unit")
+    assert (unit["signer"]["id"], unit["name"]) == (stand_in.id, "Stand In")
+    assert after["current_signoff_role"] == "acknowledged_by_unit"
+    event = after["signoff_history"][-1]
+    assert (event["action"], event["for_user"], event["to_user"], event["comment"]) == (
+        "reassigned",
+        RINA["name"],
+        "Stand In",
+        "Rina is on leave.",
+    )
+    assert mails[-1]["subject"].startswith("You sign")
+    assert set(mails[-1]["to"]) == {"stand.in@example.co.id", RINA["email"]}
+
+    # Rina's history shows the step taken from her; the stand-in now approves it.
+    history = as_user(ra, RINA).get("/api/ra/approvals/history?action=reassigned").json["items"]
+    assert [row["to_user"] for row in history] == ["Stand In"]
+    assert act(as_user(ra, RINA), assessment, "approve").status_code == 403
+    stand = as_user(ra, {"email": "stand.in@example.co.id", "name": "Stand In"})
+    assert act(stand, assessment, "approve").json["current_signoff_role"] == "reviewed_by"
+
+    # Only a waiting step moves.
+    admin = as_user(ra, ADMIN, roles=("bcm_admin",))
+    assert act(admin, assessment, "return", comment="x").status_code == 200
+    assert admin.post(url, json={"user_id": stand_in.id, "reason": "x"}).status_code == 409
 
 
 def test_delete_only_drafts_unless_admin(ra):

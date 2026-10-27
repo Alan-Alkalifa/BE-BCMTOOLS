@@ -122,22 +122,43 @@ def workflow(assessment: RaAssessment) -> dict:
         or locations.is_registered(assessment.location),
         "can_approve": signoff.can_approve(assessment, user, permissions),
         "can_return": signoff.can_return(assessment, user, permissions),
+        # BCM (ra.manage): change the signer of the waiting step or approve it on their behalf.
+        "can_act_for_signer": signoff.can_act_for_signer(assessment, user, permissions),
         "submitted_at": json_value(assessment.submitted_at),
         "submitted_by": display_name(assessment.submitted_by),
         "approved_at": json_value(assessment.approved_at),
         "returned_at": json_value(assessment.returned_at),
         "returned_by": display_name(assessment.returned_by),
         "returned_comment": assessment.returned_comment,
-        "signoff_history": [
-            {
-                "action": event.action,
-                "role": event.role,
-                "user": display_name(event.user),
-                "comment": event.comment,
-                "at": json_value(event.created_at),
-            }
-            for event in assessment.signoff_events
-        ],
+        "signoff_history": [signoff_event(event) for event in assessment.signoff_events],
+    }
+
+
+def attachment_ref(row) -> dict | None:
+    if row is None:
+        return None
+    return {
+        "id": row.id,
+        "filename": row.filename,
+        "size": row.size,
+        "url": f"/api/ra/assessments/{row.assessment_id}/attachments/{row.id}",
+    }
+
+
+def signoff_event(event) -> dict:
+    """One line of the sign-off history. An approval on the signer's behalf has `for_user`
+    (the signer) and the evidence; a signer change (`reassigned`) `for_user` (the old signer)
+    and `to_user` (the new one)."""
+    return {
+        "action": event.action,
+        "role": event.role,
+        "user": display_name(event.user),
+        "comment": event.comment,
+        "at": json_value(event.created_at),
+        "on_behalf": event.on_behalf,
+        "for_user": display_name(event.for_user),
+        "to_user": display_name(event.to_user),
+        "attachment": attachment_ref(event.attachment),
     }
 
 
@@ -146,6 +167,7 @@ def signoff_row(row) -> dict:
         **pick(row, SIGNOFF_FIELDS),
         "signer": user_ref(row.signer),
         "approved_by": display_name(row.approved_by),
+        "evidence": attachment_ref(row.evidence),
     }
 
 

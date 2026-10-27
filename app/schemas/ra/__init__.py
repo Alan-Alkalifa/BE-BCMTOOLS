@@ -4,6 +4,7 @@ from .assessment import (
     ApproveIn,
     AssessmentCreate,
     AssessmentUpdate,
+    ChangeSignerIn,
     RatingIn,
     RatingsIn,
     ReturnIn,
@@ -48,6 +49,7 @@ from .location import (
 
 __all__ = [
     "ApproveIn",
+    "ChangeSignerIn",
     "AssessmentCreate",
     "AssessmentUpdate",
     "CallTreeEntryIn",

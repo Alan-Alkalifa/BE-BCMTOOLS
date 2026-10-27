@@ -116,8 +116,8 @@ def escalation(
         f"Escalation: {_title(assessment)}",
         f"<p>The step <b>{_step(assessment)}</b> with {_who(signer, 'its signer')} has waited"
         f" <b>{working_days} working days</b>.</p>"
-        "<p>BCM can send a reminder, or approve or return it on the signer's behalf, from"
-        " Approval &gt; BCM board.</p>" + _details(assessment),
+        "<p>BCM can send a reminder, change the signer, or approve it on the signer's behalf,"
+        " from Approval &gt; BCM board.</p>" + _details(assessment),
         _link(assessment, "approval"),
         "Open the sign-off",
     )
@@ -126,6 +126,57 @@ def escalation(
         f"Escalation: {_title(assessment)} has waited {working_days} working days",
         body,
         extra,
+        related=assessment,
+    )
+
+
+def signer_changed(
+    assessment: RaAssessment,
+    signer: User,
+    previous: User | None,
+    actor: User | None,
+    reason: str,
+) -> bool:
+    """To the new signer of the waiting step (copy to the one it was taken from)."""
+    body = mail.layout(
+        _title(assessment),
+        f"<p>{_who(actor, 'BCM')} made you the signer of <b>{_step(assessment)}</b>, in place of"
+        f" {_who(previous, 'nobody')}.</p><p><b>Reason:</b> {escape(reason)}</p>"
+        "<p>Please approve it or return it for changes.</p>" + _details(assessment),
+        _link(assessment, "approval"),
+        "Open the sign-off",
+    )
+    return _send(
+        [signer, previous],
+        f"You sign {_title(assessment)} now",
+        body,
+        actor=actor,
+        related=assessment,
+    )
+
+
+def approved_on_behalf(
+    assessment: RaAssessment,
+    role: str,
+    signer: User | None,
+    actor: User | None,
+    reason: str,
+) -> bool:
+    """To the signer whose step BCM approved for them, and the RA's team."""
+    step = escape(role_title(assessment.formula_version, role) or role)
+    body = mail.layout(
+        _title(assessment),
+        f"<p>{_who(actor, 'BCM')} approved <b>{step}</b> on behalf of"
+        f" {_who(signer, 'its signer')}.</p><p><b>Reason:</b> {escape(reason)}</p>"
+        "<p>The evidence is kept with the RA, on its Sign-off tab.</p>" + _details(assessment),
+        _link(assessment, "approval"),
+        "Open the sign-off",
+    )
+    return _send(
+        [signer, assessment.created_by, assessment.lic_user],
+        f"Approved on your behalf: {_title(assessment)}",
+        body,
+        actor=actor,
         related=assessment,
     )
 
