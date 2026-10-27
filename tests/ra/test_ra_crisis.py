@@ -210,6 +210,8 @@ def test_permissions(ra, places):
 
 
 def test_a_declared_incident_waits_for_someone_elses_approval(ra, places):
+    # Alan, BCM management, declares; he can't approve it himself.
+    sign_in(ra, ALAN, roles=("bcm_management",))
     crisis = declare(ra, approved=False, location_id=places["griya"]["id"])
     url = f"{CRISES}/{crisis['id']}"
     # On the map, flagged as pending; it can't be changed or closed yet.
@@ -276,3 +278,10 @@ def test_playbook(ra):
         ra.put("/api/ra/playbook/H03", json={"steps": [{"phase": "x", "text": "a"}]}).status_code
         == 422
     )
+
+
+def test_bcm_admin_approves_an_incident_they_declared(ra, places):
+    crisis = declare(ra, approved=False, location_id=places["griya"]["id"])
+    assert crisis["approval_can"] == {"approve": True, "reject": True, "own": False}
+    approved = ra.post(f"{CRISES}/{crisis['id']}/approve", json={}).json
+    assert approved["status"] == "open" and approved["decided_by"] == ALAN["name"]

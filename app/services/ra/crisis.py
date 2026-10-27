@@ -31,7 +31,7 @@ from ...models import (
 from ...models.ra import ALTERNATE_COUNT, KINDS
 from ...schemas.ra import CrisisCreate, CrisisUpdate
 from ..common import next_ref_no
-from .access import APPROVE
+from .access import APPROVE, is_manager
 from .formula import active_version
 
 EARTH_RADIUS_M = 6_371_008.8
@@ -190,24 +190,29 @@ def approval_actions(event: RaCrisisEvent, user: User | None, permissions) -> di
     pending = event.status == "pending"
     own = user is not None and event.declared_by_id == user.id
     approver = APPROVE in (permissions or ())
+    decide = pending and approver and (not own or is_manager(permissions))
     return {
-        "approve": pending and approver and not own,
-        "reject": pending and approver and not own,
-        # The user declared it, so someone else must decide (four-eyes).
-        "own": pending and own,
+        "approve": decide,
+        "reject": decide,
+        # The user declared it and someone else must decide (four-eyes).
+        "own": pending and own and not decide,
     }
 
 
-def _check_decider(event: RaCrisisEvent, user: User | None) -> None:
+def _check_decider(event: RaCrisisEvent, user: User | None, permissions) -> None:
+    """The Administrator and BCM admin (ra.manage) may decide on an incident they declared
+    themselves; anyone else needs a second person."""
     if event.status != "pending":
         raise Conflict("This incident is not waiting for approval.")
-    if user is not None and event.declared_by_id == user.id:
-        raise Forbidden("You declared this incident, so someone else must approve it.")
+    if user is not None and event.declared_by_id == user.id and not is_manager(permissions):
+        raise Forbidden("This request requires approval by another user with approval rights.")
 
 
-def approve(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisisEvent:
+def approve(
+    event: RaCrisisEvent, note: str | None, user: User | None, permissions=None
+) -> RaCrisisEvent:
     """The incident is confirmed: it is open, and can be updated and closed."""
-    _check_decider(event, user)
+    _check_decider(event, user, permissions)
     event.status = "open"
     event.decided_by, event.decided_at, event.decision_note = user, now(), note
     event.updated_by = user
@@ -216,9 +221,9 @@ def approve(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCris
     return event
 
 
-def reject(event: RaCrisisEvent, note: str, user: User | None) -> RaCrisisEvent:
+def reject(event: RaCrisisEvent, note: str, user: User | None, permissions=None) -> RaCrisisEvent:
     """Declared by mistake or not confirmed: off the map, kept in the list with the reason."""
-    _check_decider(event, user)
+    _check_decider(event, user, permissions)
     event.status = "rejected"
     event.decided_by, event.decided_at, event.decision_note = user, now(), note
     event.updated_by = user

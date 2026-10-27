@@ -172,25 +172,35 @@ def approval_actions(location: RaLocation, user: User | None, permissions) -> di
     pending = location.approval_status == "pending"
     own = user is not None and location.requested_by_id == user.id
     approver = APPROVE in (permissions or ())
+    decide = pending and approver and (not own or may_decide_own(permissions))
     return {
-        "approve": pending and approver and not own,
-        "reject": pending and approver and not own,
+        "approve": decide,
+        "reject": decide,
         "withdraw": pending and location.approval_action == "deactivate" and (own or approver),
         "resubmit": location.approval_status == "rejected",
-        # The user asked for it, so someone else must decide (four-eyes).
-        "own": pending and own,
+        # The user asked for it and someone else must decide (four-eyes).
+        "own": pending and own and not decide,
     }
 
 
-def _check_decider(location: RaLocation, user: User | None) -> None:
+def may_decide_own(permissions) -> bool:
+    """The Administrator and BCM admin (ra.manage) may approve or reject what they asked for
+    themselves; anyone else needs a second person."""
+    return is_manager(permissions)
+
+
+def _check_decider(location: RaLocation, user: User | None, permissions) -> None:
     if location.approval_status != "pending":
         raise Conflict("This building is not waiting for approval.")
-    if user is not None and location.requested_by_id == user.id:
-        raise Forbidden("You asked for this, so someone else must approve it.")
+    own = user is not None and location.requested_by_id == user.id
+    if own and not may_decide_own(permissions):
+        raise Forbidden("This request requires approval by another user with approval rights.")
 
 
-def approve(location: RaLocation, note: str | None, user: User | None) -> RaLocation:
-    _check_decider(location, user)
+def approve(
+    location: RaLocation, note: str | None, user: User | None, permissions=None
+) -> RaLocation:
+    _check_decider(location, user, permissions)
     _audit(location, "ra.building_approved", user, note=note)
     if location.approval_action == "deactivate":
         location.is_active = False
@@ -202,8 +212,8 @@ def approve(location: RaLocation, note: str | None, user: User | None) -> RaLoca
     return _save(location, user)
 
 
-def reject(location: RaLocation, note: str, user: User | None) -> RaLocation:
-    _check_decider(location, user)
+def reject(location: RaLocation, note: str, user: User | None, permissions=None) -> RaLocation:
+    _check_decider(location, user, permissions)
     _audit(location, "ra.building_rejected", user, note=note)
     # A rejected deactivation leaves the building approved and active; a rejected new
     # building stays rejected until it is fixed and submitted again.

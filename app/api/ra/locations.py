@@ -82,7 +82,9 @@ def ra_update_location(location_id: int):
 def ra_approve_location(location_id: int):
     """Approve a new building or its deactivation that someone else asked for."""
     data = body(DecisionIn)
-    location = locations.approve(get_location(location_id), data.note, current_user())
+    location = locations.approve(
+        get_location(location_id), data.note, current_user(), current_permissions()
+    )
     return jsonify(location_detail(location))
 
 
@@ -90,7 +92,9 @@ def ra_approve_location(location_id: int):
 @require_permission(APPROVE)
 def ra_reject_location(location_id: int):
     data = body(RejectIn)
-    location = locations.reject(get_location(location_id), data.note, current_user())
+    location = locations.reject(
+        get_location(location_id), data.note, current_user(), current_permissions()
+    )
     return jsonify(location_detail(location))
 
 

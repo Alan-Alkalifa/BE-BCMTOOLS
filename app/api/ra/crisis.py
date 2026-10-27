@@ -236,16 +236,20 @@ def ra_update_crisis(event_id: int):
 @api_bp.post("/ra/crises/<int:event_id>/approve")
 @require_permission(APPROVE)
 def ra_approve_crisis(event_id: int):
-    """Confirm an incident someone else declared: it opens."""
+    """Confirm a declared incident (someone else, unless Administrator / BCM admin): it opens."""
     data = body(DecisionIn)
-    return jsonify(_detail(crisis.approve(_event(event_id), data.note, current_user())))
+    return jsonify(
+        _detail(crisis.approve(_event(event_id), data.note, current_user(), current_permissions()))
+    )
 
 
 @api_bp.post("/ra/crises/<int:event_id>/reject")
 @require_permission(APPROVE)
 def ra_reject_crisis(event_id: int):
     data = body(RejectIn)
-    return jsonify(_detail(crisis.reject(_event(event_id), data.note, current_user())))
+    return jsonify(
+        _detail(crisis.reject(_event(event_id), data.note, current_user(), current_permissions()))
+    )
 
 
 @api_bp.post("/ra/crises/<int:event_id>/notes")

@@ -3265,7 +3265,7 @@ paths:
       summary: Approve a new building or its deactivation someone else asked for
       description: |
         Four-eyes, like an RA configuration publish: needs `ra.location.approve`, and the
-        requester can't approve their own request (`403`). `409` when nothing is waiting.
+        requester can't approve their own request (`403`), unless they hold `ra.manage` (Administrator, BCM admin). `409` when nothing is waiting.
         Approving a deactivation makes the building inactive.
       security:
         - sessionCookie: []
@@ -4397,7 +4397,7 @@ paths:
       summary: Approve a declared incident someone else asked for
       description: |
         Four-eyes, like an RA configuration publish: needs `ra.location.approve`, and the
-        requester can't approve their own request (`403`). `409` when nothing is waiting.
+        requester can't approve their own request (`403`), unless they hold `ra.manage` (Administrator, BCM admin). `409` when nothing is waiting.
         Approved, the incident is open; rejected, it leaves the map.
       security:
         - sessionCookie: []
@@ -5519,7 +5519,8 @@ components:
           type: object
           description: |
             Four-eyes approval: a new building (`register`) and making it inactive
-            (`deactivate`) wait for someone else with `ra.location.approve`. While a new
+            (`deactivate`) wait for someone else with `ra.location.approve` (the Administrator and BCM
+            admin, `ra.manage`, may decide on their own). While a new
             building is pending or rejected its RAs can't be submitted.
           properties:
             status: { type: string, enum: [pending, approved, rejected] }

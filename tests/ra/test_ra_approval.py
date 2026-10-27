@@ -1,5 +1,6 @@
 """Four-eyes approval of buildings (a new one, and making one inactive), like publishing an
-RA configuration version: someone else with ra.location.approve approves or rejects."""
+RA configuration version: someone else with ra.location.approve approves or rejects. The
+Administrator and BCM admin (ra.manage) may also decide on their own requests."""
 
 import pytest
 
@@ -13,8 +14,9 @@ LOCATIONS = "/api/ra/locations"
 
 @pytest.fixture
 def ra(signed_in):
+    """Alan is a BCM user: he adds buildings, someone else approves them."""
     seed_ra_formula()
-    sign_in(signed_in, ALAN, roles=("bcm_admin",))
+    sign_in(signed_in, ALAN, roles=("bcm_user",))
     return signed_in
 
 
@@ -71,7 +73,7 @@ def test_a_new_building_waits_for_someone_elses_approval(ra):
     }
     assert rina.post(f"{url}/approve", json={}).status_code == 409
 
-    sign_in(ra, ALAN, roles=("bcm_admin",))
+    sign_in(ra, ALAN, roles=("bcm_user",))
     assert act(ra, assessment, "submit").status_code == 200
     events = [row.event for row in AuditEvent.query.order_by(AuditEvent.id)]
     assert "ra.building_approval_requested" in events and "ra.building_approved" in events
@@ -86,7 +88,7 @@ def test_a_rejected_building_is_fixed_and_submitted_again(ra):
     assert rejected["approval"]["status"] == "rejected"
     assert rejected["approval"]["note"] == "Add the full address."
 
-    sign_in(ra, ALAN, roles=("bcm_admin",))
+    sign_in(ra, ALAN, roles=("bcm_user",))
     assert ra.get(url).json["approval_can"]["resubmit"] is True
     ra.put(url, json={"address": "Jl. Jend. Sudirman Kav. 25, Jakarta"})
     again = ra.post(f"{url}/resubmit").json
@@ -100,7 +102,7 @@ def test_making_a_building_inactive_waits_for_approval(ra):
     as_rina(ra).post(f"{url}/approve", json={})
 
     # Alan asks; the building stays active until Rina approves.
-    sign_in(ra, ALAN, roles=("bcm_admin",))
+    sign_in(ra, ALAN, roles=("bcm_user",))
     requested = ra.put(url, json={"is_active": False, "region": "Jakarta"}).json
     assert requested["is_active"] is True and requested["region"] == "Jakarta"
     assert requested["approval"]["status"] == "pending"
@@ -117,11 +119,29 @@ def test_making_a_building_inactive_waits_for_approval(ra):
     assert rejected["is_active"] is True
     assert rejected["approval"] == {**rejected["approval"], "status": "approved", "action": None}
 
-    sign_in(ra, ALAN, roles=("bcm_admin",))
+    sign_in(ra, ALAN, roles=("bcm_user",))
     ra.put(url, json={"is_active": False})
     approved = as_rina(ra).post(f"{url}/approve", json={}).json
     assert approved["is_active"] is False
     assert approved["approval"]["status"] == "approved"
     # Making it active again needs no approval.
-    sign_in(ra, ALAN, roles=("bcm_admin",))
+    sign_in(ra, ALAN, roles=("bcm_user",))
     assert ra.put(url, json={"is_active": True}).json["is_active"] is True
+
+
+@pytest.mark.parametrize("role", ["bcm_admin", "administrator"])
+def test_bcm_admin_and_administrator_approve_their_own_building(ra, role):
+    sign_in(ra, ALAN, roles=(role,))
+    building = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara Sentraya"}).json
+    assert building["approval_can"] == {**building["approval_can"], "approve": True, "own": False}
+    url = f"{LOCATIONS}/{building['id']}"
+    approved = ra.post(f"{url}/approve", json={}).json
+    assert approved["approval"] == {
+        **approved["approval"],
+        "status": "approved",
+        "requested_by": ALAN["name"],
+        "decided_by": ALAN["name"],
+    }
+    # Making it inactive too.
+    ra.put(url, json={"is_active": False})
+    assert ra.post(f"{url}/approve", json={}).json["is_active"] is False

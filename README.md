@@ -749,7 +749,7 @@ Each hazard has eleven ratings: Historical occurrence, Probability of occurrence
 | `ra.edit` | Creating and editing locations and assessments, submitting; deleting what you created | BCM Admin, BCM User |
 | `ra.manage` | Deleting any location or assessment, approving or returning on a signer's behalf, editing the incident guidebook, deleting an incident declared by mistake | BCM Admin |
 | `ra.crisis.declare` | Declaring, updating, closing and reopening incidents | BCM Admin, BCM Management |
-| `ra.location.approve` | Approving or rejecting a new building, a building's deactivation or a declared incident that someone else asked for (four-eyes, like a configuration publish) | BCM Admin, BCM Management |
+| `ra.location.approve` | Approving or rejecting a new building, a building's deactivation or a declared incident that someone else asked for (four-eyes, like a configuration publish); with `ra.manage` (Administrator, BCM Admin) also one's own | BCM Admin, BCM Management |
 | `ra.config.view` | Reading Administration > RA configuration | BCM Admin, BCM Management |
 | `ra.config.manage` | Editing the draft version, the divisions and the reminder rules; requesting the publish | BCM Admin |
 | `ra.config.publish` | Approving a publish someone else requested | BCM Admin |
