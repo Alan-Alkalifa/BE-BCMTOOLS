@@ -442,6 +442,8 @@ Gmail allows a personal account about 500 recipients a day; Resend's limit depen
 | `flask settings rotate-key` | Re-encrypt stored secrets after changing `SETTINGS_ENCRYPTION_KEY` |
 | `flask scca run-reminders [--ignore-window]` | Send the approval reminders, escalations and renewal notices that are due (every 30 minutes) |
 | `flask ra run-reminders [--ignore-window]` | The same for RA and RA Branch: sign-off reminders, escalations, renewal and overdue notices (every 30 minutes) |
+| `flask ra seed-demo --signer EMAIL [--reset]` | Ten demo buildings and branches (`DEMO …`), one per RA use case: renewal overdue, due in 30 and in 31–90 days, an RA waiting for EMAIL, one escalated, one returned, drafts, a new building and a branch deactivation waiting for approval, an open and a pending incident. Prompts for the demo users' password (`demo.ra.*@example.com`). Refused when `APP_ENV=production` |
+| `flask ra reset-demo` | Delete the DEMO buildings and branches with their RAs and incidents (the demo users stay) |
 | `flask scca seed-demo --signer EMAIL [--reset]` | Demo applications (`DEMO-…`) and 13 SCCAs covering every case in Manage, Approval and Monitoring; EMAIL sees the Approval cases. Prompts for the demo users' password. Refused when `APP_ENV=production` |
 | `flask scca reset-demo` | Delete the demo SCCAs and `DEMO-` applications (the demo users stay) |
 
