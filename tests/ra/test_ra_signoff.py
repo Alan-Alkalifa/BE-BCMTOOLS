@@ -473,7 +473,9 @@ def test_structural_change_picks_its_renewal_date(ra):
     sooner = ra.put(url, json={"reason": "structural_change", "due_date": "2025-09-01"}).json
     assert (sooner["reason"], sooner["due_date"]) == ("structural_change", "2025-09-01")
     # Back to another reason: the standard date again.
-    assert ra.put(url, json={"reason": "after_incident"}).json["due_date"] == "2026-03-10"
+    assert ra.put(url, json={"reason": "new_building"}).json["due_date"] == "2026-03-10"
+    # "After an incident" is no longer a reason.
+    assert ra.put(url, json={"reason": "after_incident"}).status_code == 422
 
 
 def test_history_and_board_search(ra):

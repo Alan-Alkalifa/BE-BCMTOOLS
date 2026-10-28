@@ -36,12 +36,12 @@ CRITICAL_RATINGS = ("Critical", "Very Important", "Important", "Necessary", "Oth
 MTD_BANDS = ("0-4 hours", "4-12 hours", "12-24 hours", "24-48 hours", "> 48 hours")
 REF_PREFIXES = {"head_office": "RA", "branch": "RAB"}
 # Why an RA is made (like SCCA's assessment reason). Annual review renews the building's last
-# final RA; New building is its first RA.
+# final RA; New building is its first RA. ("After an incident" was dropped on 28 Oct 2026; its
+# RAs became Structural change, migration c8e4a2f6d1b3.)
 REASONS = {
     "annual_review": "Annual review",
     "new_building": "New building",
     "structural_change": "Structural change",
-    "after_incident": "After an incident",
 }
 RENEWAL_REASON = "annual_review"
 FIRST_REASON = "new_building"
