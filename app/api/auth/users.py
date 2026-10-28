@@ -14,16 +14,20 @@ from ...extensions import db
 from ...models import User
 from ...schemas.auth.account import ChangePasswordIn, ForgotIn, LoginIn, ResetIn
 from ...services.admin import audit, rbac
-from ...services.auth import ratelimit, users
+from ...services.auth import ratelimit, sealing, users
 from .. import api_bp
 
 PHOTO_TYPES = {"image/png", "image/jpeg", "image/webp"}
 PHOTO_MAX_BYTES = 2 * 1024 * 1024
 LOGIN_LIMIT_PER_MINUTE = 10
+SEAL_LIMIT_PER_MINUTE = 60
 
 
-def _body(schema):
-    return schema.model_validate(request.get_json(silent=True) or {})
+def _body(schema, sealed: str | None = None):
+    body = request.get_json(silent=True) or {}
+    if sealed is not None:
+        body = sealing.unseal(body, sealed)
+    return schema.model_validate(body)
 
 
 def _too_many():
@@ -51,12 +55,22 @@ def me_payload(user: User) -> dict:
 # --- sign-in -----------------------------------------------------------------------------
 
 
+@api_bp.get("/auth/seal-key")
+def auth_seal_key():
+    """The public key and a one-time nonce for sealing a password (services/auth/sealing)."""
+    if not ratelimit.hit(ratelimit.client_key("seal-ip"), SEAL_LIMIT_PER_MINUTE):
+        return _too_many()
+    response = jsonify(sealing.issue())
+    response.cache_control.no_store = True
+    return response
+
+
 @api_bp.post("/auth/login")
 def auth_login():
-    data = _body(LoginIn)
-    if not ratelimit.hit(
-        ratelimit.client_key("login-ip"), LOGIN_LIMIT_PER_MINUTE * 2
-    ) or not ratelimit.hit(f"login-id:{users.normalize(data.username)}", LOGIN_LIMIT_PER_MINUTE):
+    if not ratelimit.hit(ratelimit.client_key("login-ip"), LOGIN_LIMIT_PER_MINUTE * 2):
+        return _too_many()
+    data = _body(LoginIn, sealed="login")
+    if not ratelimit.hit(f"login-id:{users.normalize(data.username)}", LOGIN_LIMIT_PER_MINUTE):
         return _too_many()
     try:
         user = users.authenticate(data.username, data.password)
@@ -78,7 +92,7 @@ def auth_logout():
 @api_bp.post("/auth/password")
 @login_required
 def auth_change_password():
-    data = _body(ChangePasswordIn)
+    data = _body(ChangePasswordIn, sealed="change_password")
     user = current_user()
     users.change_password(user, data.current_password, data.password)
     return jsonify(me_payload(user))
@@ -94,9 +108,9 @@ def auth_forgot():
 
 @api_bp.post("/auth/reset")
 def auth_reset():
-    data = _body(ResetIn)
     if not ratelimit.hit(ratelimit.client_key("reset-ip"), 10):
         return _too_many()
+    data = _body(ResetIn, sealed="reset_password")
     users.reset_with_token(data.token, data.password)
     return "", 204
 

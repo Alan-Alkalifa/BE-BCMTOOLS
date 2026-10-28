@@ -63,6 +63,9 @@ def load_config() -> dict:
         "BOOTSTRAP_ADMIN_EMAIL": os.getenv("BOOTSTRAP_ADMIN_EMAIL", "").strip().lower(),
         "BOOTSTRAP_ADMIN_NAME": os.getenv("BOOTSTRAP_ADMIN_NAME", "").strip() or None,
         "PUBLIC_BASE_URL": _required("PUBLIC_BASE_URL").rstrip("/"),
+        # Passwords arrive sealed (encrypted in the body, services/auth/sealing.py). `required`
+        # refuses plain ones; `optional` (local default) also takes them, for tests and scripts.
+        "SEAL_SECRETS": os.getenv("SEAL_SECRETS", "required" if deployed else "optional").lower(),
         "SQLALCHEMY_DATABASE_URI": database_uri,
         "SQLALCHEMY_ENGINE_OPTIONS": {
             "pool_pre_ping": True,

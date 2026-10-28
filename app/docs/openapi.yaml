@@ -106,6 +106,32 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/auth/seal-key:
+    get:
+      tags: [Auth]
+      summary: Public key and one-time nonce for sealing a password
+      description: |
+        The current RSA-2048 public key (SPKI DER, base64) and a nonce valid for 5 minutes, used
+        once. The browser encrypts `{purpose, nonce, fields}` with AES-256-GCM, wraps the AES key
+        with RSA-OAEP (SHA-256) and sends it as `sealed`. See the backend README > Authentication.
+      responses:
+        "200":
+          description: "The key and a fresh nonce, sent with `Cache-Control: no-store`."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, kid, public_key, algorithm, nonce, expires_in]
+                properties:
+                  v: { type: integer, enum: [1] }
+                  kid: { type: string }
+                  public_key: { type: string, description: "SPKI DER, base64." }
+                  algorithm: { type: string, example: RSA-OAEP-256+A256GCM }
+                  nonce: { type: string }
+                  expires_in: { type: integer, example: 300 }
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
   /api/auth/login:
     post:
       tags: [Auth]
@@ -114,22 +140,31 @@ paths:
         Starts a session (`bcm_session` cookie) and returns the user with a `csrf_token` to send
         as `X-CSRF-Token` on every POST, PUT and DELETE. Five wrong passwords lock the account
         for 15 minutes; at most 10 attempts a minute per ID.
+
+        The ID and password arrive sealed (purpose `login`). Plain `username`/`password` are
+        accepted only when `SEAL_SECRETS=optional` (local development).
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [username, password]
               properties:
-                username: { type: string, description: "The email address.", example: alanalkalifa77@gmail.com }
-                password: { type: string, format: password }
+                sealed: { $ref: "#/components/schemas/SealedEnvelope" }
+                username: { type: string, description: "Plain, only with SEAL_SECRETS=optional.", example: alanalkalifa77@gmail.com }
+                password: { type: string, format: password, description: "Plain, only with SEAL_SECRETS=optional." }
       responses:
         "200":
           description: Signed in.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
+        "400":
+          description: "`sealed_invalid`: the envelope can't be opened (expired or reused nonce, rotated key, wrong purpose) or a plain password was sent while sealing is required. Get a new key and try again."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: sealed_invalid, message: The form expired. Try again. }
         "401":
           description: "`invalid_credentials` (wrong ID or password, or inactive) or `locked`."
           content:
@@ -4753,6 +4788,21 @@ components:
 
 
   schemas:
+    SealedEnvelope:
+      type: object
+      description: |
+        Secret fields encrypted for one request: AES-256-GCM over
+        `{"purpose", "nonce", "fields"}`, the AES key wrapped with RSA-OAEP (SHA-256) using the
+        key from `GET /api/auth/seal-key`. Used by login (`login`), `/auth/password`
+        (`change_password`), `/auth/reset` (`reset_password`), administrator passwords
+        (`user_password`) and SMTP providers (`smtp_password`).
+      required: [v, kid, key, iv, data]
+      properties:
+        v: { type: integer, enum: [1] }
+        kid: { type: string, description: "The key id from /api/auth/seal-key." }
+        key: { type: string, description: "The AES key wrapped with RSA-OAEP-256, base64." }
+        iv: { type: string, description: "12-byte AES-GCM IV, base64." }
+        data: { type: string, description: "AES-GCM ciphertext with its tag, base64." }
     Me:
       type: object
       required: [id, username, name, roles, permissions, must_change_password]

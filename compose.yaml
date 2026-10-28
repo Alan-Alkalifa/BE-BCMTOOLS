@@ -1,16 +1,19 @@
 # Local development with hot reload: `docker compose up`.
 # The frontend repo's dev server proxies /api to http://localhost:8000.
 # Host ports are configurable in .env: BACKEND_HOST_PORT (default 8000), MYSQL_HOST_PORT (default 3307).
+# A public HTTPS URL through ngrok: `docker compose --profile ngrok up -d` (README > Expose the backend with ngrok).
 name: bcm-backend
 
 x-backend-env: &backend-env
   APP_ENV: local
-  SECRET_KEY: local-dev-secret
+  # Set your own SECRET_KEY in .env before exposing the backend (ngrok).
+  SECRET_KEY: ${SECRET_KEY:-local-dev-secret}
   SETTINGS_ENCRYPTION_KEY: local-dev-settings-key
   # Made an Administrator on start; a new account's temporary password is printed in the log.
   BOOTSTRAP_ADMIN_EMAIL: alanalkalifa77@gmail.com
   BOOTSTRAP_ADMIN_NAME: Alan Alkalifa
-  PUBLIC_BASE_URL: http://localhost:3000
+  # The frontend's URL, for the links in emails.
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
   # Inside Docker the database is always mysql:3306; DB_PORT is pinned so a DB_PORT in .env
   # (meant for running without Docker) can't point the container at the host port.
   DB_HOST: mysql
@@ -85,6 +88,24 @@ services:
     volumes:
       - .:/app
     command: ["sh", "-c", "while true; do flask scca run-reminders || true; flask ra run-reminders || true; sleep 1800; done"]
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # A public HTTPS URL for the backend, for a frontend that runs elsewhere. Only with
+  # `--profile ngrok`. Needs NGROK_AUTHTOKEN in .env (dashboard.ngrok.com > Your Authtoken) and,
+  # to keep the same URL, NGROK_URL = your free static domain (dashboard.ngrok.com > Domains).
+  # The URL is in `docker compose logs ngrok`; requests show at http://localhost:4040.
+  ngrok:
+    image: ngrok/ngrok:alpine
+    profiles: [ngrok]
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
+      NGROK_URL: ${NGROK_URL:-}
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["exec ngrok http http://backend:8000 --log stdout $${NGROK_URL:+--url=$$NGROK_URL}"]
+    ports:
+      - "127.0.0.1:4040:4040"
     depends_on:
       backend:
         condition: service_healthy
