@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from ...models.ra import SIGNOFF_ROLES
+from ...models.ra import REASONS, SIGNOFF_ROLES
 from .types import Long, Medium, Rating, Schema, text
 
 
@@ -64,6 +64,9 @@ class AssessmentUpdate(Schema):
     period_year: Annotated[int, Field(ge=2000, le=2100)] = None
     assessment_date: date = None
     due_date: date | None = None
+    # Why the RA is made. Left out on a new RA: Annual review when the building has a final
+    # RA, otherwise New building.
+    reason: Literal[tuple(REASONS)] = None
     lic_user_id: int = None
     lic_phone: text(64, min_length=1) = None
     licom_user_id: int = None

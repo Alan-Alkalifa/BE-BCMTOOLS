@@ -31,13 +31,19 @@ class RaLocation(db.Model):
     """An office building (head_office) or a branch (branch, with its region)."""
 
     __tablename__ = "ra_locations"
-    __table_args__ = (UniqueConstraint("kind", "name", name="uq_ra_locations_kind_name"),)
+    __table_args__ = (
+        UniqueConstraint("kind", "name", name="uq_ra_locations_kind_name"),
+        db.Index("uq_ra_locations_code", "code", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(
         String(16), default="head_office", server_default="head_office", index=True
     )
     name: Mapped[str] = mapped_column(String(255))
+    # The building's permanent ID: RA-HQ-0001… (head office) or RA-BR-0001… (branch), numbered
+    # per kind in order of creation; never changed or reused (services/ra/locations.py).
+    code: Mapped[str | None] = mapped_column(String(16))
     address: Mapped[str | None] = mapped_column(Text)
     province: Mapped[str | None] = mapped_column(String(255))
     city: Mapped[str | None] = mapped_column(String(255))
@@ -192,3 +198,12 @@ class RaCallTreeEntry(db.Model):
     division: Mapped[str | None] = mapped_column(String(255))
     mobile: Mapped[str | None] = mapped_column(String(255))
     home_phone: Mapped[str | None] = mapped_column(String(255))
+
+
+class RaLocationCounter(db.Model):
+    """The last building ID number given per kind, so a deleted building's ID is never reused."""
+
+    __tablename__ = "ra_location_counters"
+
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    last_number: Mapped[int] = mapped_column(Integer, default=0)

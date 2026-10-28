@@ -9,7 +9,7 @@ from app.models import AuditEvent
 from app.services.ra import notifications as ra_notifications
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import ADDRESS, approve_location, sample_ratings_body, seed_ra_formula
-from tests.ra.test_ra_api import ASSESSMENTS, create, create_location, user_id
+from tests.ra.test_ra_api import ASSESSMENTS, create, create_location, team, user_id
 
 BUDI = {"email": "budi@example.co.id", "name": "Budi"}
 DEWI = {"email": "dewi@example.co.id", "name": "Dewi"}
@@ -301,7 +301,7 @@ def test_bcm_changes_the_signer_of_the_waiting_step(ra, mails):
     same = admin.post(url, json={"user_id": rina, "reason": "x"})
     assert same.json["details"] == {"user_id": "This user already signs the step."}
     nobody = admin.post(url, json={"user_id": no_access.id, "reason": "x"})
-    assert nobody.json["details"] == {"user_id": "Pick an active user with RA access."}
+    assert nobody.json["details"] == {"user_id": "Pick a user with RA access."}
 
     moved = admin.post(url, json={"user_id": stand_in.id, "reason": "Rina is on leave."})
     assert moved.status_code == 200, moved.json
@@ -409,3 +409,48 @@ def test_copy_keeps_signers_but_not_approvals(ra):
     assert {row["role"]: row["signer"]["id"] for row in second["signoffs"]} == signers
     assert all(row["approved_at"] is None for row in second["signoffs"])
     assert second["signoff_history"] == []
+
+
+def test_reason_for_assessment(ra):
+    """New building for a building's first RA, Annual review to renew a final RA; the reason
+    filters the list and shows on the RA."""
+    first = complete_assessment(ra)
+    assert first["reason"] == "new_building"  # left out: the building has no RA yet
+    location_id = first["location"]["id"]
+    # Annual review needs a final RA to renew.
+    url = f"{ASSESSMENTS}/{first['id']}"
+    refused = ra.put(url, json={"reason": "annual_review"})
+    assert refused.json["details"] == {
+        "reason": "Annual review renews the last final RA; this building has none yet."
+    }
+    assert ra.put(url, json={"reason": "structural_change"}).json["reason"] == "structural_change"
+    assert ra.put(url, json={"reason": "new_building"}).json["reason"] == "new_building"
+
+    assign(ra, first, ho_signers())
+    act(ra, first, "submit")
+    admin = as_user(ra, ADMIN, roles=("bcm_admin",))
+    for _ in HO_ROLES:
+        pdf = io.BytesIO(PDF)
+        admin.post(
+            f"{url}/approve-on-behalf",
+            data={"reason": "By email", "file": (pdf, "m.pdf")},
+            content_type="multipart/form-data",
+        )
+    assert admin.get(url).json["status"] == "approved"
+
+    body = {
+        "location_id": location_id,
+        "period_year": 2026,
+        "assessment_date": "2026-03-10",
+        **team(),
+    }
+    first_again = admin.post(ASSESSMENTS, json={**body, "reason": "new_building"})
+    assert first_again.json["details"] == {
+        "reason": "This building already has an RA: choose another reason."
+    }
+    renewal = admin.post(ASSESSMENTS, json=body).json
+    assert renewal["reason"] == "annual_review"  # left out: it renews the final RA
+    listed = admin.get(f"{ASSESSMENTS}?reason=annual_review").json["items"]
+    assert [row["id"] for row in listed] == [renewal["id"]]
+    register = admin.get("/api/ra/monitoring/register?reason=new_building").json["items"]
+    assert [row["approved"]["reason"] for row in register] == ["new_building"]

@@ -3569,6 +3569,10 @@ paths:
         - name: status
           in: query
           schema: { $ref: "#/components/schemas/RaStatus" }
+        - name: reason
+          in: query
+          description: Reason for assessment.
+          schema: { type: string, enum: [annual_review, new_building, structural_change, after_incident] }
         - name: awaiting
           in: query
           description: "`me`: only assessments whose current sign-off step is the signed-in user's."
@@ -4012,8 +4016,9 @@ paths:
         - $ref: "#/components/parameters/RaKind"
         - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
-        - { name: q, in: query, description: "Location name, region or address.", schema: { type: string } }
+        - { name: q, in: query, description: "Building name or ID (RA-HQ-0001), region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
+        - { name: reason, in: query, description: "Reason of the building's RA in force or the one being worked on.", schema: { type: string, enum: [annual_review, new_building, structural_change, after_incident] } }
         - name: level
           in: query
           description: Highest residual level of the RA in force; `none` for not rated.
@@ -4044,8 +4049,9 @@ paths:
         - $ref: "#/components/parameters/RaKind"
         - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
-        - { name: q, in: query, description: "Location name, region or address.", schema: { type: string } }
+        - { name: q, in: query, description: "Building name or ID (RA-HQ-0001), region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
+        - { name: reason, in: query, description: "Reason of the building's RA in force or the one being worked on.", schema: { type: string, enum: [annual_review, new_building, structural_change, after_incident] } }
         - name: level
           in: query
           description: Highest residual level of the RA in force; `none` for not rated.
@@ -4082,8 +4088,9 @@ paths:
         - $ref: "#/components/parameters/RaKind"
         - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
-        - { name: q, in: query, description: "Location name, region or address.", schema: { type: string } }
+        - { name: q, in: query, description: "Building name or ID (RA-HQ-0001), region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
+        - { name: reason, in: query, description: "Reason of the building's RA in force or the one being worked on.", schema: { type: string, enum: [annual_review, new_building, structural_change, after_incident] } }
         - name: level
           in: query
           description: Highest residual level of the RA in force; `none` for not rated.
@@ -6339,7 +6346,7 @@ components:
     RaKind:
       name: kind
       in: query
-      description: "`head_office` (RA) or `branch` (RA Branch)."
+      description: "`head_office` (RA, needs `ra.access`) or `branch` (RA Branch, needs `ra_branch.access`); 403 for a side the user doesn't hold."
       schema:
         allOf: [{ $ref: "#/components/schemas/RaKind" }]
         default: head_office

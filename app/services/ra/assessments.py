@@ -12,16 +12,18 @@ from ...models import (
     User,
 )
 from ...models.ra import (
+    FIRST_REASON,
     KIND_INPUTS,
     NOT_APPLICABLE,
     RATING_INPUTS,
     RATING_TEXT_FIELDS,
     REF_PREFIXES,
+    RENEWAL_REASON,
 )
 from ...schemas.ra import AssessmentCreate, AssessmentUpdate, RatingIn
 from ..common import add_years, blank, next_ref_no, reject_duplicates
 from . import signoff
-from .access import is_manager
+from .access import is_manager, signer_problem
 from .calculator import (
     HazardResult,
     Issue,
@@ -33,7 +35,7 @@ from .calculator import (
 )
 from .formula import load_config
 
-HEADER_FIELDS = {"period_year", "assessment_date", "due_date", "lic_phone", "licom_phone"}
+HEADER_FIELDS = {"period_year", "assessment_date", "due_date", "lic_phone", "licom_phone", "reason"}
 # The location incident team: LIC and LICOM (for branches the BOSM and the NRSOH), each a BCM
 # Tools user (name copied from the directory) with a mobile number.
 TEAM_MEMBERS = ("lic", "licom")
@@ -66,6 +68,7 @@ def list_assessments(
     status: str | None = None,
     awaiting_user: User | None = None,
     created_by: User | None = None,
+    reason: str | None = None,
 ):
     """`awaiting_user`: only assessments whose current sign-off step is theirs.
     `created_by`: only assessments that user created."""
@@ -89,6 +92,8 @@ def list_assessments(
         query = query.where(RaAssessment.period_year == year)
     if level:
         query = query.where(RaAssessment.highest_residual_level == level)
+    if reason:
+        query = query.where(RaAssessment.reason == reason)
     query = query.order_by(RaAssessment.updated_at.desc(), RaAssessment.id.desc())
     return db.paginate(query, page=page, per_page=per_page, max_per_page=100, error_out=False)
 
@@ -121,6 +126,7 @@ def _build(data: AssessmentCreate, version, location: RaLocation, user: User | N
     _apply_team(assessment, data, data.model_fields_set)
     _check_team(assessment)
     _check_period(assessment, location.id)
+    _check_reason(assessment, location, "reason" in data.model_fields_set)
     _apply_due_date(assessment, "due_date" in data.model_fields_set)
     prefix = f"{REF_PREFIXES[version.kind]}-{assessment.period_year}-"
     assessment.ref_no = next_ref_no(RaAssessment.ref_no, prefix)
@@ -143,6 +149,8 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
         _apply_team(assessment, data, fields)
         if "period_year" in fields:
             _check_period(assessment, assessment.location_id)
+        if "reason" in fields:
+            _check_reason(assessment, assessment.location, True)
         if fields & {"assessment_date", "due_date"}:
             _apply_due_date(assessment, "due_date" in fields)
         if data.signoffs is not None:
@@ -218,10 +226,11 @@ def recompute(assessment: RaAssessment) -> Evaluation:
 
 
 def can_delete(assessment: RaAssessment, user: User | None, permissions) -> bool:
-    """The creator while it is a draft, or a BCM admin (ra.manage) at any time."""
+    """The creator while it is a draft, or a BCM admin of its side (ra.manage or
+    ra_branch.manage) at any time."""
     if user is None:
         return False
-    if is_manager(permissions):
+    if is_manager(permissions, assessment.formula_version.kind):
         return True
     return assessment.status == "draft" and assessment.created_by_id == user.id
 
@@ -251,8 +260,9 @@ def _apply_team(assessment: RaAssessment, data, fields: set[str]) -> None:
         if field not in fields:
             continue
         user = db.session.get(User, getattr(data, field))
-        if user is None or not user.is_active:
-            errors[field] = "Choose a BCM Tools user."
+        problem = signer_problem(user, assessment.formula_version.kind)
+        if problem:
+            errors[field] = problem
             continue
         setattr(assessment, f"{member}_user", user)
         setattr(assessment, f"{member}_name", user.display_name or user.email)
@@ -272,6 +282,25 @@ def _check_team(assessment: RaAssessment) -> None:
             missing[f"{member}_phone"] = "Required."
     if missing:
         raise ValidationFailed(missing)
+
+
+def _check_reason(assessment: RaAssessment, location: RaLocation, sent: bool) -> None:
+    """Annual review renews the building's last final RA; New building is its first RA. Not
+    sent on a new RA: whichever of the two fits."""
+    others = [row for row in location.assessments if row is not assessment and row.id is not None]
+    has_final = any(row.status == "approved" for row in others)
+    if not sent:
+        if assessment.reason is None:
+            assessment.reason = RENEWAL_REASON if has_final else FIRST_REASON
+        return
+    if assessment.reason == RENEWAL_REASON and not has_final:
+        raise ValidationFailed(
+            {"reason": "Annual review renews the last final RA; this building has none yet."}
+        )
+    if assessment.reason == FIRST_REASON and others:
+        raise ValidationFailed(
+            {"reason": "This building already has an RA: choose another reason."}
+        )
 
 
 def _check_period(assessment: RaAssessment, location_id: int) -> None:

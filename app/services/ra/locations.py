@@ -9,10 +9,12 @@ from ...models import (
     RaCallTreeEntry,
     RaContact,
     RaLocation,
+    RaLocationCounter,
     RaOccupantUnit,
     RaRecoveryTeamMember,
     User,
 )
+from ...models.ra import LOCATION_CODE_PREFIXES
 from ...schemas.ra import (
     CallTreeEntryIn,
     ContactIn,
@@ -48,6 +50,7 @@ def location_query(
         term = f"%{q}%"
         query = query.where(
             RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
             | RaLocation.address.ilike(term)
             | RaLocation.region.ilike(term)
             | RaLocation.city.ilike(term)
@@ -93,10 +96,24 @@ def provinces(kind: str | None) -> list[str]:
     return sorted({value for value in db.session.scalars(query) if value and value.strip()})
 
 
+def next_code(kind: str) -> str:
+    """The next building ID of `kind`: RA-HQ-0001, RA-HQ-0002, … (RA-BR-… for branches). A
+    counter per kind keeps the last number given, so a deleted building's ID is never reused."""
+    counter = db.session.scalars(
+        db.select(RaLocationCounter).filter_by(kind=kind).with_for_update()
+    ).first()
+    if counter is None:
+        counter = RaLocationCounter(kind=kind, last_number=0)
+        db.session.add(counter)
+    counter.last_number = (counter.last_number or 0) + 1
+    return f"{LOCATION_CODE_PREFIXES[kind]}-{counter.last_number:04d}"
+
+
 def create(data: LocationCreate, user: User | None) -> RaLocation:
     _check_name(data.kind, data.name)
     _check_pin(data.latitude, data.longitude)
     location = RaLocation(**data.model_dump(), created_by=user, updated_by=user)
+    location.code = next_code(data.kind)
     # A new building waits for someone else's approval (four-eyes).
     _request(location, "register", user)
     db.session.add(location)
@@ -349,10 +366,11 @@ def _save(location: RaLocation, user: User | None) -> RaLocation:
 
 
 def can_delete(location: RaLocation, user: User | None, permissions) -> bool:
-    """Its creator, or a BCM admin (ra.manage). Only while it has no assessments."""
+    """Its creator, or a BCM admin of its side (ra.manage or ra_branch.manage). Only while it
+    has no assessments."""
     if user is None:
         return False
-    return is_manager(permissions) or location.created_by_id == user.id
+    return is_manager(permissions, location.kind) or location.created_by_id == user.id
 
 
 def delete(location: RaLocation) -> None:

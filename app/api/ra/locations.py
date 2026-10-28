@@ -17,13 +17,23 @@ from ...schemas.ra import (
     RejectIn,
 )
 from ...services.ra import locations
-from ...services.ra.access import ACCESS, APPROVE, EDIT, MANAGE
+from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE, APPROVE
 from .. import api_bp
-from .common import body, can_delete, get_location, kind_arg, location_detail, location_summary
+from .common import (
+    body,
+    can_delete,
+    get_location,
+    kind_arg,
+    kind_scope,
+    location_detail,
+    location_summary,
+    require_kind,
+    visible_kind,
+)
 
 
 @api_bp.get("/ra/locations")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_list_locations():
     """Locations of a kind (`kind=all`: buildings and branches together). With `page`, one
     page of them; without it, all of them (for the pickers). `approval=pending` lists the
@@ -34,7 +44,8 @@ def ra_list_locations():
         allowed = ", ".join(LOCATION_APPROVAL_STATUSES)
         raise ValidationFailed({"approval": f"Use one of: {allowed}."})
     filters = {
-        "kind": None if request.args.get("kind") == "all" else kind_arg(),
+        # kind=all: buildings and branches, of the sides the user may see.
+        "kind": kind_scope(),
         "q": request.args.get("q", "").strip() or None,
         "active": None if active in (None, "") else active.lower() in ("1", "true", "yes"),
         "region": request.args.get("region", "").strip() or None,
@@ -59,30 +70,37 @@ def ra_list_locations():
 
 
 @api_bp.get("/ra/locations/provinces")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_location_provinces():
     """The provinces of the buildings (`kind=all`: buildings and branches), for the filter."""
-    kind = None if request.args.get("kind") in (None, "", "all") else kind_arg()
+    if request.args.get("kind") in (None, "", "all"):
+        kind = visible_kind()
+    else:
+        kind = require_kind(kind_arg())
     return jsonify(items=locations.provinces(kind))
 
 
 @api_bp.post("/ra/locations")
-@require_permission(EDIT)
+@require_permission(*ANY_EDIT)
 def ra_create_location():
-    location = locations.create(body(LocationCreate), current_user())
+    data = body(LocationCreate)
+    require_kind(data.kind, "edit")
+    location = locations.create(data, current_user())
     return jsonify(location_detail(location)), 201
 
 
 @api_bp.get("/ra/locations/<int:location_id>")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_get_location(location_id: int):
     return jsonify(location_detail(get_location(location_id)))
 
 
 @api_bp.put("/ra/locations/<int:location_id>")
-@require_permission(EDIT)
+@require_permission(*ANY_EDIT)
 def ra_update_location(location_id: int):
-    location = locations.update(get_location(location_id), body(LocationUpdate), current_user())
+    location = locations.update(
+        get_location(location_id, "edit"), body(LocationUpdate), current_user()
+    )
     return jsonify(location_detail(location))
 
 
@@ -108,7 +126,7 @@ def ra_reject_location(location_id: int):
 
 
 @api_bp.post("/ra/locations/<int:location_id>/withdraw")
-@require_permission(EDIT, APPROVE)
+@require_permission(*ANY_EDIT, APPROVE)
 def ra_withdraw_location_request(location_id: int):
     """Keep the building active: withdraw its deactivation request."""
     location = locations.withdraw(get_location(location_id), current_user(), current_permissions())
@@ -116,52 +134,52 @@ def ra_withdraw_location_request(location_id: int):
 
 
 @api_bp.post("/ra/locations/<int:location_id>/resubmit")
-@require_permission(EDIT)
+@require_permission(*ANY_EDIT)
 def ra_resubmit_location(location_id: int):
     """Submit a rejected new building for approval again, after fixing it."""
-    location = locations.resubmit(get_location(location_id), current_user())
+    location = locations.resubmit(get_location(location_id, "edit"), current_user())
     return jsonify(location_detail(location))
 
 
 @api_bp.put("/ra/locations/<int:location_id>/contacts")
-@require_permission(EDIT)
+@require_permission(*ANY_EDIT)
 def ra_set_location_contacts(location_id: int):
-    location = get_location(location_id)
+    location = get_location(location_id, "edit")
     data = body(ContactsIn)
     return jsonify(location_detail(locations.set_contacts(location, data.contacts, current_user())))
 
 
 @api_bp.put("/ra/locations/<int:location_id>/occupants")
-@require_permission(EDIT)
+@require_permission(*ANY_EDIT)
 def ra_set_location_occupants(location_id: int):
-    location = get_location(location_id)
+    location = get_location(location_id, "edit")
     data = body(OccupantsIn)
     updated = locations.set_occupants(location, data.occupants, current_user())
     return jsonify(location_detail(updated))
 
 
 @api_bp.put("/ra/locations/<int:location_id>/recovery-team")
-@require_permission(EDIT)
+@require_permission(*ANY_EDIT)
 def ra_set_location_recovery_team(location_id: int):
-    location = get_location(location_id)
+    location = get_location(location_id, "edit")
     data = body(RecoveryTeamIn)
     updated = locations.set_recovery_team(location, data.members, current_user())
     return jsonify(location_detail(updated))
 
 
 @api_bp.put("/ra/locations/<int:location_id>/call-tree")
-@require_permission(EDIT)
+@require_permission(*ANY_EDIT)
 def ra_set_location_call_tree(location_id: int):
-    location = get_location(location_id)
+    location = get_location(location_id, "edit")
     data = body(CallTreeIn)
     updated = locations.set_call_tree(location, data.entries, current_user())
     return jsonify(location_detail(updated))
 
 
 @api_bp.delete("/ra/locations/<int:location_id>")
-@require_permission(EDIT, MANAGE)
+@require_permission(*ANY_EDIT, *ANY_MANAGE)
 def ra_delete_location(location_id: int):
-    location = get_location(location_id)
+    location = get_location(location_id, ("edit", "manage"))
     if not can_delete(location, locations):
         abort(403)
     try:

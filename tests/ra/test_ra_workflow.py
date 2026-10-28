@@ -213,16 +213,17 @@ def test_excel_exports(ra, portfolio):
     sheet = openpyxl.load_workbook(io.BytesIO(response.data)).active
     assert sheet["A1"].value == "RA List"
     assert sheet["A2"].value == "Filters: Status none"
-    assert sheet["A5"].value == "Building"
-    assert [sheet.cell(row, 1).value for row in range(6, sheet.max_row + 1)] == [
+    assert (sheet["A5"].value, sheet["B5"].value) == ("Building ID", "Building")
+    assert [sheet.cell(row, 2).value for row in range(6, sheet.max_row + 1)] == [
         "Graha",
         "Menara",
         "Sentraya",
     ]
+    assert all(sheet.cell(row, 1).value.startswith("RA-HQ-") for row in range(6, sheet.max_row + 1))
     stuck = openpyxl.load_workbook(io.BytesIO(ra.get(f"{MONITORING}/bottlenecks.xlsx").data))
     assert stuck.active["A6"].value == portfolio["pending"]["ref_no"]
     renewals = ra.get(f"{MONITORING}/renewals.xlsx")
-    assert openpyxl.load_workbook(io.BytesIO(renewals.data)).active["A6"].value == "Griya"
+    assert openpyxl.load_workbook(io.BytesIO(renewals.data)).active["B6"].value == "Griya"
     assert ra.get(f"{MONITORING}/crises.xlsx").status_code == 400
 
 

@@ -280,7 +280,8 @@ def _front(data: ReportData) -> list:
     section_a.setStyle(TableStyle(style))
 
     meta = _p(
-        f"Ref. {data.ref_no} · RA period {data.period_year} · Assessment date "
+        f"Ref. {data.ref_no} · RA period {data.period_year} · Reason {data.reason or '-'}"
+        f" · Assessment date "
         f"{day_text(data.assessment_date) or '-'} · Renewal due {day_text(data.due_date) or '-'}"
         f" · Status {data.status_label} · {data.rated} of {data.total} hazards rated",
         SMALL,

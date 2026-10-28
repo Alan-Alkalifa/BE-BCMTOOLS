@@ -412,10 +412,12 @@ Permission codes are `module.action` and are defined in code, in `app/services/a
 | Default role | Permissions |
 |---|---|
 | Administrator (system role) | All |
-| BCM Admin | `scca.access`, `scca.create`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.approval.manage`, `scca.settings.manage`, `scca.config.view`, `scca.config.manage`, `scca.config.publish`, `ra.access`, `ra.edit`, `ra.manage`, `ra.crisis.declare`, `ra.location.approve` |
-| BCM Management (read-only) | `scca.access`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.config.view`, `ra.access`, `ra.crisis.declare`, `ra.location.approve` |
-| BCM User | `scca.access`, `scca.create`, `scca.report.download`, `ra.access`, `ra.edit` |
-| Viewer | `scca.access`, `ra.access` (sign-off users who only approve) |
+| BCM Admin | `scca.access`, `scca.create`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.approval.manage`, `scca.settings.manage`, `scca.config.view`, `scca.config.manage`, `scca.config.publish`, `ra.access`, `ra.edit`, `ra.manage`, `ra_branch.access`, `ra_branch.edit`, `ra_branch.manage`, `ra.crisis.declare`, `ra.location.approve` |
+| BCM Management (read-only) | `scca.access`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.config.view`, `ra.access`, `ra_branch.access`, `ra.crisis.declare`, `ra.location.approve` |
+| BCM User | `scca.access`, `scca.create`, `scca.report.download`, `ra.access`, `ra.edit`, `ra_branch.access`, `ra_branch.edit` |
+| Viewer | `scca.access`, `ra.access`, `ra_branch.access` (sign-off users who only approve) |
+| RA HQ User | `ra.access`, `ra.edit` (head office RAs and buildings only) |
+| RA Branch User | `ra_branch.access`, `ra_branch.edit` (branch RAs and branches only) |
 
 **Menus** (`menus`): code, label, icon, route, parent, order, active flag and permission. A group (a menu without a route) can hold pages and other groups, three groups deep (group > group > group > page); a menu can't move under itself or its own items, and a page can't be a parent. `GET /api/me/menu` returns the active items the user's permissions allow, as a tree; a group shows only when something under it does. Built-in items can be renamed, reordered and hidden but not deleted. Hiding an item never grants or removes access: the API checks the permission.
 
@@ -509,7 +511,7 @@ Gmail allows a personal account about 500 recipients a day; Resend's limit depen
 | `GET` | `/api/me/menu` | Signed in | The menu tree the user's permissions allow |
 | `GET` | `/api/me/profile` | Signed in | The user's record, roles and permissions |
 | `GET` `PUT` `DELETE` | `/api/me/photo` | Signed in | The user's photo (`ETag`, `304` when unchanged; `404` without one); upload PNG/JPEG/WebP up to 2 MB as multipart `photo` |
-| `GET` | `/api/users` | Signed in | Active users for pickers (`q`; `permission=scca.access` for SCCA participants) |
+| `GET` | `/api/users` | `scca.access`, `ra.access`, `ra_branch.access` or `admin.users.manage` | Active users for pickers (`q`; `permission=` narrows it: `scca.access` for SCCA participants, `ra.access` / `ra_branch.access` for RA and RA Branch signers, LIC and LICOM) |
 | | `/api/admin/*` | `admin.*` permissions | Users, roles, permissions, menus, email settings, audit log |
 | | `/api/scca/*` | `scca.*` permissions | SCCA assessments; see [SCCA module](#scca-module) |
 | | `/api/ra/*` | `ra.*` permissions | RA locations, assessments, the location map and incidents; see [RA module](#ra-module) |
@@ -794,11 +796,13 @@ Each hazard has eleven ratings: Historical occurrence, Probability of occurrence
 
 ### Access
 
+RA (head office) and RA Branch are granted separately: `ra.access`, `ra.edit`, `ra.manage` open head office RAs and buildings; `ra_branch.access`, `ra_branch.edit`, `ra_branch.manage` open branch RAs and branches (`services/ra/access.py`). Every route checks the side of the record or of `?kind=` (403 otherwise); `kind=all` lists the sides the user holds. The Location menus are shared: either side's access opens the Buildings register (with that side's buildings), the building map and incidents (both sides, for everyone) and the guidebook. The LIC, LICOM and signers of an RA need access to its side. Upgrading an existing database (`d4a8c2f6b1e9`) gives every role holding `ra.*` the matching `ra_branch.*`, so nobody loses access; narrow roles in Roles and permissions, or use the RA HQ User and RA Branch User roles.
+
 | Permission | Allows | Default roles |
 |---|---|---|
-| `ra.access` | The RA, RA Branch and Location menus (the building register, map, incidents and guidebook); opening assessments and buildings; approving or returning a step assigned to you | Every default role |
-| `ra.edit` | Creating and editing locations and assessments, submitting; deleting what you created | BCM Admin, BCM User |
-| `ra.manage` | Deleting any location or assessment, approving or returning on a signer's behalf, editing the incident guidebook, deleting an incident declared by mistake | BCM Admin |
+| `ra.access` / `ra_branch.access` | The RA (RA Branch) menus and the Location menus; opening its assessments and buildings (branches); approving or returning a step assigned to you | Every default role (RA HQ User: `ra.access` only; RA Branch User: `ra_branch.access` only) |
+| `ra.edit` / `ra_branch.edit` | Creating and editing that side's buildings (branches) and assessments, submitting; deleting what you created | BCM Admin, BCM User, RA HQ User / RA Branch User |
+| `ra.manage` / `ra_branch.manage` | On that side: deleting any building or assessment, changing a signer, approving on a signer's behalf, returning or reopening an RA, the BCM board; either one: editing the incident guidebook, deleting an incident declared by mistake | BCM Admin |
 | `ra.crisis.declare` | Declaring, updating, closing and reopening incidents | BCM Admin, BCM Management |
 | `ra.location.approve` | Approving or rejecting a new building, a building's deactivation or a declared incident that someone else asked for (four-eyes, like a configuration publish); with `ra.manage` (Administrator, BCM Admin) also one's own | BCM Admin, BCM Management |
 | `ra.config.view` | Reading Administration > RA configuration | BCM Admin, BCM Management |
@@ -813,12 +817,16 @@ The codes live in `app/services/ra/access.py` and `app/services/admin/rbac.py` (
 
 An assessment is `draft`, `in_signoff` or `approved` (`app/services/ra/signoff.py`).
 
-1. **Assign signers (draft).** Each sign-off role gets a BCM Tools user holding `ra.access`, whose designation is their job title in the user directory. Prepared by and Reviewed by are the LIC and the LICOM (`lic_user_id`, `licom_user_id`); the other roles are set through `PUT /api/ra/assessments/{id}` `signoffs: [{role, signer_id}]` (sending Prepared by or Reviewed by there is a 422). "Copy from previous assessment" keeps last cycle's team and signers.
+1. **Assign signers (draft).** Each sign-off role gets a BCM Tools user holding the RA's side (`ra.access` for head office, `ra_branch.access` for branches), whose designation is their job title in the user directory. Prepared by and Reviewed by are the LIC and the LICOM (`lic_user_id`, `licom_user_id`); the other roles are set through `PUT /api/ra/assessments/{id}` `signoffs: [{role, signer_id}]` (sending Prepared by or Reviewed by there is a 422). "Copy from previous assessment" keeps last cycle's team and signers.
 2. **Submit.** `POST …/submit` needs a complete assessment (every hazard rated without open issues) and a signer for every role. The assessment is locked: details, LIC/LICOM, ratings and signers can't change (422 with `details.status`). The location profile stays editable; it belongs to the location.
-3. **Approve in order.** HO: prepared by → acknowledged by (unit) → reviewed by → acknowledged by (BCM). Branch: prepared by (BOSM) → approved by (BM) → reviewed by (NRSOH). `POST …/approve` (optional comment) is allowed for the signer of the current role or someone with `ra.manage` on their behalf (403 otherwise); it records the approval time and date and who pressed it. The last approval makes the assessment `approved`, locked for good.
+3. **Approve in order.** HO: prepared by → acknowledged by (unit) → reviewed by → acknowledged by (BCM). Branch: prepared by (BOSM) → approved by (BM) → reviewed by (NRSOH). `POST …/approve` (optional comment) is for the signer of the current role (403 otherwise); BCM approves for them with `…/approve-on-behalf` and evidence; it records the approval time and date and who pressed it. The last approval makes the assessment `approved`, locked for good.
 4. **Return.** `POST …/return` with a required comment, by the current signer or someone with `ra.manage` (who can also reopen an approved assessment), sends it back to `draft`, clears the approvals and keeps the signers. The comment shows on the assessment until it is submitted again.
 
-Every step is kept in `ra_signoff_events`. `GET /api/ra/assessments?awaiting=me` lists the assessments whose current step is the signed-in user's; `?status=` filters by status. Only drafts can be deleted by their creator; `ra.manage` can delete any assessment. Submitting and approving send no e-mail yet; the reminders below do, and so do BCM's signer changes and approvals on the signer's behalf (audit log: `ra.signer_changed`, `ra.approved_on_behalf`).
+Every step is kept in `ra_signoff_events`. `GET /api/ra/assessments?awaiting=me` lists the assessments whose current step is the signed-in user's; `?status=` filters by status and `?reason=` by reason.
+
+**Reason for assessment** (`reason`, like SCCA's): Annual review (`annual_review`, renews the building's last final RA, so it needs one), New building (`new_building`, the building's first RA, so it needs none), Structural change and After an incident. The list is fixed (`models/ra/constants.py:REASONS`). Left out on `POST /api/ra/assessments` it is Annual review when the building has a final RA, otherwise New building; the app's form always sends it. It can be changed while the RA is a draft, shows in Manage, Monitoring, Approval and the PDF report, and filters Manage (`GET /api/ra/assessments?reason=`) and Monitoring (`?reason=`: the reason of the building's RA in force or the one being worked on). Existing RAs were given New building for each building's first RA and Annual review for the later ones (`f3c7a1e5b9d2`).
+
+**Building ID** (`ra_locations.code`): `RA-HQ-0001`, `RA-HQ-0002`, … for head office buildings and `RA-BR-0001`, … for branches, given when the building is created and never changed or reused (`e1b5c9d3a7f2` numbered the existing ones by creation order). It shows under the building's name in Monitoring, the Buildings register and the pickers, is in the Excel exports, and searches (`q`) find it. Only drafts can be deleted by their creator; `ra.manage` can delete any assessment. Submitting and approving send no e-mail yet; the reminders below do, and so do BCM's signer changes and approvals on the signer's behalf (audit log: `ra.signer_changed`, `ra.approved_on_behalf`).
 
 ### Reminders, escalation and renewal notices
 
@@ -888,8 +896,8 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `ra_divisions` | The division list: name (unique), MTD band, critical rating, active flag |
 | `ra_settings` | The reminder rules (one row): on/off, first reminder, repeat, escalation, extra addresses, renewal notice days, overdue repeat, sending window |
 | `ra_notices` | Each renewal or overdue notice sent for an approved assessment |
-| `ra_locations` | Kind, name (unique per kind), address, province, city, district, zip code, region (branches), map pin (`latitude`, `longitude`, WGS 84, six decimals, both or neither), active flag |
-| `ra_assessments` | Location, period, `RA-<period>-NNNN` / `RAB-<period>-NNNN` reference, dates, LIC/LICOM, result snapshot (rated count, highest gross and residual level, completed at), sign-off status, current role, submitted / approved / returned (with comment) |
+| `ra_locations` | Kind, building ID (`code`: `RA-HQ-0001…` head office, `RA-BR-0001…` branches; numbered per kind from `ra_location_counters`, so an ID is never reused), name (unique per kind), address, province, city, district, zip code, region (branches), map pin (`latitude`, `longitude`, WGS 84, six decimals, both or neither), active flag |
+| `ra_assessments` | Location, period, `RA-<period>-NNNN` / `RAB-<period>-NNNN` reference, reason for assessment (`annual_review`, `new_building`, `structural_change`, `after_incident`), dates, LIC/LICOM, result snapshot (rated count, highest gross and residual level, completed at), sign-off status, current role, submitted / approved / returned (with comment) |
 | `ra_ratings` | One row per hazard: the eleven ratings (0 = N/A, `NULL` = empty), mitigation, action plan, CIM reference, computed gross and residual ratings and levels |
 | `ra_signoffs` | One row per role — HO: prepared by (LIC), acknowledged by (unit), reviewed by (Alt. LICOM), acknowledged by (BCM); branch: prepared by (BOSM), approved by (BM), reviewed by (NRSOH) — with the assigned signer (`users`), designation, the approval (time, date, who pressed it, comment) and the reminder clock (reminders sent, last reminded, escalated) |
 | `ra_signoff_events` | Sign-off history: submitted, approved (per role; on the signer's behalf with `for_user_id` and the evidence), returned, signer changed (`reassigned`, from `for_user_id` to `to_user_id`), with user, comment and time |

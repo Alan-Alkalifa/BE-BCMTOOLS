@@ -9,7 +9,7 @@ from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaAttachment, RaLocation
-from ...models.ra import LEVELS, STATUSES
+from ...models.ra import LEVELS, REASONS, STATUSES
 from ...models.scca import ATTACHMENT_MAX_BYTES
 from ...schemas.ra import (
     ApproveIn,
@@ -20,13 +20,22 @@ from ...schemas.ra import (
     ReturnIn,
 )
 from ...services.ra import assessments, reminders, reports, signoff
-from ...services.ra.access import ACCESS, EDIT, MANAGE
+from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE
 from .. import api_bp
-from .common import body, can_delete, detail, get_assessment, kind_arg, require_version, summary
+from .common import (
+    body,
+    can_delete,
+    detail,
+    get_assessment,
+    kind_arg,
+    require_kind,
+    require_version,
+    summary,
+)
 
 
 @api_bp.get("/ra/assessments")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_list_assessments():
     level = request.args.get("level") or None
     status = request.args.get("status") or None
@@ -36,11 +45,12 @@ def ra_list_assessments():
         status=status if status in STATUSES else None,
         awaiting_user=current_user() if awaiting_me else None,
         created_by=current_user() if mine else None,
-        kind=kind_arg(),
+        kind=require_kind(kind_arg()),
         q=request.args.get("q", "").strip() or None,
         location_id=request.args.get("location_id", type=int),
         year=request.args.get("year", type=int),
         level=level if level in LEVELS else None,
+        reason=request.args.get("reason") if request.args.get("reason") in REASONS else None,
         page=request.args.get("page", 1, type=int),
         per_page=request.args.get("per_page", 20, type=int),
     )
@@ -54,17 +64,18 @@ def ra_list_assessments():
 
 
 @api_bp.post("/ra/assessments")
-@require_permission(EDIT)
+@require_permission(*ANY_EDIT)
 def ra_create_assessment():
     data = body(AssessmentCreate)
     location = db.session.get(RaLocation, data.location_id)
-    version = require_version(location.kind if location else "head_office")
+    kind = require_kind(location.kind if location else "head_office", "edit")
+    version = require_version(kind)
     assessment = assessments.create(data, version, current_user())
     return jsonify(detail(assessment)), 201
 
 
 @api_bp.get("/ra/assessments/<int:assessment_id>")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_get_assessment(assessment_id: int):
     return jsonify(detail(get_assessment(assessment_id)))
 
@@ -76,7 +87,7 @@ REPORT_FORMATS = {
 
 
 @api_bp.get("/ra/assessments/<int:assessment_id>/report.<fmt>")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_download_report(assessment_id: int, fmt: str):
     """The approved assessment as the filled official workbook (.xlsx) or as a PDF."""
     if fmt not in REPORT_FORMATS:
@@ -96,31 +107,31 @@ def ra_download_report(assessment_id: int, fmt: str):
 
 
 @api_bp.put("/ra/assessments/<int:assessment_id>")
-@require_permission(EDIT)
+@require_permission(*ANY_EDIT)
 def ra_update_assessment(assessment_id: int):
-    assessment = get_assessment(assessment_id)
+    assessment = get_assessment(assessment_id, "edit")
     return jsonify(detail(assessments.update(assessment, body(AssessmentUpdate), current_user())))
 
 
 @api_bp.put("/ra/assessments/<int:assessment_id>/ratings")
-@require_permission(EDIT)
+@require_permission(*ANY_EDIT)
 def ra_set_ratings(assessment_id: int):
-    assessment = get_assessment(assessment_id)
+    assessment = get_assessment(assessment_id, "edit")
     data = body(RatingsIn)
     return jsonify(detail(assessments.set_ratings(assessment, data.ratings, current_user())))
 
 
 @api_bp.post("/ra/assessments/<int:assessment_id>/submit")
-@require_permission(EDIT)
+@require_permission(*ANY_EDIT)
 def ra_submit_assessment(assessment_id: int):
-    assessment = get_assessment(assessment_id)
+    assessment = get_assessment(assessment_id, "edit")
     complete = assessments.evaluate(assessment).summary.complete
     signoff.submit(assessment, complete, current_user())
     return jsonify(detail(assessment))
 
 
 @api_bp.post("/ra/assessments/<int:assessment_id>/approve")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_approve_assessment(assessment_id: int):
     assessment = get_assessment(assessment_id)
     data = body(ApproveIn)
@@ -132,7 +143,7 @@ def ra_approve_assessment(assessment_id: int):
 
 
 @api_bp.post("/ra/assessments/<int:assessment_id>/return")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_return_assessment(assessment_id: int):
     assessment = get_assessment(assessment_id)
     data = body(ReturnIn)
@@ -144,7 +155,7 @@ def ra_return_assessment(assessment_id: int):
 
 
 @api_bp.post("/ra/assessments/<int:assessment_id>/nudge")
-@require_permission(MANAGE)
+@require_permission(*ANY_MANAGE)
 def ra_nudge_assessment(assessment_id: int):
     """BCM board: email the signer of the waiting step now. It counts as a reminder."""
     assessment = get_assessment(assessment_id)
@@ -155,14 +166,14 @@ def ra_nudge_assessment(assessment_id: int):
 
 
 def _in_signoff(assessment_id: int):
-    assessment = get_assessment(assessment_id)
+    assessment = get_assessment(assessment_id, "manage")
     if assessment.status != "in_signoff":
         raise Conflict("This assessment is no longer in sign-off.")
     return assessment
 
 
 @api_bp.post("/ra/assessments/<int:assessment_id>/change-signer")
-@require_permission(MANAGE)
+@require_permission(*ANY_MANAGE)
 def ra_change_signer(assessment_id: int):
     """BCM board: hand the waiting step to another user, with a reason."""
     assessment = _in_signoff(assessment_id)
@@ -177,7 +188,7 @@ def ra_change_signer(assessment_id: int):
 
 
 @api_bp.post("/ra/assessments/<int:assessment_id>/approve-on-behalf")
-@require_permission(MANAGE)
+@require_permission(*ANY_MANAGE)
 def ra_approve_on_behalf(assessment_id: int):
     """BCM board: approve the waiting step for its signer (multipart: reason and file)."""
     assessment = _in_signoff(assessment_id)
@@ -203,7 +214,7 @@ def ra_approve_on_behalf(assessment_id: int):
 
 
 @api_bp.get("/ra/assessments/<int:assessment_id>/attachments/<int:attachment_id>")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_attachment(assessment_id: int, attachment_id: int):
     """The evidence of an approval on the signer's behalf."""
     assessment = get_assessment(assessment_id)
@@ -222,9 +233,9 @@ def ra_attachment(assessment_id: int, attachment_id: int):
 
 
 @api_bp.delete("/ra/assessments/<int:assessment_id>")
-@require_permission(EDIT, MANAGE)
+@require_permission(*ANY_EDIT, *ANY_MANAGE)
 def ra_delete_assessment(assessment_id: int):
-    assessment = get_assessment(assessment_id)
+    assessment = get_assessment(assessment_id, ("edit", "manage"))
     if not can_delete(assessment, assessments):
         abort(403)
     assessments.delete(assessment)

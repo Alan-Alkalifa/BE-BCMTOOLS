@@ -9,12 +9,20 @@ from io import BytesIO
 from flask import jsonify, request, send_file
 
 from ...auth import current_user, require_permission
-from ...models.ra import KIND_SIGNOFF_ROLES, LEVELS
+from ...models.ra import KIND_SIGNOFF_ROLES, LEVELS, REASONS
 from ...services.ra import monitoring
-from ...services.ra.access import ACCESS, MANAGE
+from ...services.ra.access import ANY_ACCESS, ANY_MANAGE
 from ...services.ra.texts import role_title
 from .. import api_bp
-from .common import display_name, json_value, kind_arg, pick, signoff_event, user_ref
+from .common import (
+    display_name,
+    json_value,
+    kind_arg,
+    pick,
+    require_kind,
+    signoff_event,
+    user_ref,
+)
 
 PAGE_SIZE = 25  # docs/design-system.md > Tables
 # Register filter: has an approved RA, has a draft / one in sign-off, never approved.
@@ -51,11 +59,12 @@ def _filters() -> monitoring.Filters:
     date_from = request.args.get("date_from") or request.args.get("from")
     date_to = request.args.get("date_to") or request.args.get("to")
     return monitoring.Filters(
-        kind=kind_arg(),
+        kind=require_kind(kind_arg()),
         q=request.args.get("q", "").strip() or None,
         region=request.args.get("region") or None,
         level=level if level in (*LEVELS, "none") else None,
         state=state if state in STATES else None,
+        reason=request.args.get("reason") if request.args.get("reason") in REASONS else None,
         date_from=_parse_date(date_from),
         date_to=_parse_date(date_to),
     )
@@ -72,6 +81,7 @@ def _ref(assessment) -> dict | None:
                 "ref_no",
                 "period_year",
                 "assessment_date",
+                "reason",
                 "status",
                 "current_signoff_role",
                 "highest_residual_level",
@@ -87,7 +97,7 @@ def _ref(assessment) -> dict | None:
 
 def _location(row: monitoring.LocationRow) -> dict:
     return {
-        "location": pick(row.location, ("id", "kind", "name", "region")),
+        "location": pick(row.location, ("id", "code", "kind", "name", "region")),
         "approved": _ref(row.approved),
         "open": _ref(row.open),
         "assessment_count": row.count,
@@ -107,7 +117,7 @@ def _signoff(row: monitoring.SignoffRow) -> dict:
     assessment = row.assessment
     return {
         **_ref(assessment),
-        "location": pick(assessment.location, ("id", "kind", "name", "region")),
+        "location": pick(assessment.location, ("id", "code", "kind", "name", "region")),
         "step": row.role,
         "step_title": role_title(assessment.formula_version, row.role),
         "signer": user_ref(row.signer),
@@ -126,13 +136,13 @@ def _signoff(row: monitoring.SignoffRow) -> dict:
 
 
 @api_bp.get("/ra/monitoring/overview")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_monitoring_overview():
     return jsonify(monitoring.overview(_filters()))
 
 
 @api_bp.get("/ra/monitoring/renewals")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_monitoring_renewals():
     rows, counts = monitoring.renewals(_filters())
     # The KPI cards filter the list to one bucket; the counts stay those of every bucket (as SCCA).
@@ -143,15 +153,15 @@ def ra_monitoring_renewals():
 
 
 @api_bp.get("/ra/monitoring/register")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_monitoring_register():
     return jsonify(_page(monitoring.location_rows(_filters()), _location))
 
 
 @api_bp.get("/ra/monitoring/bottlenecks")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_monitoring_bottlenecks():
-    kind = kind_arg()
+    kind = require_kind(kind_arg())
     role = request.args.get("step") or None
     filters = _filters()
     rows = monitoring.bottlenecks(
@@ -165,7 +175,7 @@ def ra_monitoring_bottlenecks():
 
 
 @api_bp.get("/ra/monitoring/bottlenecks/step-averages")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_monitoring_bottlenecks_step_averages():
     """Average working days per sign-off step, over approvals in the period."""
     filters = _filters()
@@ -184,30 +194,34 @@ def ra_monitoring_bottlenecks_step_averages():
 
 
 @api_bp.get("/ra/monitoring/regions")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_monitoring_regions():
-    return jsonify(items=monitoring.regions(kind_arg()))
+    return jsonify(items=monitoring.regions(require_kind(kind_arg())))
 
 
 # --- Approval -------------------------------------------------------------------------------
 
 
 @api_bp.get("/ra/approvals/inbox")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_approvals_inbox():
-    return jsonify(_page(monitoring.inbox(kind_arg(), current_user()), _signoff))
+    return jsonify(_page(monitoring.inbox(require_kind(kind_arg()), current_user()), _signoff))
 
 
 @api_bp.get("/ra/approvals/upcoming")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_approvals_upcoming():
-    return jsonify(_page(monitoring.upcoming(kind_arg(), current_user()), _signoff, default=10))
+    return jsonify(
+        _page(monitoring.upcoming(require_kind(kind_arg()), current_user()), _signoff, default=10)
+    )
 
 
 @api_bp.get("/ra/approvals/history")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_approvals_history():
-    events = monitoring.history(kind_arg(), current_user(), request.args.get("action"))
+    events = monitoring.history(
+        require_kind(kind_arg()), current_user(), request.args.get("action")
+    )
 
     def serialise(event) -> dict:
         assessment = event.assessment
@@ -216,7 +230,7 @@ def ra_approvals_history():
             "role_title": role_title(assessment.formula_version, event.role),
             "assessment": {
                 **_ref(assessment),
-                "location": pick(assessment.location, ("id", "kind", "name", "region")),
+                "location": pick(assessment.location, ("id", "code", "kind", "name", "region")),
             },
         }
 
@@ -224,9 +238,9 @@ def ra_approvals_history():
 
 
 @api_bp.get("/ra/approvals/board")
-@require_permission(MANAGE)
+@require_permission(*ANY_MANAGE)
 def ra_approvals_board():
-    kind = kind_arg()
+    kind = require_kind(kind_arg(), "manage")
     role = request.args.get("step") or None
     rows = monitoring.bottlenecks(kind, role=role if role in KIND_SIGNOFF_ROLES[kind] else None)
     return jsonify(_page(rows, _signoff))
@@ -236,7 +250,7 @@ def ra_approvals_board():
 
 
 @api_bp.get("/ra/monitoring/<view>.xlsx")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_monitoring_export(view: str):
     """Export monitoring data to Excel. View: register, renewals, bottlenecks."""
     if view not in {"register", "renewals", "bottlenecks"}:

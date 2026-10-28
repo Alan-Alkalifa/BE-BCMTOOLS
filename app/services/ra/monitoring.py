@@ -19,7 +19,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 
 from ...extensions import db
 from ...models import RaAssessment, RaLocation, RaSettings, RaSignoffEvent, User
-from ...models.ra import KIND_SIGNOFF_ROLES, LEVELS
+from ...models.ra import KIND_SIGNOFF_ROLES, LEVELS, REASONS
 from ..common import add_years
 from ..scca.workdays import local_today, now_utc, working_days_between
 from .formula import active_version
@@ -39,6 +39,7 @@ class Filters:
     state: str | None = None  # approved | draft | in_signoff | none (never approved)
     date_from: date | None = None  # assessment date on or after
     date_to: date | None = None  # assessment date on or before
+    reason: str | None = None  # of the RA in force or the one being worked on
 
     def describe(self) -> str:
         """The filters in words, for the top of an Excel export."""
@@ -51,6 +52,8 @@ class Filters:
             parts.append(f"Level {self.level}")
         if self.state:
             parts.append(f"Status {self.state}")
+        if self.reason:
+            parts.append(f"Reason {REASONS.get(self.reason, self.reason)}")
         if self.q:
             parts.append(f'Search "{self.q}"')
         return "; ".join(parts) or "No filters"
@@ -137,6 +140,11 @@ def _matches(row: LocationRow, filters: Filters) -> bool:
         return False
     if filters.state == "none" and row.approved is not None:
         return False
+    if filters.reason and filters.reason not in {
+        row.approved.reason if row.approved else None,
+        row.open.reason if row.open else None,
+    }:
+        return False
     # Period matching: check both approved and open assessments
     if not _matches_period(row.approved, filters):
         return False
@@ -155,6 +163,7 @@ def location_rows(filters: Filters, today: date | None = None) -> list[LocationR
         term = f"%{filters.q}%"
         query = query.where(
             RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
             | RaLocation.region.ilike(term)
             | RaLocation.address.ilike(term)
         )
@@ -304,7 +313,11 @@ def _in_signoff(
     )
     if q:
         term = f"%{q}%"
-        query = query.where(RaLocation.name.ilike(term) | RaAssessment.ref_no.ilike(term))
+        query = query.where(
+            RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
+            | RaAssessment.ref_no.ilike(term)
+        )
     if date_from:
         query = query.where(RaAssessment.assessment_date >= date_from)
     if date_to:
@@ -455,6 +468,7 @@ EXPORTS = {
     "register": (
         "List",
         [
+            ("Building ID", lambda r: r["location"]["code"]),
             ("Building", lambda r: r["location"]["name"]),
             ("Region", lambda r: r["location"]["region"]),
             (
@@ -473,6 +487,7 @@ EXPORTS = {
     "renewals": (
         "Renewals due",
         [
+            ("Building ID", lambda r: r["location"]["code"]),
             ("Building", lambda r: r["location"]["name"]),
             ("Region", lambda r: r["location"]["region"]),
             ("Period Year", lambda r: r["approved"]["period_year"]),
@@ -488,6 +503,7 @@ EXPORTS = {
         "Approval",
         [
             ("Ref. no.", lambda r: r["ref_no"]),
+            ("Building ID", lambda r: r["location"]["code"]),
             ("Building", lambda r: r["location"]["name"]),
             ("Region", lambda r: r["location"]["region"]),
             ("Current step", lambda r: r.get("step_title") or r["step"]),
@@ -543,6 +559,7 @@ def _location_serialized(row: LocationRow) -> dict:
     return {
         "location": {
             "id": row.location.id,
+            "code": row.location.code,
             "kind": row.location.kind,
             "name": row.location.name,
             "region": row.location.region,
@@ -572,6 +589,7 @@ def _signoff_serialized(row: SignoffRow) -> dict:
         "is_returned": assessment.status == "draft" and assessment.returned_at is not None,
         "location": {
             "id": assessment.location.id,
+            "code": assessment.location.code,
             "kind": assessment.location.kind,
             "name": assessment.location.name,
             "region": assessment.location.region,

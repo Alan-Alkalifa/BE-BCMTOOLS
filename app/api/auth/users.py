@@ -207,8 +207,10 @@ def delete_my_photo():
 
 
 @api_bp.get("/users")
-@require_permission("scca.access", "admin.users.manage")
+@require_permission("scca.access", "ra.access", "ra_branch.access", "admin.users.manage")
 def list_users():
+    """User search for the pickers: SCCA approvers, RA and RA Branch signers, LIC and LICOM.
+    `permission` narrows it to the users holding that permission."""
     permission = request.args.get("permission") or None
     if permission is not None and permission not in rbac.PERMISSIONS:
         permission = None

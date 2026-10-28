@@ -27,11 +27,11 @@ from ...extensions import db
 from ...models import RaAssessment, RaAttachment, RaSignoff, RaSignoffEvent, User
 from ...models.ra import KIND_SIGNOFF_ROLES, TEAM_SIGNOFF_ROLES
 from ...models.scca import ATTACHMENT_MAX_BYTES, ATTACHMENT_TYPES
-from ..admin import audit, rbac
+from ..admin import audit
 from ..common import reject_duplicates
 from ..scca.approval import sniff
 from . import notifications
-from .access import ACCESS, is_manager
+from .access import is_manager, signer_problem
 
 LOCKED = {
     "in_signoff": "This assessment is in sign-off. The current signer can return it for changes.",
@@ -75,8 +75,9 @@ def assign(assessment: RaAssessment, items) -> None:
             errors[f"signoffs.{item.role}"] = f"Signed by the {member}: change the {member}."
         elif item.signer_id is not None:
             signers[item.role] = db.session.get(User, item.signer_id)
-            if signers[item.role] is None:
-                errors[f"signoffs.{item.role}.signer_id"] = "Choose a BCM Tools user."
+            problem = signer_problem(signers[item.role], assessment.formula_version.kind)
+            if problem:
+                errors[f"signoffs.{item.role}.signer_id"] = problem
     if errors:
         raise ValidationFailed(errors)
 
@@ -161,12 +162,13 @@ def can_approve(assessment: RaAssessment, user: User | None, permissions=None) -
 
 def can_act_for_signer(assessment: RaAssessment, user: User | None, permissions) -> bool:
     """BCM changes the signer of the waiting step or approves it on the signer's behalf."""
-    return user is not None and awaiting(assessment) is not None and is_manager(permissions)
+    kind = assessment.formula_version.kind
+    return user is not None and awaiting(assessment) is not None and is_manager(permissions, kind)
 
 
 def can_return(assessment: RaAssessment, user: User | None, permissions) -> bool:
     if assessment.status == "approved":
-        return user is not None and is_manager(permissions)
+        return user is not None and is_manager(permissions, assessment.formula_version.kind)
     return can_approve(assessment, user) or can_act_for_signer(assessment, user, permissions)
 
 
@@ -203,8 +205,8 @@ def change_signer(
         errors["user_id"] = "Pick the new signer."
     elif target.id == row.signer_id:
         errors["user_id"] = "This user already signs the step."
-    elif ACCESS not in rbac.permission_codes(target):
-        errors["user_id"] = "Pick an active user with RA access."
+    elif problem := signer_problem(target, assessment.formula_version.kind):
+        errors["user_id"] = problem.replace("Choose", "Pick")
     reason = _clean(reason)
     if not reason:
         errors["reason"] = "Say why the step moves to someone else."

@@ -36,6 +36,8 @@ class RaAssessment(db.Model):
 
     ref_no: Mapped[str | None] = mapped_column(String(20), unique=True)
     period_year: Mapped[int] = mapped_column(Integer, index=True)
+    # Why the RA is made: a code of constants.REASONS (annual_review, new_building, …).
+    reason: Mapped[str | None] = mapped_column(String(20))
     assessment_date: Mapped[date | None] = mapped_column(Date)
     due_date: Mapped[date | None] = mapped_column(Date)
     # The location incident team: BCM Tools users, with their names copied for the reports.

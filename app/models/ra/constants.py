@@ -35,6 +35,18 @@ CONFIG_STATUSES = ("draft", "active", "retired")
 CRITICAL_RATINGS = ("Critical", "Very Important", "Important", "Necessary", "Other")
 MTD_BANDS = ("0-4 hours", "4-12 hours", "12-24 hours", "24-48 hours", "> 48 hours")
 REF_PREFIXES = {"head_office": "RA", "branch": "RAB"}
+# Why an RA is made (like SCCA's assessment reason). Annual review renews the building's last
+# final RA; New building is its first RA.
+REASONS = {
+    "annual_review": "Annual review",
+    "new_building": "New building",
+    "structural_change": "Structural change",
+    "after_incident": "After an incident",
+}
+RENEWAL_REASON = "annual_review"
+FIRST_REASON = "new_building"
+# A building's permanent ID: RA-HQ-0001 (head office), RA-BR-0001 (branch). Not an RA's code.
+LOCATION_CODE_PREFIXES = {"head_office": "RA-HQ", "branch": "RA-BR"}
 # Sign-off workflow. A draft is editable; submitting locks it and the signers approve one after
 # another in KIND_SIGNOFF_ROLES order; returning it (with a comment) unlocks it and clears the
 # approvals; the last approval makes it approved.

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from ....models import RaAssessment
-from ....models.ra import KIND_INPUTS, KIND_SIGNOFF_ROLES, LEVELS, NOT_APPLICABLE
+from ....models.ra import KIND_INPUTS, KIND_SIGNOFF_ROLES, LEVELS, NOT_APPLICABLE, REASONS
 from ...scca.workdays import now_utc
 from ..assessments import evaluate
 from ..calculator import HazardResult, Issue
@@ -134,6 +134,7 @@ class ReportData:
     period_year: int
     assessment_date: date | None
     due_date: date | None
+    reason: str | None
     status: str
     formula_code: str
     formula_name: str
@@ -267,6 +268,7 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         period_year=assessment.period_year,
         assessment_date=assessment.assessment_date,
         due_date=assessment.due_date,
+        reason=REASONS.get(assessment.reason) if assessment.reason else None,
         status=assessment.status,
         formula_code=version.code,
         formula_name=version.name,

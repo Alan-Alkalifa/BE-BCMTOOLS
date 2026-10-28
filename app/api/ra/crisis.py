@@ -19,11 +19,11 @@ from ...schemas.ra import (
     RejectIn,
 )
 from ...services.ra import assessments, crisis, playbook
-from ...services.ra.access import ACCESS, APPROVE, DECLARE, MANAGE
+from ...services.ra.access import ANY_ACCESS, ANY_MANAGE, APPROVE, DECLARE, is_manager
 from .. import api_bp
 from .common import CONTACT_FIELDS, body, display_name, json_value, pick
 
-PLACE_FIELDS = ("id", "kind", "name", "region", "address", "latitude", "longitude")
+PLACE_FIELDS = ("id", "code", "kind", "name", "region", "address", "latitude", "longitude")
 
 
 def _hazard(code: str, known: dict[str, RaHazard]) -> dict:
@@ -70,7 +70,9 @@ def _summary(event: RaCrisisEvent, known, places) -> dict:
             ),
         ),
         "hazard": _hazard(event.hazard_code, known),
-        "location": pick(event.location, ("id", "kind", "name")) if event.location else None,
+        "location": pick(event.location, ("id", "code", "kind", "name"))
+        if event.location
+        else None,
         "affected_count": len(crisis.affected(event, places)),
         "declared_by": display_name(event.declared_by),
         "approval_can": crisis.approval_actions(event, current_user(), current_permissions()),
@@ -142,7 +144,7 @@ def _detail(event: RaCrisisEvent) -> dict:
         "closed_by": display_name(event.closed_by),
         "updated_at": json_value(event.updated_at),
         "can_manage": DECLARE in permissions,
-        "can_delete": MANAGE in permissions,
+        "can_delete": is_manager(permissions),
         "playbook": _steps(playbook.get(event.hazard_code)),
         "affected": [
             {
@@ -169,7 +171,7 @@ def _event(event_id: int) -> RaCrisisEvent:
 
 
 @api_bp.get("/ra/map")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_map():
     """Every active, pinned head office building and branch with its latest RA, the open
     crises, and how many active locations have no pin yet."""
@@ -193,7 +195,7 @@ def ra_map():
 
 
 @api_bp.get("/ra/crises")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_list_crises():
     status = request.args.get("status") or None
     page = crisis.list_events(
@@ -221,7 +223,7 @@ def ra_declare_crisis():
 
 
 @api_bp.get("/ra/crises/<int:event_id>")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_get_crisis(event_id: int):
     return jsonify(_detail(_event(event_id)))
 
@@ -253,7 +255,7 @@ def ra_reject_crisis(event_id: int):
 
 
 @api_bp.post("/ra/crises/<int:event_id>/notes")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_add_crisis_note(event_id: int):
     data = body(CrisisNoteIn)
     return jsonify(_detail(crisis.add_note(_event(event_id), data.note, current_user())))
@@ -274,7 +276,7 @@ def ra_reopen_crisis(event_id: int):
 
 
 @api_bp.delete("/ra/crises/<int:event_id>")
-@require_permission(MANAGE)
+@require_permission(*ANY_MANAGE)
 def ra_delete_crisis(event_id: int):
     """For a crisis declared by mistake; a real one is closed instead, keeping its history."""
     crisis.delete(_event(event_id))
@@ -286,17 +288,17 @@ def _playbook_item(hazard: RaHazard, row) -> dict:
 
 
 @api_bp.get("/ra/playbook")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_list_playbook():
     rows = playbook.all_by_code()
     return jsonify(
         items=[_playbook_item(hazard, rows.get(code)) for code, hazard in crisis.hazards().items()],
-        can_edit=MANAGE in current_permissions(),
+        can_edit=is_manager(current_permissions()),
     )
 
 
 @api_bp.put("/ra/playbook/<code>")
-@require_permission(MANAGE)
+@require_permission(*ANY_MANAGE)
 def ra_save_playbook(code: str):
     data = body(PlaybookIn)
     row = playbook.save(code, data.steps, current_user())
