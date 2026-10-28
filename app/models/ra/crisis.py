@@ -63,9 +63,13 @@ class RaCrisisEvent(db.Model):
     radius_m: Mapped[int] = mapped_column(Integer)
     description: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime] = mapped_column(DateTime)
+    # pending (declared, waiting for someone else's approval), open, closed, rejected.
     status: Mapped[str] = mapped_column(
-        String(8), default="open", server_default="open", index=True
+        String(8), default="pending", server_default="open", index=True
     )
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decision_note: Mapped[str | None] = mapped_column(Text)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime)
     closed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     closing_note: Mapped[str | None] = mapped_column(Text)
@@ -79,6 +83,7 @@ class RaCrisisEvent(db.Model):
     location: Mapped[RaLocation | None] = relationship()
     declared_by = relationship("User", foreign_keys=[declared_by_id])
     closed_by = relationship("User", foreign_keys=[closed_by_id])
+    decided_by = relationship("User", foreign_keys=[decided_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])
     updates: Mapped[list[RaCrisisUpdate]] = relationship(
         order_by="RaCrisisUpdate.id", cascade="all, delete-orphan"
@@ -86,7 +91,8 @@ class RaCrisisEvent(db.Model):
 
 
 class RaCrisisUpdate(db.Model):
-    """The crisis history: declared, updated (what changed), notes, closed, reopened."""
+    """The crisis history: declared, approved or rejected, updated (what changed), notes, closed,
+    reopened."""
 
     __tablename__ = "ra_crisis_updates"
 

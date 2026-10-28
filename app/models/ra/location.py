@@ -39,11 +39,27 @@ class RaLocation(db.Model):
     )
     name: Mapped[str] = mapped_column(String(255))
     address: Mapped[str | None] = mapped_column(Text)
+    province: Mapped[str | None] = mapped_column(String(255))
+    city: Mapped[str | None] = mapped_column(String(255))
+    district: Mapped[str | None] = mapped_column(String(255))
+    zip_code: Mapped[str | None] = mapped_column(String(16))
     region: Mapped[str | None] = mapped_column(String(255))
     # The building's pin on the map (WGS 84). Both are set, or neither. Six decimals is ~10 cm.
     latitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
     longitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Four-eyes approval, like publishing an RA configuration version: a new building
+    # (approval_action "register") and making it inactive ("deactivate") wait until someone
+    # else with ra.location.approve approves. Buildings from before this were approved.
+    approval_status: Mapped[str] = mapped_column(
+        String(16), default="approved", server_default="approved", index=True
+    )
+    approval_action: Mapped[str | None] = mapped_column(String(16))
+    requested_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decision_note: Mapped[str | None] = mapped_column(Text)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -53,6 +69,8 @@ class RaLocation(db.Model):
 
     created_by = relationship("User", foreign_keys=[created_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])
+    requested_by = relationship("User", foreign_keys=[requested_by_id])
+    decided_by = relationship("User", foreign_keys=[decided_by_id])
     assessments: Mapped[list[RaAssessment]] = relationship(
         back_populates="location",
         order_by="[RaAssessment.period_year.desc(), RaAssessment.id.desc()]",
@@ -91,9 +109,27 @@ class RaContact(db.Model):
     address: Mapped[str | None] = mapped_column(Text)
 
 
+class RaDivision(db.Model):
+    """A division (unit) that works in buildings, kept in RA configuration with its MTD band and
+    critical rating. The occupants of a building pick one; its MTD and rating follow it."""
+
+    __tablename__ = "ra_divisions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), unique=True)
+    mtd: Mapped[str] = mapped_column(String(32))
+    critical_rating: Mapped[str] = mapped_column(String(32))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    created_by = relationship("User", foreign_keys=[created_by_id])
+
+
 class RaOccupantUnit(db.Model):
     """A unit working in the building: LCP-Profil Pengguna Gedung (Section C) and, for the same
-    rows, the business continuity strategy (Section F)."""
+    rows, the business continuity strategy (Section F). A unit picked from the division list
+    takes the division's name and MTD; rows from before the list keep their typed name."""
 
     __tablename__ = "ra_location_occupants"
 
@@ -102,6 +138,9 @@ class RaOccupantUnit(db.Model):
         ForeignKey("ra_locations.id", ondelete="CASCADE"), index=True
     )
     seq: Mapped[int] = mapped_column(Integer)
+    division_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ra_divisions.id", ondelete="SET NULL"), index=True
+    )
     floor: Mapped[str | None] = mapped_column(String(64))
     directorate: Mapped[str | None] = mapped_column(String(255))
     unit_name: Mapped[str] = mapped_column(String(500))
@@ -116,6 +155,8 @@ class RaOccupantUnit(db.Model):
     has_bcp: Mapped[bool | None] = mapped_column(Boolean)
     alternate_site: Mapped[bool | None] = mapped_column(Boolean)
     remarks: Mapped[str | None] = mapped_column(Text)
+
+    division: Mapped[RaDivision | None] = relationship()
 
 
 class RaRecoveryTeamMember(db.Model):

@@ -221,6 +221,7 @@ def list_users():
                 "email": user.email,
                 "job_title": user.job_title,
                 "department": user.department,
+                "mobile_phone": user.mobile_phone,
             }
             for user in rows
         ]

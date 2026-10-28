@@ -47,6 +47,18 @@ class CrisisCloseIn(Schema):
     note: Long | None = None
 
 
+class DecisionIn(Schema):
+    """Approving a building or an incident someone else asked for; the note is optional."""
+
+    note: Long | None = None
+
+
+class RejectIn(Schema):
+    """Rejecting one: say why, so the requester can fix it."""
+
+    note: text(20_000, min_length=1)
+
+
 class PlaybookStepIn(Schema):
     phase: Literal[PLAYBOOK_PHASES]
     text: text(2_000, min_length=1)

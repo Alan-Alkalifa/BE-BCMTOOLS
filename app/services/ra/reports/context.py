@@ -17,23 +17,11 @@ from ...scca.workdays import now_utc
 from ..assessments import evaluate
 from ..calculator import HazardResult, Issue
 from ..formula import load_config
+from ..texts import role_label, text
 
 WIB_OFFSET = timedelta(hours=7)
 
 # The sign-off boxes of LRP (front): heading, and who signs (the workbook's designation).
-ROLE_LABELS = {
-    "head_office": {
-        "prepared_by": ("Prepared by", "Location Incident Coordinator (LIC)"),
-        "acknowledged_by_unit": ("Acknowledged by", "Unit Critical Business Function"),
-        "reviewed_by": ("Reviewed by", "Alternate Location Incident Commander"),
-        "acknowledged_by_bcm": ("Acknowledged by", "Business Continuity Management Head"),
-    },
-    "branch": {
-        "prepared_by": ("Prepared by", "BOSM"),
-        "approved_by": ("Approved by", "Branch Manager (BM)"),
-        "reviewed_by": ("Reviewed by", "NRSOH"),
-    },
-}
 HISTORY_ACTIONS = {"submitted": "Submitted", "approved": "Approved", "returned": "Returned"}
 STATUS_LABELS = {"draft": "Draft", "in_signoff": "In sign-off", "approved": "Approved"}
 RECOVERY_TEAM_LABELS = {
@@ -71,6 +59,7 @@ class Signoff:
     approved_by: str | None
     comment: str | None
     is_current: bool
+    has_evidence: bool = False
 
     @property
     def on_behalf(self) -> bool:
@@ -84,6 +73,8 @@ class Signoff:
         lines = ["Approved in BCM Tools", f"{wib(self.approved_at):%d-%b-%Y %H:%M} WIB"]
         if self.on_behalf:
             lines.append(f"by {self.approved_by} on their behalf")
+            if self.has_evidence:
+                lines.append("evidence attached")
         return lines
 
     @property
@@ -94,6 +85,8 @@ class Signoff:
         stamp = f"Approved {wib(self.approved_at):%d-%b-%Y %H:%M} WIB (BCM Tools)"
         if self.on_behalf:
             stamp += f", by {self.approved_by} on their behalf"
+            if self.has_evidence:
+                stamp += "; evidence attached"
         return stamp
 
 
@@ -245,7 +238,7 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
     rows_by_role = {row.role: row for row in assessment.signoffs}
     signoffs = []
     for role in KIND_SIGNOFF_ROLES[kind]:
-        heading, title = ROLE_LABELS[kind][role]
+        heading, title = role_label(version, role)
         row = rows_by_role.get(role)
         signoffs.append(
             Signoff(
@@ -259,6 +252,7 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
                 approved_by=row.approved_by.name if row and row.approved_by else None,
                 comment=row.comment if row else None,
                 is_current=role == current,
+                has_evidence=bool(row and row.evidence_id),
             )
         )
 
@@ -283,8 +277,8 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         lic_phone=assessment.lic_phone,
         licom_name=assessment.licom_name,
         licom_phone=assessment.licom_phone,
-        signoff_statement=version.signoff_statement,
-        risk_summary_note=version.risk_summary_note,
+        signoff_statement=text(version, "signoff_statement_en"),
+        risk_summary_note=text(version, "risk_summary_note_en"),
         signoffs=signoffs,
         hazards=hazards,
         categories=categories,
@@ -308,7 +302,7 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
             (
                 event.created_at,
                 HISTORY_ACTIONS.get(event.action, event.action),
-                _role_text(kind, event.role),
+                _role_text(version, event.role),
                 event.user.name if event.user else "",
                 event.comment,
             )
@@ -317,10 +311,10 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
     )
 
 
-def _role_text(kind: str, role: str | None) -> str:
+def _role_text(version, role: str | None) -> str:
     if role is None:
         return ""
-    heading, title = ROLE_LABELS[kind].get(role, (role, ""))
+    heading, title = role_label(version, role)
     return f"{heading} ({title})" if title else heading
 
 

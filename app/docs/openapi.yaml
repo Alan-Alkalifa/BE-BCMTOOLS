@@ -65,8 +65,8 @@ tags:
       (`page`, `per_page`, 25 by default). Needs `ra.access`.
   - name: RA location map
     description: |
-      One map of every head office building and branch, crisis events and the crisis
-      guidebook. A crisis is a hazard (H01-H33) at a point with an affected radius; it shows on
+      One map of every head office building and branch, incidents and the incident
+      guidebook. An incident is a hazard (H01-H33) at a point with an affected radius; it shows on
       the map until it is closed, and its history is kept. Declaring, updating and closing needs
       `ra.crisis.declare`; editing the guidebook `ra.manage`.
   - name: Administration
@@ -299,6 +299,7 @@ paths:
                         email: { type: string, nullable: true }
                         job_title: { type: string, nullable: true }
                         department: { type: string, nullable: true }
+                        mobile_phone: { type: string, nullable: true }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -2110,6 +2111,461 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/ra-config/versions:
+    get:
+      tags: [Administration]
+      summary: RA configuration versions
+      description: "Versions of both kinds (or `kind=`), newest first, with how many assessments use each, and whether a draft can be started per kind. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaConfigVersion" } }, can_start_draft: { type: object, additionalProperties: { type: boolean } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Start the draft of a kind
+      description: "A full copy of the active version of the kind (default code: the next one, e.g. V.05). One draft per kind. Logged as `ra.config_draft_started`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, properties: { kind: { $ref: "#/components/schemas/RaKind" }, code: { type: string }, name: { type: string }, notes: { type: string, nullable: true } } }
+      responses:
+        "201":
+          description: OK.
+          content:
+            application/json:
+              schema: RaConfigVersion
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/versions/{code}:
+    get:
+      tags: [Administration]
+      summary: One RA configuration version
+      description: "The configuration, its state, what blocks its publish (`problems`) and what the user can do (`can`). Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: RaConfigVersion
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Administration]
+      summary: Rename the draft or change its notes
+      description: "Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, properties: { name: { type: string }, notes: { type: string, nullable: true } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: RaConfigVersion
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Discard the draft
+      description: "Logged as `ra.config_discarded`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
+      responses:
+        "204":
+          description: Done.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/versions/{code}/hazards:
+    put:
+      tags: [Administration]
+      summary: Hazard groups and hazards
+      description: "In order. Existing codes are kept; a hazard or group without a code is new and gets the next free code; hazards left out are removed from the draft. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [categories], properties: { categories: { type: array, items: { type: object, properties: { code: { type: string, nullable: true }, name: { type: string }, label: { type: string }, hazards: { type: array, items: { type: object, properties: { code: { type: string, nullable: true }, short_name: { type: string }, name: { type: string } } } } } } } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: RaConfigVersion
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/versions/{code}/guides:
+    put:
+      tags: [Administration]
+      summary: Rating guides
+      description: "For each scale sent, the guidance (and optional label) of ratings 1 to 5. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [guides], properties: { guides: { type: object, additionalProperties: { type: array, items: { type: object, properties: { rating: { type: integer }, label: { type: string, nullable: true }, guidance: { type: string } } } } } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: RaConfigVersion
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/versions/{code}/mitigation-examples:
+    put:
+      tags: [Administration]
+      summary: Mitigation strategy examples
+      description: "Replaces the list. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [examples], properties: { examples: { type: array, items: { type: object, properties: { area: { type: string }, example: { type: string } } } } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: RaConfigVersion
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/versions/{code}/roles:
+    put:
+      tags: [Administration]
+      summary: Sign-off role labels and titles
+      description: "Each role of the kind once; the roles and their order are fixed. Monitoring, the sign-off tab and the reports show these titles. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [roles], properties: { roles: { type: array, items: { type: object, properties: { role: { type: string }, label: { type: string }, title: { type: string } } } } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: RaConfigVersion
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/versions/{code}/texts:
+    put:
+      tags: [Administration]
+      summary: Statements and notes
+      description: "Building type description, hazards introduction, instructions, the sign-off statement and the CIM note (Indonesian and English). An empty text uses the default. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, properties: { type_description: { type: string, nullable: true }, hazard_intro: { type: string, nullable: true }, instructions: { type: string, nullable: true }, signoff_statement: { type: string, nullable: true }, signoff_statement_en: { type: string, nullable: true }, risk_summary_note: { type: string, nullable: true }, risk_summary_note_en: { type: string, nullable: true } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: RaConfigVersion
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/versions/{code}/diff:
+    get:
+      tags: [Administration]
+      summary: Changes against another version
+      description: "Against `against` (default: the version it was copied from). Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
+        - { name: against, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { against: { type: string, nullable: true }, changes: { type: array, items: { type: object, properties: { part: { type: string }, item: { type: string }, field: { type: string }, from: { nullable: true }, to: { nullable: true } } } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/admin/ra-config/versions/{code}/request-publish:
+    post:
+      tags: [Administration]
+      summary: Request the publish
+      description: "Logged as `ra.config_publish_requested`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: RaConfigVersion
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/versions/{code}/withdraw-request:
+    post:
+      tags: [Administration]
+      summary: Withdraw the publish request
+      description: "Logged as `ra.config_publish_withdrawn`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: RaConfigVersion
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/versions/{code}/publish:
+    post:
+      tags: [Administration]
+      summary: Publish the draft
+      description: "Someone other than the requester approves: the draft becomes the active version of its kind and the previous one retires. Logged as `ra.config_published`. Needs `ra.config.publish`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V.05 } }
+        - { name: kind, in: query, description: "head_office or branch: needed when both kinds have the code (codes are numbered per kind).", schema: { type: string, enum: [head_office, branch] } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: RaConfigVersion
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/divisions:
+    get:
+      tags: [Administration]
+      summary: Division list
+      description: "Every division, active or not, with how many building units use it. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDivision" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Add a division
+      description: "Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RaDivisionInput" }
+      responses:
+        "201":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDivision" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/divisions/{division_id}:
+    patch:
+      tags: [Administration]
+      summary: Change a division
+      description: "Renaming it or changing its MTD updates the building units that use it. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: division_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { name: { type: string }, mtd: { type: string }, critical_rating: { type: string }, is_active: { type: boolean } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDivision" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Delete a division
+      description: "Only when no building unit uses it (409 otherwise: make it inactive). Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: division_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "204":
+          description: Done.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/settings:
+    get:
+      tags: [Administration]
+      summary: RA reminder and escalation rules
+      description: "Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaSettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the RA reminder and escalation rules
+      description: "Logged as `ra.settings_changed`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RaSettings" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaSettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/scca-config/versions:
     get:
       tags: [Administration]
@@ -2520,24 +2976,103 @@ paths:
   /api/ra/formula:
     get:
       tags: [RA]
-      summary: Active RA formula (hazards, rating guides, risk matrix)
-      description: Everything needed to render the questionnaire, the rating guides (workbook Lampiran Tables 1-4) and the heat maps.
+      summary: An RA configuration version (hazards, rating guides, risk matrix, texts)
+      description: |
+        Everything needed to render the questionnaire, the rating guides (workbook Lampiran
+        Tables 1-4), the risk summary and the sign-off: the active version of the kind, or with
+        `version` the one an assessment was created on (assessments keep their version). A
+        draft is only returned to users with `ra.config.view`.
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - { name: version, in: query, description: "A version code (e.g. V.04); with `kind` it is that kind's version (codes are numbered per kind).", schema: { type: string } }
       responses:
         "200":
-          description: The active formula version.
+          description: The configuration version.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaFormula" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationFailed"
         "503":
           $ref: "#/components/responses/NoRaFormula"
+
+  /api/ra/building-types:
+    get:
+      tags: [RA]
+      summary: The building types and their descriptions
+      description: Head office building and branch, with the description RA configuration gives each (shown on Building Data Entry).
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Both types.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind: { $ref: "#/components/schemas/RaKind" }
+                        label: { type: string, example: Head office building }
+                        description: { type: string, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  /api/ra/divisions:
+    get:
+      tags: [RA]
+      summary: Divisions a building's units are picked from
+      description: The active divisions with their MTD band and critical rating, by name.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The divisions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/RaDivision" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [RA]
+      summary: Add a division
+      description: While adding a unit to a building. Its MTD and critical rating are set here once; BCM changes them in RA configuration. Needs `ra.edit`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RaDivisionInput" }
+      responses:
+        "201":
+          description: The division.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDivision" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
 
   /api/ra/calculate:
     post:
@@ -2611,22 +3146,48 @@ paths:
     get:
       tags: [RA]
       summary: List locations
-      description: Sorted by name.
+      description: |
+        Sorted by name. `kind=all` lists head office buildings and branches together (the
+        Locations register); without `kind` only head office buildings. With `page` the
+        response is one page (`page`, `per_page`, `total`, `pages`); without it, every match.
       security:
         - sessionCookie: []
       parameters:
-        - $ref: "#/components/parameters/RaKind"
+        - name: kind
+          in: query
+          description: "`head_office` (default), `branch`, or `all` for both."
+          schema: { type: string, enum: [head_office, branch, all], default: head_office }
         - name: q
           in: query
           description: Part of the name, address or region (case-insensitive).
+          schema: { type: string }
+        - name: region
+          in: query
+          description: Only locations in this region (exact; branches have one).
           schema: { type: string }
         - name: active
           in: query
           description: "`true` for active locations only, `false` for inactive only."
           schema: { type: boolean }
+        - name: approval
+          in: query
+          description: "`pending`: waiting for approval; also `rejected`, `approved`."
+          schema: { type: string, enum: [pending, approved, rejected] }
+        - name: province
+          in: query
+          description: Only buildings in this province (exact).
+          schema: { type: string }
+        - name: page
+          in: query
+          description: Page the result (1-based). Without it every match is returned.
+          schema: { type: integer, minimum: 1 }
+        - name: per_page
+          in: query
+          description: Locations per page with `page` (default 25, at most 100).
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
       responses:
         "200":
-          description: All matching locations.
+          description: The matching locations (one page of them with `page`).
           content:
             application/json:
               schema:
@@ -2636,6 +3197,12 @@ paths:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/RaLocation" }
+                  page: { type: integer }
+                  per_page: { type: integer }
+                  total: { type: integer }
+                  pages: { type: integer }
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
     post:
@@ -2665,6 +3232,26 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "422":
           $ref: "#/components/responses/ValidationFailed"
+
+  /api/ra/locations/provinces:
+    get:
+      tags: [RA]
+      summary: The provinces of the buildings, for the Buildings filter
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [all, head_office, branch], default: all } }
+      responses:
+        "200":
+          description: The provinces, sorted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: string } }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
 
   /api/ra/locations/{location_id}:
     parameters:
@@ -2729,6 +3316,111 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /api/ra/locations/{location_id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/LocationId"
+    post:
+      tags: [RA]
+      summary: Approve a new building or its deactivation someone else asked for
+      description: |
+        Four-eyes, like an RA configuration publish: needs `ra.location.approve`, and the
+        requester can't approve their own request (`403`), unless they hold `ra.manage` (Administrator, BCM admin). `409` when nothing is waiting.
+        Approving a deactivation makes the building inactive.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, nullable: true, description: Optional comment. }
+      responses:
+        "200":
+          description: The approved record.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaLocationDetail" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Not waiting for approval.
+  /api/ra/locations/{location_id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/LocationId"
+    post:
+      tags: [RA]
+      summary: Reject a new building or its deactivation, with the reason
+      description: Needs `ra.location.approve`; not the requester. The reason is required.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              additionalProperties: false
+              properties:
+                note: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: The rejected record.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaLocationDetail" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Not waiting for approval.
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+  /api/ra/locations/{location_id}/withdraw:
+    parameters:
+      - $ref: "#/components/parameters/LocationId"
+    post:
+      tags: [RA]
+      summary: Withdraw a deactivation request
+      description: Who asked for it, or an approver. The building stays active.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The building.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaLocationDetail" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: No deactivation request.
+  /api/ra/locations/{location_id}/resubmit:
+    parameters:
+      - $ref: "#/components/parameters/LocationId"
+    post:
+      tags: [RA]
+      summary: Submit a rejected new building for approval again
+      description: Needs `ra.edit`, after fixing what the rejection said.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The building, pending again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaLocationDetail" }
+        "409":
+          description: Not rejected.
   /api/ra/locations/{location_id}/contacts:
     parameters:
       - $ref: "#/components/parameters/LocationId"
@@ -2917,10 +3609,12 @@ paths:
         reference number is `RA-<period>-NNNN` (`RAB-<period>-NNNN` for branches) and the
         renewal due date defaults to one year after the assessment date.
 
-        The location incident team (`lic_name`, `lic_phone`, `licom_name`, `licom_phone`) is
-        required. `copy_from_id` copies it, with the ratings, mitigation and action plans, from an
-        earlier assessment of the same location (sign-offs are not copied); fields sent override
-        the copy. Contacts, occupants, the recovery team and the call tree belong to the
+        The location incident team is required: `lic_user_id` and `licom_user_id` (BCM Tools
+        users; their names are copied from the directory) and `lic_phone`, `licom_phone` (an
+        empty number takes the user's mobile number from the directory). The LIC signs as
+        *Prepared by* and the LICOM as *Reviewed by*. `copy_from_id` copies the team, with the
+        ratings, mitigation, action plans and signers, from an earlier assessment of the same
+        location; fields sent override the copy. Contacts, occupants, the recovery team and the call tree belong to the
         location, so every cycle shares them.
       security:
         - sessionCookie: []
@@ -2969,8 +3663,8 @@ paths:
         workbook for a branch (LRP (front), LRP(rating), Summary). Its formulas, drop-downs and
         print settings are kept and every formula is re-cached. `pdf` follows the workbook:
         Sections A and B with the sign-off boxes, Section D, the risk summary and heat maps, the
-        location continuity plan and the sign-off history. Available at any status; the PDF marks
-        an assessment that is not approved yet. Needs `ra.access`.
+        location continuity plan and the sign-off history. Only for an approved assessment (409
+        before every signer has approved). Needs `ra.access`.
       security:
         - sessionCookie: []
       responses:
@@ -2987,6 +3681,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/ra/assessments/{assessment_id}:
     parameters:
       - $ref: "#/components/parameters/AssessmentId"
@@ -3008,7 +3704,7 @@ paths:
     put:
       tags: [RA]
       summary: Update the header, LIC/LICOM and sign-off signers
-      description: Only the fields sent are changed. `signoffs` assign the signer (and designation) of the roles sent and keep the others. Draft only (422 with `details.status` otherwise).
+      description: Only the fields sent are changed. `signoffs` assign the signer of the roles sent and keep the others; the designation is the signer's job title from the user directory. Prepared by and Reviewed by follow `lic_user_id` and `licom_user_id` and can't be assigned here (422). Draft only (422 with `details.status` otherwise).
       security:
         - sessionCookie: []
       parameters:
@@ -3144,6 +3840,126 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/ra/assessments/{assessment_id}/nudge:
+    post:
+      tags: [RA monitoring and approval]
+      summary: Send the waiting signer a reminder now (BCM board)
+      description: It counts as one of the reminders. Needs `ra.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Whether the email went out, and the assessment.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sent: { type: boolean }
+                  assessment: { $ref: "#/components/schemas/RaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The assessment is not in sign-off.
+
+  /api/ra/assessments/{assessment_id}/change-signer:
+    post:
+      tags: [RA monitoring and approval]
+      summary: Change the signer of the waiting step (BCM board)
+      description: "Needs `ra.manage`. The new signer is an active user with `ra.access`, not the current one; a reason is required. The new signer is emailed (copy to the old one) and the reminder clock starts again. Recorded in the sign-off history as `reassigned`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                user_id: { type: integer, description: "users.id of the new signer" }
+                reason: { type: string, maxLength: 2000 }
+      responses:
+        "200":
+          description: Whether the email went out, and the assessment.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sent: { type: boolean }
+                  assessment: { $ref: "#/components/schemas/RaAssessment" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: The assessment is not in sign-off. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/assessments/{assessment_id}/approve-on-behalf:
+    post:
+      tags: [RA monitoring and approval]
+      summary: Approve the waiting step on the signer's behalf (BCM board)
+      description: "Needs `ra.manage`, and the caller is not the step's signer (they approve it themselves). For a signer who approved outside BCM Tools. Multipart: `reason` (at most 2,000 characters) and `file`, the evidence (PDF, PNG, JPG, Outlook .msg or .eml, checked by content; at most 10 MB), kept with the RA. The step is approved with the reason as its comment; the flow moves on as with a normal approval. The signer and the RA's team are emailed."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [reason, file]
+              properties:
+                reason: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Whether the email went out, and the assessment.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sent: { type: boolean }
+                  assessment: { $ref: "#/components/schemas/RaAssessment" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: The assessment is not in sign-off. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/assessments/{assessment_id}/attachments/{attachment_id}:
+    get:
+      tags: [RA monitoring and approval]
+      summary: Download the evidence of an approval on the signer's behalf
+      description: Needs `ra.access`. Sent as an attachment.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+        - { name: attachment_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/ra/assessments/{assessment_id}/return:
     parameters:
       - $ref: "#/components/parameters/AssessmentId"
@@ -3187,12 +4003,15 @@ paths:
       summary: Monitoring KPIs and charts
       description: |
         Cards (locations, assessed, not assessed, drafts, in sign-off, overdue renewals, due in
-        90 days, High residual risk), locations by the highest residual level of the RA in force,
-        and RAs approved in each of the last 12 months.
+        90 days, High residual risk, and stuck approvals: RAs whose current step has waited past
+        the escalation threshold in `ra_settings`), locations by the highest residual level of
+        the RA in force, and RAs approved in each of the last 12 months.
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, description: "Location name, region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - name: level
@@ -3223,6 +4042,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, description: "Location name, region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - name: level
@@ -3259,6 +4080,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, description: "Location name, region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - name: level
@@ -3296,6 +4119,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, schema: { type: string } }
         - { name: step, in: query, description: "A sign-off role of the kind.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
@@ -3311,6 +4136,73 @@ paths:
                   - type: object
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/RaSignoffWaiting" } }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/monitoring/bottlenecks/step-averages:
+    get:
+      tags: [RA monitoring and approval]
+      summary: Average working days per sign-off step
+      description: |
+        For each sign-off role of the kind, in order: how many approvals it had in the period and
+        their average wait in working days (since the submission or the previous approval).
+        Without `from`/`to` the period is the last 365 days.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: region, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: One row per sign-off role.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        step: { type: string }
+                        step_title: { type: string }
+                        approvals: { type: integer }
+                        average_working_days: { type: number, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/monitoring/{view}.xlsx:
+    get:
+      tags: [RA monitoring and approval]
+      summary: A Monitoring view as an Excel file
+      description: Every row of the Register, Renewals or Bottlenecks view with the same filters (not paged), with the filters written above the table.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: view, in: path, required: true, schema: { type: string, enum: [register, renewals, bottlenecks] } }
+        - $ref: "#/components/parameters/RaKind"
+        - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: region, in: query, schema: { type: string } }
+        - { name: level, in: query, schema: { type: string, enum: [Low, Medium, High, none] } }
+        - { name: state, in: query, schema: { type: string, enum: [approved, draft, in_signoff, none] } }
+      responses:
+        "200":
+          description: The workbook, as an attachment named `ra_<view>_<kind>_<from>_<to>.xlsx`.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "400":
+          description: Not one of the three views.
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -3394,12 +4286,15 @@ paths:
   /api/ra/approvals/history:
     get:
       tags: [RA monitoring and approval]
-      summary: My sign-off actions, newest first
+      summary: My sign-off actions, and those BCM took for me, newest first
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
-        - { name: action, in: query, schema: { type: string, enum: [approved, returned, submitted] } }
+        - name: action
+          in: query
+          description: "`on_behalf`: approvals BCM gave on my behalf; `reassigned`: signer changes (steps taken from me, or that I made as BCM)."
+          schema: { type: string, enum: [approved, returned, submitted, reassigned, on_behalf] }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -3458,16 +4353,16 @@ paths:
   /api/ra/map:
     get:
       tags: [RA location map]
-      summary: Every pinned building and branch, and the open crises
+      summary: Every pinned building and branch, and the open incidents
       description: |
         Active head office buildings and branches with a map pin, each with its latest RA, the
-        open crisis events (with how many places each affects), and how many active locations
+        open incidents (with how many places each affects), and how many active locations
         still have no pin. Needs `ra.access`.
       security:
         - sessionCookie: []
       responses:
         "200":
-          description: The places and open crises.
+          description: The places and open incidents.
           content:
             application/json:
               schema:
@@ -3507,7 +4402,7 @@ paths:
   /api/ra/crises:
     get:
       tags: [RA location map]
-      summary: List crisis events (the crisis history)
+      summary: List incidents (the incident history)
       description: Newest start first. Needs `ra.access`.
       security:
         - sessionCookie: []
@@ -3527,7 +4422,7 @@ paths:
           schema: { type: integer, default: 20, maximum: 100 }
       responses:
         "200":
-          description: A page of crises.
+          description: A page of incidents.
           content:
             application/json:
               schema:
@@ -3544,7 +4439,7 @@ paths:
           $ref: "#/components/responses/Forbidden"
     post:
       tags: [RA location map]
-      summary: Declare a crisis
+      summary: Declare an incident
       description: |
         Needs `ra.crisis.declare`. The point is the location's pin (`location_id`) or explicit
         `latitude` and `longitude` (which win when both are sent). `started_at` defaults to now;
@@ -3564,7 +4459,7 @@ paths:
                   required: [hazard_code]
       responses:
         "201":
-          description: The crisis with its instructions.
+          description: The incident with its instructions.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -3580,9 +4475,9 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     get:
       tags: [RA location map]
-      summary: A crisis with its instructions per affected place
+      summary: An incident with its instructions per affected place
       description: |
-        Every active pinned location within the radius (and the crisis's own location) with
+        Every active pinned location within the radius (and the incident's own location) with
         what to do there: the guidebook steps for the hazard, the location's latest RA rating for
         it (latest approved, else latest), its emergency contacts, call tree and recovery team,
         and the nearest places outside the affected area. Needs `ra.access`.
@@ -3590,7 +4485,7 @@ paths:
         - sessionCookie: []
       responses:
         "200":
-          description: The crisis.
+          description: The incident.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -3602,10 +4497,10 @@ paths:
           $ref: "#/components/responses/NotFound"
     put:
       tags: [RA location map]
-      summary: Update an open crisis
+      summary: Update an open incident
       description: |
         Needs `ra.crisis.declare`. Fields left out are unchanged. What changed (and `note`) is
-        added to the history. A closed crisis must be reopened first.
+        added to the history. A closed incident must be reopened first.
       security:
         - sessionCookie: []
       parameters:
@@ -3617,7 +4512,7 @@ paths:
             schema: { $ref: "#/components/schemas/RaCrisisInput" }
       responses:
         "200":
-          description: The updated crisis.
+          description: The updated incident.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -3631,8 +4526,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
     delete:
       tags: [RA location map]
-      summary: Delete a crisis declared by mistake
-      description: Needs `ra.manage`. A real crisis is closed instead, which keeps its history.
+      summary: Delete an incident declared by mistake
+      description: Needs `ra.manage`. A real incident is closed instead, which keeps its history.
       security:
         - sessionCookie: []
       parameters:
@@ -3647,13 +4542,45 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /api/ra/crises/{event_id}/notes:
+  /api/ra/crises/{event_id}/approve:
     parameters:
       - $ref: "#/components/parameters/CrisisId"
     post:
       tags: [RA location map]
-      summary: Add an update to the crisis history
-      description: Needs `ra.access`, so everyone working on the crisis can log what happens.
+      summary: Approve a declared incident someone else asked for
+      description: |
+        Four-eyes, like an RA configuration publish: needs `ra.location.approve`, and the
+        requester can't approve their own request (`403`), unless they hold `ra.manage` (Administrator, BCM admin). `409` when nothing is waiting.
+        Approved, the incident is open; rejected, it leaves the map.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, nullable: true, description: Optional comment. }
+      responses:
+        "200":
+          description: The approved record.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaCrisis" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Not waiting for approval.
+  /api/ra/crises/{event_id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/CrisisId"
+    post:
+      tags: [RA location map]
+      summary: Reject a declared incident, with the reason
+      description: Needs `ra.location.approve`; not the requester. The reason is required.
       security:
         - sessionCookie: []
       parameters:
@@ -3670,7 +4597,40 @@ paths:
                 note: { type: string, minLength: 1 }
       responses:
         "200":
-          description: The crisis.
+          description: The rejected record.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaCrisis" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Not waiting for approval.
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+  /api/ra/crises/{event_id}/notes:
+    parameters:
+      - $ref: "#/components/parameters/CrisisId"
+    post:
+      tags: [RA location map]
+      summary: Add an update to the incident history
+      description: Needs `ra.access`, so everyone working on the incident can log what happens.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              additionalProperties: false
+              properties:
+                note: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: The incident.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -3688,7 +4648,7 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     post:
       tags: [RA location map]
-      summary: Close a crisis
+      summary: Close an incident
       description: Needs `ra.crisis.declare`. It leaves the map and stays in the history.
       security:
         - sessionCookie: []
@@ -3700,7 +4660,7 @@ paths:
             schema: { $ref: "#/components/schemas/RaCrisisNote" }
       responses:
         "200":
-          description: The closed crisis.
+          description: The closed incident.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -3718,7 +4678,7 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     post:
       tags: [RA location map]
-      summary: Reopen a closed crisis
+      summary: Reopen a closed incident
       description: Needs `ra.crisis.declare`.
       security:
         - sessionCookie: []
@@ -3730,7 +4690,7 @@ paths:
             schema: { $ref: "#/components/schemas/RaCrisisNote" }
       responses:
         "200":
-          description: The reopened crisis.
+          description: The reopened incident.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -3746,9 +4706,9 @@ paths:
   /api/ra/playbook:
     get:
       tags: [RA location map]
-      summary: The crisis guidebook
+      summary: The incident guidebook
       description: |
-        The crisis guidebook (stored and served as the "playbook"): BCM's standard steps for each of the 33 hazards, in three phases. The module ships
+        The incident guidebook (stored and served as the "playbook"): BCM's standard steps for each of the 33 hazards, in three phases. The module ships
         starter steps (`reviewed: false`) until someone with `ra.manage` saves a hazard's steps.
         Needs `ra.access`.
       security:
@@ -4605,7 +5565,7 @@ components:
       type: object
       required: [code, kind, name, levels, inputs, signoff_roles, instructions, categories, guides, matrix, mitigation_examples]
       properties:
-        code: { type: string, example: 2025-r4 }
+        code: { type: string, example: V.04 }
         kind: { $ref: "#/components/schemas/RaKind" }
         name: { type: string }
         inputs:
@@ -4621,8 +5581,22 @@ components:
         instructions:
           type: array
           items: { type: string }
+        status: { type: string, enum: [draft, active, retired] }
+        signoff_role_labels:
+          type: array
+          description: Each sign-off role in order, with its label and the title of who signs it (RA configuration).
+          items:
+            type: object
+            properties:
+              role: { $ref: "#/components/schemas/RaSignoffRole" }
+              label: { type: string, example: Prepared by }
+              title: { type: string, example: Location Incident Coordinator (LIC) }
         signoff_statement: { type: string, nullable: true }
+        signoff_statement_en: { type: string, nullable: true, description: The statement in English. }
         risk_summary_note: { type: string, nullable: true }
+        risk_summary_note_en: { type: string, nullable: true, description: The CIM note in English. }
+        hazard_intro: { type: string, nullable: true, description: Shown above the hazards table. }
+        type_description: { type: string, nullable: true, description: Describes the building type on Building Data Entry. }
         categories:
           type: array
           items:
@@ -4673,14 +5647,22 @@ components:
 
     RaLocationInput:
       type: object
+      description: |
+        Building Data Entry. On create the name and the full address (address, province, city,
+        district, zip code) are required; an update can't clear them. The region is optional.
+      required: [name, address, province, city, district, zip_code]
       properties:
         kind:
           allOf: [{ $ref: "#/components/schemas/RaKind" }]
           default: head_office
           description: On create only.
         name: { type: string, example: Griya CIMB Niaga 2 }
-        address: { type: string, nullable: true }
-        region: { type: string, nullable: true, description: Required for a branch (Nama Region Cabang). }
+        address: { type: string, minLength: 1 }
+        province: { type: string, minLength: 1 }
+        city: { type: string, minLength: 1 }
+        district: { type: string, minLength: 1 }
+        zip_code: { type: string, minLength: 1, maxLength: 10 }
+        region: { type: string, nullable: true, description: Optional; no longer asked for on Building Data Entry. }
         latitude: { type: number, nullable: true, minimum: -90, maximum: 90, description: "Map pin (WGS 84), stored to six decimals. Set with longitude, or clear both." }
         longitude: { type: number, nullable: true, minimum: -180, maximum: 180 }
         is_active: { type: boolean, default: true }
@@ -4693,10 +5675,29 @@ components:
         kind: { $ref: "#/components/schemas/RaKind" }
         name: { type: string }
         address: { type: string, nullable: true }
+        province: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        district: { type: string, nullable: true }
+        zip_code: { type: string, nullable: true, maxLength: 10 }
         region: { type: string, nullable: true }
         latitude: { type: number, nullable: true }
         longitude: { type: number, nullable: true }
         is_active: { type: boolean }
+        approval:
+          type: object
+          description: |
+            Four-eyes approval: a new building (`register`) and making it inactive
+            (`deactivate`) wait for someone else with `ra.location.approve` (the Administrator and BCM
+            admin, `ra.manage`, may decide on their own). While a new
+            building is pending or rejected its RAs can't be submitted.
+          properties:
+            status: { type: string, enum: [pending, approved, rejected] }
+            action: { type: string, enum: [register, deactivate], nullable: true }
+            requested_by: { type: string, nullable: true }
+            requested_at: { type: string, format: date-time, nullable: true }
+            decided_by: { type: string, nullable: true }
+            decided_at: { type: string, format: date-time, nullable: true }
+            note: { type: string, nullable: true, description: The approver's comment or the rejection reason. }
         assessment_count: { type: integer }
         latest_assessment:
           allOf:
@@ -4826,7 +5827,6 @@ components:
       properties:
         role: { $ref: "#/components/schemas/RaSignoffRole" }
         signer_id: { type: integer, nullable: true, description: "A BCM Tools user (users.id)." }
-        designation: { type: string, nullable: true, description: "Defaults to the signer's job title." }
 
     RaUserRef:
       type: object
@@ -4858,9 +5858,9 @@ components:
         period_year: { type: integer, example: 2025 }
         assessment_date: { type: string, format: date }
         due_date: { type: string, format: date, nullable: true, description: Defaults to one year after the assessment date. }
-        lic_name: { type: string, minLength: 1, description: "Location incident coordinator/commander (LIC); for a branch the BOSM. Required: can be changed, not cleared." }
-        lic_phone: { type: string, minLength: 1 }
-        licom_name: { type: string, minLength: 1, description: "Location incident commander (LICOM) or alternate; for a branch the NRSOH." }
+        lic_user_id: { type: integer, description: "Location incident coordinator (LIC), a BCM Tools user (users.id); for a branch the BOSM. Signs as Prepared by. Required: can be changed, not cleared." }
+        lic_phone: { type: string, minLength: 1, description: "Defaults to the LIC's mobile number in the directory." }
+        licom_user_id: { type: integer, description: "Location incident commander (LICOM) or alternate, a BCM Tools user; for a branch the NRSOH. Signs as Reviewed by." }
         licom_phone: { type: string, minLength: 1 }
         signoffs:
           type: array
@@ -4904,8 +5904,10 @@ components:
 
     RaOccupant:
       type: object
-      required: [unit_name]
+      description: A unit picked from the division list (`division_id`) takes the division's name and MTD; send `unit_name` only for a row without a division.
       properties:
+        division_id: { type: integer, nullable: true }
+        critical_rating: { type: string, nullable: true, readOnly: true, description: "The division's critical rating (responses only)." }
         floor: { type: string, nullable: true, example: "3&5" }
         directorate: { type: string, nullable: true }
         unit_name: { type: string, example: Cash & Payment Operations }
@@ -4920,6 +5922,69 @@ components:
         has_bcp: { type: boolean, nullable: true, description: "Section F: the unit has a BCP." }
         alternate_site: { type: boolean, nullable: true, description: "Section F: an alternate work location is available." }
         remarks: { type: string, nullable: true }
+
+    RaDivisionInput:
+      type: object
+      required: [name, mtd, critical_rating]
+      properties:
+        name: { type: string, example: Cash & Payment Operations }
+        mtd: { type: string, enum: ["0-4 hours", "4-12 hours", "12-24 hours", "24-48 hours", "> 48 hours"] }
+        critical_rating: { type: string, enum: [Critical, Very Important, Important, Necessary, Other] }
+
+    RaDivision:
+      allOf:
+        - $ref: "#/components/schemas/RaDivisionInput"
+        - type: object
+          properties:
+            id: { type: integer }
+            is_active: { type: boolean }
+            used_by: { type: integer, description: "Building units that use it (RA configuration only)." }
+
+    RaConfigVersion:
+      allOf:
+        - $ref: "#/components/schemas/RaFormula"
+        - type: object
+          properties:
+            id: { type: integer }
+            notes: { type: string, nullable: true }
+            based_on: { type: string, nullable: true }
+            created_by: { type: string, nullable: true }
+            created_at: { type: string, format: date-time, nullable: true }
+            requested_by: { type: string, nullable: true }
+            requested_by_id: { type: integer, nullable: true }
+            requested_at: { type: string, format: date-time, nullable: true }
+            published_by: { type: string, nullable: true }
+            published_at: { type: string, format: date-time, nullable: true }
+            used_by: { type: integer, description: Assessments created on this version. }
+            stored_texts: { type: object, additionalProperties: { type: string, nullable: true }, description: The texts as stored (null uses the default). }
+            default_texts: { type: object, additionalProperties: { type: string } }
+            default_roles: { type: array, items: { type: object } }
+            problems: { type: array, items: { type: string }, description: What blocks the publish of the draft. }
+            can:
+              type: object
+              properties:
+                edit: { type: boolean }
+                request_publish: { type: boolean }
+                withdraw_request: { type: boolean }
+                publish: { type: boolean }
+                discard: { type: boolean }
+
+    RaSettings:
+      type: object
+      required: [reminder_after_days, reminder_every_days, escalate_after_days, renewal_notice_days, overdue_repeat_days, window_start_hour, window_end_hour]
+      description: The RA reminder rules, like SCCA's. `flask ra run-reminders` (every 30 minutes) sends what is due.
+      properties:
+        reminders_enabled: { type: boolean }
+        reminder_after_days: { type: integer, minimum: 1, maximum: 60 }
+        reminder_every_days: { type: integer, minimum: 1, maximum: 30 }
+        escalate_after_days: { type: integer, minimum: 1, maximum: 90 }
+        extra_escalation_emails: { type: array, items: { type: string, format: email }, description: Also get escalations and overdue notices (BCM, everyone with `ra.manage`, always does). }
+        renewal_notice_days: { type: array, items: { type: integer, minimum: 0, maximum: 365 }, example: [90, 30, 7], description: Days before the renewal date a notice goes to the LIC, LICOM and creator. }
+        overdue_repeat_days: { type: integer, minimum: 1, maximum: 365 }
+        window_start_hour: { type: integer, minimum: 0, maximum: 23, description: Sending window start (WIB, weekdays). }
+        window_end_hour: { type: integer, minimum: 1, maximum: 24 }
+        updated_at: { type: string, format: date-time, nullable: true, readOnly: true }
+        updated_by: { type: string, nullable: true, readOnly: true }
 
     RaOccupantsInput:
       type: object
@@ -4974,8 +6039,12 @@ components:
             id: { type: integer }
             ref_no: { type: string }
             kind: { $ref: "#/components/schemas/RaKind" }
-            formula_version: { type: string, example: 2025-r4 }
+            formula_version: { type: string, example: V.04 }
             can_delete: { type: boolean }
+            lic_name: { type: string, nullable: true, description: The LIC's name, as copied from the directory (or typed, before users were picked). }
+            lic_user: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
+            licom_name: { type: string, nullable: true }
+            licom_user: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
             location:
               type: object
               properties:
@@ -5063,6 +6132,7 @@ components:
         assessment_date: { type: string, format: date, nullable: true }
         status: { $ref: "#/components/schemas/RaStatus" }
         current_signoff_role: { type: string, nullable: true }
+        current_step_title: { type: string, nullable: true, description: "Who signs the current step, from the assessment's configuration version (e.g. Location Incident Coordinator (LIC))." }
         highest_residual_level: { type: string, nullable: true }
         approved_at: { type: string, format: date-time, nullable: true }
         is_returned: { type: boolean }
@@ -5084,12 +6154,16 @@ components:
         - type: object
           properties:
             step: { type: string }
+            step_title: { type: string, description: "Who signs the step, from the assessment's configuration version, as SCCA shows it." }
             signer: { $ref: "#/components/schemas/RaUserRef" }
             waiting_since: { type: string, format: date-time, nullable: true }
             working_days_waiting: { type: integer }
             working_days_in_signoff: { type: integer }
             submitted_at: { type: string, format: date-time, nullable: true }
             submitted_by: { type: string, nullable: true }
+            reminders_sent: { type: integer }
+            escalated_at: { type: string, format: date-time, nullable: true }
+            level: { type: string, enum: [ok, reminder, escalated], description: "Against the `ra_settings` thresholds (default: reminder after 3 working days, escalated after 7)." }
     RaPlace:
       type: object
       required: [id, kind, name, latitude, longitude]
@@ -5170,10 +6244,16 @@ components:
         radius_m: { type: integer }
         description: { type: string, nullable: true }
         started_at: { type: string, format: date-time }
-        status: { type: string, enum: [open, closed] }
+        status:
+          type: string
+          enum: [pending, open, closed, rejected]
+          description: A declared incident is pending until someone else approves (open) or rejects it.
         closed_at: { type: string, format: date-time, nullable: true }
         affected_count: { type: integer }
         declared_by: { type: string, nullable: true }
+        decided_by: { type: string, nullable: true }
+        decided_at: { type: string, format: date-time, nullable: true }
+        decision_note: { type: string, nullable: true }
     RaCrisis:
       allOf:
         - $ref: "#/components/schemas/RaCrisisSummary"
@@ -5191,7 +6271,7 @@ components:
                 type: object
                 properties:
                   location: { $ref: "#/components/schemas/RaPlace" }
-                  distance_m: { type: integer, description: From the crisis point. }
+                  distance_m: { type: integer, description: From the incident point. }
                   assessment:
                     type: object
                     nullable: true
@@ -5320,7 +6400,7 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: service_unavailable }
     NoRaFormula:
-      description: No active RA formula version of this kind. Run `flask db upgrade` to seed 2025-r4 and branch-2025-r4.
+      description: No active RA formula version of this kind. Run `flask db upgrade` to seed the RA and RA Branch versions (V.04).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

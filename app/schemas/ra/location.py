@@ -1,15 +1,33 @@
 """RA locations and their profile: Section B contacts and the LCP sheets."""
 
-from typing import Literal
+from typing import Annotated, Literal
+
+from pydantic import StringConstraints
 
 from ...models.ra import CALL_TREE_LEVELS, CONTACT_KINDS, KINDS, RECOVERY_TEAMS
 from .types import Count, Latitude, Long, Longitude, Medium, Name, Required, Schema, Short, text
 
+ZipCode = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=10, pattern=r"^[0-9A-Za-z -]+$"
+    ),
+]
+# Building Data Entry: every field is required (the region is no longer asked for).
+Address = text(20_000, min_length=1)
+
 
 class LocationCreate(Schema):
+    """Building Data Entry: the name and the full address are required. The region is
+    optional (kept for branches added before it was dropped from the form)."""
+
     kind: Literal[KINDS] = "head_office"
     name: Required
-    address: Long | None = None
+    address: Address
+    province: Required
+    city: Required
+    district: Required
+    zip_code: ZipCode
     region: Name | None = None
     latitude: Latitude | None = None
     longitude: Longitude | None = None
@@ -21,7 +39,11 @@ class LocationUpdate(Schema):
     is set or cleared as a pair: latitude and longitude together."""
 
     name: Required = None
-    address: Long | None = None
+    address: Address = None
+    province: Required = None
+    city: Required = None
+    district: Required = None
+    zip_code: ZipCode = None
     region: Name | None = None
     latitude: Latitude | None = None
     longitude: Longitude | None = None
@@ -29,9 +51,12 @@ class LocationUpdate(Schema):
 
 
 class ContactIn(Schema):
+    """Every field is required: the name and phone, and (checked when saving) a floor
+    warden's group and floor, any other contact's address."""
+
     kind: Literal[CONTACT_KINDS]
     name: Required
-    phone: Name | None = None
+    phone: Required
     group_name: Name | None = None
     floor: Short | None = None
     address: Long | None = None
@@ -42,11 +67,14 @@ class ContactsIn(Schema):
 
 
 class OccupantIn(Schema):
-    """One unit in the building (Section C) with its continuity strategy (Section F)."""
+    """One unit in the building (Section C) with its continuity strategy (Section F). A unit
+    picked from the division list (`division_id`) takes the division's name and MTD; the
+    `unit_name` and `mtd` sent are then ignored."""
 
+    division_id: int | None = None
     floor: Medium | None = None
     directorate: Name | None = None
-    unit_name: text(500, min_length=1)
+    unit_name: text(500) | None = None
     company: Name | None = None
     employee_count: Count | None = None
     disabled_count: Count | None = None
@@ -65,10 +93,12 @@ class OccupantsIn(Schema):
 
 
 class RecoveryTeamMemberIn(Schema):
+    """Everything but the home phone is required."""
+
     team: Literal[RECOVERY_TEAMS]
-    role: Name | None = None
+    role: Required
     name: Required
-    mobile: Name | None = None
+    mobile: Required
     home_phone: Name | None = None
 
 
@@ -77,11 +107,13 @@ class RecoveryTeamIn(Schema):
 
 
 class CallTreeEntryIn(Schema):
+    """Everything but the home phone is required."""
+
     level: Literal[CALL_TREE_LEVELS]
-    caller: Name | None = None
+    caller: Required
     contact_name: Required
-    division: Name | None = None
-    mobile: Name | None = None
+    division: Required
+    mobile: Required
     home_phone: Name | None = None
 
 
