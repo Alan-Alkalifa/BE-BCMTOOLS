@@ -441,11 +441,15 @@ def seed(signer_email: str, password: str | None = None) -> dict:
                  (-6.2224, 106.8323))  # fmt: skip
     _approve_place(ctx, d03)
     _contacts(d03, ctx)
-    ra = _assessment(ctx, d03, assessment_date=today - timedelta(days=300),
+    # One RA per building per year (the period is the assessment date's year): the draft is
+    # this year's, the approved RA last year's, whatever today's date is.
+    draft_date = max(today - timedelta(days=3), date(today.year, 1, 1))
+    last_cycle = min(today - timedelta(days=300), date(draft_date.year - 1, 12, 31))
+    ra = _assessment(ctx, d03, assessment_date=last_cycle,
                      due_date=today + timedelta(days=65))  # fmt: skip
     _sign_until(ra)
     _retime(ra, _at_nine(today - timedelta(days=295)))
-    draft = _assessment(ctx, d03, assessment_date=today - timedelta(days=3), rated=16)
+    draft = _assessment(ctx, d03, assessment_date=draft_date, rated=16)
     ctx.cases["D03"] = f"{ra.ref_no} approved, due in 65 days; {draft.ref_no} draft (16/33)"
 
     # D04: in sign-off, waiting for the signer (Acknowledged by, unit head).
