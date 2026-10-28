@@ -33,17 +33,10 @@ from .calculator import (
 )
 from .formula import load_config
 
-HEADER_FIELDS = {
-    "period_year",
-    "assessment_date",
-    "due_date",
-    "lic_name",
-    "lic_phone",
-    "licom_name",
-    "licom_phone",
-}
-# The location incident team: LIC and LICOM (for branches the BOSM and the NRSOH).
-TEAM_FIELDS = ("lic_name", "lic_phone", "licom_name", "licom_phone")
+HEADER_FIELDS = {"period_year", "assessment_date", "due_date", "lic_phone", "licom_phone"}
+# The location incident team: LIC and LICOM (for branches the BOSM and the NRSOH), each a BCM
+# Tools user (name copied from the directory) with a mobile number.
+TEAM_MEMBERS = ("lic", "licom")
 
 
 @dataclass(frozen=True)
@@ -121,9 +114,11 @@ def _build(data: AssessmentCreate, version, location: RaLocation, user: User | N
     )
     source = _copy_source(data.copy_from_id, location)
     if source is not None:
-        for field in TEAM_FIELDS:
-            setattr(assessment, field, getattr(source, field))
+        for member in TEAM_MEMBERS:
+            for part in ("user", "name", "phone"):
+                setattr(assessment, f"{member}_{part}", getattr(source, f"{member}_{part}"))
     _apply_header(assessment, data, data.model_fields_set - {"location_id", "copy_from_id"})
+    _apply_team(assessment, data, data.model_fields_set)
     _check_team(assessment)
     _check_period(assessment, location.id)
     _apply_due_date(assessment, "due_date" in data.model_fields_set)
@@ -134,6 +129,7 @@ def _build(data: AssessmentCreate, version, location: RaLocation, user: User | N
         signoff.copy_signers(assessment, source)
     if data.signoffs is not None:
         signoff.assign(assessment, data.signoffs)
+    signoff.follow_team(assessment)
     recompute(assessment)
     assessment.location = location
     return assessment
@@ -144,12 +140,14 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
     fields = data.model_fields_set
     with db.session.no_autoflush:
         _apply_header(assessment, data, fields - {"signoffs"})
+        _apply_team(assessment, data, fields)
         if "period_year" in fields:
             _check_period(assessment, assessment.location_id)
         if fields & {"assessment_date", "due_date"}:
             _apply_due_date(assessment, "due_date" in fields)
         if data.signoffs is not None:
             signoff.assign(assessment, data.signoffs)
+        signoff.follow_team(assessment)
     return _save(assessment, user)
 
 
@@ -244,8 +242,34 @@ def _apply_header(assessment: RaAssessment, data, fields: set[str]) -> None:
         setattr(assessment, field, getattr(data, field))
 
 
+def _apply_team(assessment: RaAssessment, data, fields: set[str]) -> None:
+    """Pick the LIC or LICOM: their name comes from the user directory, and their mobile number
+    too unless one is sent or already filled in."""
+    errors = {}
+    for member in TEAM_MEMBERS:
+        field = f"{member}_user_id"
+        if field not in fields:
+            continue
+        user = db.session.get(User, getattr(data, field))
+        if user is None or not user.is_active:
+            errors[field] = "Choose a BCM Tools user."
+            continue
+        setattr(assessment, f"{member}_user", user)
+        setattr(assessment, f"{member}_name", user.display_name or user.email)
+        phone = f"{member}_phone"
+        if phone not in fields and blank(getattr(assessment, phone)) and user.mobile_phone:
+            setattr(assessment, phone, user.mobile_phone)
+    if errors:
+        raise ValidationFailed(errors)
+
+
 def _check_team(assessment: RaAssessment) -> None:
-    missing = {field: "Required." for field in TEAM_FIELDS if blank(getattr(assessment, field))}
+    missing = {}
+    for member in TEAM_MEMBERS:
+        if getattr(assessment, f"{member}_user") is None:
+            missing[f"{member}_user_id"] = "Choose a BCM Tools user."
+        if blank(getattr(assessment, f"{member}_phone")):
+            missing[f"{member}_phone"] = "Required."
     if missing:
         raise ValidationFailed(missing)
 

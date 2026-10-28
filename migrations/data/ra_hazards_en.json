@@ -1,0 +1,558 @@
+{
+ "categories": {
+  "NAT": [
+   "Bencana Alam",
+   "Natural Disasters"
+  ],
+  "ENV": [
+   "Lingkungan (Kesehatan & Keselamatan)",
+   "Environment (Health & Safety)"
+  ],
+  "SEC": [
+   "Ancaman Keamanan",
+   "Security Threats"
+  ],
+  "INF": [
+   "Infrastruktur/ Gangguan Peralatan",
+   "Infrastructure/ Equipment Failure"
+  ],
+  "ITD": [
+   "Gangguan Teknologi Informasi",
+   "Information Technology Disruption"
+  ],
+  "MAN": [
+   "Buatan-Manusia (Kesengajaan dan Kecelakaan)",
+   "Man-made (Deliberate and Accidental)"
+  ]
+ },
+ "hazards": {
+  "H01": {
+   "name": [
+    "Banjir/ Banjir Bandang",
+    "Flood/ Flash Flood"
+   ],
+   "short_name": {
+    "head_office": [
+     "Banjir/ Banjir Bandang",
+     "Flood/ Flash Flood"
+    ],
+    "branch": [
+     "Banjir",
+     "Flood"
+    ]
+   }
+  },
+  "H02": {
+   "name": [
+    "Tanah Longsor/ Penurunan Tanah/ Likuifaksi",
+    "Landslide/ Land Subsidence/ Liquefaction"
+   ],
+   "short_name": {
+    "head_office": [
+     "Tanah Longsor/ Penurunan Tanah/ Likuifaksi",
+     "Landslide/ Land Subsidence/ Liquefaction"
+    ],
+    "branch": [
+     "Tanah Longsor",
+     "Landslide"
+    ]
+   }
+  },
+  "H03": {
+   "name": [
+    "Gempa Bumi",
+    "Earthquake"
+   ],
+   "short_name": {
+    "head_office": [
+     "Gempa Bumi",
+     "Earthquake"
+    ],
+    "branch": [
+     "Gempabumi",
+     "Earthquake"
+    ]
+   }
+  },
+  "H04": {
+   "name": [
+    "Tsunami",
+    "Tsunami"
+   ],
+   "short_name": {
+    "head_office": [
+     "Tsunami",
+     "Tsunami"
+    ],
+    "branch": [
+     "Tsunami",
+     "Tsunami"
+    ]
+   }
+  },
+  "H05": {
+   "name": [
+    "Angin Topan/ Hujan Badai/ Badai",
+    "Typhoon/ Rainstorm/ Storm"
+   ],
+   "short_name": {
+    "head_office": [
+     "Angin Topan/ Hujan Badai/ Badai",
+     "Typhoon/ Rainstorm/ Storm"
+    ],
+    "branch": [
+     "Angin Topan",
+     "Typhoon"
+    ]
+   }
+  },
+  "H06": {
+   "name": [
+    "Cuaca Ekstream",
+    "Extreme Weather"
+   ],
+   "short_name": {
+    "head_office": [
+     "Cuaca Ekstream",
+     "Extreme Weather"
+    ],
+    "branch": [
+     "Cuaca Ekstream",
+     "Extreme Weather"
+    ]
+   }
+  },
+  "H07": {
+   "name": [
+    "Sambaran/ Gangguan Petir",
+    "Lightning Strike/ Disturbance"
+   ],
+   "short_name": {
+    "head_office": [
+     "Sambaran/ Gangguan Petir",
+     "Lightning Strike/ Disturbance"
+    ],
+    "branch": [
+     "Sambaran Petir",
+     "Lightning Strike"
+    ]
+   }
+  },
+  "H08": {
+   "name": [
+    "Erupsi Gunung Berapi",
+    "Volcanic Eruption"
+   ],
+   "short_name": {
+    "head_office": [
+     "Erupsi Gunung Berapi",
+     "Volcanic Eruption"
+    ],
+    "branch": [
+     "Erupsi Gunung Berapi",
+     "Volcanic Eruption"
+    ]
+   }
+  },
+  "H09": {
+   "name": [
+    "Kebakaran dalam skala besar (kebakaran hutan)",
+    "Large-scale Fire (forest fire)"
+   ],
+   "short_name": {
+    "head_office": [
+     "Kebakaran dalam skala besar",
+     "Large-scale Fire"
+    ],
+    "branch": [
+     "Kebakaran Hutan",
+     "Forest Fire"
+    ]
+   }
+  },
+  "H10": {
+   "name": [
+    "Kabut / Kualitas udara yang buruk",
+    "Haze / Poor air quality"
+   ],
+   "short_name": {
+    "head_office": [
+     "Kabut/Kualitas udara yang buruk",
+     "Haze/ Poor Air Quality"
+    ],
+    "branch": [
+     "Kabut Asap",
+     "Haze"
+    ]
+   }
+  },
+  "H11": {
+   "name": [
+    "Wabah Penyakit Epidemi /Pandemi (Covid-19, SARS, Avian Flu, Dengue, etc)",
+    "Epidemic / Pandemic Disease Outbreak (Covid-19, SARS, Avian Flu, Dengue, etc.)"
+   ],
+   "short_name": {
+    "head_office": [
+     "Wabah Penyakit Epidemi /Pandemi",
+     "Epidemic/ Pandemic Outbreak"
+    ],
+    "branch": [
+     "Wabah Pandemi",
+     "Pandemic Outbreak"
+    ]
+   }
+  },
+  "H12": {
+   "name": [
+    "Kontaminasi Air",
+    "Water Contamination"
+   ],
+   "short_name": {
+    "head_office": [
+     "Kontaminasi Air",
+     "Water Contamination"
+    ],
+    "branch": [
+     "Kontaminasi Air",
+     "Water Contamination"
+    ]
+   }
+  },
+  "H13": {
+   "name": [
+    "Insiden Material Berbahaya (Kebocoran Gas, Tumpahan bahan kimia beracun)",
+    "Hazardous Material Incident (gas leak, toxic chemical spill)"
+   ],
+   "short_name": {
+    "head_office": [
+     "Insiden Material Berbahaya",
+     "Hazardous Material Incident"
+    ],
+    "branch": [
+     "Material Bahaya",
+     "Hazardous Material"
+    ]
+   }
+  },
+  "H14": {
+   "name": [
+    "Kebakaran",
+    "Fire"
+   ],
+   "short_name": {
+    "head_office": [
+     "Kebakaran",
+     "Fire"
+    ],
+    "branch": [
+     "Kebakaran",
+     "Fire"
+    ]
+   }
+  },
+  "H15": {
+   "name": [
+    "Ledakan/ Bom - Ancaman & Saat Terjadi Ledakan",
+    "Explosion/ Bomb - Threat and During an Explosion"
+   ],
+   "short_name": {
+    "head_office": [
+     "Ledakan/ Bom - Ancaman & Saat Terjadi Ledakan",
+     "Explosion/ Bomb - Threat and During an Explosion"
+    ],
+    "branch": [
+     "Anacaman/ Ledakan Bom",
+     "Bomb Threat/ Explosion"
+    ]
+   }
+  },
+  "H16": {
+   "name": [
+    "Perampokan",
+    "Robbery"
+   ],
+   "short_name": {
+    "head_office": [
+     "Perampokan",
+     "Robbery"
+    ],
+    "branch": [
+     "Perampokan",
+     "Robbery"
+    ]
+   }
+  },
+  "H17": {
+   "name": [
+    "Situasi Penyanderaan",
+    "Hostage Situation"
+   ],
+   "short_name": {
+    "head_office": [
+     "Situasi Penyanderaan",
+     "Hostage Situation"
+    ],
+    "branch": [
+     "Penyandraan",
+     "Hostage Taking"
+    ]
+   }
+  },
+  "H18": {
+   "name": [
+    "Demo karyawan",
+    "Employee demonstration"
+   ],
+   "short_name": {
+    "head_office": [
+     "Demo Karyawan",
+     "Employee Demonstration"
+    ],
+    "branch": [
+     "Demo Karyawan",
+     "Employee Demonstration"
+    ]
+   }
+  },
+  "H19": {
+   "name": [
+    "Kerusuhan/ huru-hara",
+    "Riot/ Civil unrest"
+   ],
+   "short_name": {
+    "head_office": [
+     "Kerusuhan/ huru-hara",
+     "Riot/ Civil Unrest"
+    ],
+    "branch": [
+     "Kerusuhan",
+     "Riot"
+    ]
+   }
+  },
+  "H20": {
+   "name": [
+    "Ketidakstabilan politis/Kudeta dalam Pemerintahan/ Perang/ Perlakuan Jam Malam",
+    "Political instability/ Government coup/ War/ Curfew"
+   ],
+   "short_name": {
+    "head_office": [
+     "Ketidakstabilan politis/Kudeta dalam Pemerintahan/ Perang/ Perlakuan Jam Malam",
+     "Political Instability/ Coup/ War/ Curfew"
+    ],
+    "branch": [
+     "Ketidakstabilan Politis",
+     "Political Instability"
+    ]
+   }
+  },
+  "H21": {
+   "name": [
+    "Terorisme",
+    "Terrorism"
+   ],
+   "short_name": {
+    "head_office": [
+     "Terorisme",
+     "Terrorism"
+    ],
+    "branch": [
+     "Terorisme",
+     "Terrorism"
+    ]
+   }
+  },
+  "H22": {
+   "name": [
+    "Gangguan pasokan listrik",
+    "Power supply disruption"
+   ],
+   "short_name": {
+    "head_office": [
+     "Gangguan pasokan listrik",
+     "Power Supply Disruption"
+    ],
+    "branch": [
+     "Gangguan Listrik",
+     "Power Disruption"
+    ]
+   }
+  },
+  "H23": {
+   "name": [
+    "Gangguan pasokan air bersih",
+    "Clean water supply disruption"
+   ],
+   "short_name": {
+    "head_office": [
+     "Gangguan Pasokan Air Bersih",
+     "Clean Water Supply Disruption"
+    ],
+    "branch": [
+     "Gangguan Air Bersih",
+     "Clean Water Disruption"
+    ]
+   }
+  },
+  "H24": {
+   "name": [
+    "Gangguan Pipa Air Bocor",
+    "Leaking Water Pipe"
+   ],
+   "short_name": {
+    "head_office": [
+     "Gangguan Pipa Air Bocor",
+     "Leaking Water Pipe"
+    ],
+    "branch": [
+     "Pipa Air Bocor",
+     "Leaking Water Pipe"
+    ]
+   }
+  },
+  "H25": {
+   "name": [
+    "Gangguan telekomunikasi, Voice dan Network",
+    "Telecommunication, voice and network disruption"
+   ],
+   "short_name": {
+    "head_office": [
+     "Gangguan Telekomunikasi, Voice & Network",
+     "Telecommunication, Voice & Network Disruption"
+    ],
+    "branch": [
+     "Gangguan Telekomunikasi, Voice & Network",
+     "Telecommunication, Voice & Network Disruption"
+    ]
+   }
+  },
+  "H26": {
+   "name": [
+    "Kerusakan Struktur Gedung",
+    "Building Structural Damage"
+   ],
+   "short_name": {
+    "head_office": [
+     "Kerusakan Struktur Gedung",
+     "Building Structural Damage"
+    ],
+    "branch": [
+     "Kerusakan Struktur Gedung",
+     "Building Structural Damage"
+    ]
+   }
+  },
+  "H27": {
+   "name": [
+    "Serangan Virus komputer",
+    "Computer virus attack"
+   ],
+   "short_name": {
+    "head_office": [
+     "Serangan Virus Komputer",
+     "Computer Virus Attack"
+    ],
+    "branch": [
+     "Serangan Virus Komputer",
+     "Computer Virus Attack"
+    ]
+   }
+  },
+  "H28": {
+   "name": [
+    "Peretasan Sistem Komputer",
+    "Computer System Hacking"
+   ],
+   "short_name": {
+    "head_office": [
+     "Peretasan Sistem Komputer",
+     "Computer System Hacking"
+    ],
+    "branch": [
+     "Hacker",
+     "Hacker"
+    ]
+   }
+  },
+  "H29": {
+   "name": [
+    "Gangguan Sistem/ Software/ Hardware",
+    "System/ Software/ Hardware Failure"
+   ],
+   "short_name": {
+    "head_office": [
+     "Gangguan Sistem/ Software/ Hardware",
+     "System/ Software/ Hardware Failure"
+    ],
+    "branch": [
+     "Gangguan Aplikasi/ Hardware",
+     "Application/ Hardware Failure"
+    ]
+   }
+  },
+  "H30": {
+   "name": [
+    "Sabotase (external maupun internal)/Pembakaran secara sengaja/ Pelanggaran Akses",
+    "Sabotage (external or internal)/ Arson/ Access violation"
+   ],
+   "short_name": {
+    "head_office": [
+     "Sabotase",
+     "Sabotage"
+    ],
+    "branch": [
+     "Sabotase",
+     "Sabotage"
+    ]
+   }
+  },
+  "H31": {
+   "name": [
+    "Perusakan aset fisik secara sengaja",
+    "Deliberate damage to physical assets"
+   ],
+   "short_name": {
+    "head_office": [
+     "Perusakan aset fisik secara sengaja",
+     "Deliberate Damage to Physical Assets"
+    ],
+    "branch": [
+     "Perusakan Aset",
+     "Asset Damage"
+    ]
+   }
+  },
+  "H32": {
+   "name": [
+    "Kekerasan ditempat kerja",
+    "Workplace violence"
+   ],
+   "short_name": {
+    "head_office": [
+     "Kekerasan ditempat kerja",
+     "Workplace Violence"
+    ],
+    "branch": [
+     "Kekerasan Tempat Kerja",
+     "Workplace Violence"
+    ]
+   }
+  },
+  "H33": {
+   "name": [
+    "Kerentanan Keamanan Fisik Gedung",
+    "Building Physical Security Vulnerability"
+   ],
+   "short_name": {
+    "head_office": [
+     "Kerentanan Keamanan Fisik Gedung",
+     "Building Physical Security Vulnerability"
+    ],
+    "branch": [
+     "Kerentanan Fisik Gedung",
+     "Building Physical Vulnerability"
+    ]
+   }
+  }
+ }
+}

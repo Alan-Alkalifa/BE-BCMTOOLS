@@ -396,7 +396,9 @@ def _contacts_table(data: ReportData) -> Table:
 def _questionnaire(data: ReportData) -> list:
     story = [_band("Section D : Kuesioner Risk Assessment Location"), Spacer(0, 4)]
     story.append(_branch_table(data) if data.single_risk else _head_office_table(data))
-    story += [Spacer(0, 4), _p(data.risk_summary_note or "", SMALL)]
+    if data.risk_summary_note:
+        note = escape(data.risk_summary_note).replace("\n", "<br/>")
+        story += [Spacer(0, 4), Paragraph(f"<b>Risk Summary</b><br/>{note}", SMALL)]
     return story
 
 

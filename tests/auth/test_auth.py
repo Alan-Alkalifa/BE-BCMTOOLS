@@ -180,7 +180,7 @@ def test_ldap_users_cannot_sign_in_with_a_local_password_yet(app, client):
 def test_menu_follows_permissions(app, client):
     sign_in(client, ALAN, roles=["bcm_user"])
     tree = client.get("/api/me/menu").json["items"]
-    assert [item["code"] for item in tree] == ["home", "scca", "ra", "ra_branch"]
+    assert [item["code"] for item in tree] == ["home", "scca", "ra", "ra_branch", "locations"]
     assert [child["route"] for child in tree[1]["children"]] == [
         "/scca/monitoring",
         "/scca/manage",
@@ -190,16 +190,17 @@ def test_menu_follows_permissions(app, client):
         "/ra/monitoring",
         "/ra/manage",
         "/ra/approval",
-        "/ra/locations",
-        "/ra/map",
-        "/ra/crises",
-        "/ra/guidebook",
     ]
     assert [child["route"] for child in tree[3]["children"]] == [
         "/ra-branch/monitoring",
         "/ra-branch/manage",
         "/ra-branch/approval",
-        "/ra-branch/locations",
+    ]
+    assert [child["route"] for child in tree[4]["children"]] == [
+        "/locations",
+        "/locations/map",
+        "/crises",
+        "/crises/guidebook",
     ]
 
     sign_in(client, ALAN, roles=["bcm_management"])
@@ -212,14 +213,22 @@ def test_menu_follows_permissions(app, client):
 
     sign_in(client, ALAN, roles=["administrator"])
     tree = client.get("/api/me/menu").json["items"]
-    assert [item["code"] for item in tree] == ["home", "scca", "ra", "ra_branch", "admin"]
-    assert [child["code"] for child in tree[4]["children"]] == [
+    assert [item["code"] for item in tree] == [
+        "home",
+        "scca",
+        "ra",
+        "ra_branch",
+        "locations",
+        "admin",
+    ]
+    assert [child["code"] for child in tree[5]["children"]] == [
         "admin.users",
         "admin.roles",
         "admin.menus",
         "admin.mail",
         "admin.applications",
         "admin.scca_config",
+        "admin.ra_config",
         "admin.audit",
     ]
 

@@ -3,13 +3,23 @@
 from io import BytesIO
 
 from flask import abort, jsonify, request, send_file
+from werkzeug.exceptions import Conflict
 
 from ...auth import current_permissions, current_user, require_permission
+from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaLocation
+from ...models import RaAttachment, RaLocation
 from ...models.ra import LEVELS, STATUSES
-from ...schemas.ra import ApproveIn, AssessmentCreate, AssessmentUpdate, RatingsIn, ReturnIn
-from ...services.ra import assessments, reports, signoff
+from ...models.scca import ATTACHMENT_MAX_BYTES
+from ...schemas.ra import (
+    ApproveIn,
+    AssessmentCreate,
+    AssessmentUpdate,
+    ChangeSignerIn,
+    RatingsIn,
+    ReturnIn,
+)
+from ...services.ra import assessments, reminders, reports, signoff
 from ...services.ra.access import ACCESS, EDIT, MANAGE
 from .. import api_bp
 from .common import body, can_delete, detail, get_assessment, kind_arg, require_version, summary
@@ -68,11 +78,12 @@ REPORT_FORMATS = {
 @api_bp.get("/ra/assessments/<int:assessment_id>/report.<fmt>")
 @require_permission(ACCESS)
 def ra_download_report(assessment_id: int, fmt: str):
-    """The assessment as the filled official workbook (.xlsx) or as a PDF, at any status; the
-    PDF says when it is not approved yet."""
+    """The approved assessment as the filled official workbook (.xlsx) or as a PDF."""
     if fmt not in REPORT_FORMATS:
         abort(404)
     assessment = get_assessment(assessment_id)
+    if assessment.status != "approved":
+        raise Conflict("Reports can be downloaded once every signer has approved the assessment.")
     build, mimetype = REPORT_FORMATS[fmt]
     filename = reports.report_filename(reports.build_report_data(assessment), fmt)
     return send_file(
@@ -130,6 +141,84 @@ def ra_return_assessment(assessment_id: int):
     except signoff.NotAllowed:
         abort(403)
     return jsonify(detail(assessment))
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/nudge")
+@require_permission(MANAGE)
+def ra_nudge_assessment(assessment_id: int):
+    """BCM board: email the signer of the waiting step now. It counts as a reminder."""
+    assessment = get_assessment(assessment_id)
+    if assessment.status != "in_signoff":
+        raise Conflict("Only an assessment in sign-off can be nudged.")
+    sent = reminders.nudge(assessment, current_user())
+    return jsonify(sent=sent, assessment=detail(assessment))
+
+
+def _in_signoff(assessment_id: int):
+    assessment = get_assessment(assessment_id)
+    if assessment.status != "in_signoff":
+        raise Conflict("This assessment is no longer in sign-off.")
+    return assessment
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/change-signer")
+@require_permission(MANAGE)
+def ra_change_signer(assessment_id: int):
+    """BCM board: hand the waiting step to another user, with a reason."""
+    assessment = _in_signoff(assessment_id)
+    data = body(ChangeSignerIn)
+    try:
+        sent = signoff.change_signer(
+            assessment, current_user(), data.user_id, data.reason, current_permissions()
+        )
+    except signoff.NotAllowed:
+        abort(403)
+    return jsonify(sent=sent, assessment=detail(assessment))
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/approve-on-behalf")
+@require_permission(MANAGE)
+def ra_approve_on_behalf(assessment_id: int):
+    """BCM board: approve the waiting step for its signer (multipart: reason and file)."""
+    assessment = _in_signoff(assessment_id)
+    upload = request.files.get("file")
+    data = upload.read(ATTACHMENT_MAX_BYTES + 1) if upload else b""
+    if len(data) > ATTACHMENT_MAX_BYTES:
+        raise ValidationFailed({"file": "Use a file of 10 MB or less."})
+    reason = request.form.get("reason")
+    if reason and len(reason) > 2_000:
+        raise ValidationFailed({"reason": "Use 2,000 characters or fewer."})
+    try:
+        sent = signoff.approve_on_behalf(
+            assessment,
+            current_user(),
+            reason,
+            upload.filename if upload else "",
+            data,
+            current_permissions(),
+        )
+    except signoff.NotAllowed:
+        abort(403)
+    return jsonify(sent=sent, assessment=detail(assessment))
+
+
+@api_bp.get("/ra/assessments/<int:assessment_id>/attachments/<int:attachment_id>")
+@require_permission(ACCESS)
+def ra_attachment(assessment_id: int, attachment_id: int):
+    """The evidence of an approval on the signer's behalf."""
+    assessment = get_assessment(assessment_id)
+    row = db.session.get(RaAttachment, attachment_id)
+    if row is None or row.assessment_id != assessment.id:
+        abort(404)
+    response = send_file(
+        BytesIO(row.data),
+        mimetype=row.content_type,
+        as_attachment=True,
+        download_name=row.filename,
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @api_bp.delete("/ra/assessments/<int:assessment_id>")

@@ -9,9 +9,17 @@ from ...auth import current_permissions, current_user, require_permission
 from ...extensions import db
 from ...models import RaCrisisEvent, RaHazard, RaLocation
 from ...models.ra import CALL_TREE_FIELDS, CRISIS_STATUSES, KINDS, RECOVERY_TEAM_FIELDS
-from ...schemas.ra import CrisisCloseIn, CrisisCreate, CrisisNoteIn, CrisisUpdate, PlaybookIn
+from ...schemas.ra import (
+    CrisisCloseIn,
+    CrisisCreate,
+    CrisisNoteIn,
+    CrisisUpdate,
+    DecisionIn,
+    PlaybookIn,
+    RejectIn,
+)
 from ...services.ra import assessments, crisis, playbook
-from ...services.ra.access import ACCESS, DECLARE, MANAGE
+from ...services.ra.access import ACCESS, APPROVE, DECLARE, MANAGE
 from .. import api_bp
 from .common import CONTACT_FIELDS, body, display_name, json_value, pick
 
@@ -65,6 +73,10 @@ def _summary(event: RaCrisisEvent, known, places) -> dict:
         "location": pick(event.location, ("id", "kind", "name")) if event.location else None,
         "affected_count": len(crisis.affected(event, places)),
         "declared_by": display_name(event.declared_by),
+        "approval_can": crisis.approval_actions(event, current_user(), current_permissions()),
+        "decided_by": display_name(event.decided_by),
+        "decided_at": json_value(event.decided_at),
+        "decision_note": event.decision_note,
     }
 
 
@@ -219,6 +231,25 @@ def ra_get_crisis(event_id: int):
 def ra_update_crisis(event_id: int):
     event = crisis.update(_event(event_id), body(CrisisUpdate), current_user())
     return jsonify(_detail(event))
+
+
+@api_bp.post("/ra/crises/<int:event_id>/approve")
+@require_permission(APPROVE)
+def ra_approve_crisis(event_id: int):
+    """Confirm a declared incident (someone else, unless Administrator / BCM admin): it opens."""
+    data = body(DecisionIn)
+    return jsonify(
+        _detail(crisis.approve(_event(event_id), data.note, current_user(), current_permissions()))
+    )
+
+
+@api_bp.post("/ra/crises/<int:event_id>/reject")
+@require_permission(APPROVE)
+def ra_reject_crisis(event_id: int):
+    data = body(RejectIn)
+    return jsonify(
+        _detail(crisis.reject(_event(event_id), data.note, current_user(), current_permissions()))
+    )
 
 
 @api_bp.post("/ra/crises/<int:event_id>/notes")

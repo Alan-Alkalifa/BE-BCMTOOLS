@@ -1,13 +1,20 @@
-"""RA downloads: the official workbook filled with the assessment (.xlsx) and the PDF."""
+"""RA downloads: the official workbook filled with the assessment (.xlsx) and the PDF.
+
+The API serves them for approved assessments only; the layout tests build them straight from the
+service, so they can also check an assessment still in sign-off and a draft branch RA."""
 
 import io
 import warnings
 import zipfile
+from types import SimpleNamespace
 
 import openpyxl
 import pytest
 from pypdf import PdfReader
 
+from app.extensions import db
+from app.models.ra import RaAssessment
+from app.services.ra import reports
 from app.services.ra.reports import excel
 from app.services.reports.formula_engine import ExcelError, Workbook
 from app.services.reports.xlsx_template import XlsxTemplate
@@ -15,7 +22,7 @@ from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import SAMPLE, SEED, sample_ratings_body, seed_ra_formula
 from tests.ra.test_ra_api import ASSESSMENTS, create, create_location
 from tests.ra.test_ra_branch import branch_inputs, create_branch
-from tests.ra.test_ra_signoff import DEWI, act, as_user, assign, ho_signers
+from tests.ra.test_ra_signoff import BUDI, DEWI, act, as_user, assign, ho_signers
 
 LOCATIONS = "/api/ra/locations"
 SHORT_NAMES = {hazard["code"]: hazard["short_name"] for hazard in SEED["hazards"]}
@@ -26,9 +33,11 @@ CONTACTS = [
 ] + [
     {"kind": "hospital", "name": "RS Premier Bintaro", "phone": "(021) 2762 5500",
      "address": "Jl. MH Thamrin No. 1"},
-    {"kind": "hospital", "name": "RS Pondok Indah", "phone": "(021) 765 7525"},
-    {"kind": "police", "name": "Polsek Pondok Aren", "phone": "(021) 7486 4111"},
-    {"kind": "other", "name": "PLN", "phone": "123"},
+    {"kind": "hospital", "name": "RS Pondok Indah", "phone": "(021) 765 7525",
+     "address": "Jl. Metro Duta Kav. UE"},
+    {"kind": "police", "name": "Polsek Pondok Aren", "phone": "(021) 7486 4111",
+     "address": "Jl. Ceger Raya"},
+    {"kind": "other", "name": "PLN", "phone": "123", "address": "Bintaro"},
 ]  # fmt: skip
 
 
@@ -45,10 +54,15 @@ def load(content: bytes, data_only: bool = True):
         return openpyxl.load_workbook(io.BytesIO(content), data_only=data_only)
 
 
-def download(client, assessment_id: int, fmt: str):
-    response = client.get(f"{ASSESSMENTS}/{assessment_id}/report.{fmt}")
-    assert response.status_code == 200, response.data[:300]
-    return response
+def render(assessment_id: int, fmt: str):
+    """The report as the API would send it, built at any status (the API only sends approved)."""
+    assessment = db.session.get(RaAssessment, assessment_id)
+    build, mimetype = {
+        "xlsx": (reports.build_excel, excel.MIME_TYPE),
+        "pdf": (reports.build_pdf, reports.pdf.MIME_TYPE),
+    }[fmt]
+    filename = reports.report_filename(reports.build_report_data(assessment), fmt)
+    return SimpleNamespace(data=build(assessment), mimetype=mimetype, filename=filename)
 
 
 @pytest.fixture
@@ -127,15 +141,16 @@ def test_template_is_cleaned_of_the_sample():
 
 def test_head_office_workbook(griya):
     client, assessment, occupants = griya
-    response = download(client, assessment["id"], "xlsx")
+    response = render(assessment["id"], "xlsx")
     assert response.mimetype == excel.MIME_TYPE
-    assert "RA_RA-2025-0001_Griya-CIMB-Niaga-2.xlsx" in response.headers["Content-Disposition"]
+    assert response.filename == "RA_RA-2025-0001_Griya-CIMB-Niaga-2.xlsx"
     book = load(response.data)
 
     front = book["LRP (front)"]
     assert front["F10"].value == SAMPLE["location"]["name"]
-    assert front["F13"].value == "Budi Santoso HP: 0812-1111-2222"
-    assert front["M13"].value == "Sari Dewi HP: 0813-3333-4444"
+    # The LIC and LICOM signed as Prepared by and Reviewed by (Alan and Budi).
+    assert front["F13"].value == "Alan Alkalifa HP: 0812-1111-2222"
+    assert front["M13"].value == "Budi HP: 0813-3333-4444"
     box = front["F17"].value
     assert "Prepared by," in box and "Approved in BCM Tools" in box and "Comment: Checked." in box
     assert "Name: Alan Alkalifa" in box
@@ -146,7 +161,7 @@ def test_head_office_workbook(griya):
     assert front["D45"].value == "Rumah Sakit\n1. RS Premier Bintaro\n2. RS Pondok Indah"
     assert front["D49"].value == "POLISI 1\nPolsek Pondok Aren"
     assert front["D53"].value == "DAMKAR 1"
-    assert "Kontak lain: PLN (123)" in front["D57"].value
+    assert "Kontak lain: PLN (123, Bintaro)" in front["D57"].value
 
     rating = book["LRP(rating)"]
     results = {row["code"]: row["result"] for row in assessment["ratings"]}
@@ -252,8 +267,8 @@ def test_branch_workbook(ra):
         {"code": "H02", **branch_inputs("N/A", "N/A", "N/A", "N/A", "N/A", "N/A")},
     ]
     ra.put(f"{ASSESSMENTS}/{assessment['id']}/ratings", json={"ratings": ratings})
-    response = download(ra, assessment["id"], "xlsx")
-    assert "RAB_RAB-2025-0001_KCP-Bogor-Pajajaran.xlsx" in response.headers["Content-Disposition"]
+    response = render(assessment["id"], "xlsx")
+    assert response.filename == "RAB_RAB-2025-0001_KCP-Bogor-Pajajaran.xlsx"
     book = load(response.data)
     assert book.sheetnames[:2] == ["LRP (front)", "LRP(rating)"]
     front = book["LRP (front)"]
@@ -287,9 +302,9 @@ def test_branch_workbook(ra):
 
 def test_pdf_report(griya):
     client, assessment, _occupants = griya
-    response = download(client, assessment["id"], "pdf")
+    response = render(assessment["id"], "pdf")
     assert response.mimetype == "application/pdf"
-    assert "RA_RA-2025-0001_Griya-CIMB-Niaga-2.pdf" in response.headers["Content-Disposition"]
+    assert response.filename == "RA_RA-2025-0001_Griya-CIMB-Niaga-2.pdf"
     reader = PdfReader(io.BytesIO(response.data))
     text = "\n".join(page.extract_text() for page in reader.pages)
     assert len(reader.pages) >= 6
@@ -311,19 +326,34 @@ def test_pdf_report(griya):
 def test_branch_pdf(ra):
     branch = create_branch(ra)
     assessment = create(ra, location_id=branch["id"])
-    reader = PdfReader(io.BytesIO(download(ra, assessment["id"], "pdf").data))
+    reader = PdfReader(io.BytesIO(render(assessment["id"], "pdf").data))
     text = "\n".join(page.extract_text() for page in reader.pages)
     assert "Nama Region Cabang" in text and "Region Jabar" in text
     assert "RESIDUAL RISK MATRIX" in text and "GROSS RISK MATRIX" not in text
     assert "DRAFT" in text
 
 
-def test_report_access(app, ra):
-    location = create_location(ra)
-    assessment = create(ra, location_id=location["id"])
+def test_report_access(app, griya):
+    """Downloads are for approved RAs only, for anyone with ra.access."""
+    ra, assessment, _occupants = griya
     url = f"{ASSESSMENTS}/{assessment['id']}/report"
     assert ra.get(f"{url}.docx").status_code == 404
     assert ra.get(f"{ASSESSMENTS}/999/report.pdf").status_code == 404
+    # In sign-off (two of four approved): refused, in both formats.
+    for fmt in ("pdf", "xlsx"):
+        refused = ra.get(f"{url}.{fmt}")
+        assert refused.status_code == 409
+        assert "approved" in refused.json["message"]
+
+    for person in (BUDI, DEWI):
+        assert act(as_user(ra, person), assessment, "approve").status_code == 200
     sign_in(ra, DEWI, roles=("viewer",))  # ra.access only
-    assert ra.get(f"{url}.xlsx").status_code == 200
+    for fmt, mimetype in (("xlsx", excel.MIME_TYPE), ("pdf", reports.pdf.MIME_TYPE)):
+        response = ra.get(f"{url}.{fmt}")
+        assert response.status_code == 200, response.data[:300]
+        assert response.mimetype == mimetype
+        disposition = response.headers["Content-Disposition"]
+        assert f"RA_RA-2025-0001_Griya-CIMB-Niaga-2.{fmt}" in disposition
+    text = "\n".join(page.extract_text() for page in PdfReader(io.BytesIO(response.data)).pages)
+    assert "not yet approved" not in text
     assert app.test_client().get(f"{url}.pdf").status_code == 401

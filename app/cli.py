@@ -18,6 +18,7 @@ def register_commands(app: Flask) -> None:
     app.cli.add_command(mail_group)
     app.cli.add_command(settings_group)
     app.cli.add_command(scca_group)
+    app.cli.add_command(ra_group)
 
 
 @click.group("rbac", help="Roles, permissions and menus.")
@@ -273,3 +274,85 @@ def scca_reset_demo():
         raise click.ClickException("There is no demo data in production.")
     removed = demo.reset()
     click.echo(f"Removed {removed['sccas']} demo SCCAs and {removed['applications']} applications.")
+
+
+@click.group("ra", help="RA reminders, escalation and renewal notices.")
+def ra_group():
+    pass
+
+
+@ra_group.command(
+    "run-reminders",
+    help="Send the RA sign-off reminders, escalations and renewal notices that are due. Safe "
+    "to run often (every 30 minutes): nothing is sent twice.",
+)
+@click.option("--now", "now_text", default=None, help="Pretend it is this UTC time (testing).")
+@click.option("--ignore-window", is_flag=True, help="Send outside the weekday sending window.")
+def ra_run_reminders(now_text: str | None, ignore_window: bool):
+    from datetime import datetime
+
+    from .services.ra import reminders
+
+    now = datetime.fromisoformat(now_text) if now_text else None
+    result = reminders.run(now, ignore_window=ignore_window)
+    if result.skipped:
+        click.echo(f"Nothing sent: {result.skipped}")
+        return
+    click.echo(
+        f"{result.reminded} reminders, {result.escalated} escalations, "
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+    )
+
+
+@ra_group.command(
+    "seed-demo",
+    help="Create ten demo buildings and branches (DEMO ...), one per RA use case: renewals, "
+    "sign-off waiting and escalated, returned, drafts, approvals of buildings and incidents. "
+    "SIGNER is the user who sees the Approval cases. Not in production.",
+)
+@click.option("--signer", required=True, help="Email of the user who signs the demo steps.")
+@click.option("--reset", is_flag=True, help="Delete the demo data first, then create it again.")
+@click.option(
+    "--password",
+    prompt="Password for the demo users (empty: they can't sign in)",
+    hide_input=True,
+    default="",
+    show_default=False,
+    help="Password for the demo.ra.*@example.com users.",
+)
+def ra_seed_demo(signer: str, reset: bool, password: str):
+    from flask import current_app
+
+    from .services.ra import demo
+
+    if current_app.config.get("APP_ENV") == "production":
+        raise click.ClickException("Demo data is never created in production.")
+    if reset:
+        removed = demo.reset()
+        click.echo(
+            f"Removed {removed['locations']} demo places, {removed['assessments']} RAs and "
+            f"{removed['incidents']} incidents."
+        )
+    try:
+        result = demo.seed(signer.strip().lower(), password or None)
+    except demo.DemoError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"{result['locations']} demo buildings and branches:")
+    for case, text in result["cases"].items():
+        click.echo(f"  {case}: {text}")
+    click.echo("Demo users: " + ", ".join(result["users"]))
+
+
+@ra_group.command("reset-demo", help="Delete the DEMO buildings and branches, RAs and incidents.")
+def ra_reset_demo():
+    from flask import current_app
+
+    from .services.ra import demo
+
+    if current_app.config.get("APP_ENV") == "production":
+        raise click.ClickException("There is no demo data in production.")
+    removed = demo.reset()
+    click.echo(
+        f"Removed {removed['locations']} demo places, {removed['assessments']} RAs and "
+        f"{removed['incidents']} incidents."
+    )

@@ -48,16 +48,34 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "ra.access": (
         "ra",
-        "See the RA menus and the location map; open assessments and locations; sign off when"
+        "See the RA menus and the building map; open assessments and buildings; sign off when"
         " assigned",
     ),
-    "ra.edit": ("ra", "Create and edit RA locations and assessments; delete what you created"),
+    "ra.edit": ("ra", "Create and edit RA buildings and assessments; delete what you created"),
     "ra.manage": (
         "ra",
-        "Delete any RA location or assessment, approve or return on behalf of a signer, edit the"
-        " crisis guidebook",
+        "Delete any RA building or assessment, approve or return on behalf of a signer, edit the"
+        " incident guidebook",
     ),
-    "ra.crisis.declare": ("ra", "Declare, update and close crisis events on the location map"),
+    "ra.crisis.declare": ("ra", "Declare, update and close incidents on the building map"),
+    "ra.location.approve": (
+        "ra",
+        "Approve or reject new buildings, building deactivations and declared incidents"
+        " requested by someone else",
+    ),
+    "ra.config.view": (
+        "ra",
+        "Read the RA configuration: hazards, guides, sign-off roles, texts, divisions, reminders",
+    ),
+    "ra.config.manage": (
+        "ra",
+        "Edit the draft RA configuration version, the divisions and the reminders; request the"
+        " publish",
+    ),
+    "ra.config.publish": (
+        "ra",
+        "Approve the publish of an RA configuration version requested by someone else",
+    ),
     "admin.users.manage": ("admin", "Create, edit, deactivate and unlock users"),
     "admin.roles.manage": ("admin", "Create roles and grant permissions"),
     "admin.menus.manage": ("admin", "Edit, reorder and hide menu items"),
@@ -69,8 +87,17 @@ ADMINISTRATOR = "administrator"
 # RA permissions of the default roles (the Administrator holds every permission). The
 # migration that adds RA to an existing database grants the same.
 RA_GRANTS: dict[str, tuple[str, ...]] = {
-    "bcm_admin": ("ra.access", "ra.edit", "ra.manage", "ra.crisis.declare"),
-    "bcm_management": ("ra.access", "ra.crisis.declare"),
+    "bcm_admin": (
+        "ra.access",
+        "ra.edit",
+        "ra.manage",
+        "ra.crisis.declare",
+        "ra.location.approve",
+        "ra.config.view",
+        "ra.config.manage",
+        "ra.config.publish",
+    ),
+    "bcm_management": ("ra.access", "ra.crisis.declare", "ra.location.approve", "ra.config.view"),
     "bcm_user": ("ra.access", "ra.edit"),
     "viewer": ("ra.access",),
 }
@@ -84,8 +111,8 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ),
     "bcm_admin": (
         "BCM Admin",
-        "Works on every SCCA and RA: monitoring, the approval board, the settings, crises and"
-        " the crisis guidebook.",
+        "Works on every SCCA and RA: monitoring, the approval board, the settings, incidents and"
+        " the incident guidebook.",
         (
             "scca.access",
             "scca.create",
@@ -106,7 +133,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     "bcm_management": (
         "BCM Management",
         "Watches every SCCA in Monitoring and opens SCCAs and RAs read-only; declares and closes"
-        " crises.",
+        " incidents.",
         (
             "scca.access",
             "scca.view_all",
@@ -167,18 +194,6 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     ),
     ("ra.manage", "Manage", "i-lucide-list-checks", "/ra/manage", "ra", 20, "ra.access"),
     ("ra.approval", "Approval", "i-lucide-badge-check", "/ra/approval", "ra", 30, "ra.access"),
-    ("ra.locations", "Locations", "i-lucide-building", "/ra/locations", "ra", 40, "ra.access"),
-    ("ra.map", "Location map", "i-lucide-map", "/ra/map", "ra", 50, "ra.access"),
-    ("ra.crises", "Crises", "i-lucide-siren", "/ra/crises", "ra", 60, "ra.access"),
-    (
-        "ra.playbook",
-        "Crisis guidebook",
-        "i-lucide-book-marked",
-        "/ra/guidebook",
-        "ra",
-        70,
-        "ra.access",
-    ),
     ("ra_branch", "RA Branch", "i-lucide-landmark", None, None, 40, None),
     (
         "ra_branch.monitoring",
@@ -207,12 +222,34 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         30,
         "ra.access",
     ),
+    # Places shared by RA and RA Branch: one register of buildings (head office buildings and
+    # branches), the map, crises and the crisis guidebook.
+    ("locations", "Location", "i-lucide-map-pinned", None, None, 50, None),
     (
-        "ra_branch.locations",
-        "Branches",
-        "i-lucide-landmark",
-        "/ra-branch/locations",
-        "ra_branch",
+        "locations.register",
+        "Buildings",
+        "i-lucide-building",
+        "/locations",
+        "locations",
+        10,
+        "ra.access",
+    ),
+    (
+        "locations.map",
+        "Building map",
+        "i-lucide-map",
+        "/locations/map",
+        "locations",
+        20,
+        "ra.access",
+    ),
+    ("locations.crises", "Incidents", "i-lucide-siren", "/crises", "locations", 30, "ra.access"),
+    (
+        "locations.guidebook",
+        "Incident guidebook",
+        "i-lucide-book-marked",
+        "/crises/guidebook",
+        "locations",
         40,
         "ra.access",
     ),
@@ -271,6 +308,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "admin",
         47,
         "scca.config.view",
+    ),
+    (
+        "admin.ra_config",
+        "RA configuration",
+        "i-lucide-file-cog",
+        "/admin/ra-config",
+        "admin",
+        48,
+        "ra.config.view",
     ),
 )
 

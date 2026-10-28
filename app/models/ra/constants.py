@@ -24,12 +24,22 @@ KIND_SIGNOFF_ROLES = {
     "branch": ("prepared_by", "approved_by", "reviewed_by"),
 }
 SIGNOFF_ROLES = tuple(dict.fromkeys(r for roles in KIND_SIGNOFF_ROLES.values() for r in roles))
+# Sign-off roles whose signer is the location incident team member picked on the assessment:
+# the LIC (BOSM for branches) prepares it, the LICOM (NRSOH for branches) reviews it.
+TEAM_SIGNOFF_ROLES = {"prepared_by": "lic_user", "reviewed_by": "licom_user"}
+# Configuration versions (RA configuration): one active per kind, at most one draft per kind,
+# the others retired. Assessments keep the version they were created on.
+CONFIG_STATUSES = ("draft", "active", "retired")
+# A division (the unit working in a building): its critical rating, the SCCA categories, and
+# its maximum tolerable downtime band. Both are set once, in RA configuration.
+CRITICAL_RATINGS = ("Critical", "Very Important", "Important", "Necessary", "Other")
+MTD_BANDS = ("0-4 hours", "4-12 hours", "12-24 hours", "24-48 hours", "> 48 hours")
 REF_PREFIXES = {"head_office": "RA", "branch": "RAB"}
 # Sign-off workflow. A draft is editable; submitting locks it and the signers approve one after
 # another in KIND_SIGNOFF_ROLES order; returning it (with a comment) unlocks it and clears the
 # approvals; the last approval makes it approved.
 STATUSES = ("draft", "in_signoff", "approved")
-SIGNOFF_ACTIONS = ("submitted", "approved", "returned")
+SIGNOFF_ACTIONS = ("submitted", "approved", "returned", "reassigned")
 # LCP-Recovery Team Structure: the Location Recovery Team is level 1, the other teams level 2.
 RECOVERY_TEAMS = (
     "location_recovery_team",
@@ -39,6 +49,7 @@ RECOVERY_TEAMS = (
 )
 CALL_TREE_LEVELS = (1, 2, 3)
 OCCUPANT_FIELDS = (
+    "division_id",
     "floor",
     "directorate",
     "unit_name",
@@ -59,7 +70,12 @@ CALL_TREE_FIELDS = ("level", "caller", "contact_name", "division", "mobile", "ho
 
 # Crisis events on the location map. A crisis is a hazard (H01-H33, the codes both workbooks
 # share) happening at a point, affecting every pinned location within its radius.
-CRISIS_STATUSES = ("open", "closed")
+# A declared incident waits for approval (pending) until someone else approves it (open) or
+# rejects it (rejected).
+CRISIS_STATUSES = ("pending", "open", "closed", "rejected")
+# A building's approval: a new building and a deactivation wait for someone else's approval.
+LOCATION_APPROVAL_STATUSES = ("pending", "approved", "rejected")
+LOCATION_APPROVAL_ACTIONS = ("register", "deactivate")
 CRISIS_ACTIONS = ("declared", "updated", "note", "closed", "reopened")
 CRISIS_MAX_RADIUS_M = 200_000
 # The crisis guidebook ("playbook" in tables and the API): BCM's standard steps per hazard,
