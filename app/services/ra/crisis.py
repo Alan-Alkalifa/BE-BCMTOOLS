@@ -30,6 +30,7 @@ from ...models import (
 )
 from ...models.ra import ALTERNATE_COUNT, KINDS
 from ...schemas.ra import CrisisCreate, CrisisUpdate
+from ..admin import audit
 from ..common import next_ref_no
 from .access import APPROVE, is_manager
 from .formula import active_version
@@ -79,6 +80,7 @@ def pinned_locations() -> list[RaLocation]:
             db.select(RaLocation)
             .where(
                 RaLocation.is_active.is_(True),
+                RaLocation.deleted_at.is_(None),
                 RaLocation.latitude.is_not(None),
                 RaLocation.longitude.is_not(None),
             )
@@ -88,7 +90,7 @@ def pinned_locations() -> list[RaLocation]:
 
 
 def list_events(status: str | None, q: str | None, page: int, per_page: int):
-    query = db.select(RaCrisisEvent)
+    query = db.select(RaCrisisEvent).where(RaCrisisEvent.deleted_at.is_(None))
     if status:
         query = query.where(RaCrisisEvent.status == status)
     if q:
@@ -109,7 +111,10 @@ def open_events() -> list[RaCrisisEvent]:
     return list(
         db.session.scalars(
             db.select(RaCrisisEvent)
-            .where(RaCrisisEvent.status.in_(("pending", "open")))
+            .where(
+                RaCrisisEvent.status.in_(("pending", "open")),
+                RaCrisisEvent.deleted_at.is_(None),
+            )
             .order_by(RaCrisisEvent.started_at.desc(), RaCrisisEvent.id.desc())
         )
     )
@@ -126,7 +131,7 @@ def _resolve_point(event: RaCrisisEvent, data: CrisisUpdate, fields: set[str]) -
         location = None
         if data.location_id is not None:
             location = db.session.get(RaLocation, data.location_id)
-            if location is None:
+            if location is None or location.deleted_at is not None:
                 raise ValidationFailed({"location_id": "Choose a location."})
         event.location = location
     if data.latitude is not None:
@@ -305,8 +310,16 @@ def reopen(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisi
     return event
 
 
-def delete(event: RaCrisisEvent) -> None:
-    db.session.delete(event)
+def delete(event: RaCrisisEvent, user: User | None = None) -> None:
+    """Soft delete, for an incident declared by mistake: kept, but hidden everywhere."""
+    event.deleted_at = datetime.now(UTC).replace(tzinfo=None)
+    event.deleted_by = user
+    audit.record(
+        "ra.incident_deleted",
+        user,
+        target=event,
+        detail={"ref_no": event.ref_no, "status": event.status},
+    )
     db.session.commit()
 
 

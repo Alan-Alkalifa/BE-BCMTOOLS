@@ -3,7 +3,7 @@ playbook."""
 
 from __future__ import annotations
 
-from flask import jsonify, request
+from flask import abort, jsonify, request
 
 from ...auth import current_permissions, current_user, require_permission
 from ...extensions import db
@@ -167,7 +167,11 @@ def _detail(event: RaCrisisEvent) -> dict:
 
 
 def _event(event_id: int) -> RaCrisisEvent:
-    return db.get_or_404(RaCrisisEvent, event_id)
+    """The incident; a deleted one is gone (404)."""
+    event = db.get_or_404(RaCrisisEvent, event_id)
+    if event.deleted_at is not None:
+        abort(404)
+    return event
 
 
 @api_bp.get("/ra/map")
@@ -181,7 +185,11 @@ def ra_map():
     unpinned = dict.fromkeys(KINDS, 0)
     rows = db.session.execute(
         db.select(RaLocation.kind, db.func.count())
-        .where(RaLocation.is_active.is_(True), RaLocation.latitude.is_(None))
+        .where(
+            RaLocation.is_active.is_(True),
+            RaLocation.deleted_at.is_(None),
+            RaLocation.latitude.is_(None),
+        )
         .group_by(RaLocation.kind)
     )
     for kind, count in rows:
@@ -279,7 +287,7 @@ def ra_reopen_crisis(event_id: int):
 @require_permission(*ANY_MANAGE)
 def ra_delete_crisis(event_id: int):
     """For a crisis declared by mistake; a real one is closed instead, keeping its history."""
-    crisis.delete(_event(event_id))
+    crisis.delete(_event(event_id), current_user())
     return "", 204
 
 

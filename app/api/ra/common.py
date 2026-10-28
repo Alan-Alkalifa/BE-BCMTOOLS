@@ -130,8 +130,11 @@ def get_assessment(assessment_id: int, level: str | tuple[str, ...] = "access") 
 
 
 def get_location(location_id: int, level: str | tuple[str, ...] = "access") -> RaLocation:
-    """The building or branch, if the user holds `level` (or one of the levels) on its side."""
+    """The building or branch, if the user holds `level` (or one of the levels) on its side.
+    A deleted one is gone (404)."""
     location = db.get_or_404(RaLocation, location_id)
+    if location.deleted_at is not None:
+        abort(404)
     _require_any(location.kind, level)
     return location
 

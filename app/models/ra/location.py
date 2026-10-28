@@ -16,7 +16,6 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
-    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -31,10 +30,9 @@ class RaLocation(db.Model):
     """An office building (head_office) or a branch (branch, with its region)."""
 
     __tablename__ = "ra_locations"
-    __table_args__ = (
-        UniqueConstraint("kind", "name", name="uq_ra_locations_kind_name"),
-        db.Index("uq_ra_locations_code", "code", unique=True),
-    )
+    # Names are unique per kind among buildings not deleted (services/ra/locations.py): a
+    # deleted building keeps its name, so the database can't enforce it.
+    __table_args__ = (db.Index("uq_ra_locations_code", "code", unique=True),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(
@@ -72,9 +70,13 @@ class RaLocation(db.Model):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
     )
+    # Soft delete: a deleted building is kept (with its ID) but hidden everywhere.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
     created_by = relationship("User", foreign_keys=[created_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])
+    deleted_by = relationship("User", foreign_keys=[deleted_by_id])
     requested_by = relationship("User", foreign_keys=[requested_by_id])
     decided_by = relationship("User", foreign_keys=[decided_by_id])
     assessments: Mapped[list[RaAssessment]] = relationship(

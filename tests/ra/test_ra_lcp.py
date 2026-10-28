@@ -175,10 +175,13 @@ def test_profile_is_shared_by_every_assessment_of_the_location(ra, location_url)
     assert detail["occupant_summary"]["employees"] == 1725
 
 
-def test_deleting_an_unused_location_removes_its_profile(ra, location_url):
+def test_deleting_an_unused_location_is_a_soft_delete(ra, location_url):
+    """The building is kept (with its profile and ID) but hidden; its page is gone (404)."""
     ra.put(f"{location_url}/call-tree", json={"entries": SAMPLE["call_tree"]})
     assert ra.delete(location_url).status_code == 204
-    assert db.session.scalar(db.select(db.func.count()).select_from(RaLocation)) == 0
+    row = db.session.scalars(db.select(RaLocation)).one()
+    assert row.deleted_at is not None and row.call_tree
+    assert ra.get(location_url).status_code == 404
 
 
 def test_anyone_signed_in_can_edit_the_profile(ra, location_url):

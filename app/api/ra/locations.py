@@ -52,11 +52,16 @@ def ra_list_locations():
         "approval": approval,
         "province": request.args.get("province", "").strip() or None,
     }
+    # The register sorts by a column (`sort`, `dir`); the newest change first by default.
+    sort = request.args.get("sort") or None
+    direction = "asc" if request.args.get("dir") == "asc" else "desc"
     if "page" not in request.args:
-        rows = locations.list_locations(**filters)
+        rows = locations.list_locations(**filters, sort=sort, direction=direction)
         return jsonify(items=[location_summary(row) for row in rows])
     page = locations.page_locations(
         **filters,
+        sort=sort,
+        direction=direction,
         page=request.args.get("page", 1, type=int),
         per_page=request.args.get("per_page", 25, type=int),
     )
@@ -183,7 +188,7 @@ def ra_delete_location(location_id: int):
     if not can_delete(location, locations):
         abort(403)
     try:
-        locations.delete(location)
+        locations.delete(location, current_user())
     except locations.LocationInUse:
         abort(409)
     return "", 204

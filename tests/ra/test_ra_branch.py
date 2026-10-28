@@ -1,9 +1,12 @@
 """RA Branch: the Cabang workbook (one residual risk per hazard, branch matrix, three sign-offs)
 on the shared RA tables."""
 
+from datetime import datetime
+
 import pytest
 
-from app.models.ra import KIND_INPUTS, NOT_APPLICABLE
+from app.extensions import db
+from app.models.ra import KIND_INPUTS, NOT_APPLICABLE, RaLocation
 from app.services.ra.calculator import (
     hazard_issues,
     hazard_warnings,
@@ -425,3 +428,44 @@ def test_buildings_get_a_permanent_id_per_kind(ra):
     # Search finds a building by its ID.
     found = ra.get(f"{LOCATIONS}?kind=all&q=RA-BR-0001&page=1").json["items"]
     assert [row["name"] for row in found] == [BRANCH["name"]]
+
+
+def test_deleted_buildings_are_kept_but_hidden(ra):
+    """Soft delete: hidden from the register, the map and the pickers; the name can be used
+    again, the ID never; the audit log keeps who deleted it."""
+    from app.models import AuditEvent
+
+    first = approve_location(ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara A"}).json)
+    assert ra.delete(f"{LOCATIONS}/{first['id']}").status_code == 204
+    assert ra.get(f"{LOCATIONS}/{first['id']}").status_code == 404
+    assert ra.get(f"{LOCATIONS}?kind=all&page=1").json["items"] == []
+    assert ra.get(f"{LOCATIONS}?kind=head_office").json["items"] == []
+    assert ra.get("/api/ra/map").json["places"] == []
+    again = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara A"})
+    assert again.status_code == 201
+    assert (first["code"], again.json["code"]) == ("RA-HQ-0001", "RA-HQ-0002")
+    audit = db.session.scalars(db.select(AuditEvent).filter_by(event="ra.building_deleted")).one()
+    assert audit.detail["code"] == "RA-HQ-0001"
+
+
+def test_the_register_sorts_by_a_column(ra):
+    """Newest change first by default; `sort` and `dir` pick another column."""
+    for name in ("Menara B", "Menara A", "Menara C"):
+        ra.post(LOCATIONS, json={**ADDRESS, "name": name})
+    db.session.execute(
+        db.update(RaLocation)
+        .where(RaLocation.name == "Menara A")
+        .values(updated_at=datetime(2030, 1, 1))
+    )
+    db.session.commit()
+
+    def names(query=""):
+        return [row["name"] for row in ra.get(f"{LOCATIONS}?kind=all&page=1{query}").json["items"]]
+
+    assert names()[0] == "Menara A"
+    assert names("&sort=name&dir=asc") == ["Menara A", "Menara B", "Menara C"]
+    assert names("&sort=name&dir=desc") == ["Menara C", "Menara B", "Menara A"]
+    assert names("&sort=code&dir=asc") == ["Menara B", "Menara A", "Menara C"]
+    # The pickers (no page) stay in name order.
+    picked = ra.get(f"{LOCATIONS}?kind=head_office").json["items"]
+    assert [row["name"] for row in picked] == ["Menara A", "Menara B", "Menara C"]

@@ -80,8 +80,13 @@ class RaCrisisEvent(db.Model):
         DateTime, server_default=func.now(), onupdate=func.now()
     )
 
+    # Soft delete (an incident declared by mistake): kept, but hidden everywhere.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
     location: Mapped[RaLocation | None] = relationship()
     declared_by = relationship("User", foreign_keys=[declared_by_id])
+    deleted_by = relationship("User", foreign_keys=[deleted_by_id])
     closed_by = relationship("User", foreign_keys=[closed_by_id])
     decided_by = relationship("User", foreign_keys=[decided_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])

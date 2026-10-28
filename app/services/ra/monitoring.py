@@ -157,7 +157,9 @@ def location_rows(filters: Filters, today: date | None = None) -> list[LocationR
     """Every active location of the kind with its RA in force and the RA being worked on."""
     today = today or local_today()
     query = db.select(RaLocation).where(
-        RaLocation.kind == filters.kind, RaLocation.is_active.is_(True)
+        RaLocation.kind == filters.kind,
+        RaLocation.is_active.is_(True),
+        RaLocation.deleted_at.is_(None),
     )
     if filters.q:
         term = f"%{filters.q}%"
@@ -460,7 +462,11 @@ def regions(kind: str) -> list[str]:
     return list(
         db.session.scalars(
             db.select(RaLocation.region)
-            .where(RaLocation.kind == kind, RaLocation.region.is_not(None))
+            .where(
+                RaLocation.kind == kind,
+                RaLocation.region.is_not(None),
+                RaLocation.deleted_at.is_(None),
+            )
             .distinct()
             .order_by(RaLocation.region)
         )
