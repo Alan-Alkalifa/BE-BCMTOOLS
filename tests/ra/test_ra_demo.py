@@ -1,5 +1,7 @@
 """flask ra seed-demo: ten demo buildings and branches, one per RA use case."""
 
+from datetime import date
+
 import pytest
 
 from app.extensions import db
@@ -73,3 +75,15 @@ def test_seed_makes_every_case_and_reset_removes_it(ra):
     ).first()
     # The demo can be made again.
     assert demo.seed(ALAN["email"])["locations"] == 10
+
+
+@pytest.mark.parametrize("today", [date(2026, 10, 28), date(2027, 1, 2), date(2026, 12, 31)])
+def test_seed_works_on_any_date(ra, monkeypatch, today):
+    """Wisma Kuningan has last year's approved RA and this year's draft, on every date (from
+    27 October both used to fall in the same year, which is refused)."""
+    monkeypatch.setattr(demo, "local_today", lambda *args: today)
+    result = demo.seed(ALAN["email"], "Demo-Check-2026-x")
+    assert result["locations"] == 10
+    kuningan = db.session.scalars(db.select(RaLocation).filter_by(name="DEMO Wisma Kuningan")).one()
+    periods = sorted(assessment.period_year for assessment in kuningan.assessments)
+    assert periods == [today.year - 1, today.year]
