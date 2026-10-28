@@ -17,7 +17,7 @@ from app import create_app  # noqa: E402
 from app.extensions import db  # noqa: E402
 from app.models import Role, User  # noqa: E402
 from app.services.admin import mail, rbac  # noqa: E402
-from app.services.auth import ratelimit  # noqa: E402
+from app.services.auth import ratelimit, sealing  # noqa: E402
 from tests.scca.scca_seed import seed_applications, seed_formula  # noqa: E402
 
 CSRF = "test-csrf-token"
@@ -78,6 +78,7 @@ def app():
         db.create_all()
         rbac.sync()
         ratelimit.reset()
+        sealing.reset()
         yield app
         db.session.remove()
         db.drop_all()

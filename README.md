@@ -192,6 +192,37 @@ Run `docker compose up` in the frontend repository and open <http://localhost:30
 
 > Use the app through `http://localhost:3000`, not port 8000: the session cookie and the links in emails are bound to the frontend origin (`PUBLIC_BASE_URL`).
 
+### Expose the backend with ngrok
+
+To let a frontend on another machine (a teammate's laptop, a test server) use this backend, publish it on a public HTTPS URL with ngrok. The frontend keeps proxying `/api` (same origin), so no CORS or cookie changes are needed.
+
+1. Create a free account at <https://dashboard.ngrok.com>, copy **Your Authtoken**, and claim the free **static domain** (Domains) so the URL stays the same.
+2. Add to `backend/.env` (never commit it):
+
+   ```dotenv
+   NGROK_AUTHTOKEN=<your authtoken>
+   NGROK_URL=https://<your-name>.ngrok-free.app
+   # The backend is now public: use your own session key, keep the API docs off, refuse plain passwords.
+   SECRET_KEY=<python -c "import secrets; print(secrets.token_urlsafe(48))">
+   API_DOCS_ENABLED=false
+   SEAL_SECRETS=required
+   # The URL people open the frontend on (links in emails).
+   PUBLIC_BASE_URL=http://localhost:3000
+   ```
+
+3. Start the stack with the ngrok service and read the URL:
+
+   ```powershell
+   docker compose --profile ngrok up -d
+   docker compose logs ngrok | Select-String "url="
+   curl.exe https://<your-name>.ngrok-free.app/api/health
+   ```
+
+   Requests show live at <http://localhost:4040>. Stop the tunnel with `docker compose stop ngrok`.
+4. On the frontend machine, set `BACKEND_URL=https://<your-name>.ngrok-free.app` in the frontend's `.env` (Docker) or `NUXT_DEV_BACKEND_URL` (`npm run dev`) and open <http://localhost:3000> there (frontend README > Run against a remote backend).
+
+> Anyone with the URL reaches the API. Change the bootstrap administrator's temporary password, don't seed demo users with a guessable password, and stop the tunnel when you're done. Changing `SECRET_KEY` signs everyone out.
+
 ### Running without Docker
 
 You still need MySQL and Redis; the simplest option is to start only those from Compose.
@@ -251,6 +282,7 @@ All configuration comes from environment variables, read once in `app/config.py`
 | `RUN_MIGRATIONS` | No | `true` | Run `alembic upgrade head` before starting the server. |
 | `WEB_CONCURRENCY` | No | `3` | Number of gunicorn workers. Default `3`. |
 | `API_DOCS_ENABLED` | No | `true` | Serve Swagger UI at `/api/docs/`. Default `true`, except `false` when `APP_ENV=prod`. |
+| `SEAL_SECRETS` | No | `required` | `required` or `optional`: whether passwords must arrive sealed (see [Authentication](#authentication)). Default `required` in `dev`/`test`/`prod`, `optional` in `local`. |
 | `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Applies to the app and gunicorn. Default `INFO`. |
 | `APP_VERSION` | No | | Set at image build time to the git commit; returned by `/api/health`. |
 | `MAP_TILE_URL` | No | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Raster tile server for the RA location maps (`{z}/{x}/{y}` template). Default OpenStreetMap, which suits light internal use; point it at a company-approved provider for production. The frontend reads it from `/api/ra/map-settings`, so no rebuild is needed. |
@@ -276,9 +308,11 @@ sequenceDiagram
     participant F as Frontend (nginx)
     participant A as Flask
     participant R as Redis
-    B->>F: POST /api/auth/login {username, password}
+    B->>F: GET /api/auth/seal-key
+    F-->>B: RSA public key + one-time nonce
+    B->>F: POST /api/auth/login {sealed: ID + password encrypted}
     F->>A: proxy
-    A->>A: rate limit, lockout check, password check (users.auth_provider)
+    A->>A: open the seal, rate limit, lockout check, password check (users.auth_provider)
     A->>R: new session: user id, CSRF token, permission codes
     A-->>B: 200 user + csrf_token, Set-Cookie bcm_session
     B->>F: POST /api/... with X-CSRF-Token
@@ -288,6 +322,7 @@ sequenceDiagram
 | Route | Behaviour |
 |---|---|
 | `POST /api/auth/login` | Signs in. Wrong ID, wrong password and inactive accounts all answer `401 invalid_credentials`. 5 wrong passwords lock the account for 15 minutes (`401 locked`). At most 10 attempts a minute per ID and 20 per IP (`429`). Regenerates the session ID (prevents session fixation). |
+| `GET /api/auth/seal-key` | The RSA public key and a one-time nonce for sealing a password (below). `Cache-Control: no-store`; 60 a minute per IP. |
 | `POST /api/auth/logout` | Clears the session. |
 | `POST /api/auth/password` | Changes the user's own password. |
 | `POST /api/auth/forgot` | Emails a single-use reset link valid for 30 minutes. Always `202`, so it doesn't reveal which IDs exist. Local users only. |
@@ -295,6 +330,22 @@ sequenceDiagram
 | `GET /api/me`, `GET /api/me/menu` | The user with roles, permission codes and `csrf_token`; the menu tree they may see. |
 
 **Password policy (local users):** at least 12 characters with letters and digits, not one of the last 5 (`password_history`), hashed with Argon2id. LDAP users never have a local password: once the LDAP API integration exists, LDAP checks the password and applies its own policy (length, expiry, MFA).
+
+**Sealed passwords.** Passwords never travel as readable JSON. The frontend encrypts them in the request body (`frontend/app/utils/seal.ts`, Web Crypto), so they don't show in the browser's developer tools, a TLS-terminating proxy, load balancer or WAF log, or a captured request. HTTPS still protects the whole request; sealing is a second layer (`services/auth/sealing.py`):
+
+1. `GET /api/auth/seal-key` returns the current RSA-2048 public key (`kid`) and a nonce that lives 5 minutes. The key pair is kept in Redis, shared by every worker, its private half encrypted with `SETTINGS_ENCRYPTION_KEY`; a new pair is made every 12 hours.
+2. The browser encrypts `{purpose, nonce, fields}` with a fresh AES-256-GCM key, wraps that key with RSA-OAEP (SHA-256) and sends `{"sealed": {"v": 1, "kid", "key", "iv", "data"}}` with the other, non-secret fields.
+3. The endpoint opens it: known key, the endpoint's own purpose (a sealed login can't be sent as a password change), and a nonce used once (a captured request can't be replayed). Any failure is `400 sealed_invalid`; the frontend fetches a new key and tries once more.
+
+| Purpose | Endpoint | Sealed fields |
+|---|---|---|
+| `login` | `POST /api/auth/login` | `username`, `password` |
+| `change_password` | `POST /api/auth/password` | `current_password`, `password` |
+| `reset_password` | `POST /api/auth/reset` | `token`, `password` |
+| `user_password` | `POST /api/admin/users`, `POST /api/admin/users/{id}/reset-password` | `password` |
+| `smtp_password` | `POST`/`PUT /api/admin/settings/mail/providers` | `password` (app password or API key) |
+
+`SEAL_SECRETS=required` (default when `APP_ENV` is `dev`, `test` or `prod`) refuses a password sent in plain JSON with `400 sealed_invalid`. `optional` (the `local` default) also accepts plain ones, so the API tests and `curl` keep working on a developer machine. Web Crypto only runs on HTTPS pages or `localhost`, which the deployed site is anyway.
 
 **Temporary passwords.** A password set by an administrator (or printed by the bootstrap) sets `must_change_password`. Until the user chooses their own, every endpoint except `/api/me`, `/api/me/menu`, `/api/auth/password` and `/api/auth/logout` answers `403 password_change_required`.
 

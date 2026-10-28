@@ -37,7 +37,7 @@ def admin_mail_providers():
 @api_bp.post("/admin/settings/mail/providers")
 @require_permission("admin.settings.mail")
 def admin_create_mail_provider():
-    data = _body(SmtpProviderIn)
+    data = _body(SmtpProviderIn, sealed="smtp_password")
     row = mail.save_provider(
         None, data.model_dump(exclude={"password"}), current_user(), data.password
     )
@@ -50,7 +50,7 @@ def admin_create_mail_provider():
 @require_permission("admin.settings.mail")
 def admin_update_mail_provider(provider_id: int):
     row = db.get_or_404(SmtpProvider, provider_id)
-    data = _body(SmtpProviderIn)
+    data = _body(SmtpProviderIn, sealed="smtp_password")
     mail.save_provider(row, data.model_dump(exclude={"password"}), current_user(), data.password)
     _provider_audit("admin.mail_provider_updated", row, password_changed=data.password is not None)
     db.session.commit()

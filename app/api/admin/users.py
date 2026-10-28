@@ -72,7 +72,7 @@ def admin_list_users():
 @api_bp.post("/admin/users")
 @require_permission("admin.users.manage")
 def admin_create_user():
-    data = _body(UserCreate)
+    data = _body(UserCreate, sealed="user_password")
     fields = data.model_dump(exclude={"role_ids", "password"})
     user, invited = users.create(fields, data.role_ids, current_user(), data.password)
     return jsonify(user=_user(user), invitation_sent=invited), 201
@@ -109,6 +109,6 @@ def admin_reset_password(user_id: int):
     user = db.get_or_404(User, user_id)
     if user.auth_provider != "local":
         raise Conflict("This user signs in through LDAP; their password is managed there.")
-    data = _body(PasswordResetIn)
+    data = _body(PasswordResetIn, sealed="user_password")
     sent = users.admin_reset(user, current_user(), data.password)
     return jsonify(user=_user(user), email_sent=sent)

@@ -9,8 +9,14 @@ from flask import request
 from ...extensions import db
 
 
-def _body(schema):
-    return schema.model_validate(request.get_json(silent=True) or {})
+def _body(schema, sealed: str | None = None):
+    """The validated body; `sealed` names the sealing purpose when it may carry a password."""
+    body = request.get_json(silent=True) or {}
+    if sealed is not None:
+        from ...services.auth import sealing
+
+        body = sealing.unseal(body, sealed)
+    return schema.model_validate(body)
 
 
 def _iso(value):
