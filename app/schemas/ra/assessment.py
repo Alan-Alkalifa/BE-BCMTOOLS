@@ -50,7 +50,7 @@ class ReturnIn(Schema):
 
 
 class ChangeSignerIn(Schema):
-    """BCM board: the new signer of the waiting step (users.id) and why."""
+    """BCM board: the new signer of the waiting step (users.id) and whyyy."""
 
     user_id: int | None = None
     reason: text(2_000) | None = None
