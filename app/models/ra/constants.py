@@ -45,6 +45,9 @@ REASONS = {
 }
 RENEWAL_REASON = "annual_review"
 FIRST_REASON = "new_building"
+# Like SCCA's System change: the renewal date is chosen (required, at most a year after the
+# assessment date); every other reason renews a year after the assessment date.
+CUSTOM_DUE_REASON = "structural_change"
 # A building's permanent ID: RA-HQ-0001 (head office), RA-BR-0001 (branch). Not an RA's code.
 LOCATION_CODE_PREFIXES = {"head_office": "RA-HQ", "branch": "RA-BR"}
 # Sign-off workflow. A draft is editable; submitting locks it and the signers approve one after

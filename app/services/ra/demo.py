@@ -311,7 +311,6 @@ def _assessment(
         location_id=location.id,
         period_year=assessment_date.year,
         assessment_date=assessment_date,
-        due_date=due_date,
         lic_user_id=lic.id,
         lic_phone=lic.mobile_phone or "0812-0000-0000",
         licom_user_id=licom.id,
@@ -322,6 +321,10 @@ def _assessment(
         ],
     )
     row = assessments.create(data, active_version(kind), ctx.users["officer"])
+    if due_date is not None:
+        # Demo renewal dates (overdue, due soon) are set directly; the app gives one year.
+        row.due_date = due_date
+        db.session.commit()
     assessments.set_ratings(row, _ratings(kind, profile, rated), ctx.users["officer"])
     return row
 

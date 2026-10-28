@@ -220,7 +220,10 @@ def ra_approvals_upcoming():
 @require_permission(*ANY_ACCESS)
 def ra_approvals_history():
     events = monitoring.history(
-        require_kind(kind_arg()), current_user(), request.args.get("action")
+        require_kind(kind_arg()),
+        current_user(),
+        request.args.get("action"),
+        request.args.get("q", "").strip() or None,
     )
 
     def serialise(event) -> dict:
@@ -242,7 +245,11 @@ def ra_approvals_history():
 def ra_approvals_board():
     kind = require_kind(kind_arg(), "manage")
     role = request.args.get("step") or None
-    rows = monitoring.bottlenecks(kind, role=role if role in KIND_SIGNOFF_ROLES[kind] else None)
+    rows = monitoring.bottlenecks(
+        kind,
+        q=request.args.get("q", "").strip() or None,
+        role=role if role in KIND_SIGNOFF_ROLES[kind] else None,
+    )
     return jsonify(_page(rows, _signoff))
 
 

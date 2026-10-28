@@ -12,6 +12,7 @@ from ...models import (
     User,
 )
 from ...models.ra import (
+    CUSTOM_DUE_REASON,
     FIRST_REASON,
     KIND_INPUTS,
     NOT_APPLICABLE,
@@ -85,7 +86,11 @@ def list_assessments(
         ).where(RaAssessment.status == "in_signoff", RaSignoff.signer_id == awaiting_user.id)
     if q:
         term = f"%{q}%"
-        query = query.where(RaLocation.name.ilike(term) | RaAssessment.ref_no.ilike(term))
+        query = query.where(
+            RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
+            | RaAssessment.ref_no.ilike(term)
+        )
     if location_id:
         query = query.where(RaAssessment.location_id == location_id)
     if year:
@@ -127,7 +132,7 @@ def _build(data: AssessmentCreate, version, location: RaLocation, user: User | N
     _check_team(assessment)
     _check_period(assessment, location.id)
     _check_reason(assessment, location, "reason" in data.model_fields_set)
-    _apply_due_date(assessment, "due_date" in data.model_fields_set)
+    _apply_due_date(assessment)
     prefix = f"{REF_PREFIXES[version.kind]}-{assessment.period_year}-"
     assessment.ref_no = next_ref_no(RaAssessment.ref_no, prefix)
     if source is not None:
@@ -151,8 +156,8 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
             _check_period(assessment, assessment.location_id)
         if "reason" in fields:
             _check_reason(assessment, assessment.location, True)
-        if fields & {"assessment_date", "due_date"}:
-            _apply_due_date(assessment, "due_date" in fields)
+        if fields & {"assessment_date", "due_date", "reason"}:
+            _apply_due_date(assessment)
         if data.signoffs is not None:
             signoff.assign(assessment, data.signoffs)
         signoff.follow_team(assessment)
@@ -315,15 +320,27 @@ def _check_period(assessment: RaAssessment, location_id: int) -> None:
         raise ValidationFailed({"period_year": message})
 
 
-def _apply_due_date(assessment: RaAssessment, chosen: bool) -> None:
-    """Annual review by default: one year after the assessment date, unless a date is chosen."""
+def _apply_due_date(assessment: RaAssessment) -> None:
+    """The renewal date, like SCCA's: one year after the assessment date, except for a
+    Structural change (SCCA's System change), whose date is chosen: required, not before the
+    assessment date and not later than a year after it."""
     start: date | None = assessment.assessment_date
     if start is None:
         raise ValidationFailed({"assessment_date": "Required."})
-    if not chosen or assessment.due_date is None:
-        assessment.due_date = add_years(start, 1)
-    elif assessment.due_date < start:
+    standard = add_years(start, 1)
+    if assessment.reason != CUSTOM_DUE_REASON:
+        assessment.due_date = standard
+        return
+    if assessment.due_date is None:
+        raise ValidationFailed(
+            {"due_date": "Required for a structural change. It can be sooner than one year."}
+        )
+    if assessment.due_date < start:
         raise ValidationFailed({"due_date": "Cannot be before the assessment date."})
+    if assessment.due_date > standard:
+        raise ValidationFailed(
+            {"due_date": "Cannot be later than one year after the assessment date."}
+        )
 
 
 def _copy_source(source_id: int | None, location: RaLocation) -> RaAssessment | None:

@@ -454,3 +454,42 @@ def test_reason_for_assessment(ra):
     assert [row["id"] for row in listed] == [renewal["id"]]
     register = admin.get("/api/ra/monitoring/register?reason=new_building").json["items"]
     assert [row["approved"]["reason"] for row in register] == ["new_building"]
+
+
+def test_structural_change_picks_its_renewal_date(ra):
+    """Like SCCA's System change: the renewal date is required and at most a year after the
+    assessment; every other reason renews a year after it."""
+    assessment = complete_assessment(ra)  # assessed 2025-03-10, New building
+    url = f"{ASSESSMENTS}/{assessment['id']}"
+    assert assessment["due_date"] == "2026-03-10"
+    # Another reason can't move the date.
+    assert ra.put(url, json={"due_date": "2025-09-01"}).json["due_date"] == "2026-03-10"
+    late = ra.put(url, json={"reason": "structural_change", "due_date": "2026-03-11"})
+    assert late.json["details"] == {
+        "due_date": "Cannot be later than one year after the assessment date."
+    }
+    early = ra.put(url, json={"reason": "structural_change", "due_date": "2025-03-09"})
+    assert early.json["details"] == {"due_date": "Cannot be before the assessment date."}
+    sooner = ra.put(url, json={"reason": "structural_change", "due_date": "2025-09-01"}).json
+    assert (sooner["reason"], sooner["due_date"]) == ("structural_change", "2025-09-01")
+    # Back to another reason: the standard date again.
+    assert ra.put(url, json={"reason": "after_incident"}).json["due_date"] == "2026-03-10"
+
+
+def test_history_and_board_search(ra):
+    """My history and the BCM board take a search, like SCCA's: building, its ID or the RA code."""
+    assessment = complete_assessment(ra)
+    assign(ra, assessment, ho_signers())
+    act(ra, assessment, "submit")
+    name = assessment["location"]["name"]
+    code = assessment["location"]["code"]
+    assert [
+        row["action"] for row in ra.get(f"/api/ra/approvals/history?q={code}").json["items"]
+    ] == ["submitted"]
+    assert ra.get("/api/ra/approvals/history?q=nothing-like-this").json["items"] == []
+    admin = as_user(ra, ADMIN, roles=("bcm_admin",))
+    board = admin.get(f"/api/ra/approvals/board?q={name[:5]}").json["items"]
+    assert [row["id"] for row in board] == [assessment["id"]]
+    assert admin.get("/api/ra/approvals/board?q=nothing-like-this").json["items"] == []
+    found = admin.get(f"{ASSESSMENTS}?q={code}").json["items"]
+    assert [row["id"] for row in found] == [assessment["id"]]

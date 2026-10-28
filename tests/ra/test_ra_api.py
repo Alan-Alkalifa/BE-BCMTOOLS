@@ -196,6 +196,7 @@ def test_create_validation(ra):
             "location_id": location["id"],
             "period_year": 2026,
             "assessment_date": "2026-03-01",
+            "reason": "structural_change",
             "due_date": "2026-01-01",
             **team(),
         },
@@ -287,6 +288,8 @@ def test_update_header_and_signers(ra):
     body = {
         "licom_user_id": crispina,
         "signoffs": [{"role": "acknowledged_by_bcm", "signer_id": rina}],
+        # A structural change renews sooner than a year (like SCCA's System change).
+        "reason": "structural_change",
         "due_date": "2025-12-31",
     }
     updated = ra.put(url, json=body).json

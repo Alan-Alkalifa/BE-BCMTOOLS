@@ -425,7 +425,9 @@ def upcoming(kind: str, user: User) -> list[SignoffRow]:
 HISTORY_ACTIONS = ("approved", "returned", "submitted", "reassigned", "on_behalf")
 
 
-def history(kind: str, user: User, action: str | None = None) -> list[RaSignoffEvent]:
+def history(
+    kind: str, user: User, action: str | None = None, q: str | None = None
+) -> list[RaSignoffEvent]:
     """The user's own sign-off actions and those taken for them by BCM (an approval on their
     behalf, their step given to someone else), newest first. `action`: one of HISTORY_ACTIONS;
     "on_behalf" is an approval given for the user."""
@@ -438,6 +440,13 @@ def history(kind: str, user: User, action: str | None = None) -> list[RaSignoffE
         .where(RaLocation.kind == kind, db.or_(mine, for_me))
         .order_by(RaSignoffEvent.created_at.desc(), RaSignoffEvent.id.desc())
     )
+    if q:
+        term = f"%{q}%"
+        query = query.where(
+            RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
+            | RaAssessment.ref_no.ilike(term)
+        )
     if action == "on_behalf":
         query = query.where(RaSignoffEvent.action == "approved", for_me)
     elif action == "approved":
