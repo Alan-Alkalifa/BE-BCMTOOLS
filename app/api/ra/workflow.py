@@ -67,7 +67,14 @@ def _filters() -> monitoring.Filters:
         reason=request.args.get("reason") if request.args.get("reason") in REASONS else None,
         date_from=_parse_date(date_from),
         date_to=_parse_date(date_to),
+        ids=_ids(request.args.get("ids")),
     )
+
+
+def _ids(value: str | None) -> tuple[int, ...] | None:
+    """`ids=12,15`: only these buildings (the List tab's ticked rows)."""
+    ids = tuple(int(part) for part in (value or "").split(",") if part.strip().isdigit())
+    return ids or None
 
 
 def _ref(assessment) -> dict | None:
@@ -97,7 +104,7 @@ def _ref(assessment) -> dict | None:
 
 def _location(row: monitoring.LocationRow) -> dict:
     return {
-        "location": pick(row.location, ("id", "code", "kind", "name", "region")),
+        "location": pick(row.location, ("id", "code", "kind", "name", "region", "area")),
         "approved": _ref(row.approved),
         "open": _ref(row.open),
         "assessment_count": row.count,

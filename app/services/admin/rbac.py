@@ -225,7 +225,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         30,
         "scca.access",
     ),
-    ("ra", "RA", "i-lucide-building-2", None, None, 30, None),
+    ("ra", "RA HO", "i-lucide-building-2", None, None, 30, None),
     (
         "ra.monitoring",
         "Monitoring",

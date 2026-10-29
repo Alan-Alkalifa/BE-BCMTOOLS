@@ -44,7 +44,7 @@ from ..admin import rbac
 from ..auth import users as user_service
 from ..scca.demo import _add_working, _at_nine, _sub_working
 from ..scca.workdays import local_today, now_utc
-from . import assessments, crisis, locations, signoff
+from . import assessments, crisis, locations, regions, signoff
 from .formula import active_version
 
 PREFIX = "DEMO "
@@ -194,6 +194,25 @@ def _users(ctx: Context, password: str | None) -> None:
     db.session.commit()
 
 
+# The demo branches' areas in the sample region directory (regions.SAMPLE).
+DEMO_AREAS = {
+    "D07": "Network - Jabar & Jateng Region - Jabar Area II",
+    "D08": "Network - Jabar & Jateng Region - Jabar Area I",
+    "D10": "Jakarta Region Area I",
+}
+
+
+def _branch_area(key: str) -> dict:
+    """A demo branch's region and area: its own in the sample directory, else the first area
+    of whatever directory was imported. An empty directory gets the sample."""
+    if not regions.units():
+        regions.replace(regions.sample_rows())
+    pairs = [(item["region"], area["area"]) for item in regions.tree() for area in item["areas"]]
+    wanted = DEMO_AREAS.get(key)
+    region, area = next((pair for pair in pairs if pair[1] == wanted), pairs[0])
+    return {"region": region, "area": area}
+
+
 def _place(ctx: Context, key: str, kind: str, name: str, address: dict, pin: tuple) -> RaLocation:
     """Added by the BCM officer and, unless a case says otherwise, approved by the BCM head."""
     location = locations.create(
@@ -203,6 +222,7 @@ def _place(ctx: Context, key: str, kind: str, name: str, address: dict, pin: tup
             latitude=pin[0],
             longitude=pin[1],
             **address,
+            **(_branch_area(key) if kind == "branch" else {}),
         ),
         ctx.users["officer"],
     )

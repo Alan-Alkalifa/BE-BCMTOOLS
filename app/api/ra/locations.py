@@ -16,7 +16,7 @@ from ...schemas.ra import (
     RecoveryTeamIn,
     RejectIn,
 )
-from ...services.ra import locations
+from ...services.ra import locations, regions
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE, APPROVE
 from .. import api_bp
 from .common import (
@@ -72,6 +72,14 @@ def ra_list_locations():
         total=page.total,
         pages=page.pages,
     )
+
+
+@api_bp.get("/ra/regions")
+@require_permission(*ANY_ACCESS)
+def ra_regions():
+    """The region directory for a branch's Region and Area: each region (Sub Directorate) with
+    its head and its areas (Groups). Empty until it is imported or LDAP is connected."""
+    return jsonify(items=regions.tree())
 
 
 @api_bp.get("/ra/locations/provinces")

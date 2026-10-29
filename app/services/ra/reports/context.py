@@ -23,7 +23,8 @@ WIB_OFFSET = timedelta(hours=7)
 
 # The sign-off boxes of LRP (front): heading, and who signs (the workbook's designation).
 HISTORY_ACTIONS = {"submitted": "Submitted", "approved": "Approved", "returned": "Returned"}
-STATUS_LABELS = {"draft": "Draft", "in_signoff": "In sign-off", "approved": "Approved"}
+# As SCCA says them (the app uses the same words).
+STATUS_LABELS = {"draft": "Draft", "in_signoff": "In approval", "approved": "Final"}
 RECOVERY_TEAM_LABELS = {
     "location_recovery_team": ("Location Recovery Team", 1),
     "damage_assessment_team": ("Damage Assessment Team (DAT)", 2),

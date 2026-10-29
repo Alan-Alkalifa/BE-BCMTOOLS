@@ -26,7 +26,7 @@ from ...schemas.ra import (
 )
 from ..admin import audit
 from ..common import blank
-from . import divisions
+from . import divisions, regions
 from .access import APPROVE, is_manager
 
 
@@ -147,6 +147,8 @@ def create(data: LocationCreate, user: User | None) -> RaLocation:
     _check_name(data.kind, data.name)
     _check_pin(data.latitude, data.longitude)
     location = RaLocation(**data.model_dump(), created_by=user, updated_by=user)
+    # A branch's region and area come from the region directory (regions.py).
+    regions.apply(location, data.model_fields_set, required=True)
     location.code = next_code(data.kind)
     # A new building waits for someone else's approval (four-eyes).
     _request(location, "register", user)
@@ -182,6 +184,7 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
         _audit(location, "ra.building_approval_withdrawn", user, action="deactivate")
     for field in fields:
         setattr(location, field, getattr(data, field))
+    regions.apply(location, fields, required=False)
     return _save(location, user)
 
 

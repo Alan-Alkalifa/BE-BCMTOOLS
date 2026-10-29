@@ -1,7 +1,7 @@
 """RA Monitoring (overview, renewals, register, bottlenecks) and the Approval lists."""
 
 import io
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import openpyxl
 import pytest
@@ -211,15 +211,38 @@ def test_excel_exports(ra, portfolio):
     assert response.mimetype.endswith("spreadsheetml.sheet")
     assert "ra_register_head_office_all_all.xlsx" in response.headers["Content-Disposition"]
     sheet = openpyxl.load_workbook(io.BytesIO(response.data)).active
-    assert sheet["A1"].value == "RA List"
+    assert sheet["A1"].value == "RA HO List"
     assert sheet["A2"].value == "Filters: Status none"
-    assert (sheet["A5"].value, sheet["B5"].value) == ("Building ID", "Building")
+    headers = [cell.value for cell in sheet[5]]
+    assert headers == [
+        "Building ID", "Building", "Region", "RA", "Period", "Reason", "Assessment date",
+        "Status", "Waiting for", "Highest residual", "Final on", "Renewal date", "LIC",
+    ]  # fmt: skip
+    assert "RAs" not in headers
     assert [sheet.cell(row, 2).value for row in range(6, sheet.max_row + 1)] == [
         "Graha",
         "Menara",
         "Sentraya",
     ]
     assert all(sheet.cell(row, 1).value.startswith("RA-HQ-") for row in range(6, sheet.max_row + 1))
+    # Statuses in SCCA's words; a building without an RA is one row with the RA left empty.
+    assert [sheet.cell(row, 8).value for row in range(6, 9)] == ["In approval", "Draft", None]
+
+    # The ticked buildings only, with every RA of each: Griya's final RA and its renewal draft.
+    griya = portfolio["approved"]["location"]["id"]
+    picked = ra.get(f"{MONITORING}/register.xlsx?ids={griya}")
+    sheet = openpyxl.load_workbook(io.BytesIO(picked.data)).active
+    assert sheet["A2"].value == "Filters: 1 selected"
+    rows = [[cell.value for cell in row] for row in sheet.iter_rows(min_row=6)]
+    assert [(row[1], row[3], row[7]) for row in rows] == [
+        ("Griya", portfolio["renewal"]["ref_no"], "Draft"),
+        ("Griya", portfolio["approved"]["ref_no"], "Final"),
+    ]
+    # Dates are Excel dates, not text.
+    final = rows[1]
+    assert isinstance(final[6], datetime) and isinstance(final[10], datetime)
+    assert isinstance(final[11], datetime)
+    assert sheet.cell(7, 7).number_format == "d mmm yyyy"
     stuck = openpyxl.load_workbook(io.BytesIO(ra.get(f"{MONITORING}/bottlenecks.xlsx").data))
     assert stuck.active["A6"].value == portfolio["pending"]["ref_no"]
     renewals = ra.get(f"{MONITORING}/renewals.xlsx")

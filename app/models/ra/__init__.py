@@ -78,6 +78,7 @@ from .location import (
     RaDivision,
     RaLocation,
     RaLocationCounter,
+    RaNetworkUnit,
     RaOccupantUnit,
     RaRecoveryTeamMember,
 )
@@ -118,6 +119,7 @@ __all__ = [
     "RESIDUAL_IMPACTS",
     "RESIDUAL_INPUTS",
     "RaAssessment",
+    "RaNetworkUnit",
     "RaAttachment",
     "RaCallTreeEntry",
     "RaContact",

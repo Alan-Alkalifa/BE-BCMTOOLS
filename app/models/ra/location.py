@@ -47,7 +47,11 @@ class RaLocation(db.Model):
     city: Mapped[str | None] = mapped_column(String(255))
     district: Mapped[str | None] = mapped_column(String(255))
     zip_code: Mapped[str | None] = mapped_column(String(16))
+    # A branch's place in the Network organisation (the region directory, RaNetworkUnit):
+    # directorate, region (the Sub Directorate) and area (the Group).
+    directorate: Mapped[str | None] = mapped_column(String(255))
     region: Mapped[str | None] = mapped_column(String(255))
+    area: Mapped[str | None] = mapped_column(String(255))
     # The building's pin on the map (WGS 84). Both are set, or neither. Six decimals is ~10 cm.
     latitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
     longitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
@@ -115,6 +119,27 @@ class RaContact(db.Model):
     group_name: Mapped[str | None] = mapped_column(String(255))
     floor: Mapped[str | None] = mapped_column(String(32))
     address: Mapped[str | None] = mapped_column(Text)
+
+
+class RaNetworkUnit(db.Model):
+    """One unit of the Network organisation that branches belong to, as the DataRegion sheet
+    (and, in production, LDAP) lists it: Directorate › Sub Directorate (the region) › Group
+    (the area), with its organisation level (D-1 heads a region, D-2 an area), its head and the
+    office and city the head works from. Filled by `flask ra import-regions`; the LDAP API
+    integration replaces that in production (services/ra/regions.py)."""
+
+    __tablename__ = "ra_network_units"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    seq: Mapped[int] = mapped_column(Integer, default=0)
+    directorate: Mapped[str] = mapped_column(String(255))
+    sub_directorate: Mapped[str] = mapped_column(String(255), index=True)
+    # Empty for the region's own row (its head, level D-1).
+    group_name: Mapped[str | None] = mapped_column(String(255))
+    org_level: Mapped[str | None] = mapped_column(String(16))
+    head_name: Mapped[str | None] = mapped_column(String(255))
+    office: Mapped[str | None] = mapped_column(String(255))
+    city: Mapped[str | None] = mapped_column(String(255))
 
 
 class RaDivision(db.Model):

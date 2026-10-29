@@ -356,3 +356,27 @@ def ra_reset_demo():
         f"Removed {removed['locations']} demo places, {removed['assessments']} RAs and "
         f"{removed['incidents']} incidents."
     )
+
+
+@ra_group.command(
+    "import-regions",
+    help="Fill the region directory from the DataRegion workbook (until LDAP is connected).",
+)
+@click.argument("path", required=False, type=click.Path(exists=True, dir_okay=False))
+@click.option(
+    "--sample", is_flag=True, help="Load the structure of the sheet, without names, instead."
+)
+def ra_import_regions(path: str | None, sample: bool):
+    from .errors import ValidationFailed
+    from .services.ra import regions
+
+    if bool(path) == sample:
+        raise click.UsageError("Give the DataRegion workbook, or --sample.")
+    try:
+        rows = regions.sample_rows() if sample else regions.rows_from_workbook(path)
+    except ValidationFailed as error:
+        raise click.ClickException(next(iter(error.details.values()))) from error
+    regions.replace(rows)
+    areas = sum(1 for row in rows if row["group_name"])
+    names = len({row["sub_directorate"] for row in rows})
+    click.echo(f"Region directory: {names} regions and {areas} areas.")
