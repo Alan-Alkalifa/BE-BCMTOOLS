@@ -546,7 +546,7 @@ def publish(version: RaFormulaVersion, actor: User | None) -> RaFormulaVersion:
     kind and the previous one retires."""
     _editable(version)
     if version.requested_by_id is None:
-        raise Conflict("Request the publish first; someone else then approves it.")
+        raise Conflict("Request the publish first. Someone else then approves it.")
     if actor is not None and actor.id == version.requested_by_id:
         raise Forbidden("You requested this publish, so someone else must approve it.")
     found = problems(version)

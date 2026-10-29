@@ -537,7 +537,7 @@ def seed(signer_email: str, password: str | None = None) -> dict:
             radius_m=10000,
             description="Gempa M5,1; retakan di dinding lantai 2 kantor cabang.",
             started_at=now_utc() - timedelta(hours=1),
-            note="Declared by the BCM officer (demo); waiting for approval.",
+            note="Declared by the BCM officer (demo). Waiting for approval.",
         ),
         ctx.users["officer"],
     )

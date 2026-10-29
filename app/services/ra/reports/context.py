@@ -87,7 +87,7 @@ class Signoff:
         if self.on_behalf:
             stamp += f", by {self.approved_by} on their behalf"
             if self.has_evidence:
-                stamp += "; evidence attached"
+                stamp += ". Evidence attached"
         return stamp
 
 
