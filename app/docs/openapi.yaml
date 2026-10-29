@@ -5779,6 +5779,11 @@ components:
           allOf:
             - $ref: "#/components/schemas/RaAssessmentSummary"
           nullable: true
+        final_assessment:
+          allOf:
+            - $ref: "#/components/schemas/RaAssessmentSummary"
+          nullable: true
+          description: Its last final (approved) RA; Annual review renews it.
         updated_at: { type: string, format: date-time }
 
     RaLocationDetail:

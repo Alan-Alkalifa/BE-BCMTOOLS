@@ -336,12 +336,15 @@ def location_approval(location: RaLocation) -> dict:
 
 def location_summary(location: RaLocation) -> dict:
     latest = location.assessments[0] if location.assessments else None
+    # Its last final RA: New assessment offers Annual review only for a building that has one.
+    final = next((row for row in location.assessments if row.status == "approved"), None)
     return {
         **pick(location, LOCATION_FIELDS),
         "approval": location_approval(location),
         "approval_can": locations.approval_actions(location, current_user(), current_permissions()),
         "assessment_count": len(location.assessments),
         "latest_assessment": summary(latest) if latest else None,
+        "final_assessment": summary(final) if final else None,
         "updated_at": json_value(location.updated_at),
     }
 

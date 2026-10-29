@@ -6,7 +6,7 @@ from datetime import datetime
 import pytest
 
 from app.extensions import db
-from app.models.ra import KIND_INPUTS, NOT_APPLICABLE, RaLocation
+from app.models.ra import KIND_INPUTS, NOT_APPLICABLE, RaAssessment, RaLocation
 from app.services.ra.calculator import (
     hazard_issues,
     hazard_warnings,
@@ -469,3 +469,18 @@ def test_the_register_sorts_by_a_column(ra):
     # The pickers (no page) stay in name order.
     picked = ra.get(f"{LOCATIONS}?kind=head_office").json["items"]
     assert [row["name"] for row in picked] == ["Menara A", "Menara B", "Menara C"]
+
+
+def test_a_building_says_which_ra_is_final(ra):
+    """The pickers know whether a building has a final RA (Annual review renews it) or any RA
+    (then it isn't a new building)."""
+    location = approve_location(ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara F"}).json)
+    item = ra.get(f"{LOCATIONS}?kind=head_office").json["items"][0]
+    assert (item["assessment_count"], item["final_assessment"]) == (0, None)
+    draft = create(ra, location_id=location["id"])
+    item = ra.get(f"{LOCATIONS}?kind=head_office").json["items"][0]
+    assert item["latest_assessment"]["id"] == draft["id"] and item["final_assessment"] is None
+    db.session.get(RaAssessment, draft["id"]).status = "approved"
+    db.session.commit()
+    item = ra.get(f"{LOCATIONS}?kind=head_office").json["items"][0]
+    assert item["final_assessment"]["ref_no"] == draft["ref_no"]
