@@ -3,10 +3,16 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
-from ...models.ra import REASONS, SIGNOFF_ROLES
-from .types import Long, Medium, Rating, Schema, text
+from ...models.ra import REASONS
+from .types import HazardText, Medium, Rating, Schema, text
+
+# A sign-off step code (RA configuration > Sign-off steps), e.g. prepared_by.
+StepCode = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=2, max_length=32, pattern=r"^[a-z0-9_]+$"),
+]
 
 
 class RatingIn(Schema):
@@ -19,13 +25,13 @@ class RatingIn(Schema):
     human: Rating = None
     reputation: Rating = None
     infrastructure: Rating = None
-    mitigation: Long | None = None
+    mitigation: HazardText | None = None
     residual_probability: Rating = None
     residual_monetary: Rating = None
     residual_human: Rating = None
     residual_reputation: Rating = None
     residual_infrastructure: Rating = None
-    action_plan: Long | None = None
+    action_plan: HazardText | None = None
     cim_ref_no: Medium | None = None
 
 
@@ -34,10 +40,11 @@ class RatingsIn(Schema):
 
 
 class SignoffIn(Schema):
-    """Who signs a role: a BCM Tools user (users.id). Their designation is their job title in
-    the user directory. Approvals are given through the sign-off endpoints, not here."""
+    """Who signs a step (its code in the RA's configuration version): a BCM Tools user
+    (users.id). Their designation is their job title in the user directory. Approvals are given
+    through the sign-off endpoints, not here."""
 
-    role: Literal[SIGNOFF_ROLES]
+    role: StepCode
     signer_id: int | None = None
 
 

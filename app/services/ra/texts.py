@@ -6,10 +6,13 @@ default below, so versions seeded before a text existed still show one.
 
 from __future__ import annotations
 
-from ...models import RaFormulaVersion
-from ...models.ra import KIND_SIGNOFF_ROLES
+from dataclasses import dataclass
 
-# Each sign-off role's label (the heading of the sign-off box) and title (who signs it).
+from ...extensions import db
+from ...models import RaFormulaVersion
+from ...models.ra import KIND_SIGNOFF_ROLES, SIGNER_MODES
+
+# Each default sign-off step's label (the heading of the sign-off box) and title (who signs it).
 DEFAULT_ROLES: dict[str, dict[str, tuple[str, str]]] = {
     "head_office": {
         "prepared_by": ("Prepared by", "Location Incident Coordinator (LIC)"),
@@ -94,36 +97,109 @@ def texts(version: RaFormulaVersion) -> dict[str, str | None]:
     return {field: text(version, field) for field in TEXT_FIELDS}
 
 
-def roles(version: RaFormulaVersion) -> list[dict]:
-    """The version's sign-off roles in order, each with its label and title."""
-    stored = version.signoff_roles or {}
-    rows = []
-    for role in KIND_SIGNOFF_ROLES[version.kind]:
-        label, title = DEFAULT_ROLES[version.kind][role]
-        saved = stored.get(role) or {}
-        rows.append(
-            {
-                "role": role,
-                "label": (saved.get("label") or "").strip() or label,
-                "title": (saved.get("title") or "").strip() or title,
-            }
+# The LIC prepares the RA and the LICOM reviews it (both picked on the Details tab).
+DEFAULT_MODES = {"prepared_by": "lic", "reviewed_by": "licom"}
+
+
+@dataclass(frozen=True)
+class Step:
+    """A sign-off step of a configuration version, in approval order."""
+
+    code: str
+    label: str
+    title: str
+    mandatory: bool = True
+    signer_mode: str = "chosen"
+    signer_roles: tuple[str, ...] = ()
+    report_box: int | None = None
+
+    def view(self) -> dict:
+        return {
+            "code": self.code,
+            # `role` is the code under its older name (assessments' sign-off rows use it).
+            "role": self.code,
+            "label": self.label,
+            "title": self.title,
+            "mandatory": self.mandatory,
+            "signer_mode": self.signer_mode,
+            "signer_roles": list(self.signer_roles),
+            "report_box": self.report_box,
+        }
+
+
+def default_steps(kind: str) -> list[Step]:
+    """The workbook's steps: every step required, one per sign-off box in order."""
+    return [
+        Step(
+            code=code,
+            label=DEFAULT_ROLES[kind][code][0],
+            title=DEFAULT_ROLES[kind][code][1],
+            signer_mode=DEFAULT_MODES.get(code, "chosen"),
+            report_box=index,
         )
-    return rows
+        for index, code in enumerate(KIND_SIGNOFF_ROLES[kind], start=1)
+    ]
+
+
+def _step(row: dict) -> Step:
+    mode = row.get("signer_mode")
+    box = row.get("report_box")
+    return Step(
+        code=str(row["code"]),
+        label=(row.get("label") or "").strip() or str(row["code"]),
+        title=(row.get("title") or "").strip(),
+        mandatory=bool(row.get("mandatory", True)),
+        signer_mode=mode if mode in SIGNER_MODES else "chosen",
+        signer_roles=tuple(row.get("signer_roles") or ()),
+        report_box=int(box) if box else None,
+    )
+
+
+def steps(version: RaFormulaVersion) -> list[Step]:
+    """The version's sign-off steps in approval order (the defaults when none are stored)."""
+    stored = version.signoff_steps
+    if not stored:
+        return default_steps(version.kind)
+    return [_step(row) for row in stored if row.get("code")]
+
+
+def step(version: RaFormulaVersion, code: str | None) -> Step | None:
+    return next((row for row in steps(version) if row.code == code), None)
+
+
+def step_codes(kind: str) -> set[str]:
+    """Every step code of the kind's versions (to filter the approval lists by step)."""
+    codes = {step.code for step in default_steps(kind)}
+    for version in db.session.scalars(db.select(RaFormulaVersion).filter_by(kind=kind)):
+        codes.update(step.code for step in steps(version))
+    return codes
+
+
+def roles(version: RaFormulaVersion) -> list[dict]:
+    """The version's sign-off steps as the API shows them."""
+    return [row.view() for row in steps(version)]
+
+
+def _fallback(kind: str, role: str) -> tuple[str, str]:
+    if role in DEFAULT_ROLES.get(kind, {}):
+        return DEFAULT_ROLES[kind][role]
+    return role.replace("_", " ").capitalize(), ""
 
 
 def role_title(version: RaFormulaVersion, role: str | None) -> str | None:
-    """Who signs the role (e.g. "Location Incident Coordinator (LIC)"), as monitoring shows it."""
+    """Who signs the step (e.g. "Location Incident Coordinator (LIC)"), as monitoring shows it."""
     if role is None:
         return None
-    for row in roles(version):
-        if row["role"] == role:
-            return row["title"]
-    return role.replace("_", " ").capitalize()
+    found = step(version, role)
+    if found is not None:
+        return found.title or found.label
+    label, title = _fallback(version.kind, role)
+    return title or label
 
 
 def role_label(version: RaFormulaVersion, role: str) -> tuple[str, str]:
-    """(label, title) of a role, e.g. ("Prepared by", "Location Incident Coordinator (LIC)")."""
-    for row in roles(version):
-        if row["role"] == role:
-            return row["label"], row["title"]
-    return role.replace("_", " ").capitalize(), ""
+    """(label, title) of a step, e.g. ("Prepared by", "Location Incident Coordinator (LIC)")."""
+    found = step(version, role)
+    if found is not None:
+        return found.label, found.title
+    return _fallback(version.kind, role)

@@ -9,7 +9,6 @@ from ...models import RaFormulaVersion
 from ...models.ra import (
     GUIDE_SCALES,
     KIND_INPUTS,
-    KIND_SIGNOFF_ROLES,
     KINDS,
     LEVELS,
     RATING_TEXT_FIELDS,
@@ -38,8 +37,9 @@ def formula_payload(version) -> dict:
         "status": version.status,
         "levels": list(LEVELS),
         "inputs": list(KIND_INPUTS[version.kind]),
-        "signoff_roles": list(KIND_SIGNOFF_ROLES[version.kind]),
-        "signoff_role_labels": texts.roles(version),
+        # The sign-off steps in approval order (RA configuration > Sign-off steps).
+        "signoff_roles": [step.code for step in texts.steps(version)],
+        "signoff_steps": texts.roles(version),
         "signoff_statement_en": words["signoff_statement_en"],
         "risk_summary_note_en": words["risk_summary_note_en"],
         "hazard_intro": words["hazard_intro"],

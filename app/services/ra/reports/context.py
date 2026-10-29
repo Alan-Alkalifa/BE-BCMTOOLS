@@ -12,12 +12,12 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from ....models import RaAssessment
-from ....models.ra import KIND_INPUTS, KIND_SIGNOFF_ROLES, LEVELS, NOT_APPLICABLE, REASONS
+from ....models.ra import KIND_INPUTS, LEVELS, NOT_APPLICABLE, REASONS
 from ...scca.workdays import now_utc
 from ..assessments import evaluate
 from ..calculator import HazardResult, Issue
 from ..formula import load_config
-from ..texts import role_label, text
+from ..texts import role_label, steps, text
 
 WIB_OFFSET = timedelta(hours=7)
 
@@ -61,6 +61,10 @@ class Signoff:
     comment: str | None
     is_current: bool
     has_evidence: bool = False
+    # Its box on the Excel report (1-4), or None when it is not on the form.
+    box: int | None = None
+    # An optional step without a signer is skipped: "Not required" on the reports.
+    skipped: bool = False
 
     @property
     def on_behalf(self) -> bool:
@@ -239,14 +243,16 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
     current = assessment.current_signoff_role if assessment.status == "in_signoff" else None
     rows_by_role = {row.role: row for row in assessment.signoffs}
     signoffs = []
-    for role in KIND_SIGNOFF_ROLES[kind]:
-        heading, title = role_label(version, role)
+    for step in steps(version):
+        role, heading, title = step.code, step.label, step.title
         row = rows_by_role.get(role)
         signoffs.append(
             Signoff(
                 role=role,
                 heading=heading,
                 role_title=title,
+                box=step.report_box,
+                skipped=not step.mandatory and (row is None or row.signer_id is None),
                 name=row.name if row else None,
                 designation=(row.designation if row else None) or None,
                 signed_on=row.signed_on if row else None,

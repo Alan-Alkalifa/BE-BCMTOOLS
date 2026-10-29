@@ -24,7 +24,7 @@ from ...extensions import db
 
 class RaFormulaVersion(db.Model):
     """One RA configuration version of a kind (RA or RA Branch): hazards and guides, sign-off
-    role titles, statements and notes. Per kind one is active (`is_active`, status "active"), at
+    steps, statements and notes. Per kind one is active (`is_active`, status "active"), at
     most one is a draft and the others are retired. An assessment keeps its version."""
 
     __tablename__ = "ra_formula_versions"
@@ -50,9 +50,10 @@ class RaFormulaVersion(db.Model):
     risk_summary_note_en: Mapped[str | None] = mapped_column(Text)
     hazard_intro: Mapped[str | None] = mapped_column(Text)
     type_description: Mapped[str | None] = mapped_column(Text)
-    # {role: {"label": "Prepared by", "title": "Location Incident Coordinator (LIC)"}}.
-    # JSON without DEFAULT (MySQL); NULL or a missing role uses the default titles.
-    signoff_roles: Mapped[dict | None] = mapped_column(JSON)
+    # The sign-off steps in approval order (services/ra/texts.py): [{"code", "label", "title",
+    # "mandatory", "signer_mode", "signer_roles", "report_box"}]. JSON without DEFAULT (MySQL);
+    # NULL uses the workbook's default steps.
+    signoff_steps: Mapped[list | None] = mapped_column(JSON)
     based_on_id: Mapped[int | None] = mapped_column(
         ForeignKey("ra_formula_versions.id", ondelete="SET NULL")
     )
@@ -143,3 +144,21 @@ class RaMitigationExample(db.Model):
     sort_order: Mapped[int] = mapped_column(Integer)
     area: Mapped[str] = mapped_column(String(255))
     example: Mapped[str] = mapped_column(Text)
+
+
+class RaStepSigner(db.Model):
+    """The live default or fixed signer of a sign-off step, per kind and step code (picked on
+    Administration > RA configuration > Sign-off steps). Not versioned, like SCCA's."""
+
+    __tablename__ = "ra_step_signers"
+    __table_args__ = (UniqueConstraint("kind", "step_code", name="uq_ra_step_signers_kind_code"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    step_code: Mapped[str] = mapped_column(String(32))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    user = relationship("User", foreign_keys=[user_id])
+    updated_by = relationship("User", foreign_keys=[updated_by_id])

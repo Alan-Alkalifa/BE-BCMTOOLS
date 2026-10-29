@@ -1,12 +1,13 @@
-"""Bodies of Administration > RA configuration: versions (hazards and guides, sign-off roles,
+"""Bodies of Administration > RA configuration: versions (hazards and guides, sign-off steps,
 statements and notes), the division list and the reminder rules."""
 
 from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
-from ...models.ra import CRITICAL_RATINGS, GUIDE_SCALES, KINDS, MTD_BANDS
+from ...models.ra import CRITICAL_RATINGS, GUIDE_SCALES, KINDS, MTD_BANDS, SIGNER_MODES
 from ..scca.assessment import EmailText
+from .assessment import StepCode
 from .types import Long, Name, Schema, text
 
 VersionCode = Annotated[
@@ -74,14 +75,27 @@ class MitigationExamplesIn(Schema):
     examples: list[MitigationExampleIn] = Field(max_length=100)
 
 
-class RoleIn(Schema):
-    role: text(40, min_length=1)
+class StepIn(Schema):
+    """A sign-off step, like SCCA's: its box heading (label) and who signs (title), whether it
+    is required, who picks the signer, the roles that may sign and its box on the report."""
+
+    code: StepCode
     label: Label
     title: Label
+    mandatory: bool = True
+    signer_mode: Literal[SIGNER_MODES] = "chosen"
+    signer_roles: list[text(64)] = Field(default_factory=list, max_length=20)
+    report_box: int | None = Field(default=None, ge=1, le=4)
 
 
-class RolesIn(Schema):
-    roles: list[RoleIn] = Field(min_length=1, max_length=10)
+class StepsIn(Schema):
+    steps: list[StepIn] = Field(min_length=1, max_length=10)
+
+
+class SignerIn(Schema):
+    """The live default or fixed signer of a step (users.id); null clears it."""
+
+    user_id: int | None = None
 
 
 class TextsIn(Schema):

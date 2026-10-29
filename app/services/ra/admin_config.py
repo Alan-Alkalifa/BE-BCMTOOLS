@@ -3,7 +3,7 @@ four-eyes publish and the changes against the version it was copied from.
 
 - Per kind one version is active, at most one is a draft, the others are retired.
 - A draft starts as a full copy of the active version of its kind: hazard groups and hazards,
-  rating guides, mitigation examples, risk matrix, sign-off role titles and the texts. Only the
+  rating guides, mitigation examples, risk matrix, sign-off steps and the texts. Only the
   draft can be edited; any edit withdraws a publish request.
 - Publishing takes two people: one with `ra.config.manage` requests it, another with
   `ra.config.publish` approves it. The active version of the kind then retires.
@@ -13,7 +13,11 @@ four-eyes publish and the changes against the version it was copied from.
 
 Every change is in the audit log: ra.config_draft_started, ra.config_changed,
 ra.config_publish_requested, ra.config_publish_withdrawn, ra.config_published,
-ra.config_discarded.
+ra.config_discarded, ra.signer_default_changed.
+
+The sign-off steps are like SCCA's: added, removed and reordered per version, each required or
+optional, with who picks the signer (texts.Step). The live default and fixed signers are not
+versioned: they are picked per kind and step code (signers.py).
 """
 
 from __future__ import annotations
@@ -34,23 +38,31 @@ from ...models import (
     RaRatingGuide,
     RaRiskMatrix,
     RaSettings,
+    Role,
     User,
 )
-from ...models.ra import GUIDE_SCALES, KIND_SIGNOFF_ROLES
+from ...models.ra import GUIDE_SCALES, REPORT_BOXES, TEAM_SIGNER_MODES
 from ...schemas.ra import (
     GuidesIn,
     HazardsIn,
     MitigationExamplesIn,
-    RolesIn,
     SettingsIn,
+    StepsIn,
     TextsIn,
     VersionUpdate,
 )
 from ..admin import audit
-from . import texts
+from . import signers, texts
 from .formula import active_version
 
 KIND_TITLES = {"head_office": "RA", "branch": "RA Branch"}
+SIGNER_MODE_NAMES = {
+    "chosen": "Chosen",
+    "default": "Default",
+    "fixed": "Fixed",
+    "lic": "The LIC",
+    "licom": "The LICOM",
+}
 
 
 def _now() -> datetime:
@@ -211,7 +223,7 @@ def copy_version(source: RaFormulaVersion, code: str, name: str) -> RaFormulaVer
         status="draft",
         is_active=False,
         based_on=source,
-        signoff_roles=dict(source.signoff_roles or {}) or None,
+        signoff_steps=[dict(row) for row in source.signoff_steps] if source.signoff_steps else None,
         **{field: getattr(source, field) for field in texts.TEXT_FIELDS},
     )
     categories = {}
@@ -421,17 +433,52 @@ def set_mitigation_examples(
     return version
 
 
-def set_roles(version: RaFormulaVersion, data: RolesIn, actor: User | None):
-    """The label and title of each sign-off role. The roles and their order are fixed."""
+def set_steps(version: RaFormulaVersion, data: StepsIn, actor: User | None):
+    """The sign-off steps in approval order, like SCCA's: added, removed, reordered and renamed;
+    each required or optional (the last is always required), who picks its signer, the roles
+    that may sign and its box on the Excel report."""
     _editable(version)
-    expected = list(KIND_SIGNOFF_ROLES[version.kind])
-    sent = [row.role for row in data.roles]
-    if sorted(sent) != sorted(expected):
-        raise ValidationFailed({"roles": f"Send each of these roles once: {', '.join(expected)}."})
-    stored = {row.role: {"label": row.label, "title": row.title} for row in data.roles}
-    if stored != (version.signoff_roles or {}):
-        version.signoff_roles = stored
-        _changed(version, actor, "roles")
+    errors: dict[str, str] = {}
+    codes = [step.code for step in data.steps]
+    if len(set(codes)) != len(codes):
+        errors["steps"] = "Use each step code once."
+    boxes = [step.report_box for step in data.steps if step.report_box is not None]
+    if len(set(boxes)) != len(boxes):
+        errors["steps"] = "Put one step in each report box."
+    if not data.steps[-1].mandatory:
+        errors[f"steps.{len(data.steps) - 1}.mandatory"] = "The last step is always required."
+    known = set(db.session.scalars(db.select(Role.code)))
+    most = REPORT_BOXES[version.kind]
+    seen_team: set[str] = set()
+    for index, step in enumerate(data.steps):
+        unknown = sorted(set(step.signer_roles) - known)
+        if unknown:
+            errors[f"steps.{index}.signer_roles"] = "Unknown roles: " + ", ".join(unknown) + "."
+        if step.report_box is not None and step.report_box > most:
+            errors[f"steps.{index}.report_box"] = f"The report has {most} sign-off boxes."
+        if step.signer_mode in TEAM_SIGNER_MODES:
+            if step.signer_mode in seen_team:
+                member = step.signer_mode.upper()
+                errors[f"steps.{index}.signer_mode"] = f"The {member} signs one step only."
+            seen_team.add(step.signer_mode)
+    if errors:
+        raise ValidationFailed(errors)
+    before = texts.roles(version)
+    stored = [
+        {
+            "code": step.code,
+            "label": step.label,
+            "title": step.title,
+            "mandatory": step.mandatory,
+            "signer_mode": step.signer_mode,
+            "signer_roles": list(dict.fromkeys(step.signer_roles)),
+            "report_box": step.report_box,
+        }
+        for step in data.steps
+    ]
+    version.signoff_steps = stored
+    if texts.roles(version) != before:
+        _changed(version, actor, "steps", before=before, after=texts.roles(version))
     db.session.commit()
     return version
 
@@ -470,9 +517,17 @@ def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None
     values: dict[tuple[str, str, str], str | None] = {("Version", "", "Name"): version.name}
     for field, value in texts.texts(version).items():
         values[("Statements and notes", field, "Text")] = value
-    for row in texts.roles(version):
-        values[("Sign-off roles", row["role"], "Label")] = row["label"]
-        values[("Sign-off roles", row["role"], "Title")] = row["title"]
+    for index, row in enumerate(texts.steps(version), start=1):
+        item = row.code
+        values[("Sign-off steps", item, "Order")] = str(index)
+        values[("Sign-off steps", item, "Label")] = row.label
+        values[("Sign-off steps", item, "Title")] = row.title
+        values[("Sign-off steps", item, "Required")] = "Yes" if row.mandatory else "No"
+        values[("Sign-off steps", item, "Signer")] = SIGNER_MODE_NAMES[row.signer_mode]
+        values[("Sign-off steps", item, "Who may sign")] = ", ".join(row.signer_roles) or None
+        values[("Sign-off steps", item, "Report box")] = (
+            str(row.report_box) if row.report_box else None
+        )
     for category in version.categories:
         item = category.code
         values[("Hazard groups", item, "Name")] = category.name
@@ -632,3 +687,84 @@ def set_settings(data: SettingsIn, actor: User | None) -> RaSettings:
         audit.record("ra.settings_updated", actor, target=row, detail={"changed": changed})
     db.session.commit()
     return row
+
+
+# --- live default and fixed signers (RA configuration > Sign-off steps) ---------------------
+
+
+def _user_view(user: User | None) -> dict | None:
+    if user is None:
+        return None
+    return {
+        "id": user.id,
+        "display_name": user.display_name,
+        "email": user.email,
+        "job_title": user.job_title,
+        "department": user.department,
+    }
+
+
+def signer_steps(kind: str) -> list[dict]:
+    """The default and fixed steps of the kind's active and draft versions, with their live
+    signer."""
+    live = signers.live_signers(kind)
+    rows: dict[str, dict] = {}
+    for version in filter(None, (active_version(kind), draft_version(kind))):
+        for step in texts.steps(version):
+            if step.signer_mode not in ("default", "fixed"):
+                continue
+            entry = rows.setdefault(
+                step.code,
+                {
+                    "code": step.code,
+                    "label": step.label,
+                    "title": step.title,
+                    "signer_mode": step.signer_mode,
+                    "signer_roles": list(step.signer_roles),
+                    "versions": [],
+                },
+            )
+            entry["versions"].append({"code": version.code, "status": version.status})
+            setting = live.get(step.code)
+            user = setting.user if setting else None
+            entry["signer"] = _user_view(user)
+            entry["problem"] = signers.step_problem(step, user, kind) if user else None
+            entry["updated_by"] = _name(setting.updated_by) if setting else None
+            entry["updated_at"] = _iso(setting.updated_at) if setting else None
+    return list(rows.values())
+
+
+def set_signer(kind: str, step_code: str, user_id: int | None, actor: User | None) -> dict:
+    """Pick (or clear) the live default or fixed signer of a step. Saved at once; applies to
+    every version of the kind."""
+    steps = {row["code"]: row for row in signer_steps(kind)}
+    if step_code not in steps:
+        raise ValidationFailed(
+            {"step": "Not a default or fixed step of the active or draft version."}
+        )
+    user = db.session.get(User, user_id) if user_id is not None else None
+    if user_id is not None and user is None:
+        raise ValidationFailed({"user_id": "Unknown user."})
+    if user is not None:
+        for version in filter(None, (active_version(kind), draft_version(kind))):
+            step = texts.step(version, step_code)
+            if step is None or step.signer_mode not in ("default", "fixed"):
+                continue
+            problem = signers.step_problem(step, user, kind)
+            if problem:
+                raise ValidationFailed({"user_id": problem})
+    previous = signers.live_signer(kind, step_code)
+    signers.set_live_signer(kind, step_code, user, actor)
+    audit.record(
+        "ra.signer_default_changed",
+        actor,
+        detail={
+            "kind": kind,
+            "step": step_code,
+            "mode": steps[step_code]["signer_mode"],
+            "from": _name(previous),
+            "to": _name(user),
+        },
+    )
+    db.session.commit()
+    return {row["code"]: row for row in signer_steps(kind)}[step_code]

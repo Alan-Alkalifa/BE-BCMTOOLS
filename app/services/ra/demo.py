@@ -28,7 +28,7 @@ from datetime import date, datetime, timedelta
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import AuditEvent, RaAssessment, RaCrisisEvent, RaLocation, Role, User
-from ...models.ra import KIND_INPUTS, KIND_SIGNOFF_ROLES
+from ...models.ra import KIND_INPUTS, KINDS
 from ...schemas.ra import (
     AssessmentCreate,
     CallTreeEntryIn,
@@ -356,7 +356,7 @@ def _signer(row: RaAssessment, role: str) -> User:
 def _sign_until(row: RaAssessment, stop_before: str | None = None) -> None:
     """Submit, then approve each step in order until `stop_before` (None: to the end)."""
     signoff.submit(row, assessments.evaluate(row).summary.complete, row.created_by)
-    for role in KIND_SIGNOFF_ROLES[row.location.kind]:
+    for role in signoff.signing_order(row):
         if role == stop_before:
             return
         user = _signer(row, role)
@@ -408,7 +408,7 @@ def seed(signer_email: str, password: str | None = None) -> dict:
         raise DemoError(f"No user {signer_email}. Pick a user who can sign in.")
     if "ra.access" not in rbac.permission_codes(signer):
         raise DemoError(f"{signer_email} has no RA access. Give them a role first.")
-    for kind in KIND_SIGNOFF_ROLES:
+    for kind in KINDS:
         if active_version(kind) is None:
             raise DemoError(f"No active RA configuration version for {kind}.")
 

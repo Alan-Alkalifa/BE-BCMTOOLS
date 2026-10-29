@@ -317,7 +317,9 @@ def _signoff_table(data: ReportData) -> Table:
     boxes = []
     for signoff in data.signoffs:
         lines = [f"<b>{escape(signoff.heading)},</b>"]
-        if signoff.stamp_lines:
+        if signoff.skipped:
+            lines.append('<font color="#595959">Not required</font>')
+        elif signoff.stamp_lines:
             stamp = "<br/>".join(escape(line) for line in signoff.stamp_lines)
             lines.append(f'<font color="#1F3864">{stamp}</font>')
         elif signoff.is_current:

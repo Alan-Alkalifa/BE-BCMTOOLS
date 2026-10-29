@@ -19,9 +19,10 @@ from openpyxl.styles import Alignment, Font, PatternFill
 
 from ...extensions import db
 from ...models import RaAssessment, RaLocation, RaSettings, RaSignoffEvent, User
-from ...models.ra import KIND_SIGNOFF_ROLES, LEVELS, REASONS
+from ...models.ra import LEVELS, REASONS
 from ..common import add_years
 from ..scca.workdays import local_today, now_utc, working_days_between
+from . import signoff, texts
 from .formula import active_version
 from .texts import role_title
 
@@ -277,7 +278,7 @@ def _signoff_row(assessment: RaAssessment, now: datetime) -> SignoffRow:
         and event.created_at >= assessment.submitted_at
     ]  # fmt: skip
     since = max(starts) if starts else assessment.submitted_at
-    order = KIND_SIGNOFF_ROLES[assessment.formula_version.kind]
+    order = signoff.signing_order(assessment)
     later = list(order[order.index(role) + 1 :]) if role in order else []
 
     working_days_waiting = working_days_between(since, now)
@@ -394,8 +395,10 @@ def step_averages(filters: Filters, now: datetime | None = None) -> list[RaStepA
         elif action in {"returned", "recalled"}:
             started.pop(assessment_id, None)
 
-    order = KIND_SIGNOFF_ROLES[filters.kind]
     version = active_version(filters.kind)
+    # The steps of the active version, then any other step that was approved in the period.
+    order = [step.code for step in texts.steps(version)] if version else []
+    order += [role for role in durations if role not in order]
     return [
         RaStepAverage(
             step=role,

@@ -107,6 +107,12 @@ def test_calculate_rejects_bad_input(ra):
     assert ra.post("/api/ra/calculate", json={"ratings": [{"code": "H99"}]}).status_code == 422
     bad = ra.post("/api/ra/calculate", json={"ratings": [{"code": "H01", "probability": 6}]})
     assert bad.status_code == 422
+    # A hazard's free text holds at most 3,000 characters.
+    for field in ("mitigation", "action_plan"):
+        long = ra.post("/api/ra/calculate", json={"ratings": [{"code": "H01", field: "x" * 3001}]})
+        assert long.status_code == 422, field
+        fits = ra.post("/api/ra/calculate", json={"ratings": [{"code": "H01", field: "x" * 3000}]})
+        assert fits.status_code == 200, field
 
 
 def test_locations_crud(ra):

@@ -84,7 +84,7 @@ def test_submit_needs_a_complete_assessment_and_every_signer(ra):
         "status": "Rate every hazard without open issues before submitting.",
         # Prepared by and Reviewed by already follow the LIC and LICOM picked at creation.
         **{
-            f"signoffs.{role}": "Choose who signs this role."
+            f"signoffs.{role}": "Choose who signs this step."
             for role in ("acknowledged_by_unit", "acknowledged_by_bcm")
         },
     }

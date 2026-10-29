@@ -32,6 +32,7 @@ from .ra import (
     RaSettings,
     RaSignoff,
     RaSignoffEvent,
+    RaStepSigner,
 )
 from .scca import (
     SccaAnswer,
@@ -84,6 +85,7 @@ __all__ = [
     "RaSettings",
     "RaSignoff",
     "RaSignoffEvent",
+    "RaStepSigner",
     "AuditEvent",
     "EmailOutbox",
     "Menu",

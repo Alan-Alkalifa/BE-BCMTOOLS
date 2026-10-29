@@ -18,15 +18,25 @@ KIND_INPUTS = {
 }
 RATING_TEXT_FIELDS = ("mitigation", "action_plan", "cim_ref_no")
 CONTACT_KINDS = ("floor_warden", "hospital", "police", "fire_brigade", "other")
+# The default sign-off steps of each workbook, in approval order (texts.DEFAULT_ROLES has their
+# labels and titles). RA configuration can add, remove, reorder and rename steps per version
+# (RaFormulaVersion.signoff_steps); an assessment follows the steps of its version.
 KIND_SIGNOFF_ROLES = {
     "head_office": ("prepared_by", "acknowledged_by_unit", "reviewed_by", "acknowledged_by_bcm"),
     # Prepared by the BOSM, approved by the branch manager, reviewed by the NRSOH.
     "branch": ("prepared_by", "approved_by", "reviewed_by"),
 }
-SIGNOFF_ROLES = tuple(dict.fromkeys(r for roles in KIND_SIGNOFF_ROLES.values() for r in roles))
-# Sign-off roles whose signer is the location incident team member picked on the assessment:
-# the LIC (BOSM for branches) prepares it, the LICOM (NRSOH for branches) reviews it.
-TEAM_SIGNOFF_ROLES = {"prepared_by": "lic_user", "reviewed_by": "licom_user"}
+# Who picks a step's signer (like SCCA's sign-off steps):
+# - chosen: the assessor picks the signer on the Sign-off tab;
+# - default: the live default signer (RA configuration) is filled in on a new RA, and the
+#   assessor can change it;
+# - fixed: the live fixed signer signs; it is put on the step at Submit and nobody on the RA
+#   changes it (BCM reassigns the step when they are away);
+# - lic / licom: the location incident coordinator / commander picked on the Details tab.
+SIGNER_MODES = ("chosen", "default", "fixed", "lic", "licom")
+TEAM_SIGNER_MODES = {"lic": "lic_user", "licom": "licom_user"}
+# The sign-off boxes on the front sheet of each workbook (the Excel report): 4 and 3.
+REPORT_BOXES = {"head_office": 4, "branch": 3}
 # Configuration versions (RA configuration): one active per kind, at most one draft per kind,
 # the others retired. Assessments keep the version they were created on.
 CONFIG_STATUSES = ("draft", "active", "retired")

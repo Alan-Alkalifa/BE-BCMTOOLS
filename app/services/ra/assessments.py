@@ -138,6 +138,7 @@ def _build(data: AssessmentCreate, version, location: RaLocation, user: User | N
     if source is not None:
         _copy_children(assessment, source)
         signoff.copy_signers(assessment, source)
+    signoff.prefill(assessment)
     if data.signoffs is not None:
         signoff.assign(assessment, data.signoffs)
     signoff.follow_team(assessment)

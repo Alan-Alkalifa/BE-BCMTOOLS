@@ -2300,11 +2300,20 @@ paths:
         "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/ra-config/versions/{code}/roles:
+  /api/admin/ra-config/versions/{code}/steps:
     put:
       tags: [Administration]
-      summary: Sign-off role labels and titles
-      description: "Each role of the kind once; the roles and their order are fixed. Monitoring, the sign-off tab and the reports show these titles. Needs `ra.config.manage`."
+      summary: Sign-off steps
+      description: |
+        The sign-off steps in approval order, like SCCA's: steps can be added, removed,
+        reordered and renamed. Each has a code (lower case and `_`), a label (the box heading,
+        e.g. "Prepared by") and a title (who signs), whether it is required (the last step
+        always is; an optional step without a signer is skipped and shows "Not required" on the
+        reports), who picks the signer (`chosen` on the Sign-off tab, `default` filled in on a
+        new RA, `fixed` put on the step at Submit, `lic` or `licom` from the Details tab, each at
+        most once), the role codes that may sign (empty: anyone with RA access of the kind) and
+        its box on the Excel report (1-4 for RA, 1-3 for RA Branch; each box once). Monitoring,
+        the Sign-off tab and the reports follow the RA's version. Needs `ra.config.manage`.
       security:
         - sessionCookie: []
       parameters:
@@ -2315,7 +2324,15 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [roles], properties: { roles: { type: array, items: { type: object, properties: { role: { type: string }, label: { type: string }, title: { type: string } } } } } }
+            schema:
+              type: object
+              required: [steps]
+              properties:
+                steps:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  items: { $ref: "#/components/schemas/RaSignoffStep" }
       responses:
         "200":
           description: OK.
@@ -2326,6 +2343,51 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/signers:
+    get:
+      tags: [Administration]
+      summary: RA default and fixed signers
+      description: "The default and fixed steps of the kind's active and draft versions, with their live signer (not versioned). A default signer is filled in on new RAs; a fixed signer is put on the step at Submit. Shown on RA configuration > Sign-off steps. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "200":
+          description: The steps.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaSignerStep" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/signers/{step_code}:
+    put:
+      tags: [Administration]
+      summary: Set an RA default or fixed signer
+      description: "The user must have RA (or RA Branch) access and, when the step limits it, one of its roles. Null clears it. Saved at once for every version of the kind. Logged as `ra.signer_default_changed`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: step_code, in: path, required: true, schema: { type: string, example: acknowledged_by_bcm } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { user_id: { type: integer, nullable: true } } }
+      responses:
+        "200":
+          description: The step.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaSignerStep" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/admin/ra-config/versions/{code}/texts:
@@ -5130,6 +5192,30 @@ components:
       properties:
         compared_with: { type: string, nullable: true }
         changes: { type: array, items: { type: object, properties: { section: { type: string }, item: { type: string }, change: { type: string, enum: [added, removed, changed] }, before: {}, after: {} } } }
+    RaSignoffStep:
+      type: object
+      required: [code, label, title]
+      properties:
+        code: { type: string, pattern: "^[a-z0-9_]+$", maxLength: 32, example: acknowledged_by_bcm }
+        label: { type: string, example: Acknowledged by }
+        title: { type: string, example: Business Continuity Management Head }
+        mandatory: { type: boolean, default: true }
+        signer_mode: { type: string, enum: [chosen, default, fixed, lic, licom], default: chosen }
+        signer_roles: { type: array, items: { type: string }, description: "Role codes that may sign; empty: anyone with access." }
+        report_box: { type: integer, nullable: true, minimum: 1, maximum: 4, description: "The Excel report's sign-off box; null: not on the form." }
+    RaSignerStep:
+      type: object
+      properties:
+        code: { type: string }
+        label: { type: string }
+        title: { type: string }
+        signer_mode: { type: string, enum: [default, fixed] }
+        signer_roles: { type: array, items: { type: string } }
+        versions: { type: array, items: { type: object, properties: { code: { type: string }, status: { type: string } } } }
+        signer: { type: object, nullable: true }
+        problem: { type: string, nullable: true }
+        updated_by: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
     SccaSignerStep:
       type: object
       properties:
@@ -5622,8 +5708,9 @@ components:
 
     RaSignoffRole:
       type: string
-      description: "head_office: prepared_by, acknowledged_by_unit, reviewed_by, acknowledged_by_bcm. branch: prepared_by, approved_by, reviewed_by."
-      enum: [prepared_by, acknowledged_by_unit, reviewed_by, acknowledged_by_bcm, approved_by]
+      pattern: "^[a-z0-9_]+$"
+      description: "A sign-off step code of the RA's configuration version. The workbook defaults are head_office: prepared_by, acknowledged_by_unit, reviewed_by, acknowledged_by_bcm. branch: prepared_by, approved_by, reviewed_by. RA configuration can add others."
+      example: prepared_by
 
     RaRating:
       description: '`"N/A"` (not applicable), 1-5, or null while not filled in.'
@@ -5656,15 +5743,10 @@ components:
           type: array
           items: { type: string }
         status: { type: string, enum: [draft, active, retired] }
-        signoff_role_labels:
+        signoff_steps:
           type: array
-          description: Each sign-off role in order, with its label and the title of who signs it (RA configuration).
-          items:
-            type: object
-            properties:
-              role: { $ref: "#/components/schemas/RaSignoffRole" }
-              label: { type: string, example: Prepared by }
-              title: { type: string, example: Location Incident Coordinator (LIC) }
+          description: The sign-off steps in approval order (RA configuration > Sign-off steps). `role` repeats `code`.
+          items: { $ref: "#/components/schemas/RaSignoffStep" }
         signoff_statement: { type: string, nullable: true }
         signoff_statement_en: { type: string, nullable: true, description: The statement in English. }
         risk_summary_note: { type: string, nullable: true }
@@ -6040,7 +6122,7 @@ components:
             used_by: { type: integer, description: Assessments created on this version. }
             stored_texts: { type: object, additionalProperties: { type: string, nullable: true }, description: The texts as stored (null uses the default). }
             default_texts: { type: object, additionalProperties: { type: string } }
-            default_roles: { type: array, items: { type: object } }
+            default_steps: { type: array, items: { $ref: "#/components/schemas/RaSignoffStep" } }
             problems: { type: array, items: { type: string }, description: What blocks the publish of the draft. }
             can:
               type: object

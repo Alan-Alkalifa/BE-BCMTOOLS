@@ -1,11 +1,13 @@
-"""Administration > RA configuration: versions per kind (hazards and guides, sign-off roles,
-statements and notes), the division list and the reminder and escalation rules."""
+"""Administration > RA configuration: versions per kind (hazards and guides, sign-off steps,
+statements and notes), the live default and fixed signers, the division list and the reminder
+and escalation rules."""
 
 from __future__ import annotations
 
 from flask import jsonify, request
 
 from ...auth import current_permissions, current_user, require_permission
+from ...errors import ValidationFailed
 from ...schemas.ra import (
     DivisionIn,
     DivisionUpdate,
@@ -13,8 +15,9 @@ from ...schemas.ra import (
     GuidesIn,
     HazardsIn,
     MitigationExamplesIn,
-    RolesIn,
     SettingsIn,
+    SignerIn,
+    StepsIn,
     TextsIn,
     VersionUpdate,
 )
@@ -38,10 +41,7 @@ def _view(version) -> dict:
         # What is stored (empty when the default is used) and the defaults, for the editor.
         "stored_texts": {field: getattr(version, field) for field in texts.TEXT_FIELDS},
         "default_texts": texts.DEFAULTS.get(version.kind, {}),
-        "default_roles": [
-            {"role": role, "label": label, "title": title}
-            for role, (label, title) in texts.DEFAULT_ROLES[version.kind].items()
-        ],
+        "default_steps": [step.view() for step in texts.default_steps(version.kind)],
         "problems": admin_config.problems(version) if draft else [],
         "can": {
             "edit": draft and MANAGE in permissions,
@@ -130,10 +130,10 @@ def ra_config_set_mitigation_examples(code: str):
     return jsonify(_view(version))
 
 
-@api_bp.put(f"{BASE}/versions/<code>/roles")
+@api_bp.put(f"{BASE}/versions/<code>/steps")
 @require_permission(MANAGE)
-def ra_config_set_roles(code: str):
-    version = admin_config.set_roles(_version(code), body(RolesIn), current_user())
+def ra_config_set_steps(code: str):
+    version = admin_config.set_steps(_version(code), body(StepsIn), current_user())
     return jsonify(_view(version))
 
 
@@ -167,6 +167,29 @@ def ra_config_withdraw_request(code: str):
 @require_permission(PUBLISH)
 def ra_config_publish(code: str):
     return jsonify(_view(admin_config.publish(_version(code), current_user())))
+
+
+# --- live default and fixed signers (Sign-off steps tab) -----------------------------------
+
+
+def _signer_kind() -> str:
+    kind = request.args.get("kind") or "head_office"
+    if kind not in ("head_office", "branch"):
+        raise ValidationFailed({"kind": "Use head_office or branch."})
+    return kind
+
+
+@api_bp.get(f"{BASE}/signers")
+@require_permission(VIEW)
+def ra_config_signers():
+    return jsonify(items=admin_config.signer_steps(_signer_kind()))
+
+
+@api_bp.put(f"{BASE}/signers/<step_code>")
+@require_permission(MANAGE)
+def ra_config_set_signer(step_code: str):
+    data = body(SignerIn)
+    return jsonify(admin_config.set_signer(_signer_kind(), step_code, data.user_id, current_user()))
 
 
 # --- divisions ------------------------------------------------------------------------------

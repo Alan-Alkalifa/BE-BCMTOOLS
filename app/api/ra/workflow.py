@@ -9,10 +9,10 @@ from io import BytesIO
 from flask import jsonify, request, send_file
 
 from ...auth import current_user, require_permission
-from ...models.ra import KIND_SIGNOFF_ROLES, LEVELS, REASONS
+from ...models.ra import LEVELS, REASONS
 from ...services.ra import monitoring
 from ...services.ra.access import ANY_ACCESS, ANY_MANAGE
-from ...services.ra.texts import role_title
+from ...services.ra.texts import role_title, step_codes
 from .. import api_bp
 from .common import (
     display_name,
@@ -174,7 +174,7 @@ def ra_monitoring_bottlenecks():
     rows = monitoring.bottlenecks(
         kind,
         q=filters.q,
-        role=role if role in KIND_SIGNOFF_ROLES[kind] else None,
+        role=role if role in step_codes(kind) else None,
         date_from=filters.date_from,
         date_to=filters.date_to,
     )
@@ -255,7 +255,7 @@ def ra_approvals_board():
     rows = monitoring.bottlenecks(
         kind,
         q=request.args.get("q", "").strip() or None,
-        role=role if role in KIND_SIGNOFF_ROLES[kind] else None,
+        role=role if role in step_codes(kind) else None,
     )
     return jsonify(_page(rows, _signoff))
 

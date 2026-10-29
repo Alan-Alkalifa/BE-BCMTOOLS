@@ -336,7 +336,7 @@ def test_branch_signoff_roles(ra):
     }
     wrong = ra.put(url, json={"signoffs": [{"role": "acknowledged_by_bcm", "signer_id": alan}]})
     assert wrong.json["details"] == {
-        "signoffs.acknowledged_by_bcm": "Not a sign-off role of this assessment."
+        "signoffs.acknowledged_by_bcm": "Not a sign-off step of this assessment."
     }
 
     ho = create(ra, location_id=ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara"}).json["id"])
