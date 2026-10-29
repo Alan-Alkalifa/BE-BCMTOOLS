@@ -484,3 +484,36 @@ def test_a_building_says_which_ra_is_final(ra):
     db.session.commit()
     item = ra.get(f"{LOCATIONS}?kind=head_office").json["items"][0]
     assert item["final_assessment"]["ref_no"] == draft["ref_no"]
+
+
+def test_a_structural_change_can_follow_a_final_ra_in_the_same_period(ra):
+    """One RA per building per period, except a Structural change once that RA is final."""
+    location = approve_location(ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara S"}).json)
+    first = create(ra, location_id=location["id"], period_year=2026, assessment_date="2026-03-01")
+    body = {
+        "location_id": location["id"],
+        "period_year": 2026,
+        "assessment_date": "2026-08-01",
+        **team(),
+    }
+    structural = {**body, "reason": "structural_change", "due_date": "2027-02-01"}
+    # The period's RA is still a draft: neither another RA nor a structural change.
+    assert ra.post(ASSESSMENTS, json={**body, "reason": "annual_review"}).json["details"] == {
+        "period_year": "This location already has an assessment for 2026."
+    }
+    waiting = ra.post(ASSESSMENTS, json=structural)
+    assert waiting.json["details"] == {
+        "period_year": f"The RA for 2026 ({first['ref_no']}) isn't final yet. "
+        "A structural change can start once it is final."
+    }
+    db.session.get(RaAssessment, first["id"]).status = "approved"
+    db.session.commit()
+    made = ra.post(ASSESSMENTS, json=structural)
+    assert made.status_code == 201, made.json
+    assert (made.json["period_year"], made.json["reason"]) == (2026, "structural_change")
+    assert made.json["ref_no"] != first["ref_no"]
+    # It stays a structural change: another reason would make it a second RA of the period.
+    url = f"{ASSESSMENTS}/{made.json['id']}"
+    assert ra.put(url, json={"reason": "annual_review"}).json["details"] == {
+        "period_year": "This location already has an assessment for 2026."
+    }

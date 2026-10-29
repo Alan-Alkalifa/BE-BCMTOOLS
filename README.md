@@ -936,7 +936,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `PUT` | `/api/ra/locations/{id}/recovery-team` | Replace the recovery team (all but the home phone required) |
 | `PUT` | `/api/ra/locations/{id}/call-tree` | Replace the call tree (all but the home phone required) |
 | `GET` | `/api/ra/assessments` | Paginated list of a kind; filters `q` (location or reference), `location_id`, `year`, `level` (highest residual), `status`, `awaiting=me`, `mine=1` (created by me) |
-| `POST` | `/api/ra/assessments` | Create, on the formula of the location's kind; one per location and period; LIC/LICOM required unless `copy_from_id` copies them with the ratings, mitigation and action plans |
+| `POST` | `/api/ra/assessments` | Create, on the formula of the location's kind; one per location and period (a Structural change may follow once that period's RA is final, `f8b2d6e4a9c3` dropped the unique key); LIC/LICOM required unless `copy_from_id` copies them with the ratings, mitigation and action plans |
 | `GET` / `PUT` / `DELETE` | `/api/ra/assessments/{id}` | Full assessment with summary and heat maps / header, LIC/LICOM and signers (draft only) / delete (creator while a draft, or `ra.manage`) |
 | `PUT` | `/api/ra/assessments/{id}/ratings` | Save hazard ratings (only the fields sent), then recompute. Draft only |
 | `POST` | `/api/ra/assessments/{id}/submit` | Submit a complete draft with every signer assigned |

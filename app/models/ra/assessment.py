@@ -28,7 +28,8 @@ from .location import RaLocation
 
 class RaAssessment(db.Model):
     __tablename__ = "ra_assessments"
-    __table_args__ = (UniqueConstraint("location_id", "period_year"),)
+    # One RA per building per period, except a Structural change after the period's RA is final
+    # (services/ra/assessments.py:_check_period), so the database can't enforce it.
 
     id: Mapped[int] = mapped_column(primary_key=True)
     formula_version_id: Mapped[int] = mapped_column(ForeignKey("ra_formula_versions.id"))

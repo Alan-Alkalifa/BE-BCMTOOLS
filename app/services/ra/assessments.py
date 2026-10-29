@@ -152,7 +152,7 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
     with db.session.no_autoflush:
         _apply_header(assessment, data, fields - {"signoffs"})
         _apply_team(assessment, data, fields)
-        if "period_year" in fields:
+        if fields & {"period_year", "reason"}:
             _check_period(assessment, assessment.location_id)
         if "reason" in fields:
             _check_reason(assessment, assessment.location, True)
@@ -309,15 +309,29 @@ def _check_reason(assessment: RaAssessment, location: RaLocation, sent: bool) ->
 
 
 def _check_period(assessment: RaAssessment, location_id: int) -> None:
-    query = db.select(RaAssessment.id).where(
+    """One RA per building per period. A Structural change may follow in the same period, once
+    every RA of the building for that period is final."""
+    query = db.select(RaAssessment).where(
         RaAssessment.location_id == location_id,
         RaAssessment.period_year == assessment.period_year,
     )
     if assessment.id is not None:
         query = query.where(RaAssessment.id != assessment.id)
-    if db.session.scalar(query) is not None:
-        message = f"This location already has an assessment for {assessment.period_year}."
-        raise ValidationFailed({"period_year": message})
+    same = list(db.session.scalars(query))
+    if not same:
+        return
+    year = assessment.period_year
+    if assessment.reason == CUSTOM_DUE_REASON:
+        open_ = next((row for row in same if row.status != "approved"), None)
+        if open_ is None:
+            return
+        message = (
+            f"The RA for {year} ({open_.ref_no}) isn't final yet. "
+            "A structural change can start once it is final."
+        )
+    else:
+        message = f"This location already has an assessment for {year}."
+    raise ValidationFailed({"period_year": message})
 
 
 def _apply_due_date(assessment: RaAssessment) -> None:

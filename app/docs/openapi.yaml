@@ -3665,7 +3665,8 @@ paths:
       tags: [RA]
       summary: Create an assessment
       description: |
-        One assessment per location and period, on the active formula of the location's kind. The
+        One assessment per location and period (a Structural change may follow in the same
+        period once every RA of that period is final), on the active formula of the location's kind. The
         reference number is `RA-<period>-NNNN` (`RAB-<period>-NNNN` for branches) and the
         renewal due date defaults to one year after the assessment date.
 
