@@ -188,3 +188,15 @@ def test_ra_activity_in_the_audit_log(ra, mails):
     # The sign-in and admin view no longer mixes RA in.
     plain = ra.get(AUDIT).json["items"]
     assert not any(row["event"].startswith("ra.") for row in plain)
+
+
+def test_both_reminder_commands_run(app, ra, mails):
+    """The scheduler runs `flask scca run-reminders` and `flask ra run-reminders` in turn."""
+    add_building(ra)
+    runner = app.test_cli_runner()
+    scca = runner.invoke(args=["scca", "run-reminders", "--ignore-window"])
+    assert scca.exit_code == 0, scca.output
+    assert "renewal notices" in scca.output and "approval reminders" not in scca.output
+    result = runner.invoke(args=["ra", "run-reminders", "--ignore-window"])
+    assert result.exit_code == 0, result.output
+    assert "0 approval reminders, 0 approval escalations" in result.output

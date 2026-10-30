@@ -212,15 +212,11 @@ def scca_run_reminders(now_text: str | None, ignore_window: bool):
 
     now = datetime.fromisoformat(now_text) if now_text else None
     result = reminders.run(now, ignore_window=ignore_window)
-    waiting = (
-        f"{result.approvals_reminded} approval reminders, "
-        f"{result.approvals_escalated} approval escalations"
-    )
     if result.skipped:
-        click.echo(f"{waiting}. Nothing else sent: {result.skipped}")
+        click.echo(f"Nothing sent: {result.skipped}")
         return
     click.echo(
-        f"{result.reminded} reminders, {result.escalated} escalations, {waiting}, "
+        f"{result.reminded} reminders, {result.escalated} escalations, "
         f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
     )
 
