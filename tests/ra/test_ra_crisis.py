@@ -2,6 +2,8 @@
 
 import pytest
 
+from app.extensions import db
+from app.models.ra import RaCrisisEvent
 from app.services.ra.crisis import distance_m
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import PLAYBOOK, sample_ratings_body, seed_playbook, seed_ra_formula
@@ -207,6 +209,11 @@ def test_permissions(ra, places):
     sign_in(ra, RINA, roles=("bcm_admin",))
     assert ra.delete(url).status_code == 204
     assert ra.get(url).status_code == 404
+    # Soft delete: kept in the database, hidden from the list and the map.
+    row = db.session.scalars(db.select(RaCrisisEvent)).one()
+    assert row.deleted_at is not None and row.deleted_by.email == RINA["email"]
+    assert ra.get(CRISES).json["items"] == []
+    assert ra.get("/api/ra/map").json["crises"] == []
 
 
 def test_a_declared_incident_waits_for_someone_elses_approval(ra, places):

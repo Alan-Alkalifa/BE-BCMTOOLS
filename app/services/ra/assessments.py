@@ -12,16 +12,19 @@ from ...models import (
     User,
 )
 from ...models.ra import (
+    CUSTOM_DUE_REASON,
+    FIRST_REASON,
     KIND_INPUTS,
     NOT_APPLICABLE,
     RATING_INPUTS,
     RATING_TEXT_FIELDS,
     REF_PREFIXES,
+    RENEWAL_REASON,
 )
 from ...schemas.ra import AssessmentCreate, AssessmentUpdate, RatingIn
 from ..common import add_years, blank, next_ref_no, reject_duplicates
 from . import signoff
-from .access import is_manager
+from .access import is_manager, signer_problem
 from .calculator import (
     HazardResult,
     Issue,
@@ -33,7 +36,7 @@ from .calculator import (
 )
 from .formula import load_config
 
-HEADER_FIELDS = {"period_year", "assessment_date", "due_date", "lic_phone", "licom_phone"}
+HEADER_FIELDS = {"period_year", "assessment_date", "due_date", "lic_phone", "licom_phone", "reason"}
 # The location incident team: LIC and LICOM (for branches the BOSM and the NRSOH), each a BCM
 # Tools user (name copied from the directory) with a mobile number.
 TEAM_MEMBERS = ("lic", "licom")
@@ -66,6 +69,7 @@ def list_assessments(
     status: str | None = None,
     awaiting_user: User | None = None,
     created_by: User | None = None,
+    reason: str | None = None,
 ):
     """`awaiting_user`: only assessments whose current sign-off step is theirs.
     `created_by`: only assessments that user created."""
@@ -82,13 +86,19 @@ def list_assessments(
         ).where(RaAssessment.status == "in_signoff", RaSignoff.signer_id == awaiting_user.id)
     if q:
         term = f"%{q}%"
-        query = query.where(RaLocation.name.ilike(term) | RaAssessment.ref_no.ilike(term))
+        query = query.where(
+            RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
+            | RaAssessment.ref_no.ilike(term)
+        )
     if location_id:
         query = query.where(RaAssessment.location_id == location_id)
     if year:
         query = query.where(RaAssessment.period_year == year)
     if level:
         query = query.where(RaAssessment.highest_residual_level == level)
+    if reason:
+        query = query.where(RaAssessment.reason == reason)
     query = query.order_by(RaAssessment.updated_at.desc(), RaAssessment.id.desc())
     return db.paginate(query, page=page, per_page=per_page, max_per_page=100, error_out=False)
 
@@ -121,12 +131,14 @@ def _build(data: AssessmentCreate, version, location: RaLocation, user: User | N
     _apply_team(assessment, data, data.model_fields_set)
     _check_team(assessment)
     _check_period(assessment, location.id)
-    _apply_due_date(assessment, "due_date" in data.model_fields_set)
+    _check_reason(assessment, location, "reason" in data.model_fields_set)
+    _apply_due_date(assessment)
     prefix = f"{REF_PREFIXES[version.kind]}-{assessment.period_year}-"
     assessment.ref_no = next_ref_no(RaAssessment.ref_no, prefix)
     if source is not None:
         _copy_children(assessment, source)
         signoff.copy_signers(assessment, source)
+    signoff.prefill(assessment)
     if data.signoffs is not None:
         signoff.assign(assessment, data.signoffs)
     signoff.follow_team(assessment)
@@ -141,10 +153,12 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
     with db.session.no_autoflush:
         _apply_header(assessment, data, fields - {"signoffs"})
         _apply_team(assessment, data, fields)
-        if "period_year" in fields:
+        if fields & {"period_year", "reason"}:
             _check_period(assessment, assessment.location_id)
-        if fields & {"assessment_date", "due_date"}:
-            _apply_due_date(assessment, "due_date" in fields)
+        if "reason" in fields:
+            _check_reason(assessment, assessment.location, True)
+        if fields & {"assessment_date", "due_date", "reason"}:
+            _apply_due_date(assessment)
         if data.signoffs is not None:
             signoff.assign(assessment, data.signoffs)
         signoff.follow_team(assessment)
@@ -218,10 +232,11 @@ def recompute(assessment: RaAssessment) -> Evaluation:
 
 
 def can_delete(assessment: RaAssessment, user: User | None, permissions) -> bool:
-    """The creator while it is a draft, or a BCM admin (ra.manage) at any time."""
+    """The creator while it is a draft, or a BCM admin of its side (ra.manage or
+    ra_branch.manage) at any time."""
     if user is None:
         return False
-    if is_manager(permissions):
+    if is_manager(permissions, assessment.formula_version.kind):
         return True
     return assessment.status == "draft" and assessment.created_by_id == user.id
 
@@ -251,8 +266,9 @@ def _apply_team(assessment: RaAssessment, data, fields: set[str]) -> None:
         if field not in fields:
             continue
         user = db.session.get(User, getattr(data, field))
-        if user is None or not user.is_active:
-            errors[field] = "Choose a BCM Tools user."
+        problem = signer_problem(user, assessment.formula_version.kind)
+        if problem:
+            errors[field] = problem
             continue
         setattr(assessment, f"{member}_user", user)
         setattr(assessment, f"{member}_name", user.display_name or user.email)
@@ -274,27 +290,72 @@ def _check_team(assessment: RaAssessment) -> None:
         raise ValidationFailed(missing)
 
 
+def _check_reason(assessment: RaAssessment, location: RaLocation, sent: bool) -> None:
+    """Annual review renews the building's last final RA; New building is its first RA. Not
+    sent on a new RA: whichever of the two fits."""
+    others = [row for row in location.assessments if row is not assessment and row.id is not None]
+    has_final = any(row.status == "approved" for row in others)
+    if not sent:
+        if assessment.reason is None:
+            assessment.reason = RENEWAL_REASON if has_final else FIRST_REASON
+        return
+    if assessment.reason == RENEWAL_REASON and not has_final:
+        raise ValidationFailed(
+            {"reason": "Annual review renews the last final RA; this building has none yet."}
+        )
+    if assessment.reason == FIRST_REASON and others:
+        raise ValidationFailed(
+            {"reason": "This building already has an RA: choose another reason."}
+        )
+
+
 def _check_period(assessment: RaAssessment, location_id: int) -> None:
-    query = db.select(RaAssessment.id).where(
+    """One RA per building per period. A Structural change may follow in the same period, once
+    every RA of the building for that period is final."""
+    query = db.select(RaAssessment).where(
         RaAssessment.location_id == location_id,
         RaAssessment.period_year == assessment.period_year,
     )
     if assessment.id is not None:
         query = query.where(RaAssessment.id != assessment.id)
-    if db.session.scalar(query) is not None:
-        message = f"This location already has an assessment for {assessment.period_year}."
-        raise ValidationFailed({"period_year": message})
+    same = list(db.session.scalars(query))
+    if not same:
+        return
+    year = assessment.period_year
+    if assessment.reason == CUSTOM_DUE_REASON:
+        open_ = next((row for row in same if row.status != "approved"), None)
+        if open_ is None:
+            return
+        message = (
+            f"The RA for {year} ({open_.ref_no}) isn't final yet. "
+            "A structural change can start once it is final."
+        )
+    else:
+        message = f"This location already has an assessment for {year}."
+    raise ValidationFailed({"period_year": message})
 
 
-def _apply_due_date(assessment: RaAssessment, chosen: bool) -> None:
-    """Annual review by default: one year after the assessment date, unless a date is chosen."""
+def _apply_due_date(assessment: RaAssessment) -> None:
+    """The renewal date, like SCCA's: one year after the assessment date, except for a
+    Structural change (SCCA's System change), whose date is chosen: required, not before the
+    assessment date and not later than a year after it."""
     start: date | None = assessment.assessment_date
     if start is None:
         raise ValidationFailed({"assessment_date": "Required."})
-    if not chosen or assessment.due_date is None:
-        assessment.due_date = add_years(start, 1)
-    elif assessment.due_date < start:
+    standard = add_years(start, 1)
+    if assessment.reason != CUSTOM_DUE_REASON:
+        assessment.due_date = standard
+        return
+    if assessment.due_date is None:
+        raise ValidationFailed(
+            {"due_date": "Required for a structural change. It can be sooner than one year."}
+        )
+    if assessment.due_date < start:
         raise ValidationFailed({"due_date": "Cannot be before the assessment date."})
+    if assessment.due_date > standard:
+        raise ValidationFailed(
+            {"due_date": "Cannot be later than one year after the assessment date."}
+        )
 
 
 def _copy_source(source_id: int | None, location: RaLocation) -> RaAssessment | None:

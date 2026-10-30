@@ -310,7 +310,7 @@ def test_pdf_report(griya):
     assert len(reader.pages) >= 6
     for expected in (
         "Risk Assessment (RA)/Location Risk Profile (LRP) Scorecard",
-        "IN SIGN-OFF - not yet approved by every signer",
+        "IN APPROVAL - not yet approved by every signer",
         "Griya CIMB Niaga 2",
         "Section D : Kuesioner Risk Assessment Location",
         "GROSS RISK MATRIX",

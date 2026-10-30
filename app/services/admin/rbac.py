@@ -48,14 +48,31 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "ra.access": (
         "ra",
-        "See the RA menus and the building map; open assessments and buildings; sign off when"
-        " assigned",
+        "RA (head office): see its menus, the building map and incidents; open its assessments"
+        " and buildings; sign off when assigned",
     ),
-    "ra.edit": ("ra", "Create and edit RA buildings and assessments; delete what you created"),
+    "ra.edit": (
+        "ra",
+        "RA (head office): create and edit buildings and assessments; delete what you created",
+    ),
     "ra.manage": (
         "ra",
-        "Delete any RA building or assessment, approve or return on behalf of a signer, edit the"
-        " incident guidebook",
+        "RA (head office): delete any building or assessment, change a signer, approve on a"
+        " signer's behalf, return or reopen an RA; edit the incident guidebook",
+    ),
+    "ra_branch.access": (
+        "ra",
+        "RA Branch: see its menus, the building map and incidents; open its assessments and"
+        " branches; sign off when assigned",
+    ),
+    "ra_branch.edit": (
+        "ra",
+        "RA Branch: create and edit branches and assessments; delete what you created",
+    ),
+    "ra_branch.manage": (
+        "ra",
+        "RA Branch: delete any branch or assessment, change a signer, approve on a signer's"
+        " behalf, return or reopen an RA; edit the incident guidebook",
     ),
     "ra.crisis.declare": ("ra", "Declare, update and close incidents on the building map"),
     "ra.location.approve": (
@@ -86,20 +103,34 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
 ADMINISTRATOR = "administrator"
 # RA permissions of the default roles (the Administrator holds every permission). The
 # migration that adds RA to an existing database grants the same.
+# RA (head office) and RA Branch are granted separately (ra.* and ra_branch.*); these roles
+# hold both sides.
 RA_GRANTS: dict[str, tuple[str, ...]] = {
     "bcm_admin": (
         "ra.access",
         "ra.edit",
         "ra.manage",
+        "ra_branch.access",
+        "ra_branch.edit",
+        "ra_branch.manage",
         "ra.crisis.declare",
         "ra.location.approve",
         "ra.config.view",
         "ra.config.manage",
         "ra.config.publish",
     ),
-    "bcm_management": ("ra.access", "ra.crisis.declare", "ra.location.approve", "ra.config.view"),
-    "bcm_user": ("ra.access", "ra.edit"),
-    "viewer": ("ra.access",),
+    "bcm_management": (
+        "ra.access",
+        "ra_branch.access",
+        "ra.crisis.declare",
+        "ra.location.approve",
+        "ra.config.view",
+    ),
+    "bcm_user": ("ra.access", "ra.edit", "ra_branch.access", "ra_branch.edit"),
+    "viewer": ("ra.access", "ra_branch.access"),
+    # One side only.
+    "ra_hq_user": ("ra.access", "ra.edit"),
+    "ra_branch_user": ("ra_branch.access", "ra_branch.edit"),
 }
 
 DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
@@ -157,6 +188,18 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
         ("scca.access", *RA_GRANTS["viewer"]),
         False,
     ),
+    "ra_hq_user": (
+        "RA HQ User",
+        "Creates and works on head office RAs and buildings only (RA, not RA Branch).",
+        RA_GRANTS["ra_hq_user"],
+        False,
+    ),
+    "ra_branch_user": (
+        "RA Branch User",
+        "Creates and works on branch RAs and branches only (RA Branch, not RA).",
+        RA_GRANTS["ra_branch_user"],
+        False,
+    ),
 }
 
 # code, label, icon, route, parent code, order, permission
@@ -182,7 +225,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         30,
         "scca.access",
     ),
-    ("ra", "RA", "i-lucide-building-2", None, None, 30, None),
+    ("ra", "RA HO", "i-lucide-building-2", None, None, 30, None),
     (
         "ra.monitoring",
         "Monitoring",
@@ -202,7 +245,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/ra-branch/monitoring",
         "ra_branch",
         10,
-        "ra.access",
+        "ra_branch.access",
     ),
     (
         "ra_branch.manage",
@@ -211,7 +254,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/ra-branch/manage",
         "ra_branch",
         20,
-        "ra.access",
+        "ra_branch.access",
     ),
     (
         "ra_branch.approval",
@@ -220,7 +263,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/ra-branch/approval",
         "ra_branch",
         30,
-        "ra.access",
+        "ra_branch.access",
     ),
     # Places shared by RA and RA Branch: one register of buildings (head office buildings and
     # branches), the map, crises and the crisis guidebook.
@@ -386,6 +429,14 @@ class MenuNode:
         }
 
 
+# The Location menus (buildings and branches, the map, incidents, the guidebook) are shared by
+# RA and RA Branch: under these top-level groups a menu's RA permission also opens with the
+# matching RA Branch one.
+SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
+    "locations": {"ra.access": ("ra_branch.access",), "ra.edit": ("ra_branch.edit",)},
+}
+
+
 def menu_tree(permissions: list[str] | None) -> list[MenuNode]:
     """Active menus visible with `permissions` (all menus when None), as a tree. A group with
     no route shows only when one of its children does."""
@@ -393,15 +444,19 @@ def menu_tree(permissions: list[str] | None) -> list[MenuNode]:
         db.select(Menu).where(Menu.is_active.is_(True)).order_by(Menu.sort_order, Menu.id)
     ).all()
 
-    def visible(menu: Menu) -> bool:
-        return permissions is None or menu.permission is None or menu.permission.code in permissions
+    def visible(menu: Menu, group: str | None) -> bool:
+        if permissions is None or menu.permission is None:
+            return True
+        code = menu.permission.code
+        also = SHARED_MENU_GROUPS.get(group or menu.code, {}).get(code, ())
+        return any(c in permissions for c in (code, *also))
 
-    def build(parent_id: int | None) -> list[MenuNode]:
+    def build(parent_id: int | None, group: str | None = None) -> list[MenuNode]:
         nodes = []
         for menu in rows:
-            if menu.parent_id != parent_id or not visible(menu):
+            if menu.parent_id != parent_id or not visible(menu, group):
                 continue
-            node = MenuNode(menu, build(menu.id))
+            node = MenuNode(menu, build(menu.id, group or menu.code))
             if menu.route is None and not node.children:
                 continue
             nodes.append(node)

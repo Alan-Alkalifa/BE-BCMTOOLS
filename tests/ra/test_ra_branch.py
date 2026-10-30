@@ -1,9 +1,12 @@
 """RA Branch: the Cabang workbook (one residual risk per hazard, branch matrix, three sign-offs)
 on the shared RA tables."""
 
+from datetime import datetime
+
 import pytest
 
-from app.models.ra import KIND_INPUTS, NOT_APPLICABLE
+from app.extensions import db
+from app.models.ra import KIND_INPUTS, NOT_APPLICABLE, RaAssessment, RaLocation
 from app.services.ra.calculator import (
     hazard_issues,
     hazard_warnings,
@@ -11,7 +14,7 @@ from app.services.ra.calculator import (
     risk_level,
     summarise,
 )
-from tests.conftest import ALAN
+from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import (
     ADDRESS,
     BRANCH_SEED,
@@ -333,7 +336,7 @@ def test_branch_signoff_roles(ra):
     }
     wrong = ra.put(url, json={"signoffs": [{"role": "acknowledged_by_bcm", "signer_id": alan}]})
     assert wrong.json["details"] == {
-        "signoffs.acknowledged_by_bcm": "Not a sign-off role of this assessment."
+        "signoffs.acknowledged_by_bcm": "Not a sign-off step of this assessment."
     }
 
     ho = create(ra, location_id=ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara"}).json["id"])
@@ -371,3 +374,146 @@ def test_assessment_needs_the_formula_of_its_kind(signed_in):
     branch = signed_in.post(LOCATIONS, json=BRANCH).json
     body = {"location_id": branch["id"], "period_year": 2025, "assessment_date": "2025-03-10"}
     assert signed_in.post(ASSESSMENTS, json={**body, **team()}).status_code == 503
+
+
+def test_ra_and_ra_branch_are_granted_separately(ra):
+    """An RA Branch user (ra_branch.*) works on branches only; head office stays closed."""
+    head_office = create(ra)
+    branch = approve_location(ra.post(LOCATIONS, json=BRANCH).json)
+
+    sign_in(ra, RINA, roles=["ra_branch_user"])
+    menu = [node["code"] for node in ra.get("/api/me/menu").json["items"]]
+    assert "ra_branch" in menu and "locations" in menu and "ra" not in menu
+
+    # Head office: closed, whatever the route.
+    assert ra.get(f"{ASSESSMENTS}/{head_office['id']}").status_code == 403
+    assert ra.get(f"{ASSESSMENTS}?kind=head_office").status_code == 403
+    assert ra.get("/api/ra/monitoring/register?kind=head_office").status_code == 403
+    assert ra.get("/api/ra/approvals/inbox?kind=head_office").status_code == 403
+    assert ra.get(f"{LOCATIONS}/{head_office['location']['id']}").status_code == 403
+    assert ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara X"}).status_code == 403
+
+    # Branches: open. The shared register lists branches only; the map shows both sides.
+    assert ra.get(f"{ASSESSMENTS}?kind=branch").status_code == 200
+    assert ra.get("/api/ra/monitoring/register?kind=branch").status_code == 200
+    listed = ra.get(f"{LOCATIONS}?kind=all&page=1").json["items"]
+    assert [row["id"] for row in listed] == [branch["id"]]
+    assert ra.get(f"{LOCATIONS}/{branch['id']}").status_code == 200
+    assert ra.get("/api/ra/map").status_code == 200
+
+    # The branch's team and signers need RA Branch access.
+    sign_in(ra, ALAN, roles=["bcm_admin"])
+    hq_only = user_id({"email": "hq@example.co.id", "name": "HQ Only"})
+    make_user({"email": "hq@example.co.id", "name": "HQ Only"}, roles=["ra_hq_user"])
+    body = {"location_id": branch["id"], "period_year": 2025, "assessment_date": "2025-03-10"}
+    refused = ra.post(ASSESSMENTS, json={**body, **team(), "lic_user_id": hq_only})
+    assert refused.status_code == 422
+    assert refused.json["details"]["lic_user_id"] == "Choose a user with RA Branch access."
+
+
+def test_buildings_get_a_permanent_id_per_kind(ra):
+    """RA-HQ-0001… for head office buildings, RA-BR-0001… for branches; never reused."""
+    first = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara A"}).json
+    second = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara B"}).json
+    branch = ra.post(LOCATIONS, json=BRANCH).json
+    assert (first["code"], second["code"], branch["code"]) == (
+        "RA-HQ-0001",
+        "RA-HQ-0002",
+        "RA-BR-0001",
+    )
+    # A deleted building's ID is not given again.
+    assert ra.delete(f"{LOCATIONS}/{second['id']}").status_code == 204
+    third = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara C"}).json
+    assert third["code"] == "RA-HQ-0003"
+    # Search finds a building by its ID.
+    found = ra.get(f"{LOCATIONS}?kind=all&q=RA-BR-0001&page=1").json["items"]
+    assert [row["name"] for row in found] == [BRANCH["name"]]
+
+
+def test_deleted_buildings_are_kept_but_hidden(ra):
+    """Soft delete: hidden from the register, the map and the pickers; the name can be used
+    again, the ID never; the audit log keeps who deleted it."""
+    from app.models import AuditEvent
+
+    first = approve_location(ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara A"}).json)
+    assert ra.delete(f"{LOCATIONS}/{first['id']}").status_code == 204
+    assert ra.get(f"{LOCATIONS}/{first['id']}").status_code == 404
+    assert ra.get(f"{LOCATIONS}?kind=all&page=1").json["items"] == []
+    assert ra.get(f"{LOCATIONS}?kind=head_office").json["items"] == []
+    assert ra.get("/api/ra/map").json["places"] == []
+    again = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara A"})
+    assert again.status_code == 201
+    assert (first["code"], again.json["code"]) == ("RA-HQ-0001", "RA-HQ-0002")
+    audit = db.session.scalars(db.select(AuditEvent).filter_by(event="ra.building_deleted")).one()
+    assert audit.detail["code"] == "RA-HQ-0001"
+
+
+def test_the_register_sorts_by_a_column(ra):
+    """Newest change first by default; `sort` and `dir` pick another column."""
+    for name in ("Menara B", "Menara A", "Menara C"):
+        ra.post(LOCATIONS, json={**ADDRESS, "name": name})
+    db.session.execute(
+        db.update(RaLocation)
+        .where(RaLocation.name == "Menara A")
+        .values(updated_at=datetime(2030, 1, 1))
+    )
+    db.session.commit()
+
+    def names(query=""):
+        return [row["name"] for row in ra.get(f"{LOCATIONS}?kind=all&page=1{query}").json["items"]]
+
+    assert names()[0] == "Menara A"
+    assert names("&sort=name&dir=asc") == ["Menara A", "Menara B", "Menara C"]
+    assert names("&sort=name&dir=desc") == ["Menara C", "Menara B", "Menara A"]
+    assert names("&sort=code&dir=asc") == ["Menara B", "Menara A", "Menara C"]
+    # The pickers (no page) stay in name order.
+    picked = ra.get(f"{LOCATIONS}?kind=head_office").json["items"]
+    assert [row["name"] for row in picked] == ["Menara A", "Menara B", "Menara C"]
+
+
+def test_a_building_says_which_ra_is_final(ra):
+    """The pickers know whether a building has a final RA (Annual review renews it) or any RA
+    (then it isn't a new building)."""
+    location = approve_location(ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara F"}).json)
+    item = ra.get(f"{LOCATIONS}?kind=head_office").json["items"][0]
+    assert (item["assessment_count"], item["final_assessment"]) == (0, None)
+    draft = create(ra, location_id=location["id"])
+    item = ra.get(f"{LOCATIONS}?kind=head_office").json["items"][0]
+    assert item["latest_assessment"]["id"] == draft["id"] and item["final_assessment"] is None
+    db.session.get(RaAssessment, draft["id"]).status = "approved"
+    db.session.commit()
+    item = ra.get(f"{LOCATIONS}?kind=head_office").json["items"][0]
+    assert item["final_assessment"]["ref_no"] == draft["ref_no"]
+
+
+def test_a_structural_change_can_follow_a_final_ra_in_the_same_period(ra):
+    """One RA per building per period, except a Structural change once that RA is final."""
+    location = approve_location(ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara S"}).json)
+    first = create(ra, location_id=location["id"], period_year=2026, assessment_date="2026-03-01")
+    body = {
+        "location_id": location["id"],
+        "period_year": 2026,
+        "assessment_date": "2026-08-01",
+        **team(),
+    }
+    structural = {**body, "reason": "structural_change", "due_date": "2027-02-01"}
+    # The period's RA is still a draft: neither another RA nor a structural change.
+    assert ra.post(ASSESSMENTS, json={**body, "reason": "annual_review"}).json["details"] == {
+        "period_year": "This location already has an assessment for 2026."
+    }
+    waiting = ra.post(ASSESSMENTS, json=structural)
+    assert waiting.json["details"] == {
+        "period_year": f"The RA for 2026 ({first['ref_no']}) isn't final yet. "
+        "A structural change can start once it is final."
+    }
+    db.session.get(RaAssessment, first["id"]).status = "approved"
+    db.session.commit()
+    made = ra.post(ASSESSMENTS, json=structural)
+    assert made.status_code == 201, made.json
+    assert (made.json["period_year"], made.json["reason"]) == (2026, "structural_change")
+    assert made.json["ref_no"] != first["ref_no"]
+    # It stays a structural change: another reason would make it a second RA of the period.
+    url = f"{ASSESSMENTS}/{made.json['id']}"
+    assert ra.put(url, json={"reason": "annual_review"}).json["details"] == {
+        "period_year": "This location already has an assessment for 2026."
+    }

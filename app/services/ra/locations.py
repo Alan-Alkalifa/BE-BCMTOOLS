@@ -6,13 +6,16 @@ from werkzeug.exceptions import Conflict, Forbidden
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import (
+    RaAssessment,
     RaCallTreeEntry,
     RaContact,
     RaLocation,
+    RaLocationCounter,
     RaOccupantUnit,
     RaRecoveryTeamMember,
     User,
 )
+from ...models.ra import LOCATION_CODE_PREFIXES
 from ...schemas.ra import (
     CallTreeEntryIn,
     ContactIn,
@@ -23,7 +26,7 @@ from ...schemas.ra import (
 )
 from ..admin import audit
 from ..common import blank
-from . import divisions
+from . import divisions, regions
 from .access import APPROVE, is_manager
 
 
@@ -39,15 +42,16 @@ def location_query(
     approval: str | None = None,
     province: str | None = None,
 ):
-    """Locations of one kind (None: head office buildings and branches together), by name.
+    """Locations of one kind (None: head office buildings and branches together), not deleted.
     `approval`: pending (waiting for approval), rejected or approved."""
-    query = db.select(RaLocation).order_by(RaLocation.name, RaLocation.kind, RaLocation.id)
+    query = db.select(RaLocation).where(RaLocation.deleted_at.is_(None))
     if kind:
         query = query.where(RaLocation.kind == kind)
     if q:
         term = f"%{q}%"
         query = query.where(
             RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
             | RaLocation.address.ilike(term)
             | RaLocation.region.ilike(term)
             | RaLocation.city.ilike(term)
@@ -64,6 +68,27 @@ def location_query(
     return query
 
 
+# The Buildings register's sortable columns (`sort`), newest change first by default.
+SORTS = ("updated_at", "name", "code", "kind", "province", "assessments")
+DEFAULT_SORT = ("updated_at", "desc")
+
+
+def _ordered(query, sort: str | None, direction: str | None):
+    """`sort` one of SORTS, `direction` asc or desc; ties by name. Without a sort: by name."""
+    if sort not in SORTS:
+        return query.order_by(RaLocation.name, RaLocation.kind, RaLocation.id)
+    if sort == "assessments":
+        column = (
+            db.select(db.func.count(RaAssessment.id))
+            .where(RaAssessment.location_id == RaLocation.id)
+            .scalar_subquery()
+        )
+    else:
+        column = getattr(RaLocation, sort)
+    first = column.desc() if direction == "desc" else column.asc()
+    return query.order_by(first, RaLocation.name, RaLocation.id)
+
+
 def list_locations(
     kind: str | None,
     q: str | None = None,
@@ -71,13 +96,21 @@ def list_locations(
     region: str | None = None,
     approval: str | None = None,
     province: str | None = None,
+    sort: str | None = None,
+    direction: str | None = None,
 ) -> list[RaLocation]:
-    return list(db.session.scalars(location_query(kind, q, active, region, approval, province)))
+    query = location_query(kind, q, active, region, approval, province)
+    return list(db.session.scalars(_ordered(query, sort, direction)))
 
 
-def page_locations(kind, q, active, region, approval, province, page: int, per_page: int):
+def page_locations(
+    kind, q, active, region, approval, province, page: int, per_page: int,
+    sort: str | None = None, direction: str | None = None,
+):  # fmt: skip
+    if sort not in SORTS:
+        sort, direction = DEFAULT_SORT
     return db.paginate(
-        location_query(kind, q, active, region, approval, province),
+        _ordered(location_query(kind, q, active, region, approval, province), sort, direction),
         page=page,
         per_page=per_page,
         max_per_page=100,
@@ -87,16 +120,36 @@ def page_locations(kind, q, active, region, approval, province, page: int, per_p
 
 def provinces(kind: str | None) -> list[str]:
     """The provinces of the buildings (of a kind), for the Buildings filter."""
-    query = db.select(RaLocation.province).where(RaLocation.province.is_not(None)).distinct()
+    query = (
+        db.select(RaLocation.province)
+        .where(RaLocation.province.is_not(None), RaLocation.deleted_at.is_(None))
+        .distinct()
+    )
     if kind:
         query = query.where(RaLocation.kind == kind)
     return sorted({value for value in db.session.scalars(query) if value and value.strip()})
+
+
+def next_code(kind: str) -> str:
+    """The next building ID of `kind`: RA-HQ-0001, RA-HQ-0002, … (RA-BR-… for branches). A
+    counter per kind keeps the last number given, so a deleted building's ID is never reused."""
+    counter = db.session.scalars(
+        db.select(RaLocationCounter).filter_by(kind=kind).with_for_update()
+    ).first()
+    if counter is None:
+        counter = RaLocationCounter(kind=kind, last_number=0)
+        db.session.add(counter)
+    counter.last_number = (counter.last_number or 0) + 1
+    return f"{LOCATION_CODE_PREFIXES[kind]}-{counter.last_number:04d}"
 
 
 def create(data: LocationCreate, user: User | None) -> RaLocation:
     _check_name(data.kind, data.name)
     _check_pin(data.latitude, data.longitude)
     location = RaLocation(**data.model_dump(), created_by=user, updated_by=user)
+    # A branch's region and area come from the region directory (regions.py).
+    regions.apply(location, data.model_fields_set, required=True)
+    location.code = next_code(data.kind)
     # A new building waits for someone else's approval (four-eyes).
     _request(location, "register", user)
     db.session.add(location)
@@ -131,6 +184,7 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
         _audit(location, "ra.building_approval_withdrawn", user, action="deactivate")
     for field in fields:
         setattr(location, field, getattr(data, field))
+    regions.apply(location, fields, required=False)
     return _save(location, user)
 
 
@@ -349,22 +403,35 @@ def _save(location: RaLocation, user: User | None) -> RaLocation:
 
 
 def can_delete(location: RaLocation, user: User | None, permissions) -> bool:
-    """Its creator, or a BCM admin (ra.manage). Only while it has no assessments."""
+    """Its creator, or a BCM admin of its side (ra.manage or ra_branch.manage). Only while it
+    has no assessments."""
     if user is None:
         return False
-    return is_manager(permissions) or location.created_by_id == user.id
+    return is_manager(permissions, location.kind) or location.created_by_id == user.id
 
 
-def delete(location: RaLocation) -> None:
+def delete(location: RaLocation, user: User | None = None) -> None:
+    """Soft delete: the building is kept (with its ID, never reused) but hidden everywhere.
+    One with assessments can only be made inactive."""
     if location.assessments:
         raise LocationInUse
-    db.session.delete(location)
+    location.deleted_at = datetime.now(UTC).replace(tzinfo=None)
+    location.deleted_by = user
+    location.is_active = False
+    audit.record(
+        "ra.building_deleted",
+        user,
+        target=location,
+        detail={"code": location.code, "name": location.name, "kind": location.kind},
+    )
     db.session.commit()
 
 
 def _check_name(kind: str, name: str, exclude_id: int | None = None) -> None:
     query = db.select(RaLocation.id).where(
-        RaLocation.kind == kind, db.func.lower(RaLocation.name) == name.lower()
+        RaLocation.kind == kind,
+        db.func.lower(RaLocation.name) == name.lower(),
+        RaLocation.deleted_at.is_(None),
     )
     if exclude_id is not None:
         query = query.where(RaLocation.id != exclude_id)

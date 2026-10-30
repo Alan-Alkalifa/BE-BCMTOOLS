@@ -18,15 +18,25 @@ KIND_INPUTS = {
 }
 RATING_TEXT_FIELDS = ("mitigation", "action_plan", "cim_ref_no")
 CONTACT_KINDS = ("floor_warden", "hospital", "police", "fire_brigade", "other")
+# The default sign-off steps of each workbook, in approval order (texts.DEFAULT_ROLES has their
+# labels and titles). RA configuration can add, remove, reorder and rename steps per version
+# (RaFormulaVersion.signoff_steps); an assessment follows the steps of its version.
 KIND_SIGNOFF_ROLES = {
     "head_office": ("prepared_by", "acknowledged_by_unit", "reviewed_by", "acknowledged_by_bcm"),
     # Prepared by the BOSM, approved by the branch manager, reviewed by the NRSOH.
     "branch": ("prepared_by", "approved_by", "reviewed_by"),
 }
-SIGNOFF_ROLES = tuple(dict.fromkeys(r for roles in KIND_SIGNOFF_ROLES.values() for r in roles))
-# Sign-off roles whose signer is the location incident team member picked on the assessment:
-# the LIC (BOSM for branches) prepares it, the LICOM (NRSOH for branches) reviews it.
-TEAM_SIGNOFF_ROLES = {"prepared_by": "lic_user", "reviewed_by": "licom_user"}
+# Who picks a step's signer (like SCCA's sign-off steps):
+# - chosen: the assessor picks the signer on the Sign-off tab;
+# - default: the live default signer (RA configuration) is filled in on a new RA, and the
+#   assessor can change it;
+# - fixed: the live fixed signer signs; it is put on the step at Submit and nobody on the RA
+#   changes it (BCM reassigns the step when they are away);
+# - lic / licom: the location incident coordinator / commander picked on the Details tab.
+SIGNER_MODES = ("chosen", "default", "fixed", "lic", "licom")
+TEAM_SIGNER_MODES = {"lic": "lic_user", "licom": "licom_user"}
+# The sign-off boxes on the front sheet of each workbook (the Excel report): 4 and 3.
+REPORT_BOXES = {"head_office": 4, "branch": 3}
 # Configuration versions (RA configuration): one active per kind, at most one draft per kind,
 # the others retired. Assessments keep the version they were created on.
 CONFIG_STATUSES = ("draft", "active", "retired")
@@ -35,6 +45,21 @@ CONFIG_STATUSES = ("draft", "active", "retired")
 CRITICAL_RATINGS = ("Critical", "Very Important", "Important", "Necessary", "Other")
 MTD_BANDS = ("0-4 hours", "4-12 hours", "12-24 hours", "24-48 hours", "> 48 hours")
 REF_PREFIXES = {"head_office": "RA", "branch": "RAB"}
+# Why an RA is made (like SCCA's assessment reason). Annual review renews the building's last
+# final RA; New building is its first RA. ("After an incident" was dropped on 28 Oct 2026; its
+# RAs became Structural change, migration c8e4a2f6d1b3.)
+REASONS = {
+    "annual_review": "Annual review",
+    "new_building": "New building",
+    "structural_change": "Structural change",
+}
+RENEWAL_REASON = "annual_review"
+FIRST_REASON = "new_building"
+# Like SCCA's System change: the renewal date is chosen (required, at most a year after the
+# assessment date); every other reason renews a year after the assessment date.
+CUSTOM_DUE_REASON = "structural_change"
+# A building's permanent ID: RA-HQ-0001 (head office), RA-BR-0001 (branch). Not an RA's code.
+LOCATION_CODE_PREFIXES = {"head_office": "RA-HQ", "branch": "RA-BR"}
 # Sign-off workflow. A draft is editable; submitting locks it and the signers approve one after
 # another in KIND_SIGNOFF_ROLES order; returning it (with a comment) unlocks it and clears the
 # approvals; the last approval makes it approved.

@@ -28,7 +28,7 @@ from datetime import date, datetime, timedelta
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import AuditEvent, RaAssessment, RaCrisisEvent, RaLocation, Role, User
-from ...models.ra import KIND_INPUTS, KIND_SIGNOFF_ROLES
+from ...models.ra import KIND_INPUTS, KINDS
 from ...schemas.ra import (
     AssessmentCreate,
     CallTreeEntryIn,
@@ -44,7 +44,7 @@ from ..admin import rbac
 from ..auth import users as user_service
 from ..scca.demo import _add_working, _at_nine, _sub_working
 from ..scca.workdays import local_today, now_utc
-from . import assessments, crisis, locations, signoff
+from . import assessments, crisis, locations, regions, signoff
 from .formula import active_version
 
 PREFIX = "DEMO "
@@ -194,6 +194,25 @@ def _users(ctx: Context, password: str | None) -> None:
     db.session.commit()
 
 
+# The demo branches' areas in the sample region directory (regions.SAMPLE).
+DEMO_AREAS = {
+    "D07": "Network - Jabar & Jateng Region - Jabar Area II",
+    "D08": "Network - Jabar & Jateng Region - Jabar Area I",
+    "D10": "Jakarta Region Area I",
+}
+
+
+def _branch_area(key: str) -> dict:
+    """A demo branch's region and area: its own in the sample directory, else the first area
+    of whatever directory was imported. An empty directory gets the sample."""
+    if not regions.units():
+        regions.replace(regions.sample_rows())
+    pairs = [(item["region"], area["area"]) for item in regions.tree() for area in item["areas"]]
+    wanted = DEMO_AREAS.get(key)
+    region, area = next((pair for pair in pairs if pair[1] == wanted), pairs[0])
+    return {"region": region, "area": area}
+
+
 def _place(ctx: Context, key: str, kind: str, name: str, address: dict, pin: tuple) -> RaLocation:
     """Added by the BCM officer and, unless a case says otherwise, approved by the BCM head."""
     location = locations.create(
@@ -203,6 +222,7 @@ def _place(ctx: Context, key: str, kind: str, name: str, address: dict, pin: tup
             latitude=pin[0],
             longitude=pin[1],
             **address,
+            **(_branch_area(key) if kind == "branch" else {}),
         ),
         ctx.users["officer"],
     )
@@ -311,7 +331,6 @@ def _assessment(
         location_id=location.id,
         period_year=assessment_date.year,
         assessment_date=assessment_date,
-        due_date=due_date,
         lic_user_id=lic.id,
         lic_phone=lic.mobile_phone or "0812-0000-0000",
         licom_user_id=licom.id,
@@ -322,6 +341,10 @@ def _assessment(
         ],
     )
     row = assessments.create(data, active_version(kind), ctx.users["officer"])
+    if due_date is not None:
+        # Demo renewal dates (overdue, due soon) are set directly; the app gives one year.
+        row.due_date = due_date
+        db.session.commit()
     assessments.set_ratings(row, _ratings(kind, profile, rated), ctx.users["officer"])
     return row
 
@@ -333,7 +356,7 @@ def _signer(row: RaAssessment, role: str) -> User:
 def _sign_until(row: RaAssessment, stop_before: str | None = None) -> None:
     """Submit, then approve each step in order until `stop_before` (None: to the end)."""
     signoff.submit(row, assessments.evaluate(row).summary.complete, row.created_by)
-    for role in KIND_SIGNOFF_ROLES[row.location.kind]:
+    for role in signoff.signing_order(row):
         if role == stop_before:
             return
         user = _signer(row, role)
@@ -385,7 +408,7 @@ def seed(signer_email: str, password: str | None = None) -> dict:
         raise DemoError(f"No user {signer_email}. Pick a user who can sign in.")
     if "ra.access" not in rbac.permission_codes(signer):
         raise DemoError(f"{signer_email} has no RA access. Give them a role first.")
-    for kind in KIND_SIGNOFF_ROLES:
+    for kind in KINDS:
         if active_version(kind) is None:
             raise DemoError(f"No active RA configuration version for {kind}.")
 
@@ -514,7 +537,7 @@ def seed(signer_email: str, password: str | None = None) -> dict:
             radius_m=10000,
             description="Gempa M5,1; retakan di dinding lantai 2 kantor cabang.",
             started_at=now_utc() - timedelta(hours=1),
-            note="Declared by the BCM officer (demo); waiting for approval.",
+            note="Declared by the BCM officer (demo). Waiting for approval.",
         ),
         ctx.users["officer"],
     )

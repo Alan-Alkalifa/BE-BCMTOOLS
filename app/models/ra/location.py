@@ -16,7 +16,6 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
-    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -31,19 +30,28 @@ class RaLocation(db.Model):
     """An office building (head_office) or a branch (branch, with its region)."""
 
     __tablename__ = "ra_locations"
-    __table_args__ = (UniqueConstraint("kind", "name", name="uq_ra_locations_kind_name"),)
+    # Names are unique per kind among buildings not deleted (services/ra/locations.py): a
+    # deleted building keeps its name, so the database can't enforce it.
+    __table_args__ = (db.Index("uq_ra_locations_code", "code", unique=True),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(
         String(16), default="head_office", server_default="head_office", index=True
     )
     name: Mapped[str] = mapped_column(String(255))
+    # The building's permanent ID: RA-HQ-0001… (head office) or RA-BR-0001… (branch), numbered
+    # per kind in order of creation; never changed or reused (services/ra/locations.py).
+    code: Mapped[str | None] = mapped_column(String(16))
     address: Mapped[str | None] = mapped_column(Text)
     province: Mapped[str | None] = mapped_column(String(255))
     city: Mapped[str | None] = mapped_column(String(255))
     district: Mapped[str | None] = mapped_column(String(255))
     zip_code: Mapped[str | None] = mapped_column(String(16))
+    # A branch's place in the Network organisation (the region directory, RaNetworkUnit):
+    # directorate, region (the Sub Directorate) and area (the Group).
+    directorate: Mapped[str | None] = mapped_column(String(255))
     region: Mapped[str | None] = mapped_column(String(255))
+    area: Mapped[str | None] = mapped_column(String(255))
     # The building's pin on the map (WGS 84). Both are set, or neither. Six decimals is ~10 cm.
     latitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
     longitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
@@ -66,9 +74,13 @@ class RaLocation(db.Model):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
     )
+    # Soft delete: a deleted building is kept (with its ID) but hidden everywhere.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
     created_by = relationship("User", foreign_keys=[created_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])
+    deleted_by = relationship("User", foreign_keys=[deleted_by_id])
     requested_by = relationship("User", foreign_keys=[requested_by_id])
     decided_by = relationship("User", foreign_keys=[decided_by_id])
     assessments: Mapped[list[RaAssessment]] = relationship(
@@ -107,6 +119,27 @@ class RaContact(db.Model):
     group_name: Mapped[str | None] = mapped_column(String(255))
     floor: Mapped[str | None] = mapped_column(String(32))
     address: Mapped[str | None] = mapped_column(Text)
+
+
+class RaNetworkUnit(db.Model):
+    """One unit of the Network organisation that branches belong to, as the DataRegion sheet
+    (and, in production, LDAP) lists it: Directorate › Sub Directorate (the region) › Group
+    (the area), with its organisation level (D-1 heads a region, D-2 an area), its head and the
+    office and city the head works from. Filled by `flask ra import-regions`; the LDAP API
+    integration replaces that in production (services/ra/regions.py)."""
+
+    __tablename__ = "ra_network_units"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    seq: Mapped[int] = mapped_column(Integer, default=0)
+    directorate: Mapped[str] = mapped_column(String(255))
+    sub_directorate: Mapped[str] = mapped_column(String(255), index=True)
+    # Empty for the region's own row (its head, level D-1).
+    group_name: Mapped[str | None] = mapped_column(String(255))
+    org_level: Mapped[str | None] = mapped_column(String(16))
+    head_name: Mapped[str | None] = mapped_column(String(255))
+    office: Mapped[str | None] = mapped_column(String(255))
+    city: Mapped[str | None] = mapped_column(String(255))
 
 
 class RaDivision(db.Model):
@@ -192,3 +225,12 @@ class RaCallTreeEntry(db.Model):
     division: Mapped[str | None] = mapped_column(String(255))
     mobile: Mapped[str | None] = mapped_column(String(255))
     home_phone: Mapped[str | None] = mapped_column(String(255))
+
+
+class RaLocationCounter(db.Model):
+    """The last building ID number given per kind, so a deleted building's ID is never reused."""
+
+    __tablename__ = "ra_location_counters"
+
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    last_number: Mapped[int] = mapped_column(Integer, default=0)

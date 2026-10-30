@@ -9,14 +9,13 @@ from ...models import RaFormulaVersion
 from ...models.ra import (
     GUIDE_SCALES,
     KIND_INPUTS,
-    KIND_SIGNOFF_ROLES,
     KINDS,
     LEVELS,
     RATING_TEXT_FIELDS,
 )
 from ...schemas.ra import DivisionIn, RatingsIn
 from ...services.ra import assessments, divisions, texts
-from ...services.ra.access import ACCESS, EDIT
+from ...services.ra.access import ANY_ACCESS, ANY_EDIT
 from ...services.ra.calculator import hazard_issues, hazard_warnings, rate_hazard
 from ...services.ra.formula import active_version, load_config
 from .. import api_bp
@@ -38,8 +37,9 @@ def formula_payload(version) -> dict:
         "status": version.status,
         "levels": list(LEVELS),
         "inputs": list(KIND_INPUTS[version.kind]),
-        "signoff_roles": list(KIND_SIGNOFF_ROLES[version.kind]),
-        "signoff_role_labels": texts.roles(version),
+        # The sign-off steps in approval order (RA configuration > Sign-off steps).
+        "signoff_roles": [step.code for step in texts.steps(version)],
+        "signoff_steps": texts.roles(version),
         "signoff_statement_en": words["signoff_statement_en"],
         "risk_summary_note_en": words["risk_summary_note_en"],
         "hazard_intro": words["hazard_intro"],
@@ -68,7 +68,7 @@ def formula_payload(version) -> dict:
 
 
 @api_bp.get("/ra/formula")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_formula():
     """The active configuration of a kind, or (`version=<code>` with its `kind`) the version an
     assessment was created on. A draft is only shown to those who read RA configuration."""
@@ -88,7 +88,7 @@ def ra_formula():
 
 
 @api_bp.get("/ra/building-types")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_building_types():
     """The two kinds of building, with the description RA configuration gives each."""
     items = []
@@ -105,14 +105,14 @@ def ra_building_types():
 
 
 @api_bp.get("/ra/divisions")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_list_divisions():
     """The divisions a building's units are picked from (active ones)."""
     return jsonify(items=[divisions.view(row) for row in divisions.list_divisions()])
 
 
 @api_bp.post("/ra/divisions")
-@require_permission(EDIT)
+@require_permission(*ANY_EDIT)
 def ra_create_division():
     """Add a division while adding a unit to a building; its MTD and rating are set once."""
     division = divisions.create(body(DivisionIn), current_user())
@@ -120,7 +120,7 @@ def ra_create_division():
 
 
 @api_bp.post("/ra/calculate")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_calculate():
     """Preview results for hazards without saving (the same rules as saving ratings)."""
     kind = kind_arg()
@@ -142,7 +142,7 @@ def ra_calculate():
 
 
 @api_bp.get("/ra/map-settings")
-@require_permission(ACCESS)
+@require_permission(*ANY_ACCESS)
 def ra_map_settings():
     """Where the map tiles come from (set per environment on the backend)."""
     config = current_app.config

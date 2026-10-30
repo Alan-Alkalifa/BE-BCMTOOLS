@@ -280,7 +280,8 @@ def _front(data: ReportData) -> list:
     section_a.setStyle(TableStyle(style))
 
     meta = _p(
-        f"Ref. {data.ref_no} · RA period {data.period_year} · Assessment date "
+        f"Ref. {data.ref_no} · RA period {data.period_year} · Reason {data.reason or '-'}"
+        f" · Assessment date "
         f"{day_text(data.assessment_date) or '-'} · Renewal due {day_text(data.due_date) or '-'}"
         f" · Status {data.status_label} · {data.rated} of {data.total} hazards rated",
         SMALL,
@@ -316,7 +317,9 @@ def _signoff_table(data: ReportData) -> Table:
     boxes = []
     for signoff in data.signoffs:
         lines = [f"<b>{escape(signoff.heading)},</b>"]
-        if signoff.stamp_lines:
+        if signoff.skipped:
+            lines.append('<font color="#595959">Not required</font>')
+        elif signoff.stamp_lines:
             stamp = "<br/>".join(escape(line) for line in signoff.stamp_lines)
             lines.append(f'<font color="#1F3864">{stamp}</font>')
         elif signoff.is_current:

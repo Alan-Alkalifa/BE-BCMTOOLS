@@ -1,11 +1,19 @@
 """RA permissions (granted to roles in Administration > Roles and permissions).
 
-- ra.access: see the RA menus, open RA and RA Branch assessments, locations and the location
-  map; sign off an assessment when assigned as its signer.
-- ra.edit: create and edit locations and assessments; delete what you created.
-- ra.manage: BCM admin for RA: delete any location or assessment, approve or return on behalf
-  of a signer, edit the crisis playbook.
-- ra.crisis.declare: declare, update and close crisis events on the location map.
+Head office (RA) and branches (RA Branch) are granted separately:
+
+- ra.access / ra_branch.access: see the RA (RA Branch) menus, open its assessments and its
+  buildings (branches); sign off an assessment when assigned as its signer.
+- ra.edit / ra_branch.edit: create and edit its buildings (branches) and assessments; delete
+  what you created.
+- ra.manage / ra_branch.manage: BCM admin for that side: delete any of its locations or
+  assessments, change a signer or approve on a signer's behalf, return or reopen an RA.
+
+Shared by both sides (either access opens them): the Location menus' map, incidents and
+guidebook, and the Buildings register with the kinds the user may see.
+
+- ra.manage or ra_branch.manage: edit the incident guidebook, delete an incident.
+- ra.crisis.declare: declare, update and close incidents on the building map.
 - ra.location.approve: approve or reject a new building, a building's deactivation and a
   declared incident, when someone else asked for it (four-eyes, like the configuration).
 """
@@ -13,9 +21,55 @@
 ACCESS = "ra.access"
 EDIT = "ra.edit"
 MANAGE = "ra.manage"
+BRANCH_ACCESS = "ra_branch.access"
+BRANCH_EDIT = "ra_branch.edit"
+BRANCH_MANAGE = "ra_branch.manage"
 DECLARE = "ra.crisis.declare"
 APPROVE = "ra.location.approve"
 
+# kind -> level -> permission code
+PERMISSIONS = {
+    "head_office": {"access": ACCESS, "edit": EDIT, "manage": MANAGE},
+    "branch": {"access": BRANCH_ACCESS, "edit": BRANCH_EDIT, "manage": BRANCH_MANAGE},
+}
+ANY_ACCESS = (ACCESS, BRANCH_ACCESS)
+ANY_EDIT = (EDIT, BRANCH_EDIT)
+ANY_MANAGE = (MANAGE, BRANCH_MANAGE)
 
-def is_manager(permissions) -> bool:
-    return MANAGE in (permissions or ())
+NO_ACCESS = {
+    "head_office": "You don't have access to RA (head office).",
+    "branch": "You don't have access to RA Branch.",
+}
+
+
+def code(kind: str, level: str = "access") -> str:
+    return PERMISSIONS[kind][level]
+
+
+def can(permissions, kind: str, level: str = "access") -> bool:
+    return code(kind, level) in (permissions or ())
+
+
+def kinds(permissions, level: str = "access") -> tuple[str, ...]:
+    """The kinds (head_office, branch) the permissions open at `level`."""
+    return tuple(kind for kind in PERMISSIONS if can(permissions, kind, level))
+
+
+def signer_problem(user, kind: str) -> str | None:
+    """Why `user` can't be the LIC, LICOM or a signer of a `kind` RA, or None: they need that
+    side's access (RA or RA Branch)."""
+    from ..admin import rbac
+
+    if user is None or not user.is_active:
+        return "Choose a BCM Tools user."
+    if not can(rbac.permission_codes(user), kind):
+        side = "RA Branch" if kind == "branch" else "RA"
+        return f"Choose a user with {side} access."
+    return None
+
+
+def is_manager(permissions, kind: str | None = None) -> bool:
+    """BCM admin of `kind` (ra.manage / ra_branch.manage); of either side when kind is None."""
+    if kind is None:
+        return any(code in (permissions or ()) for code in ANY_MANAGE)
+    return can(permissions, kind, "manage")

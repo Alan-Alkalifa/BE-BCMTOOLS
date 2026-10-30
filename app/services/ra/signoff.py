@@ -3,13 +3,15 @@
 draft --submit--> in_signoff --approve (each role, in order)--> approved
              <--return (with a comment)--
 
-- A draft is editable. Each sign-off role gets a BCM Tools user before submitting. Prepared by
-  is the LIC and Reviewed by the LICOM picked on the assessment (TEAM_SIGNOFF_ROLES); the other
-  roles are picked on the Sign-off tab.
+- The steps, their order and who picks each signer come from the RA's configuration version
+  (texts.steps, set in RA configuration like SCCA's): the LIC or LICOM picked on the Details
+  tab, a signer chosen on the Sign-off tab, a default signer filled in on a new RA, or a fixed
+  signer put on the step at Submit (signers.py).
 - Submitting needs a complete assessment (every hazard rated without open issues) and a signer
-  for every role. It locks the assessment and clears earlier approvals.
-- Only the signer of the current role approves it; the next role is then up. The last
-  approval makes the assessment approved.
+  for every required step; an optional step without a signer is skipped. It locks the
+  assessment and clears earlier approvals.
+- Only the signer of the current step approves it; the next step with a signer is then up.
+  The last approval makes the assessment approved.
 - BCM (ra.manage), as SCCA's BCM board: changes the signer of the waiting step (with a reason;
   the new signer is emailed and the reminder clock starts again), or approves the step on the
   signer's behalf when they approved outside BCM Tools (with a reason and the evidence, their
@@ -25,13 +27,13 @@ from datetime import UTC, datetime
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaAssessment, RaAttachment, RaSignoff, RaSignoffEvent, User
-from ...models.ra import KIND_SIGNOFF_ROLES, TEAM_SIGNOFF_ROLES
+from ...models.ra import TEAM_SIGNER_MODES
 from ...models.scca import ATTACHMENT_MAX_BYTES, ATTACHMENT_TYPES
-from ..admin import audit, rbac
+from ..admin import audit
 from ..common import reject_duplicates
 from ..scca.approval import sniff
-from . import notifications
-from .access import ACCESS, is_manager
+from . import notifications, signers, texts
+from .access import is_manager
 
 LOCKED = {
     "in_signoff": "This assessment is in sign-off. The current signer can return it for changes.",
@@ -47,8 +49,16 @@ def _now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+def steps_of(assessment: RaAssessment) -> list[texts.Step]:
+    return texts.steps(assessment.formula_version)
+
+
 def roles_of(assessment: RaAssessment) -> tuple[str, ...]:
-    return KIND_SIGNOFF_ROLES[assessment.formula_version.kind]
+    """The step codes of the assessment's version, in approval order."""
+    return tuple(step.code for step in steps_of(assessment))
+
+
+TEAM_NAMES = {"lic": "LIC", "licom": "LICOM"}
 
 
 def ensure_draft(assessment: RaAssessment) -> None:
@@ -61,22 +71,30 @@ def signoff(assessment: RaAssessment, role: str) -> RaSignoff | None:
 
 
 def assign(assessment: RaAssessment, items) -> None:
-    """Set who signs each role sent; the designation is the signer's job title. Draft only."""
+    """Set who signs each step sent; the designation is the signer's job title. Draft only.
+    The LIC, LICOM and fixed steps are not picked here."""
     ensure_draft(assessment)
     reject_duplicates("signoffs", [item.role for item in items])
-    roles = roles_of(assessment)
+    kind = assessment.formula_version.kind
+    steps = {step.code: step for step in steps_of(assessment)}
     errors = {}
-    signers = {}
+    picked = {}
     for item in items:
-        if item.role not in roles:
-            errors[f"signoffs.{item.role}"] = "Not a sign-off role of this assessment."
-        elif item.role in TEAM_SIGNOFF_ROLES:
-            member = "LIC" if TEAM_SIGNOFF_ROLES[item.role] == "lic_user" else "LICOM"
+        step = steps.get(item.role)
+        if step is None:
+            errors[f"signoffs.{item.role}"] = "Not a sign-off step of this assessment."
+        elif step.signer_mode in TEAM_NAMES:
+            member = TEAM_NAMES[step.signer_mode]
             errors[f"signoffs.{item.role}"] = f"Signed by the {member}: change the {member}."
+        elif step.signer_mode == "fixed":
+            errors[f"signoffs.{item.role}"] = (
+                "Signed by the fixed signer BCM sets in RA configuration."
+            )
         elif item.signer_id is not None:
-            signers[item.role] = db.session.get(User, item.signer_id)
-            if signers[item.role] is None:
-                errors[f"signoffs.{item.role}.signer_id"] = "Choose a BCM Tools user."
+            picked[item.role] = db.session.get(User, item.signer_id)
+            problem = signers.step_problem(step, picked[item.role], kind)
+            if problem:
+                errors[f"signoffs.{item.role}.signer_id"] = problem
     if errors:
         raise ValidationFailed(errors)
 
@@ -86,7 +104,7 @@ def assign(assessment: RaAssessment, items) -> None:
             row = RaSignoff(role=item.role)
             assessment.signoffs.append(row)
         if "signer_id" in item.model_fields_set:
-            _set_signer(row, signers.get(item.role))
+            _set_signer(row, picked.get(item.role))
 
 
 def _set_signer(row: RaSignoff, signer: User | None) -> None:
@@ -96,27 +114,46 @@ def _set_signer(row: RaSignoff, signer: User | None) -> None:
 
 
 def follow_team(assessment: RaAssessment) -> None:
-    """Prepared by is signed by the LIC, Reviewed by by the LICOM (draft only)."""
-    for role, member in TEAM_SIGNOFF_ROLES.items():
-        user = getattr(assessment, member)
-        if user is None or role not in roles_of(assessment):
+    """The LIC and LICOM steps are signed by the LIC and LICOM of the Details tab (draft only)."""
+    for step in steps_of(assessment):
+        member = TEAM_SIGNER_MODES.get(step.signer_mode)
+        user = getattr(assessment, member) if member else None
+        if user is None:
             continue  # an older assessment without a picked user keeps its signer
-        row = signoff(assessment, role)
+        row = signoff(assessment, step.code)
         if row is None:
-            row = RaSignoff(role=role)
+            row = RaSignoff(role=step.code)
             assessment.signoffs.append(row)
         if row.signer is not user:
             _set_signer(row, user)
 
 
 def copy_signers(assessment: RaAssessment, source: RaAssessment) -> None:
-    """Keep last cycle's signers; their approvals don't carry over."""
-    roles = roles_of(assessment)
+    """Keep last cycle's signers of the chosen and default steps; their approvals don't carry
+    over. The LIC, LICOM and fixed steps take their signer from the new RA."""
+    steps = {step.code: step for step in steps_of(assessment)}
     for row in source.signoffs:
-        if row.role in roles and row.signer is not None:
-            copy = RaSignoff(role=row.role, signer=row.signer, name=row.signer.display_name)
-            copy.designation = row.signer.job_title
-            assessment.signoffs.append(copy)
+        step = steps.get(row.role)
+        if step is None or step.signer_mode not in ("chosen", "default") or row.signer is None:
+            continue
+        copy = RaSignoff(role=row.role, signer=row.signer, name=row.signer.display_name)
+        copy.designation = row.signer.job_title
+        assessment.signoffs.append(copy)
+
+
+def prefill(assessment: RaAssessment) -> None:
+    """A new RA: the live default and fixed signers of its version."""
+    signers.prefill(assessment, steps_of(assessment), assessment.formula_version.kind)
+
+
+def _signed(assessment: RaAssessment, code: str) -> bool:
+    row = signoff(assessment, code)
+    return row is not None and row.signer is not None
+
+
+def signing_order(assessment: RaAssessment) -> list[str]:
+    """The steps that sign, in order: an optional step without a signer is skipped."""
+    return [step.code for step in steps_of(assessment) if _signed(assessment, step.code)]
 
 
 def submit(assessment: RaAssessment, complete: bool, user: User | None) -> None:
@@ -134,17 +171,22 @@ def submit(assessment: RaAssessment, complete: bool, user: User | None) -> None:
             if location.approval_status == "pending"
             else f"The {noun} was rejected. Fix it and submit it for approval first."
         )
-    for role in roles_of(assessment):
-        row = signoff(assessment, role)
-        if row is None or row.signer is None:
-            errors[f"signoffs.{role}"] = "Choose who signs this role."
+    steps = steps_of(assessment)
+    errors.update(signers.apply_fixed(assessment, steps, assessment.formula_version.kind))
+    for step in steps:
+        if step.mandatory and f"signoffs.{step.code}" not in errors:
+            if not _signed(assessment, step.code):
+                errors[f"signoffs.{step.code}"] = "Choose who signs this step."
+    order = signing_order(assessment)
+    if not order and "status" not in errors:
+        errors["signoffs"] = "Choose who signs at least one step."
     if errors:
         raise ValidationFailed(errors)
 
     for row in assessment.signoffs:
         _clear_approval(row)
     assessment.status = "in_signoff"
-    assessment.current_signoff_role = roles_of(assessment)[0]
+    assessment.current_signoff_role = order[0]
     assessment.submitted_at = _now()
     assessment.submitted_by = user
     assessment.approved_at = None
@@ -161,12 +203,13 @@ def can_approve(assessment: RaAssessment, user: User | None, permissions=None) -
 
 def can_act_for_signer(assessment: RaAssessment, user: User | None, permissions) -> bool:
     """BCM changes the signer of the waiting step or approves it on the signer's behalf."""
-    return user is not None and awaiting(assessment) is not None and is_manager(permissions)
+    kind = assessment.formula_version.kind
+    return user is not None and awaiting(assessment) is not None and is_manager(permissions, kind)
 
 
 def can_return(assessment: RaAssessment, user: User | None, permissions) -> bool:
     if assessment.status == "approved":
-        return user is not None and is_manager(permissions)
+        return user is not None and is_manager(permissions, assessment.formula_version.kind)
     return can_approve(assessment, user) or can_act_for_signer(assessment, user, permissions)
 
 
@@ -203,8 +246,10 @@ def change_signer(
         errors["user_id"] = "Pick the new signer."
     elif target.id == row.signer_id:
         errors["user_id"] = "This user already signs the step."
-    elif ACCESS not in rbac.permission_codes(target):
-        errors["user_id"] = "Pick an active user with RA access."
+    elif problem := signers.step_problem(
+        texts.step(assessment.formula_version, row.role), target, assessment.formula_version.kind
+    ):
+        errors["user_id"] = problem.replace("Choose", "Pick")
     reason = _clean(reason)
     if not reason:
         errors["reason"] = "Say why the step moves to someone else."
@@ -302,9 +347,11 @@ def _record_approval(assessment, row: RaSignoff, user: User | None, comment) -> 
 
 
 def _advance(assessment: RaAssessment, now: datetime) -> None:
-    """The next role is up; after the last one the assessment is approved."""
+    """The next step with a signer is up; after the last one the assessment is approved."""
     order = roles_of(assessment)
-    following = order[order.index(assessment.current_signoff_role) + 1 :]
+    current = assessment.current_signoff_role
+    later = order[order.index(current) + 1 :] if current in order else ()
+    following = [code for code in later if _signed(assessment, code)]
     if following:
         assessment.current_signoff_role = following[0]
     else:

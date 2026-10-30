@@ -174,7 +174,10 @@ def _box(template: str | None, signoff) -> str:
     name, designation and date. An approval in BCM Tools is written above the line."""
     lines = (template or "").split("\n")
     rule = next((line for line in lines if line.startswith("__")), "_" * 25)
-    space = signoff.stamp_lines + ([f"Comment: {signoff.comment}"] if signoff.comment else [])
+    if signoff.skipped:
+        space = ["Not required"]
+    else:
+        space = signoff.stamp_lines + ([f"Comment: {signoff.comment}"] if signoff.comment else [])
     space += [""] * (4 - len(space))
     return "\n".join(
         [
@@ -206,8 +209,11 @@ def _front(sheet: SheetEditor, data: ReportData, layout: dict) -> None:
     sheet.set(layout["licom"], _person(data.licom_name, data.licom_phone))
     if data.signoff_statement:
         sheet.set(layout["statement"], data.signoff_statement)
-    for ref, signoff in zip(layout["boxes"], data.signoffs, strict=True):
-        sheet.set(ref, _box(sheet.text(ref), signoff))
+    # Each step fills the box RA configuration gives it; a box without a step stays empty.
+    placed = {signoff.box: signoff for signoff in data.signoffs if signoff.box}
+    for box, ref in enumerate(layout["boxes"], start=1):
+        signoff = placed.get(box)
+        sheet.set(ref, _box(sheet.text(ref), signoff) if signoff else None)
 
     wardens = data.contacts_of("floor_warden")
     for index, row in enumerate(layout["wardens"], 1):

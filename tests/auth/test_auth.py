@@ -1,6 +1,8 @@
 import re
 from datetime import timedelta
 
+import pytest
+
 from app.extensions import db
 from app.models import AuditEvent, PasswordResetToken
 from app.services.auth import users
@@ -267,6 +269,17 @@ def test_user_search_lists_active_users_and_filters_by_permission(app, client):
         row["display_name"] for row in client.get("/api/users?permission=scca.access").json["items"]
     ]
     assert names == ["Alan Alkalifa"]
+
+
+@pytest.mark.parametrize("role", ["ra_hq_user", "ra_branch_user"])
+def test_ra_only_users_can_search_signers(app, client, role):
+    """Without SCCA, an RA or RA Branch user still picks signers, the LIC and the LICOM."""
+    sign_in(client, ALAN, roles=[role])
+    assert "scca.access" not in client.get("/api/me").json["permissions"]
+    side = "ra.access" if role == "ra_hq_user" else "ra_branch.access"
+    response = client.get(f"/api/users?q=alan&permission={side}")
+    assert response.status_code == 200
+    assert [row["display_name"] for row in response.json["items"]] == ["Alan Alkalifa"]
 
 
 def test_csrf_header_constant_matches_fixture():

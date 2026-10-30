@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from flask import abort, request
+from werkzeug.exceptions import Forbidden
 
 from ...auth import current_permissions, current_user
 from ...errors import ValidationFailed
@@ -19,12 +20,14 @@ from ...models.ra import (
     RATING_TEXT_FIELDS,
     RECOVERY_TEAM_FIELDS,
 )
-from ...services.ra import assessments, locations, signoff
+from ...services.ra import access, assessments, locations, monitoring, signoff
 from ...services.ra.calculator import HazardResult, Issue
 from ...services.ra.formula import active_version, load_config
+from ...services.ra.texts import role_title
 
 LOCATION_FIELDS = (
     "id",
+    "code",
     "kind",
     "name",
     "address",
@@ -32,7 +35,9 @@ LOCATION_FIELDS = (
     "city",
     "district",
     "zip_code",
+    "directorate",
     "region",
+    "area",
     "latitude",
     "longitude",
     "is_active",
@@ -42,6 +47,7 @@ HEADER_FIELDS = (
     "period_year",
     "assessment_date",
     "due_date",
+    "reason",
     "lic_name",
     "lic_phone",
     "licom_name",
@@ -87,6 +93,30 @@ def kind_arg() -> str:
     return kind
 
 
+def require_kind(kind: str, level: str = "access") -> str:
+    """403 unless the user holds RA (head office) or RA Branch `level` for `kind`."""
+    if not access.can(current_permissions(), kind, level):
+        raise Forbidden(access.NO_ACCESS[kind])
+    return kind
+
+
+def visible_kind(level: str = "access") -> str | None:
+    """None when the user holds `level` on both sides (RA and RA Branch), else the one kind
+    they hold it on."""
+    allowed = access.kinds(current_permissions(), level)
+    if not allowed:
+        raise Forbidden(access.NO_ACCESS["head_office"])
+    return None if len(allowed) == len(KINDS) else allowed[0]
+
+
+def kind_scope(level: str = "access") -> str | None:
+    """For lists that may hold both kinds: `kind=all` gives the sides the user may see
+    (visible_kind); any other kind (none: head office) must be one of theirs."""
+    if request.args.get("kind") != "all":
+        return require_kind(kind_arg(), level)
+    return visible_kind(level)
+
+
 def require_version(kind: str) -> RaFormulaVersion:
     version = active_version(kind)
     if version is None:
@@ -94,12 +124,27 @@ def require_version(kind: str) -> RaFormulaVersion:
     return version
 
 
-def get_assessment(assessment_id: int) -> RaAssessment:
-    return db.get_or_404(RaAssessment, assessment_id)
+def get_assessment(assessment_id: int, level: str | tuple[str, ...] = "access") -> RaAssessment:
+    """The assessment, if the user holds `level` (or one of the levels) on its side."""
+    assessment = db.get_or_404(RaAssessment, assessment_id)
+    _require_any(assessment.formula_version.kind, level)
+    return assessment
 
 
-def get_location(location_id: int) -> RaLocation:
-    return db.get_or_404(RaLocation, location_id)
+def get_location(location_id: int, level: str | tuple[str, ...] = "access") -> RaLocation:
+    """The building or branch, if the user holds `level` (or one of the levels) on its side.
+    A deleted one is gone (404)."""
+    location = db.get_or_404(RaLocation, location_id)
+    if location.deleted_at is not None:
+        abort(404)
+    _require_any(location.kind, level)
+    return location
+
+
+def _require_any(kind: str, level: str | tuple[str, ...]) -> None:
+    levels = (level,) if isinstance(level, str) else level
+    if not any(access.can(current_permissions(), kind, one) for one in levels):
+        raise Forbidden(access.NO_ACCESS[kind])
 
 
 def can_delete(record, module) -> bool:
@@ -204,8 +249,8 @@ def heat_map(cells: dict, matrix: dict) -> list[dict]:
 def summary(assessment: RaAssessment) -> dict:
     return {
         "id": assessment.id,
-        **pick(assessment, ("ref_no", "period_year", "assessment_date", "due_date")),
-        "location": pick(assessment.location, ("id", "kind", "name", "region")),
+        **pick(assessment, ("ref_no", "period_year", "assessment_date", "due_date", "reason")),
+        "location": pick(assessment.location, ("id", "code", "kind", "name", "region")),
         "rated_count": assessment.rated_count,
         "hazard_count": len(assessment.formula_version.hazards),
         "highest_gross_level": assessment.highest_gross_level,
@@ -213,7 +258,15 @@ def summary(assessment: RaAssessment) -> dict:
         "is_complete": assessment.calculated_at is not None,
         "status": assessment.status,
         "current_signoff_role": assessment.current_signoff_role,
+        "current_step_title": role_title(
+            assessment.formula_version, assessment.current_signoff_role
+        ),
         "is_returned": assessment.status == "draft" and assessment.returned_at is not None,
+        "approved_at": json_value(assessment.approved_at),
+        # When an approved RA must be renewed (its due date, or a year after it was assessed).
+        "renewal_date": json_value(monitoring.renewal_date(assessment))
+        if assessment.status == "approved"
+        else None,
         "created_by": display_name(assessment.created_by),
         "updated_at": json_value(assessment.updated_at),
     }
@@ -283,12 +336,15 @@ def location_approval(location: RaLocation) -> dict:
 
 def location_summary(location: RaLocation) -> dict:
     latest = location.assessments[0] if location.assessments else None
+    # Its last final RA: New assessment offers Annual review only for a building that has one.
+    final = next((row for row in location.assessments if row.status == "approved"), None)
     return {
         **pick(location, LOCATION_FIELDS),
         "approval": location_approval(location),
         "approval_can": locations.approval_actions(location, current_user(), current_permissions()),
         "assessment_count": len(location.assessments),
         "latest_assessment": summary(latest) if latest else None,
+        "final_assessment": summary(final) if final else None,
         "updated_at": json_value(location.updated_at),
     }
 

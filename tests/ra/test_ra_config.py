@@ -83,17 +83,28 @@ def publish(client, version):
 def test_formula_carries_the_texts_and_role_titles(ra):
     data = ra.get("/api/ra/formula").json
     assert data["status"] == "active"
-    assert data["signoff_role_labels"][0] == {
+    assert data["signoff_steps"][0] == {
+        "code": "prepared_by",
         "role": "prepared_by",
         "label": "Prepared by",
         "title": "Location Incident Coordinator (LIC)",
+        "mandatory": True,
+        "signer_mode": "lic",
+        "signer_roles": [],
+        "report_box": 1,
     }
+    assert [row["signer_mode"] for row in data["signoff_steps"]] == [
+        "lic",
+        "chosen",
+        "licom",
+        "chosen",
+    ]
     assert data["hazard_intro"].startswith("Identify all threats relevant to the location.")
     assert data["signoff_statement_en"].startswith("I declare that the Risk Assessment")
     assert "risk_summary_note" not in data and "signoff_statement" not in data
     assert data["risk_summary_note_en"].startswith("All threats with a Residual")
     branch = ra.get("/api/ra/formula?kind=branch").json
-    assert [row["title"] for row in branch["signoff_role_labels"]] == [
+    assert [row["title"] for row in branch["signoff_steps"]] == [
         "BOSM",
         "Branch Manager (BM)",
         "NRSOH",
@@ -149,12 +160,12 @@ def test_draft_edit_and_four_eyes_publish(admin):
     unknown["categories"][0]["hazards"][0]["code"] = "H99"
     assert admin.put(f"{VERSIONS}/{code}/hazards", json=unknown).status_code == 422
 
-    roles = [
-        {**row, "title": "Building coordinator (LIC)"} if row["role"] == "prepared_by" else row
-        for row in version["signoff_role_labels"]
+    steps = [
+        {**row, "title": "Building coordinator (LIC)"} if row["code"] == "prepared_by" else row
+        for row in version["signoff_steps"]
     ]
-    assert admin.put(f"{VERSIONS}/{code}/roles", json={"roles": roles}).status_code == 200
-    assert admin.put(f"{VERSIONS}/{code}/roles", json={"roles": roles[:2]}).status_code == 422
+    steps = [{key: value for key, value in row.items() if key != "role"} for row in steps]
+    assert admin.put(f"{VERSIONS}/{code}/steps", json={"steps": steps}).status_code == 200
 
     texts = admin.put(
         f"{VERSIONS}/{code}/texts",
@@ -173,7 +184,7 @@ def test_draft_edit_and_four_eyes_publish(admin):
     assert changes["against"] == "2025-r4"
     parts = {(row["part"], row["item"], row["field"]) for row in changes["changes"]}
     assert ("Hazards", "H01", "Type of hazard") in parts
-    assert ("Sign-off roles", "prepared_by", "Title") in parts
+    assert ("Sign-off steps", "prepared_by", "Title") in parts
     assert ("Statements and notes", "hazard_intro", "Text") in parts
 
     # Four eyes: the requester can't approve; another BCM admin can.

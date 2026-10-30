@@ -28,7 +28,9 @@ class LocationCreate(Schema):
     city: Required
     district: Required
     zip_code: ZipCode
+    # A branch's region (Sub Directorate) and area (Group) from the region directory.
     region: Name | None = None
+    area: Name | None = None
     latitude: Latitude | None = None
     longitude: Longitude | None = None
     is_active: bool = True
@@ -45,6 +47,7 @@ class LocationUpdate(Schema):
     district: Required = None
     zip_code: ZipCode = None
     region: Name | None = None
+    area: Name | None = None
     latitude: Latitude | None = None
     longitude: Longitude | None = None
     is_active: bool = None

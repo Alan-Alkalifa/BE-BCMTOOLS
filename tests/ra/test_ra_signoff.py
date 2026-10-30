@@ -9,7 +9,7 @@ from app.models import AuditEvent
 from app.services.ra import notifications as ra_notifications
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import ADDRESS, approve_location, sample_ratings_body, seed_ra_formula
-from tests.ra.test_ra_api import ASSESSMENTS, create, create_location, user_id
+from tests.ra.test_ra_api import ASSESSMENTS, create, create_location, team, user_id
 
 BUDI = {"email": "budi@example.co.id", "name": "Budi"}
 DEWI = {"email": "dewi@example.co.id", "name": "Dewi"}
@@ -84,7 +84,7 @@ def test_submit_needs_a_complete_assessment_and_every_signer(ra):
         "status": "Rate every hazard without open issues before submitting.",
         # Prepared by and Reviewed by already follow the LIC and LICOM picked at creation.
         **{
-            f"signoffs.{role}": "Choose who signs this role."
+            f"signoffs.{role}": "Choose who signs this step."
             for role in ("acknowledged_by_unit", "acknowledged_by_bcm")
         },
     }
@@ -301,7 +301,7 @@ def test_bcm_changes_the_signer_of_the_waiting_step(ra, mails):
     same = admin.post(url, json={"user_id": rina, "reason": "x"})
     assert same.json["details"] == {"user_id": "This user already signs the step."}
     nobody = admin.post(url, json={"user_id": no_access.id, "reason": "x"})
-    assert nobody.json["details"] == {"user_id": "Pick an active user with RA access."}
+    assert nobody.json["details"] == {"user_id": "Pick a user with RA access."}
 
     moved = admin.post(url, json={"user_id": stand_in.id, "reason": "Rina is on leave."})
     assert moved.status_code == 200, moved.json
@@ -409,3 +409,89 @@ def test_copy_keeps_signers_but_not_approvals(ra):
     assert {row["role"]: row["signer"]["id"] for row in second["signoffs"]} == signers
     assert all(row["approved_at"] is None for row in second["signoffs"])
     assert second["signoff_history"] == []
+
+
+def test_reason_for_assessment(ra):
+    """New building for a building's first RA, Annual review to renew a final RA; the reason
+    filters the list and shows on the RA."""
+    first = complete_assessment(ra)
+    assert first["reason"] == "new_building"  # left out: the building has no RA yet
+    location_id = first["location"]["id"]
+    # Annual review needs a final RA to renew.
+    url = f"{ASSESSMENTS}/{first['id']}"
+    refused = ra.put(url, json={"reason": "annual_review"})
+    assert refused.json["details"] == {
+        "reason": "Annual review renews the last final RA; this building has none yet."
+    }
+    assert ra.put(url, json={"reason": "structural_change"}).json["reason"] == "structural_change"
+    assert ra.put(url, json={"reason": "new_building"}).json["reason"] == "new_building"
+
+    assign(ra, first, ho_signers())
+    act(ra, first, "submit")
+    admin = as_user(ra, ADMIN, roles=("bcm_admin",))
+    for _ in HO_ROLES:
+        pdf = io.BytesIO(PDF)
+        admin.post(
+            f"{url}/approve-on-behalf",
+            data={"reason": "By email", "file": (pdf, "m.pdf")},
+            content_type="multipart/form-data",
+        )
+    assert admin.get(url).json["status"] == "approved"
+
+    body = {
+        "location_id": location_id,
+        "period_year": 2026,
+        "assessment_date": "2026-03-10",
+        **team(),
+    }
+    first_again = admin.post(ASSESSMENTS, json={**body, "reason": "new_building"})
+    assert first_again.json["details"] == {
+        "reason": "This building already has an RA: choose another reason."
+    }
+    renewal = admin.post(ASSESSMENTS, json=body).json
+    assert renewal["reason"] == "annual_review"  # left out: it renews the final RA
+    listed = admin.get(f"{ASSESSMENTS}?reason=annual_review").json["items"]
+    assert [row["id"] for row in listed] == [renewal["id"]]
+    register = admin.get("/api/ra/monitoring/register?reason=new_building").json["items"]
+    assert [row["approved"]["reason"] for row in register] == ["new_building"]
+
+
+def test_structural_change_picks_its_renewal_date(ra):
+    """Like SCCA's System change: the renewal date is required and at most a year after the
+    assessment; every other reason renews a year after it."""
+    assessment = complete_assessment(ra)  # assessed 2025-03-10, New building
+    url = f"{ASSESSMENTS}/{assessment['id']}"
+    assert assessment["due_date"] == "2026-03-10"
+    # Another reason can't move the date.
+    assert ra.put(url, json={"due_date": "2025-09-01"}).json["due_date"] == "2026-03-10"
+    late = ra.put(url, json={"reason": "structural_change", "due_date": "2026-03-11"})
+    assert late.json["details"] == {
+        "due_date": "Cannot be later than one year after the assessment date."
+    }
+    early = ra.put(url, json={"reason": "structural_change", "due_date": "2025-03-09"})
+    assert early.json["details"] == {"due_date": "Cannot be before the assessment date."}
+    sooner = ra.put(url, json={"reason": "structural_change", "due_date": "2025-09-01"}).json
+    assert (sooner["reason"], sooner["due_date"]) == ("structural_change", "2025-09-01")
+    # Back to another reason: the standard date again.
+    assert ra.put(url, json={"reason": "new_building"}).json["due_date"] == "2026-03-10"
+    # "After an incident" is no longer a reason.
+    assert ra.put(url, json={"reason": "after_incident"}).status_code == 422
+
+
+def test_history_and_board_search(ra):
+    """My history and the BCM board take a search, like SCCA's: building, its ID or the RA code."""
+    assessment = complete_assessment(ra)
+    assign(ra, assessment, ho_signers())
+    act(ra, assessment, "submit")
+    name = assessment["location"]["name"]
+    code = assessment["location"]["code"]
+    assert [
+        row["action"] for row in ra.get(f"/api/ra/approvals/history?q={code}").json["items"]
+    ] == ["submitted"]
+    assert ra.get("/api/ra/approvals/history?q=nothing-like-this").json["items"] == []
+    admin = as_user(ra, ADMIN, roles=("bcm_admin",))
+    board = admin.get(f"/api/ra/approvals/board?q={name[:5]}").json["items"]
+    assert [row["id"] for row in board] == [assessment["id"]]
+    assert admin.get("/api/ra/approvals/board?q=nothing-like-this").json["items"] == []
+    found = admin.get(f"{ASSESSMENTS}?q={code}").json["items"]
+    assert [row["id"] for row in found] == [assessment["id"]]

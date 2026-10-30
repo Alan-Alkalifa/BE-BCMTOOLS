@@ -15,6 +15,8 @@ def text(max_length: int | None = None, min_length: int = 0):
 
 
 Required = text(255, min_length=1)
+# A hazard's free text (existing mitigation, action plan): at most 3,000 characters.
+HazardText = text(3000)
 Count = Annotated[int, Field(ge=0, le=100_000)]
 Latitude = Annotated[float, Field(ge=-90, le=90)]
 Longitude = Annotated[float, Field(ge=-180, le=180)]
@@ -23,6 +25,7 @@ Rating = Literal["N/A"] | Annotated[int, Field(ge=1, le=5)] | None
 
 __all__ = [
     "Count",
+    "HazardText",
     "Latitude",
     "Long",
     "Longitude",

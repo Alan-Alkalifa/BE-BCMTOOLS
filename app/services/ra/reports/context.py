@@ -12,18 +12,19 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from ....models import RaAssessment
-from ....models.ra import KIND_INPUTS, KIND_SIGNOFF_ROLES, LEVELS, NOT_APPLICABLE
+from ....models.ra import KIND_INPUTS, LEVELS, NOT_APPLICABLE, REASONS
 from ...scca.workdays import now_utc
 from ..assessments import evaluate
 from ..calculator import HazardResult, Issue
 from ..formula import load_config
-from ..texts import role_label, text
+from ..texts import role_label, steps, text
 
 WIB_OFFSET = timedelta(hours=7)
 
 # The sign-off boxes of LRP (front): heading, and who signs (the workbook's designation).
 HISTORY_ACTIONS = {"submitted": "Submitted", "approved": "Approved", "returned": "Returned"}
-STATUS_LABELS = {"draft": "Draft", "in_signoff": "In sign-off", "approved": "Approved"}
+# As SCCA says them (the app uses the same words).
+STATUS_LABELS = {"draft": "Draft", "in_signoff": "In approval", "approved": "Final"}
 RECOVERY_TEAM_LABELS = {
     "location_recovery_team": ("Location Recovery Team", 1),
     "damage_assessment_team": ("Damage Assessment Team (DAT)", 2),
@@ -60,6 +61,10 @@ class Signoff:
     comment: str | None
     is_current: bool
     has_evidence: bool = False
+    # Its box on the Excel report (1-4), or None when it is not on the form.
+    box: int | None = None
+    # An optional step without a signer is skipped: "Not required" on the reports.
+    skipped: bool = False
 
     @property
     def on_behalf(self) -> bool:
@@ -86,7 +91,7 @@ class Signoff:
         if self.on_behalf:
             stamp += f", by {self.approved_by} on their behalf"
             if self.has_evidence:
-                stamp += "; evidence attached"
+                stamp += ". Evidence attached"
         return stamp
 
 
@@ -134,6 +139,7 @@ class ReportData:
     period_year: int
     assessment_date: date | None
     due_date: date | None
+    reason: str | None
     status: str
     formula_code: str
     formula_name: str
@@ -237,14 +243,16 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
     current = assessment.current_signoff_role if assessment.status == "in_signoff" else None
     rows_by_role = {row.role: row for row in assessment.signoffs}
     signoffs = []
-    for role in KIND_SIGNOFF_ROLES[kind]:
-        heading, title = role_label(version, role)
+    for step in steps(version):
+        role, heading, title = step.code, step.label, step.title
         row = rows_by_role.get(role)
         signoffs.append(
             Signoff(
                 role=role,
                 heading=heading,
                 role_title=title,
+                box=step.report_box,
+                skipped=not step.mandatory and (row is None or row.signer_id is None),
                 name=row.name if row else None,
                 designation=(row.designation if row else None) or None,
                 signed_on=row.signed_on if row else None,
@@ -267,6 +275,7 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         period_year=assessment.period_year,
         assessment_date=assessment.assessment_date,
         due_date=assessment.due_date,
+        reason=REASONS.get(assessment.reason) if assessment.reason else None,
         status=assessment.status,
         formula_code=version.code,
         formula_name=version.name,

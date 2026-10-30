@@ -19,9 +19,10 @@ from openpyxl.styles import Alignment, Font, PatternFill
 
 from ...extensions import db
 from ...models import RaAssessment, RaLocation, RaSettings, RaSignoffEvent, User
-from ...models.ra import KIND_SIGNOFF_ROLES, LEVELS
+from ...models.ra import LEVELS, REASONS
 from ..common import add_years
 from ..scca.workdays import local_today, now_utc, working_days_between
+from . import signoff, texts
 from .formula import active_version
 from .texts import role_title
 
@@ -39,6 +40,8 @@ class Filters:
     state: str | None = None  # approved | draft | in_signoff | none (never approved)
     date_from: date | None = None  # assessment date on or after
     date_to: date | None = None  # assessment date on or before
+    reason: str | None = None  # of the RA in force or the one being worked on
+    ids: tuple[int, ...] | None = None  # only these buildings (the List tab's ticked rows)
 
     def describe(self) -> str:
         """The filters in words, for the top of an Excel export."""
@@ -51,8 +54,12 @@ class Filters:
             parts.append(f"Level {self.level}")
         if self.state:
             parts.append(f"Status {self.state}")
+        if self.reason:
+            parts.append(f"Reason {REASONS.get(self.reason, self.reason)}")
         if self.q:
             parts.append(f'Search "{self.q}"')
+        if self.ids:
+            parts.append(f"{len(self.ids)} selected")
         return "; ".join(parts) or "No filters"
 
 
@@ -137,6 +144,11 @@ def _matches(row: LocationRow, filters: Filters) -> bool:
         return False
     if filters.state == "none" and row.approved is not None:
         return False
+    if filters.reason and filters.reason not in {
+        row.approved.reason if row.approved else None,
+        row.open.reason if row.open else None,
+    }:
+        return False
     # Period matching: check both approved and open assessments
     if not _matches_period(row.approved, filters):
         return False
@@ -149,17 +161,23 @@ def location_rows(filters: Filters, today: date | None = None) -> list[LocationR
     """Every active location of the kind with its RA in force and the RA being worked on."""
     today = today or local_today()
     query = db.select(RaLocation).where(
-        RaLocation.kind == filters.kind, RaLocation.is_active.is_(True)
+        RaLocation.kind == filters.kind,
+        RaLocation.is_active.is_(True),
+        RaLocation.deleted_at.is_(None),
     )
     if filters.q:
         term = f"%{filters.q}%"
         query = query.where(
             RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
             | RaLocation.region.ilike(term)
+            | RaLocation.area.ilike(term)
             | RaLocation.address.ilike(term)
         )
     if filters.region:
         query = query.where(RaLocation.region == filters.region)
+    if filters.ids:
+        query = query.where(RaLocation.id.in_(filters.ids))
     rows = []
     for location in db.session.scalars(query.order_by(RaLocation.name)):
         assessments = _newest_first(location.assessments)
@@ -260,7 +278,7 @@ def _signoff_row(assessment: RaAssessment, now: datetime) -> SignoffRow:
         and event.created_at >= assessment.submitted_at
     ]  # fmt: skip
     since = max(starts) if starts else assessment.submitted_at
-    order = KIND_SIGNOFF_ROLES[assessment.formula_version.kind]
+    order = signoff.signing_order(assessment)
     later = list(order[order.index(role) + 1 :]) if role in order else []
 
     working_days_waiting = working_days_between(since, now)
@@ -304,7 +322,11 @@ def _in_signoff(
     )
     if q:
         term = f"%{q}%"
-        query = query.where(RaLocation.name.ilike(term) | RaAssessment.ref_no.ilike(term))
+        query = query.where(
+            RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
+            | RaAssessment.ref_no.ilike(term)
+        )
     if date_from:
         query = query.where(RaAssessment.assessment_date >= date_from)
     if date_to:
@@ -373,8 +395,10 @@ def step_averages(filters: Filters, now: datetime | None = None) -> list[RaStepA
         elif action in {"returned", "recalled"}:
             started.pop(assessment_id, None)
 
-    order = KIND_SIGNOFF_ROLES[filters.kind]
     version = active_version(filters.kind)
+    # The steps of the active version, then any other step that was approved in the period.
+    order = [step.code for step in texts.steps(version)] if version else []
+    order += [role for role in durations if role not in order]
     return [
         RaStepAverage(
             step=role,
@@ -412,7 +436,9 @@ def upcoming(kind: str, user: User) -> list[SignoffRow]:
 HISTORY_ACTIONS = ("approved", "returned", "submitted", "reassigned", "on_behalf")
 
 
-def history(kind: str, user: User, action: str | None = None) -> list[RaSignoffEvent]:
+def history(
+    kind: str, user: User, action: str | None = None, q: str | None = None
+) -> list[RaSignoffEvent]:
     """The user's own sign-off actions and those taken for them by BCM (an approval on their
     behalf, their step given to someone else), newest first. `action`: one of HISTORY_ACTIONS;
     "on_behalf" is an approval given for the user."""
@@ -425,6 +451,13 @@ def history(kind: str, user: User, action: str | None = None) -> list[RaSignoffE
         .where(RaLocation.kind == kind, db.or_(mine, for_me))
         .order_by(RaSignoffEvent.created_at.desc(), RaSignoffEvent.id.desc())
     )
+    if q:
+        term = f"%{q}%"
+        query = query.where(
+            RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
+            | RaAssessment.ref_no.ilike(term)
+        )
     if action == "on_behalf":
         query = query.where(RaSignoffEvent.action == "approved", for_me)
     elif action == "approved":
@@ -438,7 +471,11 @@ def regions(kind: str) -> list[str]:
     return list(
         db.session.scalars(
             db.select(RaLocation.region)
-            .where(RaLocation.kind == kind, RaLocation.region.is_not(None))
+            .where(
+                RaLocation.kind == kind,
+                RaLocation.region.is_not(None),
+                RaLocation.deleted_at.is_(None),
+            )
             .distinct()
             .order_by(RaLocation.region)
         )
@@ -451,189 +488,171 @@ REGISTER_HISTORY = 10
 
 # --- Excel Export -----------------------------------------------------------------------
 
-EXPORTS = {
-    "register": (
-        "List",
-        [
-            ("Building", lambda r: r["location"]["name"]),
-            ("Region", lambda r: r["location"]["region"]),
-            (
-                "Highest residual",
-                lambda r: (r["approved"] or {}).get("highest_residual_level"),
-            ),
-            ("Last final RA", lambda r: (r["approved"] or {}).get("ref_no")),
-            ("Final on", lambda r: ((r["approved"] or {}).get("approved_at") or "")[:10] or None),
-            ("Renewal date", lambda r: r["renewal_date"]),
-            ("Open RA", lambda r: (r["open"] or {}).get("ref_no")),
-            ("Open status", lambda r: (r["open"] or {}).get("status")),
-            ("LIC", lambda r: r["lic_name"]),
-            ("RAs", lambda r: r["assessment_count"]),
-        ],
-    ),
-    "renewals": (
-        "Renewals due",
-        [
-            ("Building", lambda r: r["location"]["name"]),
-            ("Region", lambda r: r["location"]["region"]),
-            ("Period Year", lambda r: r["approved"]["period_year"]),
-            ("Assessment Date", lambda r: r["approved"]["assessment_date"]),
-            ("Renewal Date", lambda r: r["renewal_date"]),
-            ("Days Left", lambda r: r["days_left"]),
-            ("Bucket", lambda r: r["bucket"]),
-            ("Highest Residual", lambda r: r["approved"]["highest_residual_level"]),
-            ("LIC", lambda r: r["lic_name"]),
-        ],
-    ),
-    "bottlenecks": (
-        "Approval",
-        [
-            ("Ref. no.", lambda r: r["ref_no"]),
-            ("Building", lambda r: r["location"]["name"]),
-            ("Region", lambda r: r["location"]["region"]),
-            ("Current step", lambda r: r.get("step_title") or r["step"]),
-            ("Signer", lambda r: r["signer"]["display_name"] if r.get("signer") else None),
-            (
-                "Waiting since",
-                lambda r: (r["waiting_since"] or "")[:10] if r.get("waiting_since") else None,
-            ),
-            ("Working days waiting", lambda r: r["working_days_waiting"]),
-            ("Working days in sign-off", lambda r: r["working_days_in_signoff"]),
-            ("Reminders sent", lambda r: r["reminders_sent"]),
-            (
-                "Escalated on",
-                lambda r: (r["escalated_at"] or "")[:10] if r.get("escalated_at") else None,
-            ),
-            ("Level", lambda r: r["level"]),
-        ],
-    ),
-}
+# As SCCA says them; the RA's own page and every list use the same words.
+STATUS_LABELS = {"draft": "Draft", "in_signoff": "In approval", "approved": "Final"}
+BUCKET_LABELS = {"overdue": "Overdue", "due_30": "Due in 30 days", "due_90": "Due in 90 days",
+                 "later": "Later"}  # fmt: skip
+WAIT_LABELS = {"ok": "On time", "reminder": "Reminder sent", "escalated": "Escalated"}
+MODULE_TITLES = {"head_office": "RA HO", "branch": "RA Branch"}
+DATE_FORMAT = "d mmm yyyy"
+WIB = timedelta(hours=7)
 
 
-def _iso(value) -> str | None:
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value.isoformat() + "Z"
-    return value.isoformat()
+def _wib_date(value: datetime | None) -> date | None:
+    """A UTC timestamp as its date in WIB, for an Excel date cell."""
+    return (value + WIB).date() if value else None
 
 
-def _assessment_ref(assessment: RaAssessment | None) -> dict | None:
-    """An assessment as the List tab shows it (like SCCA's _sca_ref): the last final RA, the
-    open one with its step, and each RA in the RAs popover."""
+def _lic(assessment: RaAssessment | None) -> str | None:
     if assessment is None:
         return None
+    if assessment.lic_user is not None:
+        return assessment.lic_user.display_name
+    return assessment.lic_name
+
+
+def _register_rows(rows: list[LocationRow]) -> list[dict]:
+    """The List export: one row per RA of each building, newest first (every RA of a building
+    with several), and one row for a building without any."""
+    out = []
+    for row in rows:
+        assessments = _newest_first(row.location.assessments) or [None]
+        for assessment in assessments:
+            out.append({"location": row.location, "assessment": assessment})
+    return out
+
+
+def _step(assessment: RaAssessment | None) -> str | None:
+    if assessment is None or assessment.status != "in_signoff":
+        return None
     role = assessment.current_signoff_role
-    return {
-        "id": assessment.id,
-        "ref_no": assessment.ref_no,
-        "period_year": assessment.period_year,
-        "status": assessment.status,
-        "is_returned": assessment.status == "draft" and assessment.returned_at is not None,
-        "current_signoff_role": role,
-        "current_step_title": role_title(assessment.formula_version, role) if role else None,
-        "assessment_date": _iso(assessment.assessment_date),
-        "highest_residual_level": assessment.highest_residual_level,
-        "approved_at": _iso(assessment.approved_at),
-    }
+    return role_title(assessment.formula_version, role) if role else None
 
 
-def _location_serialized(row: LocationRow) -> dict:
-    # The newest 10 assessments of the building, for the RAs popover (SCCA's REGISTER_HISTORY).
-    history = [_assessment_ref(a) for a in row.location.assessments[:REGISTER_HISTORY]]
-    return {
-        "location": {
-            "id": row.location.id,
-            "kind": row.location.kind,
-            "name": row.location.name,
-            "region": row.location.region,
-        },
-        "approved": _assessment_ref(row.approved),
-        "open": _assessment_ref(row.open),
-        "assessment_count": row.count,
-        "renewal_date": _iso(row.renewal_date),
-        "days_left": row.days_left,
-        "bucket": row.bucket,
-        "lic_name": (row.approved or row.open).lic_name if (row.approved or row.open) else None,
-        "history": history,
-    }
+def _register_columns(kind: str) -> list[tuple[str, object, bool]]:
+    """(header, value of a row, is a date)."""
+
+    def ra(field):
+        return lambda r: getattr(r["assessment"], field) if r["assessment"] else None
+
+    columns = [
+        ("Building ID", lambda r: r["location"].code, False),
+        ("Building", lambda r: r["location"].name, False),
+        ("Region", lambda r: r["location"].region, False),
+    ]
+    if kind == "branch":
+        columns.append(("Area", lambda r: r["location"].area, False))
+    columns += [
+        ("RA", ra("ref_no"), False),
+        ("Period", ra("period_year"), False),
+        ("Reason", lambda r: REASONS.get(r["assessment"].reason) if r["assessment"] else None,
+         False),
+        ("Assessment date", ra("assessment_date"), True),
+        ("Status", lambda r: STATUS_LABELS.get(r["assessment"].status)
+         if r["assessment"] else None, False),
+        ("Waiting for", lambda r: _step(r["assessment"]), False),
+        ("Highest residual", ra("highest_residual_level"), False),
+        ("Final on", lambda r: _wib_date(r["assessment"].approved_at)
+         if r["assessment"] else None, True),
+        ("Renewal date", lambda r: renewal_date(r["assessment"]) if r["assessment"] else None,
+         True),
+        ("LIC", lambda r: _lic(r["assessment"]), False),
+    ]  # fmt: skip
+    return columns
 
 
-def _signoff_serialized(row: SignoffRow) -> dict:
-    assessment = row.assessment
-    return {
-        "id": assessment.id,
-        "ref_no": assessment.ref_no,
-        "period_year": assessment.period_year,
-        "assessment_date": _iso(assessment.assessment_date),
-        "status": assessment.status,
-        "current_signoff_role": assessment.current_signoff_role,
-        "highest_residual_level": assessment.highest_residual_level,
-        "approved_at": _iso(assessment.approved_at),
-        "is_returned": assessment.status == "draft" and assessment.returned_at is not None,
-        "location": {
-            "id": assessment.location.id,
-            "kind": assessment.location.kind,
-            "name": assessment.location.name,
-            "region": assessment.location.region,
-        },
-        "step": row.role,
-        "step_title": role_title(assessment.formula_version, row.role),
-        "signer": {
-            "id": row.signer.id,
-            "display_name": row.signer.display_name,
-            "email": row.signer.email,
-        }
-        if row.signer
-        else None,
-        "waiting_since": _iso(row.waiting_since),
-        "working_days_waiting": row.working_days_waiting,
-        "working_days_in_signoff": row.working_days_in_signoff,
-        "submitted_at": _iso(assessment.submitted_at),
-        "submitted_by": assessment.submitted_by.display_name if assessment.submitted_by else None,
-        "reminders_sent": row.reminders_sent,
-        "escalated_at": _iso(row.escalated_at),
-        "level": row.level,
-    }
+def _renewal_columns() -> list[tuple[str, object, bool]]:
+    return [
+        ("Building ID", lambda r: r.location.code, False),
+        ("Building", lambda r: r.location.name, False),
+        ("Region", lambda r: r.location.region, False),
+        ("Last final RA", lambda r: r.approved.ref_no, False),
+        ("Period", lambda r: r.approved.period_year, False),
+        ("Assessment date", lambda r: r.approved.assessment_date, True),
+        ("Renewal date", lambda r: r.renewal_date, True),
+        ("Days left", lambda r: r.days_left, False),
+        ("Due", lambda r: BUCKET_LABELS.get(r.bucket, r.bucket), False),
+        ("Highest residual", lambda r: r.approved.highest_residual_level, False),
+        ("Open RA", lambda r: r.open.ref_no if r.open else None, False),
+        ("Open status", lambda r: STATUS_LABELS.get(r.open.status) if r.open else None, False),
+        ("LIC", lambda r: _lic(r.approved), False),
+    ]
+
+
+def _approval_columns() -> list[tuple[str, object, bool]]:
+    return [
+        ("RA", lambda r: r.assessment.ref_no, False),
+        ("Building ID", lambda r: r.assessment.location.code, False),
+        ("Building", lambda r: r.assessment.location.name, False),
+        ("Region", lambda r: r.assessment.location.region, False),
+        ("Waiting for", lambda r: role_title(r.assessment.formula_version, r.role), False),
+        ("Signer", lambda r: r.signer.display_name if r.signer else None, False),
+        ("Waiting since", lambda r: _wib_date(r.waiting_since), True),
+        ("Working days waiting", lambda r: r.working_days_waiting, False),
+        ("Working days in approval", lambda r: r.working_days_in_signoff, False),
+        ("Reminders sent", lambda r: r.reminders_sent, False),
+        ("Escalated on", lambda r: _wib_date(r.escalated_at), True),
+        ("Level", lambda r: WAIT_LABELS.get(r.level, r.level), False),
+    ]
+
+
+EXPORT_TITLES = {"register": "List", "renewals": "Renewals due", "bottlenecks": "Approval"}
 
 
 def export(view: str, filters: Filters) -> tuple[bytes, int]:
-    title, columns = EXPORTS[view]
+    """One sheet: a title, the filters, then a table whose dates are Excel dates."""
     if view == "register":
-        rows = [_location_serialized(row) for row in location_rows(filters)]
+        rows = _register_rows(location_rows(filters))
+        columns = _register_columns(filters.kind)
     elif view == "renewals":
         rows, _ = renewals(filters)
-        rows = [_location_serialized(row) for row in rows]
+        columns = _renewal_columns()
     elif view == "bottlenecks":
-        stuck = bottlenecks(
+        rows = bottlenecks(
             filters.kind, filters.q, date_from=filters.date_from, date_to=filters.date_to
         )
-        rows = [_signoff_serialized(row) for row in stuck]
+        columns = _approval_columns()
     else:
         raise ValueError(f"Unknown export view: {view}")
+    title = EXPORT_TITLES[view]
 
     book = Workbook()
     sheet = book.active
     sheet.title = title[:31]
-    sheet.append([f"RA {title}"])
+    sheet.append([f"{MODULE_TITLES.get(filters.kind, 'RA')} {title}"])
     sheet["A1"].font = Font(bold=True, size=13)
     sheet.append([f"Filters: {filters.describe()}"])
-    sheet.append([f"Exported {local_today().isoformat()} · {len(rows)} rows"])
+    sheet.append([f"Exported {local_today().strftime('%d %b %Y')} · {len(rows)} rows"])
     sheet.append([])
-    sheet.append([name for name, _ in columns])
+    sheet.append([name for name, _, _ in columns])
     header = sheet.max_row
     for cell in sheet[header]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="790008")
         cell.alignment = Alignment(vertical="center")
     for row in rows:
-        sheet.append([value(row) for _, value in columns])
+        sheet.append([value(row) for _, value, _ in columns])
+        for index, (_, _, is_date) in enumerate(columns, start=1):
+            if is_date:
+                sheet.cell(sheet.max_row, index).number_format = DATE_FORMAT
     sheet.freeze_panes = sheet.cell(row=header + 1, column=1)
-    for index, (name, _) in enumerate(columns, start=1):
-        width = max(
-            [len(name)]
-            + [len(str(sheet.cell(r, index).value or "")) for r in range(header, sheet.max_row + 1)]
+    last = sheet.cell(header, len(columns)).column_letter
+    sheet.auto_filter.ref = f"A{header}:{last}{sheet.max_row}"
+    for index, (name, _, is_date) in enumerate(columns, start=1):
+        width = (
+            12
+            if is_date
+            else max(
+                [len(name)]
+                + [
+                    len(str(sheet.cell(r, index).value or ""))
+                    for r in range(header, sheet.max_row + 1)
+                ]
+            )
         )
-        sheet.column_dimensions[sheet.cell(header, index).column_letter].width = min(width + 2, 48)
+        sheet.column_dimensions[sheet.cell(header, index).column_letter].width = min(
+            max(width, len(name)) + 2, 48
+        )
     buffer = BytesIO()
     book.save(buffer)
     return buffer.getvalue(), len(rows)
