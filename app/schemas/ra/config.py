@@ -132,3 +132,6 @@ class SettingsIn(Schema):
     overdue_repeat_days: int = Field(ge=1, le=365)
     window_start_hour: int = Field(ge=0, le=23)
     window_end_hour: int = Field(ge=1, le=24)
+    # A declared incident waiting for approval (any hour): remind every N hours, escalate after M.
+    incident_reminder_hours: int = Field(default=1, ge=1, le=24)
+    incident_escalate_hours: int = Field(default=4, ge=1, le=72)

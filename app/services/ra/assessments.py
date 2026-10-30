@@ -23,7 +23,7 @@ from ...models.ra import (
 )
 from ...schemas.ra import AssessmentCreate, AssessmentUpdate, RatingIn
 from ..common import add_years, blank, next_ref_no, reject_duplicates
-from . import signoff
+from . import activity, signoff
 from .access import is_manager, signer_problem
 from .calculator import (
     HazardResult,
@@ -112,6 +112,13 @@ def create(data: AssessmentCreate, version: RaFormulaVersion, user: User | None)
     with db.session.no_autoflush:
         assessment = _build(data, version, location, user)
     db.session.add(assessment)
+    activity.record(
+        "assessment_created",
+        user,
+        assessment,
+        reason=assessment.reason,
+        copied_from=data.copy_from_id,
+    )
     db.session.commit()
     return assessment
 
@@ -147,9 +154,16 @@ def _build(data: AssessmentCreate, version, location: RaLocation, user: User | N
     return assessment
 
 
+def _signers(assessment: RaAssessment) -> dict[str, int | None]:
+    return {row.role: row.signer_id for row in assessment.signoffs}
+
+
 def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) -> RaAssessment:
     signoff.ensure_draft(assessment)
     fields = data.model_fields_set
+    plain = {field for field in fields if field != "signoffs" and hasattr(assessment, field)}
+    before = {field: getattr(assessment, field) for field in plain}
+    signers_before = _signers(assessment)
     with db.session.no_autoflush:
         _apply_header(assessment, data, fields - {"signoffs"})
         _apply_team(assessment, data, fields)
@@ -162,6 +176,13 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
         if data.signoffs is not None:
             signoff.assign(assessment, data.signoffs)
         signoff.follow_team(assessment)
+    edited = activity.changed(before, {field: getattr(assessment, field) for field in plain})
+    after = _signers(assessment)
+    steps = sorted(role for role in after if after[role] != signers_before.get(role))
+    if edited or steps:
+        activity.record(
+            "assessment_updated", user, assessment, fields=edited or None, signers=steps or None
+        )
     return _save(assessment, user)
 
 
@@ -173,6 +194,7 @@ def set_ratings(assessment: RaAssessment, items: list[RatingIn], user: User | No
     check_ratings(items, set(hazards), version.kind)
 
     existing = {row.hazard.code: row for row in assessment.ratings}
+    touched = []
     for item in items:
         row = existing.get(item.code)
         if row is None:
@@ -180,8 +202,14 @@ def set_ratings(assessment: RaAssessment, items: list[RatingIn], user: User | No
             assessment.ratings.append(row)
         for field in item.model_fields_set - {"code"}:
             value = getattr(item, field)
-            setattr(row, field, to_stored(value) if field in RATING_INPUTS else value)
+            stored = to_stored(value) if field in RATING_INPUTS else value
+            if getattr(row, field) != stored:
+                touched.append(item.code)
+            setattr(row, field, stored)
     recompute(assessment)
+    if touched:
+        hazards_changed = sorted(set(touched))
+        activity.record("ratings_saved", user, assessment, hazards=hazards_changed)
     return _save(assessment, user)
 
 
@@ -241,7 +269,9 @@ def can_delete(assessment: RaAssessment, user: User | None, permissions) -> bool
     return assessment.status == "draft" and assessment.created_by_id == user.id
 
 
-def delete(assessment: RaAssessment) -> None:
+def delete(assessment: RaAssessment, user: User | None = None) -> None:
+    # Logged before the RA goes: the log keeps its reference and building.
+    activity.record("assessment_deleted", user, assessment, status=assessment.status)
     db.session.delete(assessment)
     db.session.commit()
 

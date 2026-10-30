@@ -639,6 +639,8 @@ SETTINGS_FIELDS = (
     "overdue_repeat_days",
     "window_start_hour",
     "window_end_hour",
+    "incident_reminder_hours",
+    "incident_escalate_hours",
 )
 
 
@@ -667,6 +669,10 @@ def set_settings(data: SettingsIn, actor: User | None) -> RaSettings:
         raise ValidationFailed({"escalate_after_days": "Escalate on or after the first reminder."})
     if data.window_end_hour <= data.window_start_hour:
         raise ValidationFailed({"window_end_hour": "End the window after it starts."})
+    if data.incident_escalate_hours < data.incident_reminder_hours:
+        raise ValidationFailed(
+            {"incident_escalate_hours": "Escalate on or after the first reminder."}
+        )
     if any(day < 0 or day > 365 for day in data.renewal_notice_days):
         raise ValidationFailed({"renewal_notice_days": "Use 0 to 365 days."})
     row = settings()

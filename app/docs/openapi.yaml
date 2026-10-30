@@ -1623,9 +1623,19 @@ paths:
   /api/admin/audit/events:
     get:
       tags: [Administration]
-      summary: Audit events (sign-in, admin changes, SCCA activity)
+      summary: Audit events (sign-in, admin changes, SCCA and RA activity)
       description: |
-        Needs `admin.audit.view`. Without `kind=scca`: sign-in (`auth.*`) and admin (`admin.*`) events.
+        Needs `admin.audit.view`. Without `kind`: sign-in (`auth.*`) and admin (`admin.*`) events.
+        With `kind=ra`: RA activity (`ra.*`): buildings (`ra.building_updated` with `fields`,
+        `ra.building_contacts_saved`, `…_occupants_saved`, `…_recovery_team_saved`,
+        `…_call_tree_saved` with `rows` and `before`, the approval and deletion events), RAs
+        (`ra.assessment_created`, `…_updated`, `ra.ratings_saved` with `hazards`,
+        `…_submitted`, `ra.step_approved`, `…_returned`, `ra.signer_changed`,
+        `ra.approved_on_behalf`, `…_deleted`), incidents (`ra.incident_*`), approvals waiting
+        (`ra.approval_notice_sent`, `…_reminder_sent`, `…_escalated`), the guidebook and RA
+        configuration. `detail` names the record: `building`, `building_id`, `code`, `ref_no`,
+        `kind`. `group` narrows it to buildings, assessments, signoff, incidents, approvals or
+        configuration; `building_id` to one building with its RAs and incidents.
         With `kind=scca`: SCCA activity (`scca.created`, `scca.updated`, `scca.ratings_saved`, `scca.interdependencies_saved`,
         `scca.submitted`, `scca.approved`, `scca.rejected`, `scca.recalled`, `scca.finalised`, `scca.comment_added`,
         `scca.report_downloaded`). Their `target_id` is the assessment; `detail` holds `ref_no`, `application` and, by event,
@@ -1634,10 +1644,12 @@ paths:
       security:
         - sessionCookie: []
       parameters:
-        - { name: kind, in: query, schema: { type: string, enum: [auth, admin, scca] } }
+        - { name: kind, in: query, schema: { type: string, enum: [auth, admin, scca, ra] } }
+        - { name: group, in: query, description: "With kind=ra: buildings, assessments, signoff, incidents, approvals or configuration.", schema: { type: string } }
+        - { name: building_id, in: query, description: "With kind=ra: one building's activity, with its RAs and incidents.", schema: { type: integer } }
         - { name: q, in: query, description: "Part of the ID; with kind=scca also the user's name, the reference number or the application.", schema: { type: string } }
         - { name: assessment_id, in: query, description: "With kind=scca: one assessment's activity.", schema: { type: integer } }
-        - { name: event, in: query, description: "With kind=scca: one action, e.g. approved (for scca.approved).", schema: { type: string } }
+        - { name: event, in: query, description: "With kind=scca or ra: one action, e.g. approved (for scca.approved).", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -3203,6 +3215,61 @@ paths:
                   max_zoom: { type: integer, example: 19 }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+
+  /api/ra/tasks:
+    get:
+      tags: [RA]
+      summary: Task Management (waiting for approval)
+      description: |
+        The buildings (new, or to make inactive) and declared incidents waiting for someone
+        else's approval, incidents first, then the longest waiting. Approve or reject them on
+        their own page (`url`). `counts` covers everything waiting. Needs
+        `ra.location.approve`, `ra.manage` or `ra_branch.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: type, in: query, schema: { type: string, enum: [building, register, deactivate, incident] } }
+        - { name: kind, in: query, description: "Buildings of one kind (incidents are left out).", schema: { type: string, enum: [head_office, branch] } }
+        - { name: q, in: query, description: "Name, building ID or incident ref.", schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: The waiting records.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/RaTask" } }
+                  counts: { type: object, properties: { total: { type: integer }, register: { type: integer }, deactivate: { type: integer }, incident: { type: integer } } }
+                  page: { type: integer }
+                  per_page: { type: integer }
+                  total: { type: integer }
+                  pages: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/ra/tasks/{task_type}/{record_id}/remind:
+    post:
+      tags: [RA]
+      summary: Remind the approvers now
+      description: "Emails every approver but the requester at once; it counts as a reminder and is logged as `ra.approval_reminder_sent`. Same permissions as Task Management."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: task_type, in: path, required: true, schema: { type: string, enum: [building, incident] } }
+        - { name: record_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The task after the reminder, and whether the email was accepted.
+          content:
+            application/json:
+              schema: { type: object, properties: { task: { $ref: "#/components/schemas/RaTask" }, email_sent: { type: boolean } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/ra/locations:
     get:
@@ -5192,6 +5259,27 @@ components:
       properties:
         compared_with: { type: string, nullable: true }
         changes: { type: array, items: { type: object, properties: { section: { type: string }, item: { type: string }, change: { type: string, enum: [added, removed, changed] }, before: {}, after: {} } } }
+    RaTask:
+      type: object
+      properties:
+        type: { type: string, enum: [building, incident] }
+        id: { type: integer }
+        action: { type: string, enum: [register, deactivate, declare] }
+        name: { type: string }
+        ref: { type: string, nullable: true, description: "The building ID or the incident ref." }
+        kind: { type: string, nullable: true, enum: [head_office, branch] }
+        hazard: { type: string, nullable: true }
+        title: { type: string }
+        url: { type: string, example: /locations/12 }
+        requested_by: { type: string, nullable: true }
+        requested_at: { type: string, format: date-time, nullable: true }
+        working_days_waiting: { type: integer }
+        hours_waiting: { type: number }
+        reminders_sent: { type: integer }
+        last_reminded_at: { type: string, format: date-time, nullable: true }
+        escalated_at: { type: string, format: date-time, nullable: true }
+        can_decide: { type: boolean, description: "The user may approve or reject it (on its page)." }
+        own: { type: boolean, description: "The user asked for it; someone else decides." }
     RaSignoffStep:
       type: object
       required: [code, label, title]
@@ -6147,6 +6235,8 @@ components:
         overdue_repeat_days: { type: integer, minimum: 1, maximum: 365 }
         window_start_hour: { type: integer, minimum: 0, maximum: 23, description: Sending window start (WIB, weekdays). }
         window_end_hour: { type: integer, minimum: 1, maximum: 24 }
+        incident_reminder_hours: { type: integer, minimum: 1, maximum: 24, default: 1, description: "An incident waiting for approval reminds its approvers every N hours, at any hour." }
+        incident_escalate_hours: { type: integer, minimum: 1, maximum: 72, default: 4, description: "After N hours BCM and the extra addresses are told once." }
         updated_at: { type: string, format: date-time, nullable: true, readOnly: true }
         updated_by: { type: string, nullable: true, readOnly: true }
 

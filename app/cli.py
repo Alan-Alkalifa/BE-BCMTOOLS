@@ -212,11 +212,15 @@ def scca_run_reminders(now_text: str | None, ignore_window: bool):
 
     now = datetime.fromisoformat(now_text) if now_text else None
     result = reminders.run(now, ignore_window=ignore_window)
+    waiting = (
+        f"{result.approvals_reminded} approval reminders, "
+        f"{result.approvals_escalated} approval escalations"
+    )
     if result.skipped:
-        click.echo(f"Nothing sent: {result.skipped}")
+        click.echo(f"{waiting}. Nothing else sent: {result.skipped}")
         return
     click.echo(
-        f"{result.reminded} reminders, {result.escalated} escalations, "
+        f"{result.reminded} reminders, {result.escalated} escalations, {waiting}, "
         f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
     )
 
@@ -283,8 +287,9 @@ def ra_group():
 
 @ra_group.command(
     "run-reminders",
-    help="Send the RA sign-off reminders, escalations and renewal notices that are due. Safe "
-    "to run often (every 30 minutes): nothing is sent twice.",
+    help="Send the RA sign-off reminders, escalations and renewal notices, and the reminders "
+    "for buildings and incidents waiting for approval, that are due. Safe to run often (every "
+    "30 minutes): nothing is sent twice.",
 )
 @click.option("--now", "now_text", default=None, help="Pretend it is this UTC time (testing).")
 @click.option("--ignore-window", is_flag=True, help="Send outside the weekday sending window.")
@@ -295,11 +300,15 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
 
     now = datetime.fromisoformat(now_text) if now_text else None
     result = reminders.run(now, ignore_window=ignore_window)
+    waiting = (
+        f"{result.approvals_reminded} approval reminders, "
+        f"{result.approvals_escalated} approval escalations"
+    )
     if result.skipped:
-        click.echo(f"Nothing sent: {result.skipped}")
+        click.echo(f"{waiting}. Nothing else sent: {result.skipped}")
         return
     click.echo(
-        f"{result.reminded} reminders, {result.escalated} escalations, "
+        f"{result.reminded} reminders, {result.escalated} escalations, {waiting}, "
         f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
     )
 

@@ -29,10 +29,9 @@ from ...extensions import db
 from ...models import RaAssessment, RaAttachment, RaSignoff, RaSignoffEvent, User
 from ...models.ra import TEAM_SIGNER_MODES
 from ...models.scca import ATTACHMENT_MAX_BYTES, ATTACHMENT_TYPES
-from ..admin import audit
 from ..common import reject_duplicates
 from ..scca.approval import sniff
-from . import notifications, signers, texts
+from . import activity, notifications, signers, texts
 from .access import is_manager
 
 LOCKED = {
@@ -192,6 +191,7 @@ def submit(assessment: RaAssessment, complete: bool, user: User | None) -> None:
     assessment.approved_at = None
     assessment.returned_at = assessment.returned_by = assessment.returned_comment = None
     _event(assessment, "submitted", None, user, None)
+    activity.record("assessment_submitted", user, assessment, next_step=order[0])
     db.session.commit()
 
 
@@ -220,6 +220,14 @@ def approve(assessment, comment: str | None, user: User | None, permissions) -> 
     now = _record_approval(assessment, row, user, comment)
     _event(assessment, "approved", row.role, user, comment)
     _advance(assessment, now)
+    activity.record(
+        "step_approved",
+        user,
+        assessment,
+        step=row.role,
+        comment=comment,
+        final=(assessment.status == "approved") or None,
+    )
     db.session.commit()
 
 
@@ -260,16 +268,14 @@ def change_signer(
     # The reminder clock starts again for the new signer.
     row.reminders_sent, row.last_reminded_at, row.escalated_at = 0, None, None
     _event(assessment, "reassigned", row.role, actor, reason, for_user=previous, to_user=target)
-    audit.record(
-        "ra.signer_changed",
+    activity.record(
+        "signer_changed",
         actor,
-        target=assessment,
-        detail={
-            "role": row.role,
-            "from": previous.display_name if previous else None,
-            "to": target.display_name,
-            "reason": reason,
-        },
+        assessment,
+        role=row.role,
+        **{"from": previous.display_name if previous else None},
+        to=target.display_name,
+        reason=reason,
     )
     db.session.commit()
     return notifications.signer_changed(assessment, target, previous, actor, reason)
@@ -319,17 +325,15 @@ def approve_on_behalf(
     now = _record_approval(assessment, row, actor, reason)
     row.evidence = attachment
     _event(assessment, "approved", row.role, actor, reason, for_user=signer, attachment=attachment)
-    audit.record(
-        "ra.approved_on_behalf",
+    activity.record(
+        "approved_on_behalf",
         actor,
-        target=assessment,
-        detail={
-            "role": row.role,
-            "signer": signer.display_name if signer else None,
-            "reason": reason,
-            "attachment_name": attachment.filename,
-            "attachment_sha256": attachment.sha256,
-        },
+        assessment,
+        role=row.role,
+        signer=signer.display_name if signer else None,
+        reason=reason,
+        attachment_name=attachment.filename,
+        attachment_sha256=attachment.sha256,
     )
     role = row.role
     _advance(assessment, now)
@@ -373,6 +377,7 @@ def return_to_draft(assessment, comment: str, user: User | None, permissions) ->
     assessment.returned_by = user
     assessment.returned_comment = comment
     _event(assessment, "returned", role, user, comment)
+    activity.record("assessment_returned", user, assessment, step=role, comment=comment)
     db.session.commit()
 
 

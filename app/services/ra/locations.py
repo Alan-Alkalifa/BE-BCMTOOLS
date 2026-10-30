@@ -24,9 +24,8 @@ from ...schemas.ra import (
     OccupantIn,
     RecoveryTeamMemberIn,
 )
-from ..admin import audit
 from ..common import blank
-from . import divisions, regions
+from . import activity, approvals, divisions, regions
 from .access import APPROVE, is_manager
 
 
@@ -155,6 +154,7 @@ def create(data: LocationCreate, user: User | None) -> RaLocation:
     db.session.add(location)
     _audit(location, "ra.building_approval_requested", user)
     db.session.commit()
+    approvals.building_requested(location)
     return location
 
 
@@ -167,6 +167,8 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
             raise ValidationFailed({"latitude": "Send latitude and longitude together."})
         _check_pin(data.latitude, data.longitude)
     fields = set(data.model_fields_set)
+    before = {field: getattr(location, field) for field in fields}
+    requested = False
     if (
         "is_active" in fields
         and data.is_active is False
@@ -178,6 +180,7 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
         if location.approval_action != "deactivate":
             _request(location, "deactivate", user)
             _audit(location, "ra.building_approval_requested", user)
+            requested = True
     elif "is_active" in fields and data.is_active and location.approval_action == "deactivate":
         # Kept active: the deactivation request is withdrawn.
         _clear_request(location)
@@ -185,7 +188,13 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
     for field in fields:
         setattr(location, field, getattr(data, field))
     regions.apply(location, fields, required=False)
-    return _save(location, user)
+    after = {field: getattr(location, field) for field in before}
+    if edited := activity.changed(before, after):
+        activity.record("building_updated", user, location, fields=edited)
+    saved = _save(location, user)
+    if requested:
+        approvals.building_requested(location)
+    return saved
 
 
 # --- Approval (four-eyes, like publishing an RA configuration version) ----------------------
@@ -203,20 +212,14 @@ def _request(location: RaLocation, action: str, user: User | None) -> None:
     location.decided_by = None
     location.decided_at = None
     location.decision_note = None
+    location.approval_reminders_sent = 0
+    location.approval_reminded_at = None
+    location.approval_escalated_at = None
 
 
 def _audit(location: RaLocation, event: str, user: User | None, **extra) -> None:
-    db.session.flush()
-    audit.record(
-        event,
-        user,
-        target=location,
-        detail={
-            "building": location.name,
-            "kind": location.kind,
-            "action": location.approval_action,
-            **extra,
-        },
+    activity.record(
+        event.removeprefix("ra."), user, location, action=location.approval_action, **extra
     )
 
 
@@ -310,7 +313,9 @@ def resubmit(location: RaLocation, user: User | None) -> RaLocation:
         raise Conflict("Only a rejected building can be submitted again.")
     _request(location, "register", user)
     _audit(location, "ra.building_approval_requested", user, again=True)
-    return _save(location, user)
+    saved = _save(location, user)
+    approvals.building_requested(location)
+    return saved
 
 
 def set_contacts(location: RaLocation, items: list[ContactIn], user: User | None):
@@ -327,6 +332,7 @@ def set_contacts(location: RaLocation, items: list[ContactIn], user: User | None
     for item in items:
         seq[item.kind] += 1
         rows.append(RaContact(seq=seq[item.kind], **item.model_dump()))
+    _profile(location, "contacts", rows, user)
     location.contacts = rows
     return _save(location, user)
 
@@ -359,14 +365,17 @@ def set_occupants(location: RaLocation, items: list[OccupantIn], user: User | No
                 )
     if errors:
         raise ValidationFailed(errors)
+    _profile(location, "occupants", rows, user)
     location.occupants = rows
     return _save(location, user)
 
 
 def set_recovery_team(location: RaLocation, items: list[RecoveryTeamMemberIn], user: User | None):
-    location.recovery_team = [
+    rows = [
         RaRecoveryTeamMember(seq=index + 1, **item.model_dump()) for index, item in enumerate(items)
     ]
+    _profile(location, "recovery_team", rows, user)
+    location.recovery_team = rows
     return _save(location, user)
 
 
@@ -376,8 +385,34 @@ def set_call_tree(location: RaLocation, items: list[CallTreeEntryIn], user: User
     for item in items:
         seq[item.level] += 1
         rows.append(RaCallTreeEntry(seq=seq[item.level], **item.model_dump()))
+    _profile(location, "call_tree", rows, user)
     location.call_tree = rows
     return _save(location, user)
+
+
+PROFILE_FIELDS = {
+    "contacts": ("kind", "name", "phone", "group_name", "floor", "address"),
+    "occupants": (
+        "division_id", "floor", "directorate", "unit_name", "company", "employee_count",
+        "disabled_count", "pregnant_count", "pregnant_due_dates", "shift_work", "shift_times",
+        "mtd", "has_bcp", "alternate_site", "remarks",
+    ),
+    "recovery_team": ("team", "role", "name", "mobile", "home_phone"),
+    "call_tree": ("level", "caller", "contact_name", "division", "mobile", "home_phone"),
+}  # fmt: skip
+
+
+def _rows(rows, part: str) -> list[tuple]:
+    return [tuple(getattr(row, field, None) for field in PROFILE_FIELDS[part]) for row in rows]
+
+
+def _profile(location: RaLocation, part: str, rows, user: User | None) -> None:
+    """RA activity for a building profile section that changed: how many rows before and
+    after (e.g. "Call tree saved: 4 → 5 contacts")."""
+    old = list(getattr(location, part))
+    if _rows(old, part) == _rows(rows, part):
+        return
+    activity.record(f"building_{part}_saved", user, location, rows=len(rows), before=len(old))
 
 
 def occupant_summary(location: RaLocation) -> dict:
@@ -418,12 +453,7 @@ def delete(location: RaLocation, user: User | None = None) -> None:
     location.deleted_at = datetime.now(UTC).replace(tzinfo=None)
     location.deleted_by = user
     location.is_active = False
-    audit.record(
-        "ra.building_deleted",
-        user,
-        target=location,
-        detail={"code": location.code, "name": location.name, "kind": location.kind},
-    )
+    activity.record("building_deleted", user, location, name=location.name)
     db.session.commit()
 
 

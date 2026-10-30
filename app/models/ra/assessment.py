@@ -242,6 +242,10 @@ class RaSettings(db.Model):
     overdue_repeat_days: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
     window_start_hour: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
     window_end_hour: Mapped[int] = mapped_column(Integer, default=17, server_default="17")
+    # A declared incident waiting for approval: the approvers are reminded every N hours and
+    # BCM is told after M hours, at any hour (buildings follow the sign-off rules above).
+    incident_reminder_hours: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    incident_escalate_hours: Mapped[int] = mapped_column(Integer, default=4, server_default="4")
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()

@@ -296,6 +296,16 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         40,
         "ra.access",
     ),
+    # Buildings and incidents waiting for someone else's approval (services/ra/approvals.py).
+    (
+        "tasks",
+        "Task Management",
+        "i-lucide-list-todo",
+        "/tasks",
+        None,
+        60,
+        "ra.location.approve",
+    ),
     ("admin", "Administration", "i-lucide-settings", None, None, 90, None),
     ("admin.users", "Users", "i-lucide-users", "/admin/users", "admin", 10, "admin.users.manage"),
     (

@@ -20,6 +20,49 @@ from .common import _iso, _page
 
 # --- audit -------------------------------------------------------------------------------
 
+# RA activity by group (Administration > Audit log > RA activity).
+RA_GROUPS = {
+    "buildings": ("ra.building_%",),
+    "assessments": ("ra.assessment_created", "ra.assessment_updated", "ra.assessment_deleted",
+                    "ra.ratings_saved"),
+    "signoff": ("ra.assessment_submitted", "ra.step_approved", "ra.assessment_returned",
+                "ra.signer_changed", "ra.approved_on_behalf"),
+    "incidents": ("ra.incident_%",),
+    "approvals": ("ra.approval_%",),
+    "configuration": ("ra.config_%", "ra.division_%", "ra.settings_updated",
+                      "ra.signer_default_changed", "ra.guidebook_updated"),
+}  # fmt: skip
+
+
+def _ra_activity(query, term: str):
+    """Every `ra.*` event: buildings and their profile, RAs and their sign-off, incidents,
+    approvals and reminders, RA configuration. `building_id` shows one building with its RAs
+    and incidents; `q` searches the user, the building, its ID and the RA or incident ref."""
+    query = query.where(AuditEvent.event.like("ra.%"))
+    if group := RA_GROUPS.get(request.args.get("group", "")):
+        query = query.where(or_(*(AuditEvent.event.like(pattern) for pattern in group)))
+    if event := request.args.get("event", "").strip():
+        query = query.where(AuditEvent.event == f"ra.{event}")
+    if building_id := request.args.get("building_id", type=int):
+        query = query.where(
+            or_(
+                and_(AuditEvent.target_type == "ra_locations", AuditEvent.target_id == building_id),
+                AuditEvent.detail["building_id"].as_integer() == building_id,
+            )
+        )
+    if term:
+        like = f"%{term}%"
+        query = query.outerjoin(User, User.id == AuditEvent.actor_id).where(
+            or_(
+                AuditEvent.username.ilike(like),
+                User.display_name.ilike(like),
+                AuditEvent.detail["building"].as_string().ilike(like),
+                AuditEvent.detail["code"].as_string().ilike(like),
+                AuditEvent.detail["ref_no"].as_string().ilike(like),
+            )
+        )
+    return query
+
 
 @api_bp.get("/admin/audit/events")
 @require_permission("admin.audit.view")
@@ -51,9 +94,11 @@ def admin_audit_events():
                     ),
                 )
             )
+    elif kind == "ra":
+        query = _ra_activity(query, term)
     else:
-        # Sign-in and admin activity; SCCA activity has its own view.
-        query = query.where(AuditEvent.event.not_like("scca.%"))
+        # Sign-in and admin activity; SCCA and RA activity have their own views.
+        query = query.where(AuditEvent.event.not_like("scca.%"), AuditEvent.event.not_like("ra.%"))
         if kind in {"auth", "admin"}:
             query = query.where(AuditEvent.event.like(f"{kind}.%"))
         if term:

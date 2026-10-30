@@ -221,9 +221,12 @@ def test_menu_follows_permissions(app, client):
         "ra",
         "ra_branch",
         "locations",
+        "tasks",
         "admin",
     ]
-    assert [child["code"] for child in tree[5]["children"]] == [
+    # Task Management is one page, for whoever approves buildings and incidents.
+    assert (tree[5]["route"], tree[5]["children"]) == ("/tasks", [])
+    assert [child["code"] for child in tree[6]["children"]] == [
         "admin.users",
         "admin.roles",
         "admin.menus",

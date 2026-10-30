@@ -238,5 +238,5 @@ def ra_delete_assessment(assessment_id: int):
     assessment = get_assessment(assessment_id, ("edit", "manage"))
     if not can_delete(assessment, assessments):
         abort(403)
-    assessments.delete(assessment)
+    assessments.delete(assessment, current_user())
     return "", 204
