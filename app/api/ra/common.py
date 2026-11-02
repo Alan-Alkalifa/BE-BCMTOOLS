@@ -38,6 +38,7 @@ LOCATION_FIELDS = (
     "directorate",
     "sub_directorate",
     "org_group",
+    "org_level",
     "division",
     "department",
     "region",

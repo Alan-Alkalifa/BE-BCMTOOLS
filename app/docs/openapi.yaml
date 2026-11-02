@@ -3899,8 +3899,8 @@ paths:
   /api/ra/org-values:
     get:
       tags: [RA locations]
-      summary: Organization values for a building's Directorate, Sub Directorate, Group, Division and Department
-      description: The user master's HR values and those already on locations.
+      summary: Organization values for a building's Directorate, Sub Directorate, Group and Organisation level
+      description: The user master's HR values and those already on locations (`directorates`, `sub_directorates`, `groups`, `levels`, and `divisions` and `departments`).
       security:
         - sessionCookie: []
       responses:
@@ -6620,7 +6620,8 @@ components:
         region: { type: string, nullable: true, description: "A branch's region (Sub Directorate) from GET /api/ra/regions; required for a new branch once the directory has regions, free text while it is empty." }
         directorate: { type: string, nullable: true, description: "The organization the location belongs to (GET /api/ra/org-values). A branch's Directorate and Sub Directorate follow its region." }
         sub_directorate: { type: string, nullable: true }
-        org_group: { type: string, nullable: true, description: "A branch's Group follows its area." }
+        org_group: { type: string, nullable: true, description: "A branch's Group follows its area. While the region directory is empty, a branch's region and area follow its Sub Directorate and Group instead." }
+        org_level: { type: string, nullable: true, description: "The location's Organisation level (as the user master's `org_level`)." }
         division: { type: string, nullable: true }
         department: { type: string, nullable: true }
         area: { type: string, nullable: true, description: "A branch's area (Group) of that region; required when the region has areas." }
@@ -6660,6 +6661,7 @@ components:
         directorate: { type: string, nullable: true, description: "The location's Directorate (a branch's comes from the region directory)." }
         sub_directorate: { type: string, nullable: true, description: "A branch's is its region." }
         org_group: { type: string, nullable: true, description: "The location's Group (as the user master's `org_group`). A branch's is its area." }
+        org_level: { type: string, nullable: true, description: "The location's Organisation level (as the user master's `org_level`)." }
         division: { type: string, nullable: true }
         department: { type: string, nullable: true }
         region: { type: string, nullable: true }

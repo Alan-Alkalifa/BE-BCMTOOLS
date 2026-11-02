@@ -94,6 +94,7 @@ def ra_org_values():
         directorates=distinct(User.directorate, RaLocation.directorate),
         sub_directorates=distinct(User.sub_directorate, RaLocation.sub_directorate),
         groups=distinct(User.org_group, RaLocation.org_group),
+        levels=distinct(User.org_level, RaLocation.org_level),
         divisions=distinct(User.division, RaLocation.division),
         departments=distinct(User.department, RaLocation.department),
     )

@@ -176,10 +176,11 @@ def test_organization_on_buildings_and_in_the_filters(ra):
         name="Griya",
         sub_directorate="Ops Support",
         org_group="Building Management",
+        org_level="D-2",
         division="GA",
         department="Facilities",
     )
-    assert building["org_group"] == "Building Management"
+    assert (building["org_group"], building["org_level"]) == ("Building Management", "D-2")
     assert (building["directorate"], building["division"], building["department"]) == (
         "OPS", "GA", "Facilities"
     )  # fmt: skip
@@ -196,6 +197,24 @@ def test_organization_on_buildings_and_in_the_filters(ra):
         },
     ).json
     assert (branch["sub_directorate"], branch["org_group"]) == ("Region Jabar", "Area Bogor")
+    # With no region directory, the form picks the Sub Directorate and Group instead, and the
+    # region and area follow them.
+    picked = ra.post(
+        "/api/ra/locations",
+        json={
+            **ADDRESS,
+            "kind": "branch",
+            "name": "KCP Depok",
+            "sub_directorate": "Region Jabar",
+            "org_group": "Area Depok",
+            "org_level": "D-3",
+        },
+    ).json
+    assert (picked["region"], picked["area"], picked["org_level"]) == (
+        "Region Jabar", "Area Depok", "D-3"
+    )  # fmt: skip
+    moved = ra.put(f"/api/ra/locations/{picked['id']}", json={"org_group": "Area Bekasi"}).json
+    assert (moved["region"], moved["area"]) == ("Region Jabar", "Area Bekasi")
 
     client = watching(ra)
     values = client.get(f"{MONITORING}/org-values").json
@@ -219,6 +238,7 @@ def test_organization_on_buildings_and_in_the_filters(ra):
     form = ra.get("/api/ra/org-values").json
     assert {"OPS", "FIN"} <= set(form["directorates"]) and "Facilities" in form["departments"]
     assert "Building Management" in form["groups"]
+    assert {"D-2", "D-3"} <= set(form["levels"])
 
 
 def test_location_ras_lists_every_ra_with_the_current_one(ra):

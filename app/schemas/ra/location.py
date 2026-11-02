@@ -36,6 +36,7 @@ class LocationCreate(Schema):
     directorate: Name | None = None
     sub_directorate: Name | None = None
     org_group: Name | None = None
+    org_level: Name | None = None
     division: Name | None = None
     department: Name | None = None
     latitude: Latitude | None = None
@@ -58,6 +59,7 @@ class LocationUpdate(Schema):
     directorate: Name | None = None
     sub_directorate: Name | None = None
     org_group: Name | None = None
+    org_level: Name | None = None
     division: Name | None = None
     department: Name | None = None
     latitude: Latitude | None = None
