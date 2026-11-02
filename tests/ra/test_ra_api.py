@@ -278,6 +278,16 @@ def test_ratings_reject_unknown_and_duplicate_codes(ra):
     assert ra.put(url, json={"ratings": [{"code": "H01", "human": 0}]}).status_code == 422
 
 
+def test_a_hazard_has_no_cim_ref_no(ra):
+    """The CIM ref. no. is no longer asked for: refused when sent, never returned."""
+    url = f"{ASSESSMENTS}/{create(ra)['id']}/ratings"
+    sent = ra.put(url, json={"ratings": [{"code": "H01", "cim_ref_no": "CIM-1"}]})
+    assert sent.status_code == 422
+    saved = ra.put(url, json={"ratings": [{"code": "H01", "action_plan": "Insurance."}]}).json
+    hazard = next(row for row in saved["ratings"] if row["code"] == "H01")
+    assert hazard["action_plan"] == "Insurance." and "cim_ref_no" not in hazard
+
+
 def user_id(person) -> int:
     """The users.id of `person` (a BCM User, created if needed)."""
     return make_user(person).id

@@ -6070,7 +6070,6 @@ components:
         residual_reputation: { $ref: "#/components/schemas/RaRating" }
         residual_infrastructure: { $ref: "#/components/schemas/RaRating" }
         action_plan: { type: string, nullable: true }
-        cim_ref_no: { type: string, nullable: true }
 
     RaRatingsInput:
       type: object
@@ -6587,7 +6586,6 @@ components:
                           residual_level: { type: string, nullable: true }
                           mitigation: { type: string, nullable: true }
                           action_plan: { type: string, nullable: true }
-                          cim_ref_no: { type: string, nullable: true }
                   contacts: { type: array, items: { type: object, additionalProperties: true } }
                   call_tree: { type: array, items: { $ref: "#/components/schemas/RaCallTreeEntry" } }
                   recovery_team: { type: array, items: { $ref: "#/components/schemas/RaRecoveryTeamMember" } }

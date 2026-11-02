@@ -296,10 +296,7 @@ def _ratings(kind: str, profile: str, rated: int | None = None) -> list[RatingIn
             continue
         extra = {}
         if level == "high":
-            extra = {
-                "action_plan": "Tindak lanjut melalui CIM: rencana pemulihan dan asuransi.",
-                "cim_ref_no": f"CIM-2026-{hazard.no:03d}",
-            }
+            extra = {"action_plan": "Tindak lanjut melalui CIM: rencana pemulihan dan asuransi."}
         items.append(
             RatingIn(code=hazard.code, **levels[level], mitigation=MITIGATION[level], **extra)
         )

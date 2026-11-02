@@ -16,7 +16,7 @@ KIND_INPUTS = {
     "head_office": RATING_INPUTS,
     "branch": ("historical", "probability", *RESIDUAL_IMPACTS),
 }
-RATING_TEXT_FIELDS = ("mitigation", "action_plan", "cim_ref_no")
+RATING_TEXT_FIELDS = ("mitigation", "action_plan")
 CONTACT_KINDS = ("floor_warden", "hospital", "police", "fire_brigade", "other")
 # The default sign-off steps of each workbook, in approval order (texts.DEFAULT_ROLES has their
 # labels and titles). RA configuration can add, remove, reorder and rename steps per version

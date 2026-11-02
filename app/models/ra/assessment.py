@@ -110,6 +110,7 @@ class RaRating(db.Model):
     residual_reputation: Mapped[int | None] = mapped_column(SmallInteger)
     residual_infrastructure: Mapped[int | None] = mapped_column(SmallInteger)
     action_plan: Mapped[str | None] = mapped_column(Text)
+    # No longer asked for or shown (2 Nov 2026); kept so earlier values are not lost.
     cim_ref_no: Mapped[str | None] = mapped_column(String(64))
 
     # Computed on save. The residual probability is the after-mitigation input itself.

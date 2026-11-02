@@ -118,7 +118,7 @@ def _instructions(event: RaCrisisEvent, location: RaLocation, places) -> dict:
             "rating": None
             if rating is None
             else {
-                **pick(rating, ("mitigation", "action_plan", "cim_ref_no")),
+                **pick(rating, ("mitigation", "action_plan")),
                 **_levels(assessment, event.hazard_code),
             },
         },
