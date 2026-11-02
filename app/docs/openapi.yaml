@@ -42,6 +42,8 @@ tags:
       Each step's user is emailed over SMTP (Administration > Email settings), reply-to the
       person who acted.
       Only the BCM reviewer, at their step, comments on tabs other than Result and sign-off.
+  - name: Tasks
+    description: Task Management, what waits for someone across every module, and the Home overview.
   - name: RA
     description: |
       Risk Assessment Location (the LRP scorecard) for head office buildings and, as RA Branch,
@@ -3216,60 +3218,90 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
 
-  /api/ra/tasks:
+  /api/tasks:
     get:
-      tags: [RA]
-      summary: Task Management (waiting for approval)
+      tags: [Tasks]
+      summary: Task Management (every module)
       description: |
-        The buildings (new, or to make inactive) and declared incidents waiting for someone
-        else's approval, incidents first, then the longest waiting. Approve or reject them on
-        their own page (`url`). `counts` covers everything waiting. Needs
-        `ra.location.approve`, `ra.manage` or `ra_branch.manage`.
+        What waits for someone, across SCCA, RA HO, RA Branch and Location. `scope=mine` (the
+        default, everyone): the SCCA approvals and RA sign-off steps waiting for me, the
+        buildings and incidents I may approve, and the renewals of what I am responsible for
+        (an SCCA I created; an RA where I am the LIC, the LICOM or its creator). `scope=all`
+        (BCM, falls back to mine otherwise): every task of the modules the user oversees:
+        SCCA with `scca.monitor` or `scca.approval.manage`, RA HO with `ra.manage`, RA Branch
+        with `ra_branch.manage`, Location with `ra.location.approve` or a manage permission.
+        Incidents first, then stuck steps and overdue renewals, then the longest waiting.
+        `counts` are per type and module before the filters.
       security:
         - sessionCookie: []
       parameters:
-        - { name: type, in: query, schema: { type: string, enum: [building, register, deactivate, incident] } }
-        - { name: kind, in: query, description: "Buildings of one kind (incidents are left out).", schema: { type: string, enum: [head_office, branch] } }
-        - { name: q, in: query, description: "Name, building ID or incident ref.", schema: { type: string } }
+        - { name: scope, in: query, schema: { type: string, enum: [mine, all], default: mine } }
+        - { name: module, in: query, schema: { type: string, enum: [scca, ra, ra_branch, location] } }
+        - { name: type, in: query, schema: { type: string, enum: [signoff, renewal, building, incident] } }
+        - { name: level, in: query, description: "stuck (sign-offs past the escalation), overdue or due (renewals).", schema: { type: string, enum: [stuck, overdue, due] } }
+        - { name: q, in: query, description: "Title, reference, step or who must act.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
         "200":
-          description: The waiting records.
+          description: The tasks.
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  items: { type: array, items: { $ref: "#/components/schemas/RaTask" } }
-                  counts: { type: object, properties: { total: { type: integer }, register: { type: integer }, deactivate: { type: integer }, incident: { type: integer } } }
+                  items: { type: array, items: { $ref: "#/components/schemas/Task" } }
+                  scope: { type: string, enum: [mine, all] }
+                  counts: { type: object, additionalProperties: { type: integer } }
+                  can_see_all: { type: boolean }
+                  modules: { type: array, items: { type: string }, description: "The modules the user oversees (scope=all)." }
                   page: { type: integer }
                   per_page: { type: integer }
                   total: { type: integer }
                   pages: { type: integer }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/ra/tasks/{task_type}/{record_id}/remind:
+  /api/tasks/summary:
+    get:
+      tags: [Tasks]
+      summary: The Home overview
+      description: "My tasks by type (and my overdue renewals); for BCM also every overseen module's sign-offs in approval, stuck sign-offs, overdue and due renewals, and buildings and incidents waiting."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mine: { type: object, additionalProperties: { type: integer } }
+                  all: { type: object, nullable: true, additionalProperties: { type: integer } }
+                  modules: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /api/tasks/{remind}/{record_id}/remind:
     post:
-      tags: [RA]
-      summary: Remind the approvers now
-      description: "Emails every approver but the requester at once; it counts as a reminder and is logged as `ra.approval_reminder_sent`. Same permissions as Task Management."
+      tags: [Tasks]
+      summary: Remind whoever must act
+      description: "Emails a sign-off step's signer (`scca_signoff` needs `scca.approval.manage`, once a day; `ra_signoff` the side's manage permission) or a building's or incident's approvers (`building`, `incident`: `ra.location.approve` or a manage permission). It counts as a reminder."
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-        - { name: task_type, in: path, required: true, schema: { type: string, enum: [building, incident] } }
+        - { name: remind, in: path, required: true, schema: { type: string, enum: [scca_signoff, ra_signoff, building, incident] } }
         - { name: record_id, in: path, required: true, schema: { type: integer } }
       responses:
         "200":
-          description: The task after the reminder, and whether the email was accepted.
+          description: Whether the email was accepted.
           content:
             application/json:
-              schema: { type: object, properties: { task: { $ref: "#/components/schemas/RaTask" }, email_sent: { type: boolean } } }
+              schema: { type: object, properties: { sent: { type: boolean } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "Not waiting any more, or the SCCA approver was already reminded today." }
 
   /api/ra/locations:
     get:
@@ -5259,27 +5291,33 @@ components:
       properties:
         compared_with: { type: string, nullable: true }
         changes: { type: array, items: { type: object, properties: { section: { type: string }, item: { type: string }, change: { type: string, enum: [added, removed, changed] }, before: {}, after: {} } } }
-    RaTask:
+    Task:
       type: object
       properties:
-        type: { type: string, enum: [building, incident] }
-        id: { type: integer }
-        action: { type: string, enum: [register, deactivate, declare] }
-        name: { type: string }
-        ref: { type: string, nullable: true, description: "The building ID or the incident ref." }
-        kind: { type: string, nullable: true, enum: [head_office, branch] }
-        hazard: { type: string, nullable: true }
+        key: { type: string, example: ra_signoff-12 }
+        module: { type: string, enum: [scca, ra, ra_branch, location] }
+        type: { type: string, enum: [signoff, renewal, building, incident] }
+        id: { type: integer, nullable: true, description: "The SCCA, RA, building or incident." }
         title: { type: string }
-        url: { type: string, example: /locations/12 }
+        ref: { type: string, nullable: true }
+        detail: { type: string, nullable: true, description: "The step, the renewal state, the hazard or the building task." }
+        kind: { type: string, nullable: true, enum: [head_office, branch] }
+        action: { type: string, nullable: true, enum: [register, deactivate, declare] }
+        assignee: { type: string, nullable: true, description: "Who must act." }
         requested_by: { type: string, nullable: true }
-        requested_at: { type: string, format: date-time, nullable: true }
-        working_days_waiting: { type: integer }
-        hours_waiting: { type: number }
+        since: { type: string, format: date-time, nullable: true }
+        working_days_waiting: { type: integer, nullable: true }
+        hours_waiting: { type: number, nullable: true }
+        due_date: { type: string, format: date, nullable: true }
+        days_left: { type: integer, nullable: true }
         reminders_sent: { type: integer }
-        last_reminded_at: { type: string, format: date-time, nullable: true }
-        escalated_at: { type: string, format: date-time, nullable: true }
-        can_decide: { type: boolean, description: "The user may approve or reject it (on its page)." }
-        own: { type: boolean, description: "The user asked for it; someone else decides." }
+        escalated: { type: boolean }
+        level: { type: string, enum: [ok, reminder, escalated, overdue, due_30, due_90] }
+        mine: { type: boolean, description: "It waits for the user." }
+        own: { type: boolean, description: "A building or incident the user asked for (someone else decides)." }
+        url: { type: string, description: "Where it is acted on." }
+        can_remind: { type: boolean }
+        remind: { type: string, nullable: true, enum: [scca_signoff, ra_signoff, building, incident] }
     RaSignoffStep:
       type: object
       required: [code, label, title]

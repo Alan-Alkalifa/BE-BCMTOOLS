@@ -296,16 +296,10 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         40,
         "ra.access",
     ),
-    # Buildings and incidents waiting for someone else's approval (services/ra/approvals.py).
-    (
-        "tasks",
-        "Task Management",
-        "i-lucide-list-todo",
-        "/tasks",
-        None,
-        60,
-        "ra.location.approve",
-    ),
+    # What waits for someone, across every module (services/tasks.py): everyone's own tasks,
+    # and for BCM everything waiting, stuck or overdue. Shown with SCCA, RA or RA Branch access
+    # (SHARED_MENU_GROUPS).
+    ("tasks", "Task Management", "i-lucide-list-todo", "/tasks", None, 60, "scca.access"),
     ("admin", "Administration", "i-lucide-settings", None, None, 90, None),
     ("admin.users", "Users", "i-lucide-users", "/admin/users", "admin", 10, "admin.users.manage"),
     (
@@ -444,6 +438,8 @@ class MenuNode:
 # matching RA Branch one.
 SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
     "locations": {"ra.access": ("ra_branch.access",), "ra.edit": ("ra_branch.edit",)},
+    # Task Management spans every module: any module's access opens it.
+    "tasks": {"scca.access": ("ra.access", "ra_branch.access")},
 }
 
 

@@ -12,7 +12,7 @@ from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import ADDRESS, approve_location, sample_ratings_body, seed_ra_formula
 from tests.ra.test_ra_api import ASSESSMENTS, create
 
-TASKS = "/api/ra/tasks"
+TASKS = "/api/tasks"
 LOCATIONS = "/api/ra/locations"
 AUDIT = "/api/admin/audit/events"
 MONDAY = datetime(2026, 10, 5, 2, 0)  # 09:00 WIB
@@ -60,35 +60,39 @@ def test_a_new_building_and_incident_wait_on_task_management(ra, mails):
     assert incident.status_code == 201, incident.json
     assert mails[-1]["subject"].startswith("Approve the incident: Incident CR-")
 
-    # Only approvers and BCM admin open Task Management.
+    # A BCM user (no approval rights) has nothing to decide; an approver sees both.
     sign_in(ra, ALAN, roles=("bcm_user",))
-    assert ra.get(TASKS).status_code == 403
+    assert ra.get(TASKS).json["total"] == 0
     sign_in(ra, RINA, roles=("bcm_management",))
     data = ra.get(TASKS).json
-    assert data["counts"] == {"total": 2, "register": 1, "deactivate": 0, "incident": 1}
+    assert (data["counts"]["building"], data["counts"]["incident"]) == (1, 1)
     # The incident comes first: it is urgent.
     first, second = data["items"]
-    assert (first["type"], first["action"], first["url"]) == (
-        "incident", "declare", f"/crises/{incident.json['id']}"
+    assert (first["type"], first["module"], first["action"], first["url"]) == (
+        "incident", "location", "declare", f"/crises/{incident.json['id']}"
     )  # fmt: skip
-    assert (second["type"], second["name"], second["ref"]) == (
-        "building", "Menara Sentraya", building["code"]
+    assert (second["type"], second["ref"], second["kind"]) == (
+        "building", building["code"], "head_office"
     )  # fmt: skip
-    assert second["requested_by"] == ALAN["name"] and second["can_decide"] is True
+    assert second["title"] == "New building: Menara Sentraya" and second["mine"] is True
+    assert second["requested_by"] == ALAN["name"]
     assert ra.get(TASKS, query_string={"type": "incident"}).json["total"] == 1
-    assert ra.get(TASKS, query_string={"kind": "branch"}).json["total"] == 0
+    assert ra.get(TASKS, query_string={"module": "scca"}).json["total"] == 0
     assert ra.get(TASKS, query_string={"q": "sentraya"}).json["total"] == 1
 
     # Remind now: counts as a reminder and is logged.
     reminded = ra.post(f"{TASKS}/building/{building['id']}/remind")
-    assert reminded.status_code == 200
-    assert reminded.json["task"]["reminders_sent"] == 1
+    assert reminded.status_code == 200 and reminded.json["sent"] is True
     assert mails[-1]["subject"] == "Reminder from BCM: New building: Menara Sentraya"
+    assert ra.get(TASKS, query_string={"type": "building"}).json["items"][0]["reminders_sent"] == 1
     assert ra.post(f"{TASKS}/building/999/remind").status_code == 404
+    sign_in(ra, ALAN, roles=("bcm_user",))
+    assert ra.post(f"{TASKS}/building/{building['id']}/remind").status_code == 403
 
     # Once decided, it leaves the list.
+    sign_in(ra, RINA, roles=("bcm_management",))
     assert ra.post(f"{LOCATIONS}/{building['id']}/approve", json={}).status_code == 200
-    assert ra.get(TASKS).json["counts"]["register"] == 0
+    assert ra.get(TASKS).json["counts"]["building"] == 0
 
 
 def test_waiting_buildings_and_incidents_are_reminded(ra, mails):
