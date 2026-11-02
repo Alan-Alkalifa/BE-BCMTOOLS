@@ -953,3 +953,34 @@ def set_signer(step_code: str, user_id: int | None, actor: User | None) -> dict:
     )
     db.session.commit()
     return {row["code"]: row for row in signer_steps()}[step_code]
+
+
+# --- live comments on every tab, per step (SCCA configuration > Sign-off steps) --------------
+
+
+def comment_steps() -> list[dict]:
+    """Every step of the active and draft versions with its live *Comments on every tab*."""
+    rows: dict[str, dict] = {}
+    for version in filter(None, (active_version(), draft_version())):
+        for step in scca_config.Config(version).steps:
+            entry = rows.setdefault(
+                step.code, {"code": step.code, "title": step.title, "versions": []}
+            )
+            entry["versions"].append(version.code)
+            entry["comments_all_tabs"] = signers.comments_all_tabs(step)
+    return list(rows.values())
+
+
+def set_comment_step(step_code: str, value: bool, actor: User | None) -> dict:
+    steps = {row["code"]: row for row in comment_steps()}
+    if step_code not in steps:
+        raise ValidationFailed({"step": "Not a step of the active or draft version."})
+    before = steps[step_code]["comments_all_tabs"]
+    signers.set_comments_all_tabs(step_code, value, actor)
+    audit.record(
+        "scca.step_settings_changed",
+        actor,
+        detail={"step": step_code, "comments_all_tabs": [before, value]},
+    )
+    db.session.commit()
+    return {row["code"]: row for row in comment_steps()}[step_code]

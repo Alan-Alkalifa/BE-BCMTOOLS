@@ -29,6 +29,8 @@ APPLICATION = {
     "customer_facing": True,
     "business_days": "Mon-Fri",
     "business_hours": "08-18",
+    "country": "Indonesia",
+    "vendor_name": "In-house",
 }
 
 
@@ -268,7 +270,7 @@ def test_update_header_recovery_values_and_signoffs(signed_in):
             "signoffs": [{"role": "app_owner_d1", "user_id": budi.id}],
         },
     ).json
-    assert body["application_owner"] == "Cards"
+    assert body["application_owner"] == "Alan Alkalifa"  # the assessor, whatever was sent
     assert body["customer_facing"] is True
     assert body["recovery_values"][0]["rto"] == "2"
     assert (

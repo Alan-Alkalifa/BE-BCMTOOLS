@@ -126,3 +126,37 @@ def test_seed_keeps_fixed_signers(signed_in, app):
     for row in finals:
         signed = {item.role: item.user_id for item in row.signoffs}
         assert signed["bcm_reviewer"] == head.id == signed["bcm_acknowledgement"]
+
+
+def test_wipe_all_and_dummy_profiles(signed_in, app):
+    """--wipe-all deletes every SCCA (not only the demo ones); --fill-users gives every user
+    dummy HR fields and a supervisor; the cases follow owner = assessor, IT support =
+    contributor, and every rating has its justification."""
+    from tests.conftest import RINA, make_user
+    from tests.scca.test_scca_approval import create
+
+    own = create(signed_in)  # a non-demo SCCA
+    rina = make_user(RINA, roles=["bcm_user"])
+    assert rina.employee_id is None
+
+    removed = demo.reset(all_sccas=True)
+    assert removed["sccas"] == 1 and db.session.get(SccaAssessment, own["id"]) is None
+
+    result = demo.seed(ALAN["email"], "Demo-Check-2026-x", fill_users=True)
+    assert result["users_filled"] >= 2
+    rina = db.session.get(User, rina.id)
+    for field in ("employee_id", "mobile_phone", "job_title", "department", "directorate",
+                  "sub_directorate", "org_group", "division", "org_level", "city", "province",
+                  "supervisor_nip", "supervisor_name", "supervisor_email"):  # fmt: skip
+        assert getattr(rina, field), field
+    assert rina.supervisor.email == "demo.d2_ot@example.com"
+
+    for row in db.session.scalars(db.select(SccaAssessment)):
+        assert row.application_owner_user_id == row.created_by_id, row.ref_no
+        if row.contributor_id:
+            assert row.it_support and row.contributor.display_name in row.it_support
+        if row.status != "draft":
+            assert row.contributor_id and row.country and row.vendor_name
+            assert all((answer.justification or "").strip() for answer in row.answers)
+    cebb = db.session.scalars(db.select(Application).filter_by(application_code="DEMO-SAV")).one()
+    assert cebb.directorate == demo.CEBB  # assessed by the CEBB owner

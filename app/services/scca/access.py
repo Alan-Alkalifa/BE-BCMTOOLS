@@ -85,12 +85,11 @@ def permissions(assessment: SccaAssessment, user: User | None, roles: list[str])
     # approvers' to question, and a rejection is the way back to draft.
     if in_approval and can_view and not editor:
         from . import config as scca_config
+        from .signers import comments_all_tabs
 
         step = scca_config.for_assessment(assessment).step(assessment.pending_role)
-        reviewing = (
-            step is not None
-            and step.comments_all_tabs
-            and assessment.pending_role in signoff_roles(assessment, user)
+        reviewing = assessment.pending_role in signoff_roles(assessment, user) and (
+            comments_all_tabs(step)
         )
         tabs = COMMENT_TABS if reviewing else OPEN_COMMENT_TABS
 

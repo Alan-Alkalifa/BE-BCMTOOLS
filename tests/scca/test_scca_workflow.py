@@ -81,12 +81,19 @@ def test_manage_lists_my_sccas_with_the_next_step(signed_in, mails):  # noqa: F8
     assert {mine["id"], shared["id"]} <= {row["id"] for row in rows}
 
 
-def test_the_owner_is_linked_to_a_user_for_the_department(signed_in):
-    owner = make_user(OWNER, roles=(), department="DBCC")
+def test_the_assessor_is_the_owner_and_the_contributor_the_it_support(signed_in):
+    alan = make_user(ALAN, department="DBCC", sub_directorate="Digital Banking")
     draft = create(signed_in)
-    assert db.session.get(SccaAssessment, draft["id"]).application_owner_user_id == owner.id
-    signed_in.put(url(draft), json={"application_owner": "Somebody Else"})
-    assert db.session.get(SccaAssessment, draft["id"]).application_owner_user_id is None
+    row = db.session.get(SccaAssessment, draft["id"])
+    assert row.application_owner_user_id == alan.id
+    assert draft["application_owner"] == "Digital Banking - Alan Alkalifa"
+    assert draft["it_support"] == "IT Application - Ika IT Support"
+    # Typed values are ignored: both follow the people.
+    body = signed_in.put(url(draft), json={"application_owner": "Somebody Else"}).json
+    assert body["application_owner"] == "Digital Banking - Alan Alkalifa"
+    rina = make_user(RINA, department="Risk")
+    body = signed_in.put(url(draft), json={"contributor_id": rina.id}).json
+    assert body["it_support"] == "Risk - Rina"
 
 
 def test_start_renewal_copies_the_final_scca(signed_in, mails):  # noqa: F811
@@ -120,7 +127,7 @@ def test_start_renewal_copies_the_final_scca(signed_in, mails):  # noqa: F811
 
 
 def test_monitoring_counts_applications_and_agrees_with_its_views(signed_in, mails):  # noqa: F811
-    make_user(OWNER, roles=(), department="DBCC")
+    make_user(ALAN, department="DBCC")
     final = final_scca(signed_in)
     open_scope(make_user(ALAN), db.session.get(Application, final["application_id"]))
     # A second SCCA of the same application: counted once.
@@ -171,7 +178,9 @@ def test_monitoring_counts_applications_and_agrees_with_its_views(signed_in, mai
 
     hr = signed_in.get("/api/scca/monitoring/register?q=portal").json["items"]
     assert [r["application_name"] for r in hr] == ["HR Portal"]
-    assert signed_in.get("/api/scca/monitoring/register?department=DBCC").json["total"] == 2
+    assert (
+        signed_in.get("/api/scca/monitoring/register?department=DBCC").json["total"] == 3
+    )  # the assessor (owner) of all three
     assert signed_in.get("/api/scca/monitoring/departments").json["items"] == ["DBCC"]
 
     export = signed_in.get("/api/scca/monitoring/renewals.xlsx")

@@ -10,6 +10,8 @@ from decimal import Decimal
 from ....models import SccaAssessment
 from ....models.scca import RECOVERY_KINDS
 from .. import config as scca_config
+from ..assessments import person_label
+from ..gaps import gap_lines
 
 DIMENSION_TITLES = {
     "C": "CONFIDENTIALITY RATING",
@@ -95,6 +97,7 @@ class ReportData:
     it_support: str
     business_stakeholders: str
     assessor: str
+    contributor: str
 
     country: str
     vendor_name: str
@@ -123,6 +126,9 @@ class ReportData:
     upstream: list[dict[str, str]] = field(default_factory=list)
     downstream: list[dict[str, str]] = field(default_factory=list)
     signoffs: list[Signoff] = field(default_factory=list)
+    # The gap summary of Manage ("Recovery: IT committed RTO is longer than ..."), never notes
+    # from reviewers or approvers.
+    gaps: list[str] = field(default_factory=list)
 
     @property
     def is_complete(self) -> bool:
@@ -176,9 +182,12 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
 
     upstream, downstream = [], []
     for row in assessment.interdependencies:
+        code = row.application.application_code if row.application else ""
+        name = row.system_name or ""
         item = {
             "seq": str(row.seq),
-            "system_name": row.system_name or "",
+            # The linked application's code with the name, so the row can be traced back.
+            "system_name": f"{name} ({code})" if code and code not in name else name,
             "criticality_category": row.criticality_category or "",
             "rto": cfg.report("hours", row.rto) if row.rto else "",
             "rpo": cfg.report("rpo", row.rpo) if row.rpo else "",
@@ -233,6 +242,7 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
         it_support=assessment.it_support or "",
         business_stakeholders=assessment.business_stakeholders or "",
         assessor=assessment.assessor or "",
+        contributor=person_label(assessment.contributor) or "",
         country=assessment.country or "",
         vendor_name=assessment.vendor_name or "",
         deployment_model=(
@@ -274,6 +284,7 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
         upstream=upstream,
         downstream=downstream,
         signoffs=signoffs,
+        gaps=gap_lines(assessment),
     )
 
 

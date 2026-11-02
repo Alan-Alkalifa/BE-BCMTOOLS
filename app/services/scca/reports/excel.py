@@ -13,7 +13,14 @@ from pathlib import Path
 
 from ....models import SccaAssessment
 from ...reports.xlsx_template import XlsxTemplate
-from .context import PLEASE_SELECT, ReportData, build_report_data, hours_text, percent_number
+from .context import (
+    PLEASE_SELECT,
+    ReportData,
+    build_report_data,
+    format_date,
+    hours_text,
+    percent_number,
+)
 
 TEMPLATE_PATH = Path(__file__).parent / "templates" / "scca_tools_v4_2.xlsx"
 MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -113,7 +120,44 @@ def build_excel(assessment: SccaAssessment) -> bytes:
 
 def render_excel(data: ReportData) -> bytes:
     template = load_template()
-    return template.fill(workbook_inputs(data, _rating_rows(template)))
+    return template.fill(
+        workbook_inputs(data, _rating_rows(template)), {DETAILS: details_rows(data)}
+    )
+
+
+DETAILS = "SCCA details"
+
+
+def details_rows(data: ReportData) -> list[list[object]]:
+    """The SCCA details sheet: what Manage holds that the V4.2 form has no cell for (ref. no.,
+    code, reason, renewal date, contributor, steps without a box, the gap summary)."""
+    rows: list[list[object]] = [
+        ["SCCA details (BCM Tools)", ""],
+        ["", "Values the SCCA Tools form has no cell for. Review notes are not included."],
+        [],
+        ["SCCA ref. no.", data.ref_no or "Draft"],
+        ["Configuration version", data.formula_version],
+        ["Status", data.status.replace("_", " ").capitalize()],
+        ["Application code", data.application_code],
+        ["Application name", data.application_name],
+        ["Reason for assessment", data.assessment_reason],
+        ["Assessment date", format_date(data.assessment_date)],
+        ["Renewal (due) date", format_date(data.due_date)],
+        ["Assessor (application owner)", data.application_owner or data.assessor],
+        ["Contributor (IT support)", data.contributor or data.it_support],
+        ["Final category", data.final_category or data.computed_category or ""],
+    ]
+    unboxed = [signoff for signoff in data.signoffs if not signoff.excel_box]
+    if unboxed:
+        rows += [[], ["Sign-off steps not on the form", ""]]
+        for signoff in unboxed:
+            who = " · ".join(
+                part for part in (signoff.name, signoff.designation, signoff.sub_dir) if part
+            )
+            rows.append([signoff.title, f"{who or 'Not assigned'}  {signoff.stamp}".strip()])
+    rows += [[], ["Gaps", ""]]
+    rows += [["", line] for line in data.gaps] or [["", "No gaps."]]
+    return rows
 
 
 def _rating_rows(template: XlsxTemplate) -> dict[str, int]:
