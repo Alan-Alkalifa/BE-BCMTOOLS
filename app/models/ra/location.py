@@ -52,11 +52,13 @@ class RaLocation(db.Model):
     directorate: Mapped[str | None] = mapped_column(String(255), index=True)
     region: Mapped[str | None] = mapped_column(String(255))
     area: Mapped[str | None] = mapped_column(String(255))
-    # The organization the location belongs to, as the HR fields of the user master (SCCA's
-    # application owner): Directorate above, Sub Directorate, Division and Department. A
-    # branch's Sub Directorate is its region. Monitoring filters by them and the access scope
-    # opens a location to the users of its directorate (services/ra/scope.py).
+    # The organization the location belongs to, with the column names of the user master's HR
+    # fields (SCCA's application owner): Directorate above, Sub Directorate, Group, Division and
+    # Department. A branch's Sub Directorate is its region and its Group its area. Monitoring
+    # filters by them and the access scope opens a location to the users of its directorate
+    # (services/ra/scope.py).
     sub_directorate: Mapped[str | None] = mapped_column(String(255))
+    org_group: Mapped[str | None] = mapped_column(String(255))
     division: Mapped[str | None] = mapped_column(String(255))
     department: Mapped[str | None] = mapped_column(String(255))
     # The building's pin on the map (WGS 84). Both are set, or neither. Six decimals is ~10 cm.

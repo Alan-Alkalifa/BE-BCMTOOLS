@@ -79,8 +79,8 @@ def ra_list_locations():
 @api_bp.get("/ra/org-values")
 @require_permission(*ANY_ACCESS)
 def ra_org_values():
-    """Directorates, sub directorates, divisions and departments for a building's organization:
-    the user master's HR values and those already on locations."""
+    """Directorates, sub directorates, groups, divisions and departments for a building's
+    organization: the user master's HR values and those already on locations."""
 
     def distinct(*columns) -> list[str]:
         values = set()
@@ -93,6 +93,7 @@ def ra_org_values():
     return jsonify(
         directorates=distinct(User.directorate, RaLocation.directorate),
         sub_directorates=distinct(User.sub_directorate, RaLocation.sub_directorate),
+        groups=distinct(User.org_group, RaLocation.org_group),
         divisions=distinct(User.division, RaLocation.division),
         departments=distinct(User.department, RaLocation.department),
     )

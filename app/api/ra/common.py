@@ -37,6 +37,7 @@ LOCATION_FIELDS = (
     "zip_code",
     "directorate",
     "sub_directorate",
+    "org_group",
     "division",
     "department",
     "region",

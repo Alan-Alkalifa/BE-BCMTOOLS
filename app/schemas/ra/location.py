@@ -35,6 +35,7 @@ class LocationCreate(Schema):
     # and Sub Directorate come from its region.
     directorate: Name | None = None
     sub_directorate: Name | None = None
+    org_group: Name | None = None
     division: Name | None = None
     department: Name | None = None
     latitude: Latitude | None = None
@@ -56,6 +57,7 @@ class LocationUpdate(Schema):
     area: Name | None = None
     directorate: Name | None = None
     sub_directorate: Name | None = None
+    org_group: Name | None = None
     division: Name | None = None
     department: Name | None = None
     latitude: Latitude | None = None

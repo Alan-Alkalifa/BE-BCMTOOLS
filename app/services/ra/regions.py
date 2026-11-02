@@ -212,8 +212,9 @@ def apply(location: RaLocation, fields: set[str], required: bool) -> None:
     branch must have a region, and an area when its region has any."""
     if location.kind != "branch" or not (fields & {"region", "area"} or required):
         return
-    # A branch's Sub Directorate is its region.
+    # A branch's Sub Directorate is its region and its Group its area.
     location.sub_directorate = location.region
+    location.org_group = location.area
     regions = {item["region"]: item for item in tree()}
     if not regions:
         return

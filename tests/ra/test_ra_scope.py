@@ -172,18 +172,30 @@ def test_monitoring_outside_bcm_shows_my_ras_and_my_scope(ra):
 
 def test_organization_on_buildings_and_in_the_filters(ra):
     building = create_location(
-        ra, name="Griya", sub_directorate="Ops Support", division="GA", department="Facilities"
+        ra,
+        name="Griya",
+        sub_directorate="Ops Support",
+        org_group="Building Management",
+        division="GA",
+        department="Facilities",
     )
+    assert building["org_group"] == "Building Management"
     assert (building["directorate"], building["division"], building["department"]) == (
         "OPS", "GA", "Facilities"
     )  # fmt: skip
     create_location(ra, name="Graha", directorate="FIN", division="Treasury")
-    # A branch's Sub Directorate is its region.
+    # A branch's Sub Directorate is its region and its Group its area.
     branch = ra.post(
         "/api/ra/locations",
-        json={**ADDRESS, "kind": "branch", "name": "KCP Bogor", "region": "Region Jabar"},
+        json={
+            **ADDRESS,
+            "kind": "branch",
+            "name": "KCP Bogor",
+            "region": "Region Jabar",
+            "area": "Area Bogor",
+        },
     ).json
-    assert branch["sub_directorate"] == "Region Jabar"
+    assert (branch["sub_directorate"], branch["org_group"]) == ("Region Jabar", "Area Bogor")
 
     client = watching(ra)
     values = client.get(f"{MONITORING}/org-values").json
@@ -194,6 +206,11 @@ def test_organization_on_buildings_and_in_the_filters(ra):
     assert rows["items"][0]["location"]["division"] == "Treasury"
     rows = client.get(f"{MONITORING}/register", query_string={"department": "Facilities"}).json
     assert [row["location"]["name"] for row in rows["items"]] == ["Griya"]
+    assert values["groups"] == ["Building Management"]
+    rows = client.get(
+        f"{MONITORING}/register", query_string={"org_group": "Building Management"}
+    ).json
+    assert [row["location"]["org_group"] for row in rows["items"]] == ["Building Management"]
     sheet = openpyxl.load_workbook(
         io.BytesIO(client.get(f"{MONITORING}/register.xlsx?directorate=FIN").data)
     ).active
@@ -201,6 +218,7 @@ def test_organization_on_buildings_and_in_the_filters(ra):
     # The building form's lists: the user master's values and the buildings'.
     form = ra.get("/api/ra/org-values").json
     assert {"OPS", "FIN"} <= set(form["directorates"]) and "Facilities" in form["departments"]
+    assert "Building Management" in form["groups"]
 
 
 def test_location_ras_lists_every_ra_with_the_current_one(ra):

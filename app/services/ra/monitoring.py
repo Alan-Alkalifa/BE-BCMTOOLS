@@ -29,10 +29,11 @@ from . import signoff, texts
 from .formula import active_version
 from .texts import role_title
 
-ORG_FIELDS = ("directorate", "sub_directorate", "division", "department")
+ORG_FIELDS = ("directorate", "sub_directorate", "org_group", "division", "department")
 ORG_LABELS = {
     "directorate": "Directorate",
     "sub_directorate": "Sub Directorate",
+    "org_group": "Group",
     "division": "Division",
     "department": "Department",
 }
@@ -55,6 +56,7 @@ class Filters:
     # The location's organization (the HR fields of the user master), as SCCA's org filters.
     directorate: str | None = None
     sub_directorate: str | None = None
+    org_group: str | None = None
     division: str | None = None
     department: str | None = None
     # What this user may see; None means everything of the side (BCM and management).
@@ -523,6 +525,7 @@ def org_values(filters: Filters) -> dict[str, list[str]]:
     return {
         "directorates": values("directorate"),
         "sub_directorates": values("sub_directorate"),
+        "groups": values("org_group"),
         "divisions": values("division"),
         "departments": values("department"),
     }
