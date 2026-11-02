@@ -256,6 +256,13 @@ def scca_seed_demo(signer: str, reset: bool, password: str):
     for case, ref_no in result["sccas"].items():
         click.echo(f"  {case}: {ref_no}")
     click.echo("Demo users: " + ", ".join(result["users"]))
+    if result["signer_profile"] == "kept":
+        click.echo(f"{signer}: HR fields kept as they were (directorate, level).")
+    else:
+        click.echo(
+            f"{signer}: HR fields were empty, {result['signer_profile']} (Administration >"
+            " Users to change)."
+        )
     if result["fixed_steps"]:
         click.echo(
             "Kept the fixed signer of: "

@@ -27,6 +27,9 @@ class Application(db.Model):
     # RPO code (LDB / LST / NA), as in the SCCA configuration's RPO list.
     rpo: Mapped[str | None] = mapped_column(String(8))
     description: Mapped[str | None] = mapped_column(Text)
+    # The application owner's Directorate, taken when an SCCA becomes final; BCM can edit it.
+    # Access scope rules open an application to the users of its directorate.
+    directorate: Mapped[str | None] = mapped_column(String(255), index=True)
     # Inactive applications can't be picked for a new SCCA or an interdependency. A new
     # application stays inactive until its first SCCA is final.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")

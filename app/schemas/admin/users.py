@@ -20,6 +20,16 @@ class UserFields(Schema):
     mobile_phone: Medium | None = None
     preferred_language: text(32) | None = None
     is_active: bool | None = None
+    directorate: Name | None = None
+    sub_directorate: Name | None = None
+    org_group: Name | None = None
+    division: Name | None = None
+    org_level: text(16) | None = None
+    city: text(128) | None = None
+    province: text(128) | None = None
+    supervisor_nip: Medium | None = None
+    supervisor_name: Name | None = None
+    supervisor_email: Name | None = None
 
 
 class UserCreate(UserFields):

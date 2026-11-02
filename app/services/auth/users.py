@@ -36,6 +36,17 @@ PROFILE_FIELDS = (
     "employee_id",
     "mobile_phone",
     "preferred_language",
+    # HR organization (users.py > HR_FIELDS for the import's columns)
+    "directorate",
+    "sub_directorate",
+    "org_group",
+    "division",
+    "org_level",
+    "city",
+    "province",
+    "supervisor_nip",
+    "supervisor_name",
+    "supervisor_email",
 )
 
 
@@ -65,7 +76,9 @@ def get_by_username(username: str) -> User | None:
     return db.session.scalars(db.select(User).filter_by(username=normalize(username))).first()
 
 
-def search(term: str, permission: str | None = None, limit: int = 20) -> list[User]:
+def search(
+    term: str, permission: str | None = None, limit: int = 20, levels: list[str] | None = None
+) -> list[User]:
     query = db.select(User).where(User.is_active.is_(True)).order_by(User.display_name, User.id)
     if term:
         like = f"%{term}%"
@@ -74,9 +87,13 @@ def search(term: str, permission: str | None = None, limit: int = 20) -> list[Us
             | User.email.ilike(like)
             | User.department.ilike(like)
             | User.username.ilike(like)
+            | User.employee_id.ilike(like)
+            | User.division.ilike(like)
         )
     if permission:
         query = query.where(User.id.in_(rbac.users_with(permission)))
+    if levels:
+        query = query.where(User.org_level.in_(levels))
     return list(db.session.scalars(query.limit(limit)))
 
 
@@ -265,8 +282,10 @@ def create(
         must_change_password=True,
         **{field: data.get(field) for field in PROFILE_FIELDS},
     )
+    _check_nip(user)
     db.session.add(user)
     db.session.flush()
+    link_supervisor(user)
     if password:
         set_password(user, password, temporary=True)
     rbac.set_user_roles(user, role_ids, actor)
@@ -292,6 +311,10 @@ def update(user: User, data: dict, role_ids: list[int] | None, actor: User | Non
             setattr(user, field, data[field])
     if actor is not None and user.id == actor.id and user.is_active is False:
         raise ValidationFailed({"is_active": "You can't deactivate your own account."})
+    if "employee_id" in changes:
+        _check_nip(user)
+    if {"supervisor_nip", "supervisor_email"} & set(changes):
+        link_supervisor(user)
     if role_ids is not None:
         before = sorted(role.id for role in user.roles)
         if before != sorted(set(role_ids)):
@@ -304,6 +327,34 @@ def update(user: User, data: dict, role_ids: list[int] | None, actor: User | Non
         audit.record("admin.user_updated", actor, target=user, detail=changes)
     db.session.commit()
     return user
+
+
+def _check_nip(user: User) -> None:
+    """NIP (employee_id) is unique when set; blank is no NIP."""
+    nip = (user.employee_id or "").strip() or None
+    user.employee_id = nip
+    if nip is None:
+        return
+    other = db.session.scalars(db.select(User).filter_by(employee_id=nip)).first()
+    if other is not None and other is not user:
+        raise ValidationFailed({"employee_id": f"NIP {nip} already belongs to {other.name}."})
+
+
+def find_supervisor(user: User) -> User | None:
+    """The user whose NIP is this user's DS NIP, else whose email is the DS email."""
+    found = None
+    if user.supervisor_nip:
+        found = db.session.scalars(
+            db.select(User).filter_by(employee_id=user.supervisor_nip.strip())
+        ).first()
+    if found is None and user.supervisor_email:
+        found = get_by_username(user.supervisor_email)
+    return found if found is not user else None
+
+
+def link_supervisor(user: User) -> None:
+    supervisor = find_supervisor(user)
+    user.supervisor_id = supervisor.id if supervisor else None
 
 
 def _keep_an_administrator(user: User, role_ids: list[int]) -> None:

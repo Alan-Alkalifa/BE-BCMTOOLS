@@ -315,6 +315,9 @@ def apply_final(assessment: SccaAssessment, actor: User | None = None) -> None:
     }
     first = application.final_assessment_id is None
     application.category = assessment.final_category
+    owner = assessment.application_owner_user
+    if owner is not None and owner.directorate:
+        application.directorate = owner.directorate
     if row is not None:
         application.rto_hours = row.rto
         application.rpo = row.rpo

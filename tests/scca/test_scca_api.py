@@ -3,7 +3,13 @@ import pytest
 from app.extensions import db
 from app.models import SccaAssessment, SccaInterdependency
 from tests.conftest import ALAN, RINA, make_user, sign_in
-from tests.scca.scca_seed import SAMPLE_RATINGS, add_application, interdependency
+from tests.scca.scca_seed import (
+    SAMPLE_RATINGS,
+    add_application,
+    give_final,
+    interdependency,
+    open_scope,
+)
 
 SAMPLE_ANSWERS = [
     {"code": code, "rating": rating, "justification": f"Why {code}"}
@@ -166,6 +172,8 @@ def test_ref_no_reason_and_renewal_due_date(signed_in):
     assert created["due_date"] == "2028-03-01"
 
     chg = add_application("CHG", "Change app")
+    give_final(chg)
+    open_scope(make_user(ALAN), chg)
     sooner = create(
         signed_in,
         application_id=chg.id,
@@ -175,11 +183,14 @@ def test_ref_no_reason_and_renewal_due_date(signed_in):
     assert sooner["ref_no"] == "SCCA-2026-0002"
     assert sooner["due_date"] == "2027-03-01"
 
+    other = add_application("CHG2", "Other change app")
+    give_final(other)
+    open_scope(make_user(ALAN), other)
     too_late = signed_in.post(
         "/api/scca/assessments",
         json={
             **APPLICATION,
-            "application_id": chg.id,
+            "application_id": other.id,
             "assessment_reason": "system_change",
             "due_date": "2029-01-01",
         },
@@ -334,9 +345,15 @@ def test_list_filters_and_paginates(signed_in):
 
 
 def test_application_search_returns_the_latest_header_per_application(signed_in):
+    from datetime import date
+
     omni = add_application("CCOMNI", "CC Omni", category="Critical", rto_hours="2", rpo="LST")
+    give_final(omni, assessment_date=date(2023, 3, 1))
+    open_scope(make_user(ALAN), omni)
     review = {"application_id": omni.id, "assessment_reason": "annual_review"}
-    create(signed_in, **review, assessment_date="2024-03-01", vendor_name="Old vendor")
+    old = create(signed_in, **review, assessment_date="2024-03-01", vendor_name="Old vendor")
+    db.session.get(SccaAssessment, old["id"]).status = "final"  # reviewed in 2024
+    db.session.commit()
     create(
         signed_in, **review, assessment_date="2026-03-01", vendor_name="KPSG", country="Indonesia"
     )
@@ -369,7 +386,11 @@ def test_application_search_returns_the_latest_header_per_application(signed_in)
 
 
 def test_application_search_covers_assessments_the_user_cannot_open(signed_in):
+    from datetime import date
+
     omni = add_application("CCOMNI", "CC Omni")
+    give_final(omni, assessment_date=date(2024, 9, 16))
+    open_scope(make_user(ALAN), omni)
     create(signed_in, application_id=omni.id, assessment_reason="annual_review")
     sign_in(signed_in, RINA)
     assert signed_in.get("/api/scca/assessments").json["total"] == 0

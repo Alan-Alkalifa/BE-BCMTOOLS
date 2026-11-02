@@ -44,6 +44,15 @@ def bcm_users() -> list[User]:
     )
 
 
+def supervisor_email(user: User | None) -> str | None:
+    """The waiting approver's direct supervisor (linked user first, else the HR DS email)."""
+    if user is None:
+        return None
+    if user.supervisor is not None and user.supervisor.is_active and user.supervisor.email:
+        return user.supervisor.email
+    return user.supervisor_email or None
+
+
 def _last_outbox_id() -> int | None:
     return db.session.scalars(db.select(EmailOutbox.id).order_by(EmailOutbox.id.desc())).first()
 
@@ -77,9 +86,11 @@ def _approvals(now, config, bcm, result: RunResult) -> None:
         since = step.pending_since or assessment.submitted_at
         days = working_days_between(since, now)
         if days >= config.escalate_after_days and step.escalated_at is None:
-            notifications.escalation(
-                assessment, step.user, days, bcm, list(config.extra_escalation_emails or [])
-            )
+            extra = list(config.extra_escalation_emails or [])
+            supervisor = supervisor_email(step.user) if config.escalate_to_supervisor else None
+            if supervisor and supervisor not in extra:
+                extra.append(supervisor)
+            notifications.escalation(assessment, step.user, days, bcm, extra)
             step.escalated_at = now
             approval._event(
                 assessment,

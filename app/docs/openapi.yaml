@@ -556,6 +556,15 @@ paths:
           in: query
           description: Part of the application name or code (case-insensitive).
           schema: { type: string }
+        - name: reason
+          in: query
+          description: |
+            The SCCA's reason. For an Annual review or a System change only the applications the
+            caller's access scope opens are listed (all for BCM), each with `available`, `problem`
+            (no final SCCA, an open SCCA, or a System change while the renewal is overdue),
+            `renewal_status` and `last_final`; `scope_message` says when the scope opens none.
+          schema: { type: string }
+        - { name: assessment_id, in: query, description: "The draft being edited (its own open SCCA doesn't count).", schema: { type: integer } }
       responses:
         "200":
           description: Matching applications.
@@ -610,7 +619,7 @@ paths:
           schema: { type: integer, default: 1, minimum: 1 }
         - name: per_page
           in: query
-          schema: { type: integer, default: 25, minimum: 1, maximum: 100 }
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
       responses:
         "200":
           description: One page of assessments.
@@ -993,7 +1002,10 @@ paths:
       security:
         - sessionCookie: []
       parameters:
-        - { name: q, in: query, description: "Name, ID or department.", schema: { type: string } }
+        - { name: q, in: query, description: "Name, username, NIP or department.", schema: { type: string } }
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: division, in: query, schema: { type: string } }
+        - { name: org_level, in: query, description: "Organization level, e.g. D-2.", schema: { type: string } }
         - { name: role_id, in: query, schema: { type: integer } }
         - { name: status, in: query, schema: { type: string, enum: [active, inactive, no_role] } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
@@ -1042,6 +1054,89 @@ paths:
                 properties:
                   user: { $ref: "#/components/schemas/AdminUser" }
                   invitation_sent: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/users/org-values:
+    get:
+      tags: [Administration]
+      summary: Distinct directorates, sub directorates, divisions, departments and levels
+      description: "Needs `admin.users.manage` or `scca.access`. For the Users filters and the Access scope rule editor."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The values in use.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  directorates: { type: array, items: { type: string } }
+                  sub_directorates: { type: array, items: { type: string } }
+                  divisions: { type: array, items: { type: string } }
+                  departments: { type: array, items: { type: string } }
+                  org_levels: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/users/import:
+    post:
+      tags: [Administration]
+      summary: Import from HR file
+      description: |
+        Needs `admin.users.manage`. The HR employee export (.xlsx or .csv, 10 MB at most) with the
+        columns NIP, Emp Name, Directorate, Sub Directorate, Group, Division, Department, Job Name,
+        Organization Level, Location, Town or City, Province, Email Address, DS NIP, DS Name and
+        Email DS. Rows match an account on NIP, then email; a row without an email is skipped
+        ("No email"). New people get no role and no invitation; roles and passwords never change.
+        Direct supervisors are linked after every row. `?dry_run=1` previews without writing.
+        Applying is audited as `admin.users_imported`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: dry_run, in: query, schema: { type: string, enum: ["1", "0"] } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: What was (or would be) done, row by row.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dry_run: { type: boolean }
+                  counts:
+                    type: object
+                    properties:
+                      create: { type: integer }
+                      update: { type: integer }
+                      unchanged: { type: integer }
+                      skip: { type: integer }
+                      error: { type: integer }
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        line: { type: integer }
+                        nip: { type: string, nullable: true }
+                        name: { type: string, nullable: true }
+                        email: { type: string, nullable: true }
+                        action: { type: string, enum: [create, update, unchanged, skip, error] }
+                        remark: { type: string }
+                        user_id: { type: integer, nullable: true }
+                        changes: { type: array, items: { type: string } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -1268,7 +1363,7 @@ paths:
         - { name: exclude, in: query, description: An application id to leave out., schema: { type: integer } }
         - { name: characteristics, in: query, description: "1 = add each row's final characteristics.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
-        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20, maximum: 100 } }
       responses:
         "200":
           description: One page of applications, by code.
@@ -1759,9 +1854,12 @@ paths:
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
         - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
         - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
+        - { name: directorate, in: query, description: "The application owner's directorate.", schema: { type: string } }
+        - { name: sub_directorate, in: query, description: "The application owner's sub directorate.", schema: { type: string } }
+        - { name: division, in: query, description: "The application owner's division.", schema: { type: string } }
         - { name: q, in: query, description: "Part of the application name, code or ref. no.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
-        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20, maximum: 100 } }
       responses:
         "200":
           description: Cards, applications by final category, SCCAs finalised per month.
@@ -1813,13 +1911,148 @@ paths:
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
         - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
         - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
+        - { name: directorate, in: query, description: "The application owner's directorate.", schema: { type: string } }
+        - { name: sub_directorate, in: query, description: "The application owner's sub directorate.", schema: { type: string } }
+        - { name: division, in: query, description: "The application owner's division.", schema: { type: string } }
         - { name: q, in: query, description: "Part of the application name, code or ref. no.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
-        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20, maximum: 100 } }
       responses:
         "200": { $ref: "#/components/responses/MonitoringPage" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/monitoring/org-values:
+    get:
+      tags: [SCCA monitoring]
+      summary: Directorates, sub directorates, divisions and departments in scope
+      description: "The values of the application owners of the SCCAs the user's Monitoring covers, for the filters."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The values.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  directorates: { type: array, items: { type: string } }
+                  sub_directorates: { type: array, items: { type: string } }
+                  divisions: { type: array, items: { type: string } }
+                  departments: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/monitoring/renewals/contributors:
+    get:
+      tags: [SCCA monitoring]
+      summary: Contributor picker of Generate annual review
+      description: "Needs `scca.create`. Active users with `scca.access` of the access rules' contributor levels (D-2 by default), from any directorate, without the caller."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: q, in: query, description: "Part of the name, email, NIP, department or division.", schema: { type: string } }
+      responses:
+        "200":
+          description: At most 20 users.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  levels: { type: array, items: { type: string } }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        display_name: { type: string }
+                        email: { type: string }
+                        job_title: { type: string, nullable: true }
+                        division: { type: string, nullable: true }
+                        directorate: { type: string, nullable: true }
+                        org_level: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/monitoring/renewals/generate:
+    post:
+      tags: [SCCA monitoring]
+      summary: Generate annual review (one row or the selected rows)
+      description: |
+        Needs `scca.create`. For each last final SCCA, a draft Annual review that copies it: the
+        caller becomes the assessor, with the one contributor picked (a user of the access rules'
+        contributor levels, not the caller). Allowed for BCM, for users an access rule lets
+        generate for the application, and for the last final's assessor or contributor. An
+        application with an open SCCA is skipped; a source that is not the latest final, or is
+        outside the caller's scope, is refused. The contributor is emailed and each draft is
+        logged as `scca.renewal_generated`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assessment_ids, contributor_id]
+              properties:
+                assessment_ids: { type: array, items: { type: integer }, minItems: 1, maxItems: 200, description: "The last final SCCAs." }
+                contributor_id: { type: integer }
+      responses:
+        "200":
+          description: Created n, skipped m (and refused rows).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  created: { type: array, items: { type: object, properties: { id: { type: integer }, ref_no: { type: string }, renews: { type: string }, application_name: { type: string } } } }
+                  skipped: { type: array, items: { type: object, properties: { id: { type: integer }, ref_no: { type: string }, open_id: { type: integer }, open_ref_no: { type: string }, reason: { type: string } } } }
+                  refused: { type: array, items: { type: object, properties: { id: { type: integer }, ref_no: { type: string }, reason: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/scca/monitoring/application-sccas:
+    get:
+      tags: [SCCA monitoring]
+      summary: Register > SCCA(s) of one application
+      description: "Every SCCA of the application (newest first) within the user's Monitoring scope. `mark` is current for the latest final SCCA and replaced for the final SCCAs before it."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: key, in: query, required: true, description: "The register row's `key`.", schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        "200": { $ref: "#/components/responses/MonitoringPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/scca/monitoring/application-sccas.xlsx:
+    get:
+      tags: [SCCA monitoring]
+      summary: Export one application's SCCA history to Excel
+      description: "`SCCA-<code>-history.xlsx`, the columns of the SCCA(s) dialog. Audited as `scca.monitoring_exported`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: key, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/scca/monitoring/register:
     get:
@@ -1834,9 +2067,12 @@ paths:
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
         - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
         - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
+        - { name: directorate, in: query, description: "The application owner's directorate.", schema: { type: string } }
+        - { name: sub_directorate, in: query, description: "The application owner's sub directorate.", schema: { type: string } }
+        - { name: division, in: query, description: "The application owner's division.", schema: { type: string } }
         - { name: q, in: query, description: "Part of the application name, code or ref. no.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
-        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20, maximum: 100 } }
       responses:
         "200": { $ref: "#/components/responses/MonitoringPage" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
@@ -1855,9 +2091,12 @@ paths:
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
         - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
         - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
+        - { name: directorate, in: query, description: "The application owner's directorate.", schema: { type: string } }
+        - { name: sub_directorate, in: query, description: "The application owner's sub directorate.", schema: { type: string } }
+        - { name: division, in: query, description: "The application owner's division.", schema: { type: string } }
         - { name: q, in: query, description: "Part of the application name, code or ref. no.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
-        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20, maximum: 100 } }
       responses:
         "200": { $ref: "#/components/responses/MonitoringPage" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
@@ -1878,9 +2117,12 @@ paths:
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
         - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
         - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
+        - { name: directorate, in: query, description: "The application owner's directorate.", schema: { type: string } }
+        - { name: sub_directorate, in: query, description: "The application owner's sub directorate.", schema: { type: string } }
+        - { name: division, in: query, description: "The application owner's division.", schema: { type: string } }
         - { name: q, in: query, description: "Part of the application name, code or ref. no.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
-        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20, maximum: 100 } }
       responses:
         "200":
           description: The workbook.
@@ -1923,7 +2165,7 @@ paths:
         - sessionCookie: []
       parameters:
         - { name: page, in: query, schema: { type: integer, default: 1 } }
-        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20, maximum: 100 } }
       responses:
         "200": { $ref: "#/components/responses/MonitoringPage" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
@@ -1960,7 +2202,7 @@ paths:
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
-        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20, maximum: 100 } }
       responses:
         "200": { $ref: "#/components/responses/MonitoringPage" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
@@ -1981,9 +2223,12 @@ paths:
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
         - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
         - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
+        - { name: directorate, in: query, description: "The application owner's directorate.", schema: { type: string } }
+        - { name: sub_directorate, in: query, description: "The application owner's sub directorate.", schema: { type: string } }
+        - { name: division, in: query, description: "The application owner's division.", schema: { type: string } }
         - { name: q, in: query, description: "Part of the application name, code or ref. no.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
-        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20, maximum: 100 } }
         - { name: step, in: query, schema: { type: string } }
         - { name: approver_id, in: query, schema: { type: integer } }
       responses:
@@ -2008,6 +2253,39 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "Not in approval, or already reminded today." }
+
+  /api/scca/approvals/nudge:
+    post:
+      tags: [SCCA approval]
+      summary: BCM board > Send reminder to the selected SCCAs
+      description: "Needs `scca.approval.manage`. The same rules as one reminder: an SCCA already reminded today or no longer in approval is skipped; an email that could not be sent is failed."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assessment_ids]
+              properties:
+                assessment_ids: { type: array, items: { type: integer }, minItems: 1, maxItems: 200 }
+      responses:
+        "200":
+          description: Sent n · skipped m · failed k.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sent: { type: array, items: { type: object, properties: { id: { type: integer }, ref_no: { type: string } } } }
+                  skipped: { type: array, items: { type: object, properties: { id: { type: integer }, ref_no: { type: string }, reason: { type: string } } } }
+                  failed: { type: array, items: { type: object, properties: { id: { type: integer }, ref_no: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/scca/assessments/{assessment_id}/reassign:
     parameters:
@@ -2083,6 +2361,116 @@ paths:
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/admin/settings/scca/access-rules:
+    get:
+      tags: [Administration]
+      summary: SCCA configuration > Access scope rules
+      description: |
+        Needs `scca.config.view` or `scca.settings.manage`. Outside BCM (`scca.view_all` or
+        `scca.approval.manage`), a user picks applications for an Annual review or a System change,
+        sees Renewals rows and generated drafts, and generates annual reviews only for the
+        applications an active rule opens to them. A rule covers organization levels, or the users
+        it names (then with a Valid until date); it opens the applications of the user's own
+        directorate, or of the directorates it picks.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Every rule and the editor's options.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/SccaAccessRule" } }
+                  options:
+                    type: object
+                    description: "The rule editor's choices: levels, directorates, reasons (that look up an application), categories, renewal_statuses ({code, label})."
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Add an access scope rule
+      description: "Needs `scca.settings.manage`. Audited as `scca.access_rule_changed`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SccaAccessRuleIn" }
+      responses:
+        "201":
+          description: The new rule.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaAccessRule" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/settings/scca/access-rules/{rule_id}:
+    parameters:
+      - { name: rule_id, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [Administration]
+      summary: Change an access scope rule
+      description: "Needs `scca.settings.manage`. The only active rule can't be deactivated (422). Audited as `scca.access_rule_changed`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SccaAccessRuleIn" }
+      responses:
+        "200":
+          description: The rule.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaAccessRule" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Delete an access scope rule
+      description: "Needs `scca.settings.manage`. The only active rule can't be deleted (422). Audited as `scca.access_rule_changed`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/settings/scca/access-rules/check:
+    get:
+      tags: [Administration]
+      summary: Access scope > Check a user
+      description: "Needs `scca.config.view` or `scca.settings.manage`. The rules that cover the user, the reasons they open, how many applications each reason opens, whether the user may generate and be a contributor."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: user_id, in: query, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: What the access scope gives the user.
+          content:
+            application/json:
+              schema: { type: object }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -5159,9 +5547,19 @@ components:
         department: { type: string, nullable: true }
         company_name: { type: string, nullable: true }
         office_location: { type: string, nullable: true }
-        employee_id: { type: string, nullable: true }
+        employee_id: { type: string, nullable: true, description: "NIP (unique)." }
         mobile_phone: { type: string, nullable: true }
         preferred_language: { type: string, nullable: true }
+        directorate: { type: string, nullable: true }
+        sub_directorate: { type: string, nullable: true }
+        org_group: { type: string, nullable: true, description: "HR Group." }
+        division: { type: string, nullable: true }
+        org_level: { type: string, nullable: true, description: "Organization level, e.g. D-1, D-2, D-4." }
+        city: { type: string, nullable: true }
+        province: { type: string, nullable: true }
+        supervisor_nip: { type: string, nullable: true, description: "Direct supervisor's NIP (DS NIP); links `supervisor` when that user exists." }
+        supervisor_name: { type: string, nullable: true }
+        supervisor_email: { type: string, nullable: true }
         is_active: { type: boolean }
 
     AdminUser:
@@ -5176,6 +5574,10 @@ components:
             is_locked: { type: boolean }
             has_password: { type: boolean }
             must_change_password: { type: boolean }
+            supervisor:
+              type: object
+              nullable: true
+              properties: { id: { type: integer }, name: { type: string } }
             roles:
               type: array
               items:
@@ -5358,6 +5760,32 @@ components:
       type: object
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/SccaSignerStep" } }
+    SccaAccessRuleIn:
+      type: object
+      required: [name, reasons]
+      properties:
+        name: { type: string, maxLength: 120 }
+        levels: { type: array, items: { type: string }, description: "Organization levels the rule covers, e.g. [D-1, D-2]." }
+        directorates: { type: array, items: { type: string }, description: "Empty: the user's own directorate." }
+        reasons: { type: array, items: { type: string }, description: "Reason codes that look up an application (Annual review, System change)." }
+        categories: { type: array, items: { type: string }, description: "Empty: every category." }
+        renewal_statuses: { type: array, items: { type: string, enum: [overdue, due_30, due_90, active] }, description: "Annual review only; empty: every status." }
+        can_generate: { type: boolean }
+        contributor_levels: { type: array, items: { type: string }, default: [D-2] }
+        user_ids: { type: array, items: { type: integer }, description: "Specific users instead of levels (needs valid_until)." }
+        valid_from: { type: string, format: date, nullable: true }
+        valid_until: { type: string, format: date, nullable: true }
+        is_active: { type: boolean }
+    SccaAccessRule:
+      allOf:
+        - $ref: "#/components/schemas/SccaAccessRuleIn"
+        - type: object
+          properties:
+            id: { type: integer }
+            users: { type: array, items: { type: object, properties: { id: { type: integer }, name: { type: string } } } }
+            updated_by: { type: string, nullable: true }
+            updated_at: { type: string, format: date-time }
+
     SccaSettings:
       type: object
       properties:
@@ -5365,6 +5793,7 @@ components:
         reminder_after_days: { type: integer, default: 3, description: Working days before the first reminder. }
         reminder_every_days: { type: integer, default: 2 }
         escalate_after_days: { type: integer, default: 7 }
+        escalate_to_supervisor: { type: boolean, default: true, description: "Escalations also email the approver's direct supervisor." }
         extra_escalation_emails: { type: array, items: { type: string, format: email } }
         renewal_notice_days: { type: array, items: { type: integer }, example: [90, 30, 7] }
         overdue_repeat_days: { type: integer, default: 30 }

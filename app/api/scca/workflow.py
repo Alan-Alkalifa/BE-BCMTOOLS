@@ -7,22 +7,33 @@ from datetime import date
 from io import BytesIO
 
 from flask import abort, jsonify, request, send_file
+from werkzeug.exceptions import HTTPException
 
 from ...auth import current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import SccaAssessment, SccaAttachment
 from ...models.scca import ATTACHMENT_MAX_BYTES, CATEGORIES, STATUSES
-from ...schemas.scca.assessment import ReassignIn, SccaSettingsIn
+from ...schemas.scca.assessment import BulkNudgeIn, GenerateIn, ReassignIn, SccaSettingsIn
 from ...services.admin import audit
-from ...services.scca import access, approval, approvals, assessments, monitoring, settings
+from ...services.auth import users as user_service
+from ...services.scca import (
+    access,
+    approval,
+    approvals,
+    assessments,
+    monitoring,
+    renewals,
+    scope,
+    settings,
+)
 from ...services.scca.config import known_step_codes
 from ...services.scca.formula import active_version
 from ...services.scca.workdays import local_today
 from .. import api_bp
 from .assessments import _detail, _get, _outcome, _roles
 
-PAGE_SIZE = 25  # docs/design-system.md > Tables
+PAGE_SIZE = 20  # docs/design-system.md > Tables (10, 20, 50 or 100 rows per page)
 MONITOR_ALL = "scca.monitor"
 EXPORT_LIMIT = 10_000
 
@@ -37,14 +48,26 @@ def _date(name: str) -> date | None:
         raise ValidationFailed({name: "Use a date like 2026-10-20."}) from error
 
 
-def _scope() -> frozenset[int] | None:
+def _scope(directorate: bool = False) -> frozenset[int] | None:
     """Monitoring shows BCM and management every SCCA (scca.monitor); everyone else sees the
-    SCCAs they assess, contribute to or sign."""
+    SCCAs they assess, contribute to or sign. With `directorate` (Renewals), also the SCCAs of
+    the applications an access scope rule opens to them for an Annual review."""
     roles = _roles()
-    if MONITOR_ALL in roles or access.is_admin(roles):
+    if MONITOR_ALL in roles or access.is_admin(roles) or scope.is_bcm(roles):
         return None
-    query = access.visible_to(db.select(SccaAssessment.id), current_user(), roles)
-    return frozenset(db.session.scalars(query))
+    user = current_user()
+    query = access.visible_to(db.select(SccaAssessment.id), user, roles)
+    ids = set(db.session.scalars(query))
+    reason = scope.annual_reason() if directorate else None
+    if reason:
+        app_ids = scope.scoped_application_ids(user, roles, reason) or set()
+        if app_ids:
+            ids |= set(
+                db.session.scalars(
+                    db.select(SccaAssessment.id).where(SccaAssessment.application_id.in_(app_ids))
+                )
+            )
+    return frozenset(ids)
 
 
 def _categories() -> tuple[str, ...]:
@@ -56,11 +79,11 @@ def _categories() -> tuple[str, ...]:
     )
 
 
-def _filters() -> monitoring.Filters:
+def _filters(directorate_scope: bool = False) -> monitoring.Filters:
     categories = _categories()
     status = request.args.get("status")
     return monitoring.Filters(
-        scope=_scope(),
+        scope=_scope(directorate_scope),
         date_from=_date("from"),
         date_to=_date("to"),
         categories=categories,
@@ -68,6 +91,9 @@ def _filters() -> monitoring.Filters:
         department=request.args.get("department") or None,
         q=request.args.get("q", "").strip() or None,
         reason=request.args.get("reason") or None,
+        directorate=request.args.get("directorate") or None,
+        sub_directorate=request.args.get("sub_directorate") or None,
+        division=request.args.get("division") or None,
     )
 
 
@@ -99,17 +125,136 @@ def scca_monitoring_departments():
     return jsonify(items=monitoring.departments(_filters()))
 
 
+@api_bp.get("/scca/monitoring/org-values")
+@require_permission("scca.access")
+def scca_monitoring_org_values():
+    """Directorates, sub directorates, divisions and departments for the Monitoring filters."""
+    return jsonify(monitoring.org_values(_filters()))
+
+
+def _mark_generate(rows: list[dict]) -> None:
+    """Each renewal row's `can_generate`: no open SCCA yet, the user has `scca.create`, and an
+    access rule lets them generate for it (BCM always) or they edit the last final."""
+    roles = _roles()
+    user = current_user()
+    if "scca.create" not in roles or user is None:
+        for row in rows:
+            row["can_generate"] = False
+        return
+    rules = scope.active_rules()
+    reason = scope.annual_reason()
+    states = scope.app_states([row["application_id"] for row in rows if row["application_id"]])
+    final_ids = [row["last_final"]["id"] for row in rows]
+    editors = {
+        sid: (created_by, contributor)
+        for sid, created_by, contributor in db.session.execute(
+            db.select(
+                SccaAssessment.id, SccaAssessment.created_by_id, SccaAssessment.contributor_id
+            ).where(SccaAssessment.id.in_(final_ids or [0]))
+        )
+    }
+    for row in rows:
+        state = states.get(row["application_id"])
+        editor = user.id in editors.get(row["last_final"]["id"], ())
+        row["can_generate"] = bool(
+            state is not None
+            and row["renewal"] is None
+            and reason
+            and (editor or scope.allowed(user, roles, state, reason, generate=True, rules=rules))
+        )
+
+
 @api_bp.get("/scca/monitoring/renewals")
 @require_permission("scca.access")
 def scca_monitoring_renewals():
-    rows = monitoring.renewals(_filters())
+    rows = monitoring.renewals(_filters(directorate_scope=True))
     buckets = ("overdue", "due_30", "due_90")
     counts = {bucket: sum(1 for r in rows if r["bucket"] == bucket) for bucket in buckets}
     # The KPI cards filter the list to one bucket; the counts stay those of every bucket.
     bucket = request.args.get("bucket")
     if bucket in buckets:
         rows = [row for row in rows if row["bucket"] == bucket]
-    return jsonify(**_page(rows), counts=counts)
+    page = _page(rows)
+    _mark_generate(page["items"])
+    return jsonify(**page, counts=counts, contributor_levels=scope.contributor_levels())
+
+
+@api_bp.get("/scca/monitoring/renewals/contributors")
+@require_permission("scca.create")
+def scca_renewal_contributors():
+    """Contributor picker of Generate annual review: active users of the access rules'
+    contributor levels (D-2 by default) from any directorate, with SCCA access."""
+    levels = scope.contributor_levels()
+    rows = user_service.search(
+        request.args.get("q", "").strip(), "scca.access", limit=20, levels=levels
+    )
+    me = current_user()
+    return jsonify(
+        levels=levels,
+        items=[
+            {
+                "id": user.id,
+                "display_name": user.display_name,
+                "email": user.email,
+                "job_title": user.job_title,
+                "division": user.division,
+                "directorate": user.directorate,
+                "org_level": user.org_level,
+            }
+            for user in rows
+            if me is None or user.id != me.id
+        ],
+    )
+
+
+@api_bp.post("/scca/monitoring/renewals/generate")
+@require_permission("scca.create")
+def scca_generate_renewals():
+    """Generate annual review for one or more last final SCCAs: Created n, skipped m."""
+    data = GenerateIn.model_validate(request.get_json(silent=True) or {})
+    version = active_version()
+    if version is None:
+        abort(503)
+    result = renewals.generate(
+        data.assessment_ids, data.contributor_id, current_user(), _roles(), version
+    )
+    return jsonify(result)
+
+
+@api_bp.get("/scca/monitoring/application-sccas")
+@require_permission("scca.access")
+def scca_monitoring_application_sccas():
+    """Register > SCCA(s): every SCCA of one application, newest first."""
+    key = request.args.get("key", "").strip()
+    if not key:
+        raise ValidationFailed({"key": "Name the application."})
+    return jsonify(**_page(monitoring.application_sccas(_filters(), key)))
+
+
+@api_bp.get("/scca/monitoring/application-sccas.xlsx")
+@require_permission("scca.access")
+def scca_monitoring_application_sccas_export():
+    key = request.args.get("key", "").strip()
+    if not key:
+        raise ValidationFailed({"key": "Name the application."})
+    filters = _filters()
+    rows = monitoring.application_sccas(filters, key)
+    content, count = monitoring.export("application_sccas", filters, rows)
+    code = (rows[0]["application_code"] if rows else None) or key
+    audit.record(
+        "scca.monitoring_exported",
+        current_user(),
+        detail={"view": "application_sccas", "application": code, "rows": count},
+    )
+    db.session.commit()
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in code)
+    return send_file(
+        BytesIO(content),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"SCCA-{safe}-history.xlsx",
+        max_age=0,
+    )
 
 
 @api_bp.get("/scca/monitoring/register")
@@ -133,6 +278,8 @@ def scca_monitoring_export(view: str):
     if view not in monitoring.EXPORTS:
         abort(404)
     filters = _filters()
+    if view == "renewals":
+        filters = _filters(directorate_scope=True)
     content, count = monitoring.export(view, filters)
     audit.record(
         "scca.monitoring_exported",
@@ -229,6 +376,29 @@ def _in_approval(assessment_id: int) -> SccaAssessment:
 @require_permission("scca.approval.manage")
 def scca_nudge(assessment_id: int):
     return _outcome(approval.nudge(_in_approval(assessment_id), current_user()))
+
+
+@api_bp.post("/scca/approvals/nudge")
+@require_permission("scca.approval.manage")
+def scca_bulk_nudge():
+    """BCM board > Send reminder (n): the same rules as one reminder. Already reminded today
+    (or no longer in approval) → skipped; an email that could not be sent → failed."""
+    data = BulkNudgeIn.model_validate(request.get_json(silent=True) or {})
+    sent, skipped, failed = [], [], []
+    for assessment_id in dict.fromkeys(data.assessment_ids):
+        assessment = db.session.get(SccaAssessment, assessment_id)
+        if assessment is None:
+            skipped.append({"id": assessment_id, "reason": "Not found."})
+            continue
+        item = {"id": assessment.id, "ref_no": assessment.ref_no}
+        try:
+            outcome = approval.nudge(assessment, current_user())
+        except HTTPException as error:
+            db.session.rollback()
+            skipped.append({**item, "reason": error.description})
+            continue
+        (sent if outcome.email_sent else failed).append(item)
+    return jsonify(sent=sent, skipped=skipped, failed=failed)
 
 
 @api_bp.post("/scca/assessments/<int:assessment_id>/reassign")

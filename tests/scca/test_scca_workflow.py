@@ -9,12 +9,12 @@ import pytest
 from pypdf import PdfReader
 
 from app.extensions import db
-from app.models import AuditEvent, SccaAssessment, SccaNotice, SccaSignoff
+from app.models import Application, AuditEvent, SccaAssessment, SccaNotice, SccaSignoff
 from app.models.scca import SIGNOFF_ROLES
 from app.services.scca import reminders
 from app.services.scca.workdays import working_days_between
 from tests.conftest import ALAN, RINA, make_user, sign_in
-from tests.scca.scca_seed import SAMPLE_APPLICATION, signer_claims
+from tests.scca.scca_seed import SAMPLE_APPLICATION, open_scope, signer_claims
 from tests.scca.test_scca_approval import (  # noqa: F401
     ANSWERS,
     as_signer,
@@ -91,14 +91,8 @@ def test_the_owner_is_linked_to_a_user_for_the_department(signed_in):
 
 def test_start_renewal_copies_the_final_scca(signed_in, mails):  # noqa: F811
     final = final_scca(signed_in)
-    early = signed_in.post(url(final, "renew"))
-    assert early.status_code == 409 and "Renewal opens on" in early.json["message"]
-    assert final["can_renew"] is False
-
-    row = db.session.get(SccaAssessment, final["id"])
-    row.due_date = date.today() + timedelta(days=30)
-    db.session.commit()
-    assert signed_in.get(url(final)).json["can_renew"] is True
+    # An Annual review can start at any time, long before the renewal date.
+    assert final["can_renew"] is True and final["renewal_opens_on"] is None
 
     renewal = signed_in.post(url(final, "renew"))
     assert renewal.status_code == 201, renewal.json
@@ -128,6 +122,7 @@ def test_start_renewal_copies_the_final_scca(signed_in, mails):  # noqa: F811
 def test_monitoring_counts_applications_and_agrees_with_its_views(signed_in, mails):  # noqa: F811
     make_user(OWNER, roles=(), department="DBCC")
     final = final_scca(signed_in)
+    open_scope(make_user(ALAN), db.session.get(Application, final["application_id"]))
     # A second SCCA of the same application: counted once.
     create(signed_in, application_id=final["application_id"], assessment_reason="annual_review")
     create(
@@ -183,7 +178,9 @@ def test_monitoring_counts_applications_and_agrees_with_its_views(signed_in, mai
     assert export.status_code == 200
     sheet = openpyxl.load_workbook(io.BytesIO(export.data)).active
     assert sheet["A1"].value == "SCCA Renewals due"
-    assert sheet["A5"].value == "Application" and sheet["A6"].value == final["application_name"]
+    assert (
+        sheet["A5"].value == "Application name" and sheet["A6"].value == final["application_name"]
+    )
     exported = db.session.scalars(
         db.select(AuditEvent).filter_by(event="scca.monitoring_exported")
     ).one()
@@ -198,7 +195,7 @@ def test_inbox_coming_up_and_history(signed_in, mails):  # noqa: F811
     signed_in.post(url(draft, "submit"))
     as_signer(signed_in, "system_user_lead")
     page = signed_in.get("/api/scca/approvals/inbox").json
-    assert (page["page"], page["per_page"], page["total"], page["pages"]) == (1, 25, 1, 1)
+    assert (page["page"], page["per_page"], page["total"], page["pages"]) == (1, 20, 1, 1)
     inbox = page["items"]
     assert [row["id"] for row in inbox] == [draft["id"]]
     assert signed_in.get("/api/scca/approvals/inbox?page=2").json["items"] == []

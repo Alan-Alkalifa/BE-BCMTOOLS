@@ -22,13 +22,21 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from sqlalchemy.orm import aliased
 
 from ...extensions import db
-from ...models import SccaApprovalEvent, SccaAssessment, SccaSettings, SccaSignoff, User
+from ...models import Application as AppRow
+from ...models import (
+    SccaApprovalEvent,
+    SccaAssessment,
+    SccaSettings,
+    SccaSignoff,
+    User,
+)
 from ...models.scca import CATEGORIES
 from . import config as scca_config
 from .roles import role_title
 from .workdays import local_today, now_utc, working_days_between, working_time
 
 RENEWAL_HORIZON_DAYS = 90
+BUCKET_LABELS = {"overdue": "Overdue", "due_30": "Due in 30 days", "due_90": "Due in 31–90 days"}
 REGISTER_HISTORY = 10
 
 
@@ -41,6 +49,10 @@ class Filters:
     department: str | None = None
     q: str | None = None
     reason: str | None = None
+    # The application owner's organization (users HR fields).
+    directorate: str | None = None
+    sub_directorate: str | None = None
+    division: str | None = None
     # The assessments this user may see; None means every SCCA (scca.monitor or view-all).
     scope: frozenset[int] | None = None
 
@@ -52,8 +64,14 @@ class Filters:
             parts.append("Category " + ", ".join(self.categories))
         if self.status:
             parts.append(f"Status {self.status}")
-        if self.department:
-            parts.append(f"Department {self.department}")
+        for label, value in (
+            ("Directorate", self.directorate),
+            ("Sub directorate", self.sub_directorate),
+            ("Division", self.division),
+            ("Department", self.department),
+        ):
+            if value:
+                parts.append(f"{label} {value}")
         if self.reason:
             parts.append(f"Reason {self.reason}")
         if self.q:
@@ -82,6 +100,18 @@ class Sca:
     it_support: str | None
     pending_role: str | None
     reason: str | None = None
+    application_id: int | None = None
+    contributor: str | None = None
+    owner_directorate: str | None = None
+    owner_sub_directorate: str | None = None
+    owner_division: str | None = None
+    app_directorate: str | None = None
+    renewal_of_id: int | None = None
+    contributor_id: int | None = None
+
+    @property
+    def directorate(self) -> str | None:
+        return self.app_directorate or self.owner_directorate
 
     @property
     def key(self) -> str:
@@ -124,6 +154,7 @@ def _load(filters: Filters | None = None) -> list[Sca]:
     """Every SCCA in the user's scope (all of them for BCM and management)."""
     owner = aliased(User)
     assessor = aliased(User)
+    contributor = aliased(User)
     query = (
         db.select(
             SccaAssessment.id,
@@ -143,9 +174,19 @@ def _load(filters: Filters | None = None) -> list[Sca]:
             SccaAssessment.it_support,
             SccaAssessment.pending_role,
             SccaAssessment.assessment_reason,
+            SccaAssessment.application_id,
+            contributor.display_name,
+            owner.directorate,
+            owner.sub_directorate,
+            owner.division,
+            AppRow.directorate,
+            SccaAssessment.renewal_of_id,
+            SccaAssessment.contributor_id,
         )
         .outerjoin(owner, owner.id == SccaAssessment.application_owner_user_id)
         .outerjoin(assessor, assessor.id == SccaAssessment.created_by_id)
+        .outerjoin(contributor, contributor.id == SccaAssessment.contributor_id)
+        .outerjoin(AppRow, AppRow.id == SccaAssessment.application_id)
     )
     scope = filters.scope if filters else None
     if scope is not None:
@@ -176,6 +217,12 @@ def _matches(row: Sca, filters: Filters, *, status: bool = True, period: bool = 
     if status and filters.status and row.status != filters.status:
         return False
     if filters.department and (row.department or "") != filters.department:
+        return False
+    if filters.directorate and (row.directorate or "") != filters.directorate:
+        return False
+    if filters.sub_directorate and (row.owner_sub_directorate or "") != filters.sub_directorate:
+        return False
+    if filters.division and (row.owner_division or "") != filters.division:
         return False
     if filters.reason and row.reason != filters.reason:
         return False
@@ -212,16 +259,22 @@ def _sca_ref(row: Sca | None) -> dict | None:
 
 
 def departments(filters: Filters | None = None) -> list[str]:
-    if filters and filters.scope is not None:
-        return sorted({row.department for row in _load(filters) if row.department})
-    owner = aliased(User)
-    query = (
-        db.select(owner.department)
-        .join(SccaAssessment, SccaAssessment.application_owner_user_id == owner.id)
-        .where(owner.department.is_not(None))
-        .distinct()
-    )
-    return sorted(value for value in db.session.scalars(query) if value)
+    return org_values(filters)["departments"]
+
+
+def org_values(filters: Filters | None = None) -> dict[str, list[str]]:
+    """The organization values of the application owners in scope, for the filters."""
+    rows = _load(filters)
+
+    def values(get):
+        return sorted({value for row in rows if (value := get(row))})
+
+    return {
+        "directorates": values(lambda row: row.directorate),
+        "sub_directorates": values(lambda row: row.owner_sub_directorate),
+        "divisions": values(lambda row: row.owner_division),
+        "departments": values(lambda row: row.department),
+    }
 
 
 # --- views --------------------------------------------------------------------------------
@@ -247,13 +300,16 @@ def register(filters: Filters, rows: list[Sca] | None = None) -> list[dict]:
                 "key": app.key,
                 "application_name": latest.name,
                 "application_code": latest.code,
+                "application_id": latest.application_id,
                 "department": latest.department,
+                "directorate": latest.directorate,
                 "category": final.category if final else None,
                 "latest_final": _sca_ref(final),
                 "renewal_date": _iso(final.due_date) if final else None,
                 "open": _sca_ref(app.open),
                 "latest_status": latest.status,
                 "assessor": latest.assessor,
+                "contributor": latest.contributor,
                 "owner": latest.owner,
                 "it_support": latest.it_support,
                 "scca_count": len(app.sccas),
@@ -282,13 +338,17 @@ def renewals(filters: Filters, rows: list[Sca] | None = None, today: date | None
                 "key": app.key,
                 "application_name": final.name,
                 "application_code": final.code,
+                "application_id": final.application_id,
                 "department": final.department,
+                "directorate": final.directorate,
                 "category": final.category,
                 "last_final": _sca_ref(final),
                 "renewal_date": _iso(final.due_date),
                 "days_left": days_left,
                 "bucket": bucket,
                 "assessor": final.assessor,
+                "contributor": final.contributor,
+                "contributor_id": final.contributor_id,
                 "owner": final.owner,
                 "renewal": _sca_ref(renewal),
                 "renewal_status": renewal.status if renewal else "not_started",
@@ -456,26 +516,60 @@ def _months(filters: Filters, now: datetime) -> list[str]:
     return months
 
 
+def application_sccas(filters: Filters, key: str) -> list[dict]:
+    """Every SCCA of one application (Register > SCCA(s)), newest first, within the user's
+    scope. The latest final is *Current*; the final SCCAs before it are *Replaced*."""
+    rows = [row for row in _load(filters) if row.key == key]
+    rows.sort(key=lambda row: row.sort_key, reverse=True)
+    by_id = {row.id: row for row in rows}
+    finals = [row for row in rows if row.status == "final"]
+    current = finals[0].id if finals else None
+    items = []
+    for row in rows:
+        renews = by_id.get(row.renewal_of_id) if row.renewal_of_id else None
+        items.append(
+            {
+                **_sca_ref(row),
+                "application_name": row.name,
+                "application_code": row.code,
+                "reason": row.reason,
+                "assessor": row.assessor,
+                "contributor": row.contributor,
+                "renews": _sca_ref(renews) if renews else None,
+                "mark": (
+                    "current"
+                    if row.id == current
+                    else "replaced"
+                    if row.status == "final"
+                    else None
+                ),
+            }
+        )
+    return items
+
+
 # --- Excel ----------------------------------------------------------------------------------
 
 EXPORTS = {
     "register": (
         "Application register",
         [
-            ("Application", lambda r: r["application_name"]),
-            ("Code", lambda r: r["application_code"]),
+            ("Application name", lambda r: r["application_name"]),
+            ("Application code", lambda r: r["application_code"]),
+            ("Directorate", lambda r: r["directorate"]),
             ("Department", lambda r: r["department"]),
             ("Category", lambda r: r["category"]),
             ("Latest final SCCA", lambda r: (r["latest_final"] or {}).get("ref_no")),
             (
-                "Final on",
+                "Latest final SCCA date",
                 lambda r: ((r["latest_final"] or {}).get("finalised_at") or "")[:10] or None,
             ),
             ("Renewal date", lambda r: r["renewal_date"]),
             ("Open SCCA", lambda r: (r["open"] or {}).get("ref_no")),
             ("Open status", lambda r: (r["open"] or {}).get("status")),
+            ("Owner", lambda r: r["owner"]),
             ("Assessor", lambda r: r["assessor"]),
-            ("Application owner", lambda r: r["owner"]),
+            ("Contributor", lambda r: r["contributor"]),
             ("IT support", lambda r: r["it_support"]),
             ("SCCAs", lambda r: r["scca_count"]),
         ],
@@ -483,14 +577,20 @@ EXPORTS = {
     "renewals": (
         "Renewals due",
         [
-            ("Application", lambda r: r["application_name"]),
-            ("Code", lambda r: r["application_code"]),
+            ("Application name", lambda r: r["application_name"]),
+            ("Application code", lambda r: r["application_code"]),
             ("Category", lambda r: r["category"]),
             ("Last final SCCA", lambda r: r["last_final"]["ref_no"]),
+            (
+                "Last final SCCA date",
+                lambda r: (r["last_final"]["finalised_at"] or "")[:10] or None,
+            ),
             ("Renewal date", lambda r: r["renewal_date"]),
+            ("Due", lambda r: BUCKET_LABELS.get(r["bucket"], r["bucket"])),
             ("Days left", lambda r: r["days_left"]),
+            ("Owner", lambda r: r["owner"]),
             ("Assessor", lambda r: r["assessor"]),
-            ("Application owner", lambda r: r["owner"]),
+            ("Contributor", lambda r: r["contributor"]),
             ("Renewal", lambda r: (r["renewal"] or {}).get("ref_no")),
             ("Renewal status", lambda r: r["renewal_status"].replace("_", " ")),
         ],
@@ -498,8 +598,8 @@ EXPORTS = {
     "bottlenecks": (
         "Approval bottlenecks",
         [
-            ("Ref. no.", lambda r: r["ref_no"]),
-            ("Application", lambda r: r["application_name"]),
+            ("Application name", lambda r: r["application_name"]),
+            ("SCCA ref. no.", lambda r: r["ref_no"]),
             ("Category", lambda r: r["category"]),
             ("Current step", lambda r: r["step_title"]),
             ("Approver", lambda r: r["approver"]),
@@ -513,9 +613,30 @@ EXPORTS = {
 }
 
 
-def export(view: str, filters: Filters) -> tuple[bytes, int]:
-    title, columns = EXPORTS[view]
-    rows = {"register": register, "renewals": renewals, "bottlenecks": bottlenecks}[view](filters)
+APPLICATION_SCCAS = (
+    "SCCA history",
+    [
+        ("Ref. no.", lambda r: r["ref_no"]),
+        ("Reason", lambda r: r["reason"]),
+        ("Status", lambda r: r["status"]),
+        ("Assessment date", lambda r: r["assessment_date"]),
+        ("Final date", lambda r: (r["finalised_at"] or "")[:10] or None),
+        ("Category", lambda r: r["category"]),
+        ("Renewal date", lambda r: r["due_date"]),
+        ("Assessor", lambda r: r["assessor"]),
+        ("Contributor", lambda r: r["contributor"]),
+        ("Renews", lambda r: (r["renews"] or {}).get("ref_no")),
+        ("Mark", lambda r: (r["mark"] or "").capitalize() or None),
+    ],
+)
+
+
+def export(view: str, filters: Filters, rows: list[dict] | None = None) -> tuple[bytes, int]:
+    title, columns = APPLICATION_SCCAS if view == "application_sccas" else EXPORTS[view]
+    if rows is None:
+        rows = {"register": register, "renewals": renewals, "bottlenecks": bottlenecks}[view](
+            filters
+        )
     book = Workbook()
     sheet = book.active
     sheet.title = title[:31]

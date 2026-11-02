@@ -2,8 +2,8 @@
 
 from app.extensions import db
 from app.models import Application, AuditEvent
-from tests.conftest import ALAN, RINA, sign_in
-from tests.scca.scca_seed import add_application
+from tests.conftest import ALAN, RINA, make_user, sign_in
+from tests.scca.scca_seed import add_application, give_final, open_scope
 from tests.scca.test_scca_approval import (
     create,
     mails,  # noqa: F401
@@ -113,6 +113,18 @@ def test_annual_review_and_system_change_pick_an_active_application(signed_in):
     assert "inactive" in inactive.json["details"]["application_id"]
 
     cbs = add_application("CORE", "Core Banking System")
+    no_final = signed_in.post(
+        "/api/scca/assessments",
+        json={**_header(), "assessment_reason": "annual_review", "application_id": cbs.id},
+    )
+    assert no_final.json["details"]["application_id"] == "CORE has no final SCCA yet."
+    give_final(cbs)
+    outside = signed_in.post(
+        "/api/scca/assessments",
+        json={**_header(), "assessment_reason": "annual_review", "application_id": cbs.id},
+    )
+    assert "outside your access scope" in outside.json["details"]["application_id"]
+    open_scope(make_user(ALAN), cbs)
     picked = create(signed_in, assessment_reason="annual_review", application_id=cbs.id)
     assert (picked["application_code"], picked["application_name"]) == (
         "CORE",
@@ -127,6 +139,8 @@ def test_switching_from_new_application_to_a_review_drops_the_draft_row(signed_i
     unpicked = signed_in.put(url(draft), json={"assessment_reason": "annual_review"})
     assert unpicked.status_code == 422  # TEMP is only this draft's: pick a real one
     cbs = add_application("CORE", "Core Banking System")
+    give_final(cbs)
+    open_scope(make_user(ALAN), cbs)
     moved = signed_in.put(
         url(draft), json={"assessment_reason": "annual_review", "application_id": cbs.id}
     )
