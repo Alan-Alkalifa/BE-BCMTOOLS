@@ -147,6 +147,27 @@ def _who(user: User | None, fallback: str = "A colleague") -> str:
     return escape((user.display_name or user.email) if user else fallback)
 
 
+def annual_review_generated(assessment: SccaAssessment, actor: User | None) -> bool:
+    """Generate annual review: the new draft's assessor and contributor."""
+    due = assessment.due_date.strftime("%d %b %Y") if assessment.due_date else "—"
+    return _addresses(
+        [assessment.created_by, assessment.contributor],
+        f"Annual review {_title(assessment)} is ready in Manage",
+        _body(
+            assessment,
+            [
+                f"{_who(actor, 'BCM')} generated this annual review from its last final SCCA"
+                f" ({escape(assessment.renewal_of.ref_no if assessment.renewal_of else '—')}).",
+                "It is a draft in Manage: review every tab, update what changed, then submit."
+                f" Renewal date after this review: <b>{due}</b>.",
+            ],
+        ),
+        None,
+        actor,
+        assessment,
+    )
+
+
 def nudge(assessment: SccaAssessment, approver: User | None, actor: User | None) -> bool:
     step = escape(role_title(assessment.pending_role))
     return _deliver(

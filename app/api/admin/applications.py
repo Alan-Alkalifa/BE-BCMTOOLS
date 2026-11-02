@@ -37,6 +37,7 @@ def _application(row: Application, with_characteristics: bool = False) -> dict:
         "rto_hours": row.rto_hours,
         "rpo": row.rpo,
         "description": row.description,
+        "directorate": row.directorate,
         "is_active": row.is_active,
         "final_assessment": (
             {"id": final.id, "ref_no": final.ref_no, "finalised_at": _iso(final.finalised_at)}
@@ -80,7 +81,11 @@ def list_applications():
         category=request.args.get("category") or None,
         exclude_id=request.args.get("exclude", type=int),
     )
-    page, meta = _page(query, default=25)
+    if directorate := request.args.get("directorate"):
+        query = query.where(Application.directorate == directorate)
+    if request.args.get("no_directorate") in {"1", "true"}:
+        query = query.where(Application.directorate.is_(None))
+    page, meta = _page(query, default=20)
     full = request.args.get("characteristics") in {"1", "true"}
     return jsonify(items=[_application(row, full) for row in page.items], **meta)
 

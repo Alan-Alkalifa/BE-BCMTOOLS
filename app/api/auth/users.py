@@ -150,6 +150,20 @@ def my_profile():
         mobile_phone=user.mobile_phone,
         business_phones=user.business_phones or [],
         preferred_language=user.preferred_language,
+        directorate=user.directorate,
+        sub_directorate=user.sub_directorate,
+        org_group=user.org_group,
+        division=user.division,
+        org_level=user.org_level,
+        city=user.city,
+        province=user.province,
+        supervisor=(
+            {"id": user.supervisor.id, "name": user.supervisor.name}
+            if user.supervisor
+            else {"name": user.supervisor_name, "email": user.supervisor_email}
+            if user.supervisor_name or user.supervisor_email
+            else None
+        ),
         auth_provider=user.auth_provider,
         roles=[{"code": role.code, "name": role.name} for role in user.roles],
         permissions=current_permissions(),
@@ -214,7 +228,8 @@ def list_users():
     permission = request.args.get("permission") or None
     if permission is not None and permission not in rbac.PERMISSIONS:
         permission = None
-    rows = users.search(request.args.get("q", "").strip(), permission)
+    levels = [level for value in request.args.getlist("levels") for level in value.split(",")]
+    rows = users.search(request.args.get("q", "").strip(), permission, levels=levels or None)
     return jsonify(
         items=[
             {
@@ -224,6 +239,9 @@ def list_users():
                 "job_title": user.job_title,
                 "department": user.department,
                 "mobile_phone": user.mobile_phone,
+                "division": user.division,
+                "directorate": user.directorate,
+                "org_level": user.org_level,
             }
             for user in rows
         ]

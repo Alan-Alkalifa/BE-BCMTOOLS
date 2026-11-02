@@ -65,7 +65,7 @@ def fill(row: SccaSignoff, user: User | None) -> None:
     row.user = user
     row.name = (user.display_name or user.email) if user else None
     row.designation = user.job_title if user else None
-    row.sub_dir = user.department if user else None
+    row.sub_dir = (user.sub_directorate or user.department) if user else None
 
 
 def prefill(assessment, cfg) -> None:

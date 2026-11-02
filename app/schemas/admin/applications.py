@@ -17,6 +17,7 @@ class ApplicationCreate(Schema):
     rto_hours: text(8) | None = None
     rpo: text(8) | None = None
     description: Description | None = None
+    directorate: Name | None = None
     is_active: bool = True
 
 
@@ -29,4 +30,5 @@ class ApplicationUpdate(Schema):
     rto_hours: text(8) | None = None
     rpo: text(8) | None = None
     description: Description | None = None
+    directorate: Name | None = None
     is_active: bool | None = None

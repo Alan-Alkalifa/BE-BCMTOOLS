@@ -8,6 +8,7 @@ from werkzeug.exceptions import Conflict, Forbidden
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import (
+    Application,
     SccaAnswer,
     SccaAssessment,
     SccaFormulaVersion,
@@ -100,10 +101,14 @@ def list_assessments(
         if user is None:
             query = query.where(db.false())
         else:
+            from . import scope
+
+            drafts = scope.viewable_draft_ids(user, roles or [])
             query = query.where(
                 or_(
                     SccaAssessment.created_by_id == user.id,
                     SccaAssessment.contributor_id == user.id,
+                    SccaAssessment.id.in_(drafts or {0}),
                 )
             )
     if needs_action:
@@ -151,16 +156,22 @@ APPLICATION_FIELDS = (
 )
 
 
-def search_applications(q: str | None, limit: int = 20):
-    """Active applications of the master matching `q`, each with its latest SCCA (whose
-    application tab prefills a new SCCA). Only the header is shared, so the search covers
-    every SCCA, not just the ones the user can open."""
-    rows = db.session.scalars(applications.search(q, active=True).limit(limit)).all()
+def search_applications(q: str | None, limit: int = 20, ids: set[int] | None = None):
+    """Active applications of the master matching `q` (within `ids` when given), each with its
+    latest SCCA (whose application tab prefills a new SCCA). Only the header is shared, so the
+    search covers every SCCA, not just the ones the user can open."""
+    query = applications.search(q, active=True)
+    if ids is not None:
+        query = query.where(Application.id.in_(ids or {0}))
+    rows = db.session.scalars(query.limit(limit)).all()
     return [(row, applications.latest_assessment(row)) for row in rows]
 
 
 def create(
-    data: AssessmentCreate, version: SccaFormulaVersion, user: User | None
+    data: AssessmentCreate,
+    version: SccaFormulaVersion,
+    user: User | None,
+    permissions: list[str] | None = None,
 ) -> SccaAssessment:
     assessment = SccaAssessment(formula_version=version, created_by=user, updated_by=user)
     config = load_config(version)
@@ -173,6 +184,7 @@ def create(
         set_contributor(assessment, data.contributor_id, user)
     if assessment.assessment_reason:
         applications.link(assessment, data.application_id, cfg, user)
+        _check_and_link_previous(assessment, cfg, user, permissions, own_id=None)
     _apply_due_date(assessment, required=True, cfg=cfg)
     assessment.ref_no = _next_ref_no(assessment.assessment_date or date.today())
     _upsert_answers(assessment, data.answers, config)
@@ -209,6 +221,7 @@ def update(
             )
         set_contributor(assessment, data.contributor_id, user)
     cfg = scca_config.for_assessment(assessment)
+    picked = (assessment.application_id, assessment.assessment_reason)
     _apply_fields(assessment, data, cfg)
     sent = data.model_fields_set
     if "application_owner" in sent:
@@ -218,6 +231,9 @@ def update(
     # not fail on a header field that belongs to the Application tab.
     if APPLICATION_LINK_FIELDS & sent and assessment.assessment_reason:
         applications.link(assessment, data.application_id, cfg, user)
+        linked = assessment.application.id if assessment.application else None
+        if (linked, assessment.assessment_reason) != picked:
+            _check_and_link_previous(assessment, cfg, user, roles, own_id=assessment.id)
     if "application_name" in sent:
         _apply_due_date(assessment, required=True, cfg=cfg)
     elif DUE_DATE_FIELDS & sent:
@@ -310,6 +326,26 @@ def _link_interdependencies(assessment: SccaAssessment, items: list[Interdepende
         raise ValidationFailed(errors)
 
 
+def _check_and_link_previous(
+    assessment: SccaAssessment, cfg, user: User | None, permissions, own_id: int | None
+) -> None:
+    """The reason and access scope rules for the picked application (services/scca/scope.py),
+    and an Annual review's link to the final SCCA it renews."""
+    from . import scope
+
+    if permissions is None:
+        from ..admin import rbac
+
+        permissions = rbac.permission_codes(user) if user else []
+    db.session.flush()
+    scope.check_pick(assessment, cfg, user, permissions, own_id)
+    if scope.reason_kind(cfg, assessment.assessment_reason) == "annual":
+        if assessment.application is not None:
+            assessment.renewal_of = applications.latest_final(assessment.application)
+    elif assessment.renewal_of_id is not None and assessment.status == "draft":
+        assessment.renewal_of = None
+
+
 def _link_owner(assessment: SccaAssessment) -> None:
     """Store the application owner as a user (for the department) when the name or email
     matches exactly one active user."""
@@ -360,16 +396,25 @@ def renewal_opens_on(assessment: SccaAssessment) -> date | None:
     return assessment.due_date - timedelta(days=RENEWAL_WINDOW_DAYS)
 
 
-def renew(source: SccaAssessment, version: SccaFormulaVersion, user: User | None) -> SccaAssessment:
-    """Start the next SCCA of an application from its final one: a new draft with the same
-    application tab, ratings, interdependencies, recovery values, contributor and signers."""
+def renew(
+    source: SccaAssessment,
+    version: SccaFormulaVersion,
+    user: User | None,
+    *,
+    contributor: User | None = None,
+    generated: bool = False,
+) -> SccaAssessment:
+    """Start the next SCCA of an application from its final one: a new Annual review draft with
+    the same application tab, ratings, interdependencies, recovery values and signers. An annual
+    review can start at any time, not only near the renewal date.
+
+    *Start renewal* (the SCCA's assessor or contributor) keeps the other editor as contributor.
+    *Generate annual review* (Monitoring > Renewals, `generated`) makes the user who generates it
+    the assessor, with the contributor they picked."""
     if source.status != "final":
         raise Conflict("Only a final SCCA can be renewed.")
-    if not access.is_editor(source, user):
+    if not generated and not access.is_editor(source, user):
         raise Forbidden("Only the assessor or the contributor starts a renewal.")
-    opens = renewal_opens_on(source)
-    if opens is not None and opens > local_today():
-        raise Conflict(f"Renewal opens on {opens:%d %b %Y}, 90 days before the renewal date.")
     existing = open_for_application(source)
     if existing is not None:
         raise RenewalExists(existing)
@@ -389,11 +434,14 @@ def renew(source: SccaAssessment, version: SccaFormulaVersion, user: User | None
     assessment.assessment_reason = renewal_reason(cfg)
     assessment.assessment_date = local_today()
     _assign_creator(assessment, user)
-    other = (
-        source.created_by
-        if source.contributor_id == (user.id if user else None)
-        else source.contributor
-    )
+    if generated:
+        other = contributor
+    else:
+        other = (
+            source.created_by
+            if source.contributor_id == (user.id if user else None)
+            else source.contributor
+        )
     if other is not None and other.id != (user.id if user else None) and can_take_part(other):
         assessment.contributor = other
     _apply_due_date(assessment, required=True, cfg=cfg)
@@ -432,9 +480,16 @@ def renew(source: SccaAssessment, version: SccaFormulaVersion, user: User | None
         for row in source.recovery_values
     ]
     _refresh_interdependency_gaps(assessment, cfg)
+    # The new editors can't sign their own SCCA: their old steps are left to assign again.
+    editors = {
+        user.id if user else None,
+        assessment.contributor.id if assessment.contributor else None,
+    }
     for row in source.signoffs:
         step = cfg.step(row.role)
         if step is None or step.signer_mode == "fixed" or row.user is None:
+            continue
+        if row.user_id in editors:
             continue
         if signers.signer_problem(step, row.user) is None:
             signoff = SccaSignoff(role=row.role)
@@ -446,7 +501,7 @@ def renew(source: SccaAssessment, version: SccaFormulaVersion, user: User | None
     db.session.add(assessment)
     db.session.flush()
     activity.log(
-        "renewal_started",
+        "renewal_generated" if generated else "renewal_started",
         assessment,
         user,
         renewal_of=source.ref_no,

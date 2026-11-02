@@ -13,6 +13,17 @@ and the waiting times stay right:
   reassigned away from them).
 - Monitoring: renewals overdue (F1), due in 30 days (F2) and in 31-90 days (F3), not due (F4,
   F5), an older final (F6), and sign-off times over the last months for the bottleneck chart.
+- Directorate scope: two directorates, OTAAI (Operations, Technology, Analytics & AI) and CEBB
+  (Consumer & Emerging Business Banking), each with a D-1 and a D-2 head (supervisor chain
+  staff → D-2 → D-1). OTAAI has the assessor (D-4), the IT PIC (D-5) and a D-3; CEBB has the
+  business owner (D-4). Each directorate has an overdue renewal, one due in 30 days and one in
+  31-90 days, an Active final application free for a System change (KYC, PL), and an annual
+  review its D-2 generated (G1 TRS, G2 MRT). The example D-3 rule opens OTAAI's overdue and
+  due-in-30 Normal/Important applications for an Annual review (LOS).
+- Every Annual review and System change renews an earlier final SCCA (B-cases: the base finals,
+  dated 2023-2025 so the 2026 numbers stay as before: SCCA-2026-0009 is CBS's early annual
+  review). The history predates the access scope, so it is seeded as BCM would.
+- No timestamp is in the future.
 """
 
 from __future__ import annotations
@@ -27,8 +38,10 @@ from ...models import (
     Application,
     AuditEvent,
     Role,
+    SccaAccessRule,
     SccaApprovalEvent,
     SccaAssessment,
+    SccaSignoff,
     User,
 )
 from ...schemas.scca.assessment import (
@@ -41,7 +54,7 @@ from ...schemas.scca.assessment import (
 )
 from ..admin import rbac
 from ..auth import users as user_service
-from . import approval, assessments, notifications
+from . import approval, assessments, notifications, renewals
 from . import config as scca_config
 from . import signers as signer_rules
 from .assessments import _add_months
@@ -53,30 +66,74 @@ PREFIX = "DEMO-"
 EMAIL_DOMAIN = "example.com"
 EVIDENCE = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
 
-# key, display name, job title, department, role
+OTAAI = "Operations, Technology, Analytics & AI"
+CEBB = "Consumer & Emerging Business Banking"
+# key, display name, Job Name, department, role, directorate, sub directorate, division,
+# organization level, NIP, direct supervisor (key)
 USERS = (
-    ("assessor", "Dian Assessor (demo)", "SCCA Assessor", "IT Governance", "bcm_user"),
-    ("owner", "Oktavia Owner (demo)", "Business Owner", "Retail Banking", "bcm_user"),
-    ("itpic", "Irfan IT PIC (demo)", "Application Support Head", "IT Application", "bcm_user"),
-    ("ea", "Eka Architect (demo)", "Enterprise Architect", "IT Architecture", "bcm_user"),
-    (
-        "slm",
-        "Sari Service Level (demo)",
-        "Service Level Manager",
-        "IT Service Management",
-        "bcm_user",
-    ),
-    ("bcm", "Bima BCM (demo)", "BCM Analyst", "Business Continuity", "bcm_admin"),
-)
+    ("d1_ot", "Darma Director OTAAI (demo)", "Director of Operations, Technology, Analytics & AI",
+     "Directorate Office", "bcm_user", OTAAI, "Information Technology", "OTAAI Office", "D-1",
+     "DEMO-1001", None),
+    ("d2_ot", "Dewi Head OTAAI (demo)", "Head of IT Application", "IT Application", "bcm_user",
+     OTAAI, "Information Technology", "IT Application", "D-2", "DEMO-1002", "d1_ot"),
+    ("d3_ot", "Dodi Group Head OTAAI (demo)", "Head of IT Governance", "IT Governance",
+     "bcm_user", OTAAI, "Information Technology", "IT Governance", "D-3", "DEMO-1003", "d2_ot"),
+    ("assessor", "Dian Assessor (demo)", "SCCA Assessor", "IT Governance", "bcm_user", OTAAI,
+     "Information Technology", "IT Governance", "D-4", "DEMO-1004", "d2_ot"),
+    ("itpic", "Irfan IT PIC (demo)", "Application Support Officer", "IT Application",
+     "bcm_user", OTAAI, "Information Technology", "IT Application", "D-5", "DEMO-1005", "d2_ot"),
+    ("owner_ot", "Olivia Owner OTAAI (demo)", "Operations Business Owner", "Operations",
+     "bcm_user", OTAAI, "Operations", "Operations Support", "D-4", "DEMO-1006", "d2_ot"),
+    ("ea", "Eka Architect (demo)", "Enterprise Architect", "IT Architecture", "bcm_user", OTAAI,
+     "Information Technology", "IT Architecture", "D-4", "DEMO-1007", "d2_ot"),
+    ("slm", "Sari Service Level (demo)", "Service Level Manager", "IT Service Management",
+     "bcm_user", OTAAI, "Information Technology", "IT Service Management", "D-4", "DEMO-1008",
+     "d2_ot"),
+    ("d1_ce", "Citra Director CEBB (demo)",
+     "Director of Consumer & Emerging Business Banking", "Directorate Office", "bcm_user", CEBB,
+     "Consumer Banking", "CEBB Office", "D-1", "DEMO-2001", None),
+    ("d2_ce", "Candra Head CEBB (demo)", "Head of Retail Banking", "Retail Banking", "bcm_user",
+     CEBB, "Consumer Banking", "Retail Banking", "D-2", "DEMO-2002", "d1_ce"),
+    ("owner", "Oktavia Owner (demo)", "Business Owner", "Retail Banking", "bcm_user", CEBB,
+     "Consumer Banking", "Retail Banking", "D-4", "DEMO-2003", "d2_ce"),
+    ("bcm", "Bima BCM (demo)", "BCM Analyst", "Business Continuity", "bcm_admin",
+     "Risk Management", "Enterprise Risk", "Business Continuity", "D-4", "DEMO-3001", None),
+)  # fmt: skip
+# Per directorate: the application owner, its D-2 and D-1 (the Application owner D-2 and D-1
+# steps), and each demo application's directorate.
+HEADS = {
+    OTAAI: {"owner": "owner_ot", "d2": "d2_ot", "d1": "d1_ot"},
+    CEBB: {"owner": "owner", "d2": "d2_ce", "d1": "d1_ce"},
+}
+APP_DIRECTORATE = {
+    **dict.fromkeys(("CBS", "PAY", "LOS", "TRS", "RPT", "ATM", "MOB", "DMS", "WALLET"), OTAAI),
+    **dict.fromkeys(("KYC", "HRIS", "LEGACY"), OTAAI),
+    **dict.fromkeys(("CRM", "SAV", "CC", "MRT", "PL"), CEBB),
+}
+NAMES = {
+    "CBS": "Core Banking System",
+    "PAY": "Payment Gateway",
+    "LOS": "Loan Origination",
+    "TRS": "Treasury",
+    "RPT": "Regulatory Reporting",
+    "CRM": "Customer CRM",
+    "KYC": "e-KYC Onboarding",
+    "SAV": "Savings Account",
+    "CC": "Credit Card Platform",
+    "MRT": "Mortgage Origination",
+    "PL": "Personal Loan",
+}
+D3_RULE = "D-3 overdue annual reviews (demo)"
 # Who signs each step unless a case says otherwise.
+# "owner", "d2" and "d1" are those of the application's directorate (HEADS).
 DEFAULT_SIGNERS = {
     "system_user_lead": "owner",
     "it_support_pic": "itpic",
     "bcm_reviewer": "bcm",
     "enterprise_architecture": "ea",
     "service_level_mgmt": "slm",
-    "app_owner_d2": "owner",
-    "app_owner_d1": "owner",
+    "app_owner_d2": "d2",
+    "app_owner_d1": "d1",
     "it_support_approval": "itpic",
     "bcm_acknowledgement": "bcm",
 }
@@ -93,14 +150,9 @@ STEP_DAYS = {
     "bcm_acknowledgement": 0.5,
 }
 
-# code, name, category, RTO (hours), RPO, active: rows BCM keeps in Administration > Applications.
+# code, name, category, RTO (hours), RPO, active: rows BCM keeps in Administration > Applications
+# without an SCCA. The other applications come from their first (base) final SCCA.
 MASTER = (
-    ("CBS", "Core Banking System", "Critical", "2", "LST", True),
-    ("LOS", "Loan Origination", "Very Important", "8", "LDB", True),
-    ("TRS", "Treasury", "Important", "12", "LDB", True),
-    ("RPT", "Regulatory Reporting", "Important", "24", "LDB", True),
-    ("CRM", "Customer CRM", "Necessary", "48", "LDB", True),
-    ("PAY", "Payment Gateway", "Very Important", "4", "LST", True),
     ("HRIS", "HR Information System", "Necessary", "48", "LDB", True),
     ("LEGACY", "Legacy Teller", "Other", "NA", "NA", False),
 )
@@ -123,6 +175,7 @@ class DemoError(Exception):
 class Context:
     signer: User
     users: dict[str, User] = field(default_factory=dict)
+    signer_profile: str = "kept"
     apps: dict[str, Application] = field(default_factory=dict)
     made: list[str] = field(default_factory=list)
     # Steps whose signer is fixed by BCM, so a case couldn't put its own signer there.
@@ -194,6 +247,10 @@ def reset() -> dict[str, int]:
         )
         db.session.delete(app)
     removed["applications"] = len(apps)
+    for rule in db.session.scalars(
+        db.select(SccaAccessRule).where(SccaAccessRule.name.like("%(demo)"))
+    ):
+        db.session.delete(rule)
     db.session.commit()
     return removed
 
@@ -203,7 +260,7 @@ def reset() -> dict[str, int]:
 
 def _users(ctx: Context, password: str | None) -> None:
     roles = {role.code: role for role in db.session.scalars(db.select(Role))}
-    for key, name, title, department, role_code in USERS:
+    for key, name, title, department, role_code, *_org in USERS:
         user = user_service.get_by_username(email(key))
         if user is None:
             user, _sent = user_service.create(
@@ -226,6 +283,100 @@ def _users(ctx: Context, password: str | None) -> None:
             user.must_change_password = False
         user.is_active = True
         ctx.users[key] = user
+    db.session.flush()
+    for (
+        key,
+        _name,
+        title,
+        department,
+        _role,
+        directorate,
+        sub_dir,
+        division,
+        level,
+        nip,
+        boss,
+    ) in USERS:
+        user = ctx.users[key]
+        _profile(user, title, department, directorate, sub_dir, division, level, nip)
+        _supervise(user, ctx.users[boss] if boss else None)
+    db.session.commit()
+
+
+def _profile(user, title, department, directorate, sub_dir, division, level, nip=None) -> None:
+    """The HR fields (Administration > Users > Import from HR file fills the same)."""
+    user.job_title, user.department = title, department
+    user.directorate, user.sub_directorate, user.division = directorate, sub_dir, division
+    user.org_group, user.org_level = sub_dir, level
+    user.city, user.province, user.office_location = "Jakarta", "DKI Jakarta", "Graha Niaga"
+    if nip:
+        user.employee_id = nip
+
+
+def _supervise(user: User, boss: User | None) -> None:
+    user.supervisor = boss
+    user.supervisor_nip = boss.employee_id if boss else None
+    user.supervisor_name = boss.display_name if boss else None
+    user.supervisor_email = boss.email if boss else None
+
+
+def _signer_profile(ctx: Context) -> None:
+    """The --signer user becomes OTAAI's D-2 only when their HR fields are empty."""
+    signer = ctx.signer
+    if any(
+        (signer.directorate, signer.sub_directorate, signer.division, signer.org_level)
+    ) or signer.email.endswith(f"@{EMAIL_DOMAIN}"):
+        ctx.signer_profile = "kept"
+        return
+    _profile(
+        signer,
+        signer.job_title or "Head of IT Application",
+        signer.department or "IT Application",
+        OTAAI,
+        "Information Technology",
+        "IT Application",
+        "D-2",
+    )
+    _supervise(signer, ctx.users["d1_ot"])
+    ctx.signer_profile = f"set to {OTAAI} D-2"
+    db.session.commit()
+
+
+def _rules() -> None:
+    """The default rule (as the migration seeds it) when there is none, and the example D-3
+    rule."""
+    if db.session.scalar(db.select(db.func.count(SccaAccessRule.id))) == 0:
+        db.session.add(
+            SccaAccessRule(
+                name="Directorate heads",
+                levels=["D-1", "D-2"],
+                directorates=[],
+                reasons=["annual_review", "system_change"],
+                categories=[],
+                renewal_statuses=[],
+                contributor_levels=["D-2"],
+                user_ids=[],
+                can_generate=True,
+                is_active=True,
+                sort_order=0,
+            )
+        )
+    if not db.session.scalars(db.select(SccaAccessRule).filter_by(name=D3_RULE)).first():
+        db.session.add(
+            SccaAccessRule(
+                name=D3_RULE,
+                levels=["D-3"],
+                directorates=[],
+                reasons=["annual_review"],
+                categories=["Normal", "Important"],
+                renewal_statuses=["overdue", "due_30"],
+                contributor_levels=["D-2"],
+                user_ids=[],
+                can_generate=False,
+                is_active=True,
+                sort_order=10,
+            )
+        )
     db.session.commit()
 
 
@@ -238,6 +389,7 @@ def _master(ctx: Context) -> None:
             rto_hours=rto,
             rpo=rpo,
             description=f"{name} (demo data).",
+            directorate=APP_DIRECTORATE[short],
             is_active=active,
         )
         db.session.add(row)
@@ -350,11 +502,12 @@ def _header(
     name: str | None = None,
     due: date | None = None,
 ) -> dict:
+    heads = HEADS[APP_DIRECTORATE[short]]
     values = {
         "assessment_reason": reason,
         "assessment_date": assessed,
         "due_date": due,
-        "application_owner": ctx.users["owner"].display_name,
+        "application_owner": ctx.users[heads["owner"]].display_name,
         "it_support": ctx.users["itpic"].display_name,
         "business_stakeholders": "Retail Banking, Operations",
         "country": "Indonesia",
@@ -368,6 +521,7 @@ def _header(
         values["application_id"] = ctx.apps[short].id
         values["application_name"] = ctx.apps[short].application_name
     else:
+        name = name or NAMES[short]
         values["application_code"] = code(short)
         values["application_name"] = name
         values["application_description"] = f"{name} (demo data)."
@@ -382,7 +536,8 @@ def _create(ctx: Context, header: dict, **children) -> SccaAssessment:
     version = active_version()
     assessor = ctx.users["assessor"]
     data = AssessmentCreate(**header, **children)
-    row = assessments.create(data, version, assessor)
+    # The history predates the access scope: seeded as BCM would (the reason rules still hold).
+    row = assessments.create(data, version, assessor, [*_perms(assessor), "scca.view_all"])
     if row.application is not None and row.application.application_code.startswith(PREFIX):
         short = row.application.application_code.removeprefix(PREFIX)
         ctx.apps.setdefault(short, row.application)
@@ -393,10 +548,12 @@ def _create(ctx: Context, header: dict, **children) -> SccaAssessment:
 def _signers(ctx: Context, row: SccaAssessment, overrides: dict[str, str] | None = None) -> None:
     cfg = scca_config.for_assessment(row)
     picks = {**DEFAULT_SIGNERS, **(overrides or {})}
+    heads = HEADS[APP_DIRECTORATE[row.application_code.removeprefix(PREFIX)]]
     current = {item.role: item.user_id for item in row.signoffs}
     items = []
     for step in cfg.steps:
         key = picks.get(step.code, "bcm")
+        key = heads.get(key, key)
         user = ctx.signer if key == "signer" else ctx.users[key]
         if step.signer_mode == "fixed":
             # Set by BCM (SCCA configuration > Sign-off steps): the SCCA keeps that signer.
@@ -556,6 +713,8 @@ def seed(signer_email: str, password: str | None = None) -> dict:
     today = local_today()
     with _quiet():
         _users(ctx, password)
+        _signer_profile(ctx)
+        _rules()
         _master(ctx)
         ratings = _ratings_by_category(version)
         missing = [name for name in CHARACTERISTICS if name not in ratings]
@@ -575,6 +734,23 @@ def seed(signer_email: str, password: str | None = None) -> dict:
             _retime(row, start)
             return row
 
+        # B-cases: the base finals the later reviews and changes renew (2023-2025).
+        base = {}
+        for short, months, category in (
+            ("CBS", -27, "Critical"),
+            ("PAY", -14, "Very Important"),
+            ("LOS", -20, "Very Important"),
+            ("TRS", -40, "Important"),
+            ("RPT", -23, "Important"),
+            ("CRM", -22, "Necessary"),
+        ):
+            assessed = _add_months(today, months)
+            base[short] = final(
+                _header(ctx, "new_application", assessed, short=short),
+                category,
+                _at_nine(assessed),
+            )
+
         # F6, then F1: ATM, an older final and the overdue renewal of it.
         f6 = final(
             _header(
@@ -593,10 +769,8 @@ def seed(signer_email: str, password: str | None = None) -> dict:
                 _link(ctx, "downstream", "RPT", dependency="No", workaround=None),
             ],
         )
-        f1.renewal_of = f6
-        db.session.commit()
 
-        # F2: LOS, a system change due in 12 days.
+        # F2: LOS, a system change due in 12 days (Important: the example D-3 rule opens it).
         f2 = final(
             _header(
                 ctx,
@@ -605,7 +779,7 @@ def seed(signer_email: str, password: str | None = None) -> dict:
                 short="LOS",
                 due=today + timedelta(days=12),
             ),
-            "Very Important",
+            "Important",
             _at_nine(_add_months(today, -5)),
             links=[
                 _link(ctx, "upstream", "CBS", dependency="Full", workaround=None),
@@ -787,16 +961,96 @@ def seed(signer_email: str, password: str | None = None) -> dict:
         )
         _retime(m3, _at_nine(today - timedelta(days=14)))
 
+        # Directorate cases. OTAAI: KYC, an Active final free for a System change.
+        def new_final(short, assessed, category):
+            return final(
+                _header(ctx, "new_application", assessed, short=short),
+                category,
+                _at_nine(assessed),
+            )
+
+        kyc = new_final("KYC", _add_months(today, -8), "Important")
+        # CEBB: SAV overdue, CC due in 20 days, MRT in 75 days, PL Active.
+        months = version.renewal_months
+        sav = new_final("SAV", _add_months(today, -(months + 1)), "Very Important")
+        cc = new_final("CC", _add_months(today + timedelta(days=20), -months), "Important")
+        mrt = new_final("MRT", _add_months(today + timedelta(days=75), -months), "Important")
+        pl = new_final("PL", _add_months(today, -6), "Necessary")
+
+        # G1, G2: each directorate's D-2 generates an annual review (they are its assessor),
+        # with the other directorate's D-2 as contributor.
+        generated = {}
+        for case, source, by, contributor in (
+            ("G1", f3, "d2_ot", "d2_ce"),
+            ("G2", mrt, "d2_ce", "d2_ot"),
+        ):
+            actor = ctx.users[by]
+            result = renewals.generate(
+                [source.id], ctx.users[contributor].id, actor, _perms(actor), version
+            )
+            if not result["created"]:
+                problem = (result["refused"] or result["skipped"] or [{}])[0].get("reason")
+                raise DemoError(f"Couldn't generate {case} from {source.ref_no}: {problem}")
+            generated[case] = db.session.get(SccaAssessment, result["created"][0]["id"])
+            ctx.made.append(generated[case].ref_no)
+        _no_future()
+
     cases = {
+        **{f"B-{short}": row for short, row in base.items()},
         "F6": f6, "F1": f1, "F2": f2, "F3": f3, "F4": f4, "F5": f5,
         "A1": a1, "A2": a2, "A3": a3, "A4": a4, "M1": m1, "M2": m2, "M3": m3,
+        "KYC": kyc, "SAV": sav, "CC": cc, "MRT": mrt, "PL": pl, **generated,
     }  # fmt: skip
     return {
         "applications": len(ctx.apps),
         "sccas": {name: row.ref_no for name, row in cases.items()},
         "users": [user.email for user in ctx.users.values()],
         "fixed_steps": sorted(ctx.kept_fixed),
+        "signer_profile": ctx.signer_profile,
     }
+
+
+def _no_future() -> None:
+    """Nothing the demo made may be dated after now (working-day arithmetic can overshoot)."""
+    now = now_utc()
+    ids = demo_assessment_ids()
+    if not ids:
+        return
+    for model, columns, owner in (
+        (
+            SccaAssessment,
+            ("created_at", "submitted_at", "finalised_at", "updated_at"),
+            SccaAssessment.id,
+        ),
+        (SccaApprovalEvent, ("created_at",), SccaApprovalEvent.assessment_id),
+        (
+            SccaSignoff,
+            ("decided_at", "pending_since", "last_reminded_at"),
+            SccaSignoff.assessment_id,
+        ),
+    ):
+        for name in columns:
+            column = getattr(model, name)
+            values = {name: now}
+            if model is SccaAssessment and name != "updated_at":
+                values["updated_at"] = SccaAssessment.updated_at  # not the onupdate default
+            db.session.execute(
+                db.update(model)
+                .where(owner.in_(ids), column > now)
+                .values(values)
+                .execution_options(synchronize_session=False)
+            )
+    db.session.execute(
+        db.update(AuditEvent)
+        .where(
+            AuditEvent.target_type == "scca_assessments",
+            AuditEvent.target_id.in_(ids),
+            AuditEvent.created_at > now,
+        )
+        .values(created_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    db.session.commit()
 
 
 def describe_events(row: SccaAssessment) -> list[str]:

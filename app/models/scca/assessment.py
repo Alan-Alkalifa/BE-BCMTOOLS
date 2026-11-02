@@ -311,6 +311,8 @@ class SccaSettings(db.Model):
     reminder_every_days: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
     escalate_after_days: Mapped[int] = mapped_column(Integer, default=7, server_default="7")
     extra_escalation_emails: Mapped[list] = mapped_column(JSON, default=list)
+    # Also email the waiting approver's direct supervisor (users.supervisor_email) on escalation.
+    escalate_to_supervisor: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     renewal_notice_days: Mapped[list] = mapped_column(JSON, default=lambda: [90, 30, 7])
     overdue_repeat_days: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
     window_start_hour: Mapped[int] = mapped_column(Integer, default=8, server_default="8")

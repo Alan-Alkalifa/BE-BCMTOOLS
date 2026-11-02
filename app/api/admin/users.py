@@ -6,17 +6,32 @@ from flask import jsonify, request
 from werkzeug.exceptions import Conflict
 
 from ...auth import current_user, require_permission
+from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import (
     User,
     UserRole,
 )
 from ...schemas.admin.users import PasswordResetIn, UserCreate, UserUpdate
-from ...services.auth import users
+from ...services.auth import hr_import, users
 from .. import api_bp
 from .common import _body, _iso, _page
 
 # --- users -------------------------------------------------------------------------------
+
+ORG_FIELDS = (
+    "directorate",
+    "sub_directorate",
+    "org_group",
+    "division",
+    "org_level",
+    "city",
+    "province",
+    "supervisor_nip",
+    "supervisor_name",
+    "supervisor_email",
+)
+IMPORT_MAX_BYTES = 10 * 1024 * 1024
 
 
 def _user(user: User) -> dict:
@@ -34,6 +49,10 @@ def _user(user: User) -> dict:
         "employee_id": user.employee_id,
         "mobile_phone": user.mobile_phone,
         "preferred_language": user.preferred_language,
+        **{field: getattr(user, field) for field in ORG_FIELDS},
+        "supervisor": (
+            {"id": user.supervisor.id, "name": user.supervisor.name} if user.supervisor else None
+        ),
         "auth_provider": user.auth_provider,
         "is_active": user.is_active,
         "is_locked": users.is_locked(user),
@@ -52,8 +71,17 @@ def admin_list_users():
     if term := request.args.get("q", "").strip():
         like = f"%{term}%"
         query = query.where(
-            User.display_name.ilike(like) | User.username.ilike(like) | User.department.ilike(like)
+            User.display_name.ilike(like)
+            | User.username.ilike(like)
+            | User.department.ilike(like)
+            | User.employee_id.ilike(like)
         )
+    if directorate := request.args.get("directorate"):
+        query = query.where(User.directorate == directorate)
+    if division := request.args.get("division"):
+        query = query.where(User.division == division)
+    if level := request.args.get("org_level"):
+        query = query.where(User.org_level == level)
     if role_id := request.args.get("role_id", type=int):
         query = query.where(
             User.id.in_(db.select(UserRole.user_id).where(UserRole.role_id == role_id))
@@ -67,6 +95,38 @@ def admin_list_users():
         query = query.where(User.id.not_in(db.select(UserRole.user_id)))
     page, meta = _page(query)
     return jsonify(items=[_user(user) for user in page.items], **meta)
+
+
+@api_bp.get("/admin/users/org-values")
+@require_permission("admin.users.manage", "scca.access")
+def admin_user_org_values():
+    """Distinct directorates, divisions and levels, for the filters and the rule editor."""
+
+    def values(column):
+        rows = db.session.scalars(db.select(column).where(column.is_not(None)).distinct())
+        return sorted(value for value in rows if value)
+
+    return jsonify(
+        directorates=values(User.directorate),
+        sub_directorates=values(User.sub_directorate),
+        divisions=values(User.division),
+        departments=values(User.department),
+        org_levels=values(User.org_level),
+    )
+
+
+@api_bp.post("/admin/users/import")
+@require_permission("admin.users.manage")
+def admin_import_users():
+    """Import from HR file: `?dry_run=1` previews (services/auth/hr_import.py)."""
+    upload = request.files.get("file")
+    if upload is None or not upload.filename:
+        raise ValidationFailed({"file": "Choose the HR file (.xlsx or .csv)."})
+    data = upload.read(IMPORT_MAX_BYTES + 1)
+    if len(data) > IMPORT_MAX_BYTES:
+        raise ValidationFailed({"file": "Use a file of 10 MB or less."})
+    dry_run = request.args.get("dry_run") in {"1", "true"}
+    return jsonify(hr_import.run(upload.filename, data, current_user(), dry_run))
 
 
 @api_bp.post("/admin/users")

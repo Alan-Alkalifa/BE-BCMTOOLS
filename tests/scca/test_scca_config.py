@@ -318,6 +318,11 @@ def test_the_renewal_period_comes_from_the_version(signed_in):
     sign_in(signed_in, ALAN)
     body = create(signed_in, assessment_date="2026-10-01")
     assert body["due_date"] == "2027-10-01"
+    from tests.scca.scca_seed import give_final, open_scope
+
+    cbs = db.session.scalars(db.select(Application).filter_by(application_code="CBS")).one()
+    give_final(cbs)
+    open_scope(make_user(ALAN), cbs)
     late = signed_in.post(
         "/api/scca/assessments",
         json={

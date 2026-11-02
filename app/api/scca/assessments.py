@@ -20,7 +20,7 @@ from ...schemas.scca.assessment import (
     InterdependenciesIn,
 )
 from ...services.admin import applications
-from ...services.scca import access, activity, approval, assessments, reports, signers
+from ...services.scca import access, activity, approval, assessments, reports, scope, signers
 from ...services.scca import config as scca_config
 from ...services.scca.calculator import Result, calculate, missing_codes, validate_ratings
 from ...services.scca.formula import active_version, load_config, version_by_code
@@ -204,8 +204,10 @@ def _summary(assessment: SccaAssessment) -> dict:
         "pending_step": role_title(assessment.pending_role, assessment) or None,
         "waiting_for_me": access.is_pending_approver(assessment, _current_user()),
         "created_by": assessment.created_by.display_name if assessment.created_by else None,
+        "assessor": assessment.assessor
+        or (assessment.created_by.display_name if assessment.created_by else None),
         "updated_at": _json(assessment.updated_at),
-        "my_role": _my_role(assessment),
+        "my_role": _my_role(assessment, directorate=True),
         "next_step": _next_step(assessment),
         "renewal_of": _ref(assessment.renewal_of),
     }
@@ -214,16 +216,42 @@ def _summary(assessment: SccaAssessment) -> dict:
 def _ref(assessment: SccaAssessment | None) -> dict | None:
     if assessment is None:
         return None
-    return {"id": assessment.id, "ref_no": assessment.ref_no, "status": assessment.status}
+    return {
+        "id": assessment.id,
+        "ref_no": assessment.ref_no,
+        "status": assessment.status,
+        "finalised_at": _json(assessment.finalised_at),
+    }
 
 
-def _my_role(assessment: SccaAssessment) -> str | None:
+def _my_role(assessment: SccaAssessment, directorate: bool = False) -> str | None:
+    """assessor, contributor, or (Manage list) `directorate` for a generated annual review the
+    user's access scope lets them see read-only."""
     user = _current_user()
     if access.is_assessor(assessment, user):
         return "assessor"
     if user is not None and assessment.contributor_id == user.id:
         return "contributor"
+    if directorate and scope.can_view_draft(assessment, user, _roles()):
+        return "directorate"
     return None
+
+
+def _previous_final(assessment: SccaAssessment) -> SccaAssessment | None:
+    """The application's latest final SCCA other than this one (the renewal alert's “Previous
+    final characteristics”)."""
+    if assessment.application_id is None:
+        return None
+    return db.session.scalars(
+        db.select(SccaAssessment)
+        .where(
+            SccaAssessment.application_id == assessment.application_id,
+            SccaAssessment.status == "final",
+            SccaAssessment.id != assessment.id,
+        )
+        .order_by(SccaAssessment.finalised_at.desc(), SccaAssessment.id.desc())
+        .limit(1)
+    ).first()
 
 
 def _renewal(assessment: SccaAssessment) -> SccaAssessment | None:
@@ -260,7 +288,7 @@ def _next_step(assessment: SccaAssessment) -> str | None:
         return None
     rejected = next((row for row in assessment.signoffs if row.status == "rejected"), None)
     if rejected is not None:
-        return f"Rejected by {role_title(rejected.role, assessment)}: fix and resubmit"
+        return f"Rejected at {role_title(rejected.role, assessment)}: fix and resubmit"
     if assessment.calculated_at is None:
         return f"Rate all {len(assessment.formula_version.questions)} questions"
     cfg = scca_config.for_assessment(assessment)
@@ -354,8 +382,10 @@ def _detail(assessment: SccaAssessment) -> dict:
             for event in assessment.events
         ],
         "renewal_of": _ref(assessment.renewal_of),
+        "previous_final": _ref(_previous_final(assessment)),
         "renewal": _ref(_renewal(assessment)),
-        "renewal_opens_on": _json(assessments.renewal_opens_on(assessment)),
+        # An Annual review can start at any time (no window before the renewal date).
+        "renewal_opens_on": None,
         "can_renew": _can_renew(assessment),
         "created_by": assessment.created_by.display_name if assessment.created_by else None,
         "updated_by": assessment.updated_by.display_name if assessment.updated_by else None,
@@ -377,16 +407,16 @@ def _attachment(row) -> dict | None:
 
 
 def _can_renew(assessment: SccaAssessment) -> bool:
-    """Start renewal shows on a final SCCA to its editors with `scca.create`, from 90 days
-    before the renewal date, unless a renewal already exists."""
+    """Start renewal shows on the application's latest final SCCA to its editors with
+    `scca.create`, at any time, unless a renewal or another open SCCA already exists."""
     if assessment.status != "final" or "scca.create" not in _roles():
         return False
     if not access.is_editor(assessment, _current_user()):
         return False
-    opens = assessments.renewal_opens_on(assessment)
-    if opens is not None and opens > local_today():
+    if _renewal(assessment) is not None or assessment.application_id is None:
         return False
-    return _renewal(assessment) is None
+    state = scope.app_states([assessment.application_id]).get(assessment.application_id)
+    return state is not None and state.final_id == assessment.id and state.open_id is None
 
 
 @api_bp.get("/scca/config")
@@ -448,7 +478,7 @@ def scca_list_assessments():
         q=request.args.get("q", "").strip() or None,
         category=request.args.get("category") or None,
         page=request.args.get("page", 1, type=int),
-        per_page=request.args.get("per_page", 25, type=int),
+        per_page=request.args.get("per_page", 20, type=int),
         user=_current_user(),
         roles=_roles(),
         status=status if status in STATUSES else None,
@@ -469,15 +499,50 @@ def scca_list_assessments():
 @api_bp.get("/scca/applications")
 @require_permission("scca.access")
 def scca_search_applications():
-    """Active applications for the Application tab's lookup, with the latest SCCA's header."""
-    rows = assessments.search_applications(request.args.get("q", "").strip() or None)
+    """Active applications for the Application tab's lookup, with the latest SCCA's header.
+
+    With `?reason=`, an Annual review or a System change lists only the applications the
+    user's access scope opens (all for BCM); each one says whether the reason rules let it be
+    picked (`available`, `problem`: no final SCCA, an open SCCA, or overdue for a System
+    change)."""
     cfg = scca_config.for_version(_active_version())
+    reason = request.args.get("reason") or None
+    kind = scope.reason_kind(cfg, reason)
+    scoped = kind in {"annual", "change"}
+    ids = scope.scoped_application_ids(_current_user(), _roles(), reason) if scoped else None
+    scope_message = None
+    if ids is not None and not ids:
+        scope_message = (
+            "Your access scope opens no applications for this reason. An Annual review or a"
+            " System change is started by the D-1 and D-2 of the application's directorate"
+            " (SCCA configuration > Access scope)."
+        )
+        return jsonify(items=[], scope_message=scope_message)
+    own_id = request.args.get("assessment_id", type=int)
+    rows = assessments.search_applications(request.args.get("q", "").strip() or None, ids=ids)
+    states = scope.app_states([row.id for row, _ in rows]) if scoped else {}
     items = []
     for application, last in rows:
         header = _pick(last, assessments.APPLICATION_FIELDS) if last else {}
+        state = states.get(application.id)
+        problem = scope.reason_problem(kind, state, own_id) if state else None
         items.append(
             {
                 **header,
+                "directorate": application.directorate,
+                "available": problem is None,
+                "problem": problem,
+                "renewal_status": state.status if state else None,
+                "last_final": (
+                    {
+                        "id": state.final_id,
+                        "ref_no": state.final_ref_no,
+                        "finalised_at": _json(state.finalised_at),
+                        "due_date": _json(state.due_date),
+                    }
+                    if state and state.final_id
+                    else None
+                ),
                 "application_id": application.id,
                 "application_code": application.application_code,
                 "application_name": application.application_name,
@@ -500,14 +565,14 @@ def scca_search_applications():
                 ),
             }
         )
-    return jsonify(items=items)
+    return jsonify(items=items, scope_message=scope_message)
 
 
 @api_bp.post("/scca/assessments")
 @require_permission("scca.create")
 def scca_create_assessment():
     data = _body(AssessmentCreate)
-    assessment = assessments.create(data, _active_version(), _current_user())
+    assessment = assessments.create(data, _active_version(), _current_user(), _roles())
     return jsonify(_detail(assessment)), 201
 
 
