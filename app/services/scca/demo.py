@@ -96,14 +96,20 @@ USERS = (
      CEBB, "Consumer Banking", "Retail Banking", "D-2", "DEMO-2002", "d1_ce"),
     ("owner", "Oktavia Owner (demo)", "Business Owner", "Retail Banking", "bcm_user", CEBB,
      "Consumer Banking", "Retail Banking", "D-4", "DEMO-2003", "d2_ce"),
+    ("lead_ce", "Lukas User Lead CEBB (demo)", "Retail Operations Lead", "Retail Operations",
+     "bcm_user", CEBB, "Consumer Banking", "Retail Operations", "D-4", "DEMO-2004", "d2_ce"),
+    ("itsup", "Indra IT Support (demo)", "Application Support Lead", "IT Application",
+     "bcm_user", OTAAI, "Information Technology", "IT Application", "D-4", "DEMO-1009",
+     "d2_ot"),
     ("bcm", "Bima BCM (demo)", "BCM Analyst", "Business Continuity", "bcm_admin",
      "Risk Management", "Enterprise Risk", "Business Continuity", "D-4", "DEMO-3001", None),
 )  # fmt: skip
-# Per directorate: the application owner, its D-2 and D-1 (the Application owner D-2 and D-1
-# steps), and each demo application's directorate.
+# Per directorate: the assessor (who is the application owner), the user lead (step 1), its
+# D-2 and D-1 (the Application owner D-2 and D-1 steps). The contributor of every SCCA is the
+# IT support ("itsup") unless a case says otherwise.
 HEADS = {
-    OTAAI: {"owner": "owner_ot", "d2": "d2_ot", "d1": "d1_ot"},
-    CEBB: {"owner": "owner", "d2": "d2_ce", "d1": "d1_ce"},
+    OTAAI: {"assessor": "assessor", "owner": "owner_ot", "d2": "d2_ot", "d1": "d1_ot"},
+    CEBB: {"assessor": "owner", "owner": "lead_ce", "d2": "d2_ce", "d1": "d1_ce"},
 }
 APP_DIRECTORATE = {
     **dict.fromkeys(("CBS", "PAY", "LOS", "TRS", "RPT", "ATM", "MOB", "DMS", "WALLET"), OTAAI),
@@ -212,10 +218,14 @@ def demo_assessment_ids() -> list[int]:
     )
 
 
-def reset() -> dict[str, int]:
-    """Delete the demo SCCAs (with everything attached) and the DEMO- applications. The demo
-    users stay, so their passwords keep working."""
-    ids = demo_assessment_ids()
+def reset(all_sccas: bool = False) -> dict[str, int]:
+    """Delete the demo SCCAs (with everything attached) and the DEMO- applications; with
+    `all_sccas`, every SCCA in the database. The users stay, so their passwords keep working."""
+    ids = (
+        list(db.session.scalars(db.select(SccaAssessment.id)))
+        if all_sccas
+        else demo_assessment_ids()
+    )
     removed = {"sccas": len(ids), "applications": 0}
     if ids:
         db.session.execute(
@@ -340,6 +350,62 @@ def _signer_profile(ctx: Context) -> None:
     _supervise(signer, ctx.users["d1_ot"])
     ctx.signer_profile = f"set to {OTAAI} D-2"
     db.session.commit()
+
+
+def fill_dummy_profiles(ctx: Context) -> int:
+    """Give every user dummy HR fields where theirs are empty (NIP, Job Name, department,
+    mobile, Directorate … DS NIP / name / email), placed in OTAAI under its D-2 (a D-2 under
+    the D-1), and link the supervisor's account. Returns how many users changed."""
+    d2, d1 = ctx.users["d2_ot"], ctx.users["d1_ot"]
+    changed = 0
+    for user in db.session.scalars(db.select(User).order_by(User.id)):
+        before = _profile_snapshot(user)
+        name = (
+            user.display_name
+            or (user.email or user.username).split("@")[0].replace(".", " ").title()
+        )
+        defaults = {
+            "display_name": name,
+            "job_title": "Staff (dummy)",
+            "department": "IT Application",
+            "employee_id": f"DMY{user.id:05d}",
+            "mobile_phone": f"+62 812 0000 {user.id:04d}",
+            "directorate": OTAAI,
+            "sub_directorate": "Information Technology",
+            "org_group": "Information Technology",
+            "division": "IT Application",
+            "org_level": "D-4",
+            "city": "Jakarta",
+            "province": "DKI Jakarta",
+            "office_location": "Graha Niaga",
+        }
+        for name_, value in defaults.items():
+            if not getattr(user, name_):
+                if (
+                    name_ == "employee_id"
+                    and db.session.scalars(db.select(User.id).filter_by(employee_id=value)).first()
+                ):
+                    continue
+                setattr(user, name_, value)
+        if user.supervisor_id is None and user.org_level != "D-1":
+            boss = d1 if user.org_level == "D-2" else d2
+            if boss.id != user.id:
+                _supervise(user, boss)
+        if _profile_snapshot(user) != before:
+            changed += 1
+    db.session.commit()
+    return changed
+
+
+def _profile_snapshot(user: User) -> tuple:
+    return tuple(
+        getattr(user, field)
+        for field in (
+            "display_name", "job_title", "department", "employee_id", "mobile_phone",
+            "directorate", "sub_directorate", "org_group", "division", "org_level", "city",
+            "province", "office_location", "supervisor_id",
+        )
+    )  # fmt: skip
 
 
 def _rules() -> None:
@@ -502,13 +568,10 @@ def _header(
     name: str | None = None,
     due: date | None = None,
 ) -> dict:
-    heads = HEADS[APP_DIRECTORATE[short]]
     values = {
         "assessment_reason": reason,
         "assessment_date": assessed,
         "due_date": due,
-        "application_owner": ctx.users[heads["owner"]].display_name,
-        "it_support": ctx.users["itpic"].display_name,
         "business_stakeholders": "Retail Banking, Operations",
         "country": "Indonesia",
         "vendor_name": "Demo Vendor",
@@ -525,6 +588,7 @@ def _header(
         values["application_code"] = code(short)
         values["application_name"] = name
         values["application_description"] = f"{name} (demo data)."
+    values["_short"] = short
     return values
 
 
@@ -532,9 +596,16 @@ def _perms(user: User) -> list[str]:
     return rbac.permission_codes(user)
 
 
+def _assessor(ctx: Context, short: str) -> User:
+    """The application owner of the directorate assesses its SCCAs."""
+    return ctx.users[HEADS[APP_DIRECTORATE[short]]["assessor"]]
+
+
 def _create(ctx: Context, header: dict, **children) -> SccaAssessment:
     version = active_version()
-    assessor = ctx.users["assessor"]
+    header = dict(header)
+    assessor = _assessor(ctx, header.pop("_short"))
+    children.setdefault("contributor_id", ctx.users["itsup"].id)
     data = AssessmentCreate(**header, **children)
     # The history predates the access scope: seeded as BCM would (the reason rules still hold).
     row = assessments.create(data, version, assessor, [*_perms(assessor), "scca.view_all"])
@@ -562,12 +633,13 @@ def _signers(ctx: Context, row: SccaAssessment, overrides: dict[str, str] | None
             items.append(SignoffIn(role=step.code, user_id=current.get(step.code)))
             continue
         items.append(SignoffIn(role=step.code, user_id=user.id))
-    assessor = ctx.users["assessor"]
+    assessor = row.created_by
     assessments.update(row, AssessmentUpdate(signoffs=items), assessor, _perms(assessor))
 
 
 def _contributor(ctx: Context, row: SccaAssessment) -> None:
-    assessor = ctx.users["assessor"]
+    """The --signer user contributes to the Manage cases (so they see them in Manage)."""
+    assessor = row.created_by
     assessments.update(
         row, AssessmentUpdate(contributor_id=ctx.signer.id), assessor, _perms(assessor)
     )
@@ -580,7 +652,7 @@ def _signer_of(row: SccaAssessment, role: str) -> User:
 def _approve_until(ctx: Context, row: SccaAssessment, stop_before: str | None = None, **special):
     """Submit, then approve each step in order until `stop_before` (None: to final).
     `special` maps a step to "on_behalf" or ("reassign", user_key)."""
-    assessor = ctx.users["assessor"]
+    assessor = row.created_by
     approval.submit(row, assessor, _perms(assessor))
     while row.status == "in_approval" and row.pending_role != stop_before:
         role = row.pending_role
@@ -684,7 +756,7 @@ def _retime(row: SccaAssessment, start: datetime, waiting: float | None = None) 
 # --- the cases ---------------------------------------------------------------------------------
 
 
-def seed(signer_email: str, password: str | None = None) -> dict:
+def seed(signer_email: str, password: str | None = None, fill_users: bool = False) -> dict:
     """Create the demo data. `signer_email` is the user who sees the Approval cases."""
     if (
         demo_assessment_ids()
@@ -714,6 +786,7 @@ def seed(signer_email: str, password: str | None = None) -> dict:
     with _quiet():
         _users(ctx, password)
         _signer_profile(ctx)
+        filled = fill_dummy_profiles(ctx) if fill_users else 0
         _rules()
         _master(ctx)
         ratings = _ratings_by_category(version)
@@ -1007,6 +1080,7 @@ def seed(signer_email: str, password: str | None = None) -> dict:
         "users": [user.email for user in ctx.users.values()],
         "fixed_steps": sorted(ctx.kept_fixed),
         "signer_profile": ctx.signer_profile,
+        "users_filled": filled,
     }
 
 

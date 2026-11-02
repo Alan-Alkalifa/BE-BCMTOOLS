@@ -135,3 +135,7 @@ class CalculateDraftIn(Schema):
 
 class SignerIn(Schema):
     user_id: int | None = None
+
+
+class StepCommentsIn(Schema):
+    comments_all_tabs: bool

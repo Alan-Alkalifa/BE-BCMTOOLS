@@ -30,6 +30,8 @@ RATING_ROWS = {
 
 
 def create_sample(client, **fields) -> int:
+    from tests.scca.test_scca_approval import it_support_id
+
     answers = [
         {"code": code, "rating": rating, "justification": f"Because {code}"}
         for code, rating in SAMPLE_RATINGS.items()
@@ -40,6 +42,7 @@ def create_sample(client, **fields) -> int:
             **SAMPLE_APPLICATION,
             "answers": answers,
             "interdependencies": SAMPLE_INTERDEPENDENCIES,
+            "contributor_id": it_support_id(),
         },
     )
     assert response.status_code == 201, response.json
@@ -167,9 +170,19 @@ def test_excel_report_fills_the_workbook(signed_in):
     assert a3["D10"].value == "12 hours"
     assert a3["F9"].value == 1
     assert a3["B11"].value is None
-    assert a3["B60"].value == "CIMB One"
+    assert a3["B60"].value == "CIMB One (CIMBONE)"  # the linked application's code
     assert a3["B62"].value is None  # sample rows from the template are cleared
     assert "RTO 6 h" in a3["J60"].value
+
+    # What the form has no cell for goes on the last sheet; never the review notes.
+    assert book.sheetnames[-1] == "SCCA details"
+    details = {row[0]: row[1] for row in book["SCCA details"].iter_rows(values_only=True) if row[0]}
+    assert details["SCCA ref. no."] == "SCCA-2026-0001"
+    assert details["Application code"] == "CCOMNI"
+    assert details["Contributor (IT support)"] == "IT Application - Ika IT Support"
+    assert "Reviewed by BCM Reviewer" in details
+    lines = [row[1] for row in book["SCCA details"].iter_rows(values_only=True) if not row[0]]
+    assert any(line and line.startswith("Interdependencies: CIMB One") for line in lines)
 
 
 def test_excel_report_ticks_the_downgrade(signed_in):

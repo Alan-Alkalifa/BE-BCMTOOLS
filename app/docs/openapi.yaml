@@ -2351,6 +2351,59 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/admin/settings/scca/step-comments:
+    get:
+      tags: [Administration]
+      summary: Comments on every tab, per sign-off step (live)
+      description: "Needs `scca.settings.manage` or `scca.config.manage`. Every step of the active and draft versions with its live `comments_all_tabs`: the signer of that step comments on Application, Rating, Interdependencies and Recovery too. Applies at once to every SCCA in approval, whatever its version."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The steps.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string }
+                        title: { type: string }
+                        versions: { type: array, items: { type: string } }
+                        comments_all_tabs: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/settings/scca/step-comments/{step_code}:
+    parameters:
+      - { name: step_code, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [Administration]
+      summary: Turn comments on every tab on or off for a step
+      description: "Audited as `scca.step_settings_changed`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [comments_all_tabs]
+              properties:
+                comments_all_tabs: { type: boolean }
+      responses:
+        "200": { description: The step with its new setting. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/settings/scca/access-rules:
     get:
       tags: [Administration]

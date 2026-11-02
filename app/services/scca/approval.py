@@ -111,6 +111,14 @@ def submit_problems(assessment: SccaAssessment) -> dict[str, str]:
     if assessment.calculated_at is None:
         count = len(assessment.formula_version.questions)
         problems["answers"] = f"Rate all {count} questions before submitting."
+    else:
+        unjustified = sorted(
+            row.question.code for row in assessment.answers if not (row.justification or "").strip()
+        )
+        if unjustified:
+            problems["answers"] = (
+                "Write the justification of every rating: " + ", ".join(unjustified) + "."
+            )
     incomplete = [
         f"{row.direction} {row.seq} ({row.system_name})"
         for row in assessment.interdependencies

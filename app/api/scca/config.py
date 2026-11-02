@@ -16,6 +16,7 @@ from ...schemas.scca.config import (
     NotesIn,
     QuestionsIn,
     SignerIn,
+    StepCommentsIn,
     StepsIn,
     VersionUpdate,
 )
@@ -197,3 +198,19 @@ def scca_signers_get():
 def scca_signers_put(step_code: str):
     data = _body(SignerIn)
     return jsonify(admin_config.set_signer(step_code, data.user_id, current_user()))
+
+
+# --- live comments on every tab (SCCA configuration > Sign-off steps) --------------------------
+
+
+@api_bp.get("/admin/settings/scca/step-comments")
+@require_permission("scca.settings.manage", "scca.config.manage")
+def scca_step_comments_get():
+    return jsonify(items=admin_config.comment_steps())
+
+
+@api_bp.put("/admin/settings/scca/step-comments/<step_code>")
+@require_permission("scca.settings.manage", "scca.config.manage")
+def scca_step_comments_put(step_code: str):
+    data = _body(StepCommentsIn)
+    return jsonify(admin_config.set_comment_step(step_code, data.comments_all_tabs, current_user()))

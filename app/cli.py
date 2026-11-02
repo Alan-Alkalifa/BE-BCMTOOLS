@@ -229,6 +229,16 @@ def scca_run_reminders(now_text: str | None, ignore_window: bool):
 @click.option("--signer", required=True, help="Email of the user who signs the demo steps.")
 @click.option("--reset", is_flag=True, help="Delete the demo data first, then create it again.")
 @click.option(
+    "--wipe-all",
+    is_flag=True,
+    help="Delete EVERY SCCA in the database (not only the demo ones) first. Asks to confirm.",
+)
+@click.option(
+    "--fill-users",
+    is_flag=True,
+    help="Give every user dummy HR fields where theirs are empty and link their supervisor.",
+)
+@click.option(
     "--password",
     prompt="Password for the demo users (empty: they can't sign in)",
     hide_input=True,
@@ -236,26 +246,42 @@ def scca_run_reminders(now_text: str | None, ignore_window: bool):
     show_default=False,
     help="Password for the demo.*@example.com users.",
 )
-def scca_seed_demo(signer: str, reset: bool, password: str):
+def scca_seed_demo(signer: str, reset: bool, wipe_all: bool, fill_users: bool, password: str):
     from flask import current_app
 
     from .services.scca import demo
 
     if current_app.config.get("APP_ENV") == "production":
         raise click.ClickException("Demo data is never created in production.")
-    if reset:
+    if wipe_all:
+        from .extensions import db
+        from .models import SccaAssessment
+
+        count = db.session.scalar(db.select(db.func.count(SccaAssessment.id)))
+        click.confirm(
+            f"Delete all {count} SCCAs (drafts, approvals and finals), with their comments,"
+            " approvals and reports? This can't be undone.",
+            abort=True,
+        )
+        removed = demo.reset(all_sccas=True)
+        click.echo(
+            f"Removed {removed['sccas']} SCCAs and {removed['applications']} demo applications."
+        )
+    elif reset:
         removed = demo.reset()
         click.echo(
             f"Removed {removed['sccas']} demo SCCAs and {removed['applications']} applications."
         )
     try:
-        result = demo.seed(signer.strip().lower(), password or None)
+        result = demo.seed(signer.strip().lower(), password or None, fill_users=fill_users)
     except demo.DemoError as error:
         raise click.ClickException(str(error)) from error
     click.echo(f"{result['applications']} demo applications and {len(result['sccas'])} SCCAs:")
     for case, ref_no in result["sccas"].items():
         click.echo(f"  {case}: {ref_no}")
     click.echo("Demo users: " + ", ".join(result["users"]))
+    if fill_users:
+        click.echo(f"Dummy HR fields filled in for {result['users_filled']} users.")
     if result["signer_profile"] == "kept":
         click.echo(f"{signer}: HR fields kept as they were (directorate, level).")
     else:
