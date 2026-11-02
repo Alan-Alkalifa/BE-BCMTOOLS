@@ -24,6 +24,8 @@ draft --submit--> in_signoff --approve (each role, in order)--> approved
 import hashlib
 from datetime import UTC, datetime
 
+from werkzeug.exceptions import Forbidden
+
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaAssessment, RaAttachment, RaSignoff, RaSignoffEvent, User
@@ -201,10 +203,21 @@ def can_approve(assessment: RaAssessment, user: User | None, permissions=None) -
     return user is not None and row is not None and row.signer_id == user.id
 
 
+def is_assessor(assessment: RaAssessment, user: User | None) -> bool:
+    """The user made the RA (its creator), as SCCA's Assessor."""
+    return user is not None and assessment.created_by_id == user.id
+
+
 def can_act_for_signer(assessment: RaAssessment, user: User | None, permissions) -> bool:
-    """BCM changes the signer of the waiting step or approves it on the signer's behalf."""
+    """BCM changes the signer of the waiting step or approves it on the signer's behalf, but
+    not on an RA they made (as SCCA's): its assessor cannot approve it for someone else."""
     kind = assessment.formula_version.kind
-    return user is not None and awaiting(assessment) is not None and is_manager(permissions, kind)
+    return (
+        user is not None
+        and awaiting(assessment) is not None
+        and is_manager(permissions, kind)
+        and not is_assessor(assessment, user)
+    )
 
 
 def can_return(assessment: RaAssessment, user: User | None, permissions) -> bool:
@@ -236,6 +249,8 @@ def _clean(text: str | None) -> str:
 
 
 def _waiting_step(assessment: RaAssessment, actor: User | None, permissions) -> RaSignoff:
+    if is_assessor(assessment, actor):
+        raise Forbidden("You are the assessor of this RA, so you cannot act on its sign-off.")
     if not can_act_for_signer(assessment, actor, permissions):
         raise NotAllowed
     return awaiting(assessment)

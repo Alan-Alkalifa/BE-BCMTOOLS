@@ -503,12 +503,11 @@ def _wib_date(value: datetime | None) -> date | None:
     return (value + WIB).date() if value else None
 
 
-def _lic(assessment: RaAssessment | None) -> str | None:
-    if assessment is None:
+def assessor(assessment: RaAssessment | None) -> str | None:
+    """Who made the RA (its creator), as SCCA's Assessor."""
+    if assessment is None or assessment.created_by is None:
         return None
-    if assessment.lic_user is not None:
-        return assessment.lic_user.display_name
-    return assessment.lic_name
+    return assessment.created_by.display_name
 
 
 def _register_rows(rows: list[LocationRow]) -> list[dict]:
@@ -556,7 +555,7 @@ def _register_columns(kind: str) -> list[tuple[str, object, bool]]:
          if r["assessment"] else None, True),
         ("Renewal date", lambda r: renewal_date(r["assessment"]) if r["assessment"] else None,
          True),
-        ("LIC", lambda r: _lic(r["assessment"]), False),
+        ("Assessor", lambda r: assessor(r["assessment"]), False),
     ]  # fmt: skip
     return columns
 
@@ -575,7 +574,7 @@ def _renewal_columns() -> list[tuple[str, object, bool]]:
         ("Highest residual", lambda r: r.approved.highest_residual_level, False),
         ("Open RA", lambda r: r.open.ref_no if r.open else None, False),
         ("Open status", lambda r: STATUS_LABELS.get(r.open.status) if r.open else None, False),
-        ("LIC", lambda r: _lic(r.approved), False),
+        ("Assessor", lambda r: assessor(r.approved), False),
     ]
 
 

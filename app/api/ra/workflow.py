@@ -10,7 +10,7 @@ from flask import jsonify, request, send_file
 
 from ...auth import current_user, require_permission
 from ...models.ra import LEVELS, REASONS
-from ...services.ra import monitoring
+from ...services.ra import monitoring, signoff
 from ...services.ra.access import ANY_ACCESS, ANY_MANAGE
 from ...services.ra.texts import role_title, step_codes
 from .. import api_bp
@@ -111,7 +111,8 @@ def _location(row: monitoring.LocationRow) -> dict:
         "renewal_date": json_value(row.renewal_date),
         "days_left": row.days_left,
         "bucket": row.bucket,
-        "lic_name": (row.approved or row.open).lic_name if (row.approved or row.open) else None,
+        # Who made the RA shown (the one in force, else the open one), as SCCA's Assessor.
+        "assessor": monitoring.assessor(row.approved or row.open),
         # The building's newest RAs, for the RAs popover (like SCCA's register history).
         "history": [
             _ref(assessment)
@@ -133,6 +134,9 @@ def _signoff(row: monitoring.SignoffRow) -> dict:
         "working_days_in_signoff": row.working_days_in_signoff,
         "submitted_at": json_value(assessment.submitted_at),
         "submitted_by": display_name(assessment.submitted_by),
+        "assessor": monitoring.assessor(assessment),
+        # BCM board: False on an RA the caller made (as SCCA's): reminders only.
+        "can_act": not signoff.is_assessor(assessment, current_user()),
         "reminders_sent": row.reminders_sent,
         "escalated_at": json_value(row.escalated_at),
         "level": row.level,

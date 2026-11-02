@@ -120,6 +120,10 @@ def test_register_and_filters(ra, portfolio):
         found = ra.get(f"{MONITORING}/register?state={state}").json["items"]
         assert [row["location"]["name"] for row in found] == names, state
     assert ra.get(f"{MONITORING}/register?q=gri").json["total"] == 1
+    # The Assessor column: who made the RA shown (as SCCA's), not its LIC.
+    assessors = {row["location"]["name"]: row["assessor"] for row in rows["items"]}
+    assert assessors == {"Graha": ALAN["name"], "Griya": ALAN["name"], "Menara": ALAN["name"],
+                         "Sentraya": None}  # fmt: skip
     # The RAs popover lists each building's RAs, newest first (like SCCA's register).
     for row in rows["items"]:
         assert len(row["history"]) == row["assessment_count"]
@@ -216,7 +220,7 @@ def test_excel_exports(ra, portfolio):
     headers = [cell.value for cell in sheet[5]]
     assert headers == [
         "Building ID", "Building", "Region", "RA", "Period", "Reason", "Assessment date",
-        "Status", "Waiting for", "Highest residual", "Final on", "Renewal date", "LIC",
+        "Status", "Waiting for", "Highest residual", "Final on", "Renewal date", "Assessor",
     ]  # fmt: skip
     assert "RAs" not in headers
     assert [sheet.cell(row, 2).value for row in range(6, sheet.max_row + 1)] == [

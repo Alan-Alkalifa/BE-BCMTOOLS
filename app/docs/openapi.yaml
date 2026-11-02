@@ -4095,7 +4095,7 @@ paths:
     post:
       tags: [RA monitoring and approval]
       summary: Change the signer of the waiting step (BCM board)
-      description: "Needs `ra.manage`. The new signer is an active user with `ra.access`, not the current one; a reason is required. The new signer is emailed (copy to the old one) and the reminder clock starts again. Recorded in the sign-off history as `reassigned`."
+      description: "Needs `ra.manage`, and not on an RA the caller made (its assessor; 403 with a message). The new signer is an active user with `ra.access`, not the current one; a reason is required. The new signer is emailed (copy to the old one) and the reminder clock starts again. Recorded in the sign-off history as `reassigned`."
       security:
         - sessionCookie: []
       parameters:
@@ -4130,7 +4130,7 @@ paths:
     post:
       tags: [RA monitoring and approval]
       summary: Approve the waiting step on the signer's behalf (BCM board)
-      description: "Needs `ra.manage`, and the caller is not the step's signer (they approve it themselves). For a signer who approved outside BCM Tools. Multipart: `reason` (at most 2,000 characters) and `file`, the evidence (PDF, PNG, JPG, Outlook .msg or .eml, checked by content; at most 10 MB), kept with the RA. The step is approved with the reason as its comment; the flow moves on as with a normal approval. The signer and the RA's team are emailed."
+      description: "Needs `ra.manage`, and the caller is not the step's signer (they approve it themselves) nor the RA's assessor (its creator; 403 with a message, as SCCA's). For a signer who approved outside BCM Tools. Multipart: `reason` (at most 2,000 characters) and `file`, the evidence (PDF, PNG, JPG, Outlook .msg or .eml, checked by content; at most 10 MB), kept with the RA. The step is approved with the reason as its comment; the flow moves on as with a normal approval. The signer and the RA's team are emailed."
       security:
         - sessionCookie: []
       parameters:
@@ -4557,7 +4557,7 @@ paths:
     get:
       tags: [RA monitoring and approval]
       summary: "The BCM board: every RA in sign-off"
-      description: Needs `ra.manage`, who can approve or return any step on the signer's behalf from the assessment.
+      description: "Needs `ra.manage`, who can change the signer of any waiting step or approve it on the signer's behalf, except on an RA they made (`can_act`: false, reminders only, as SCCA's)."
       security:
         - sessionCookie: []
       parameters:
@@ -6393,6 +6393,7 @@ components:
             can_submit: { type: boolean }
             can_approve: { type: boolean, description: The current user may approve the current step. }
             can_return: { type: boolean }
+            can_act_for_signer: { type: boolean, description: "BCM (`ra.manage`) may change the signer of the waiting step or approve it on the signer's behalf. False for the RA's assessor (its creator), as SCCA's." }
             submitted_at: { type: string, format: date-time, nullable: true }
             submitted_by: { type: string, nullable: true }
             approved_at: { type: string, format: date-time, nullable: true }
@@ -6411,7 +6412,7 @@ components:
                   at: { type: string, format: date-time }
             is_complete: { type: boolean }
             calculated_at: { type: string, format: date-time, nullable: true }
-            created_by: { type: string, nullable: true }
+            created_by: { type: string, nullable: true, description: "The RA's assessor (who made it), shown under Assessment date as SCCA's Assessor." }
             updated_by: { type: string, nullable: true }
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
@@ -6439,7 +6440,7 @@ components:
         renewal_date: { type: string, format: date, nullable: true }
         days_left: { type: integer, nullable: true }
         bucket: { type: string, nullable: true, enum: [overdue, due_30, due_90, later] }
-        lic_name: { type: string, nullable: true }
+        assessor: { type: string, nullable: true, description: "Who made the RA shown (the one in force, else the open one), as SCCA's Assessor." }
     RaSignoffWaiting:
       allOf:
         - $ref: "#/components/schemas/RaAssessmentRef"
@@ -6453,6 +6454,8 @@ components:
             working_days_in_signoff: { type: integer }
             submitted_at: { type: string, format: date-time, nullable: true }
             submitted_by: { type: string, nullable: true }
+            assessor: { type: string, nullable: true, description: "Who made the RA (its creator), as SCCA's Assessor." }
+            can_act: { type: boolean, description: "BCM board: false on an RA the caller made. They can still send a reminder." }
             reminders_sent: { type: integer }
             escalated_at: { type: string, format: date-time, nullable: true }
             level: { type: string, enum: [ok, reminder, escalated], description: "Against the `ra_settings` thresholds (default: reminder after 3 working days, escalated after 7)." }
