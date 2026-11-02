@@ -257,6 +257,38 @@ def test_photo_upload(app, client):
     assert client.delete("/api/me/photo").status_code == 204
 
 
+def test_profile_shows_the_hr_fields_and_the_direct_supervisor(app, client):
+    from app.models import User
+
+    sign_in(client, ALAN)
+    make_user(RINA, roles=[])
+    with app.app_context():
+        boss = db.session.scalars(db.select(User).filter_by(email=RINA["email"])).one()
+        boss.employee_id = "N0002"
+        me = db.session.scalars(db.select(User).filter_by(email=ALAN["email"])).one()
+        me.employee_id, me.org_level, me.directorate = "N0001", "D-3", "OTAAI"
+        me.sub_directorate, me.org_group, me.division = "IT", "IT Ops", "Infra"
+        me.city, me.province = "Jakarta", "DKI Jakarta"
+        me.supervisor_nip, me.supervisor_name, me.supervisor_email = "N0002", "Rina", RINA["email"]
+        users.link_supervisor(me)
+        db.session.commit()
+        boss_id = boss.id
+    profile = client.get("/api/me/profile").json
+    assert profile["employee_id"] == "N0001"
+    assert (profile["directorate"], profile["sub_directorate"], profile["org_group"]) == (
+        "OTAAI",
+        "IT",
+        "IT Ops",
+    )
+    assert (profile["division"], profile["org_level"]) == ("Infra", "D-3")
+    assert (profile["city"], profile["province"]) == ("Jakarta", "DKI Jakarta")
+    assert profile["supervisor_nip"] == "N0002"
+    assert profile["supervisor_name"] == "Rina"
+    assert profile["supervisor_email"] == RINA["email"]
+    assert profile["supervisor"]["id"] == boss_id
+    assert profile["supervisor"]["email"] == RINA["email"]
+
+
 def test_user_search_lists_active_users_and_filters_by_permission(app, client):
     sign_in(client, ALAN)
     make_user(RINA, roles=[])

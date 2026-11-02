@@ -510,7 +510,7 @@ Gmail allows a personal account about 500 recipients a day; Resend's limit depen
 | `POST` | `/api/auth/login`, `/logout`, `/password`, `/forgot`, `/reset` | See [Authentication](#authentication) | Sign-in and passwords |
 | `GET` | `/api/me` | Signed in | Current user (`id`, `username`, `name`, `email`, `roles`, `permissions`, `must_change_password`, `csrf_token`); `401` if not signed in |
 | `GET` | `/api/me/menu` | Signed in | The menu tree the user's permissions allow |
-| `GET` | `/api/me/profile` | Signed in | The user's record, roles and permissions |
+| `GET` | `/api/me/profile` | Signed in | The user's record, roles and permissions, with the HR fields (NIP, Job Name, Directorate, Sub Directorate, Group, Division, Department, organization level, town or city, province) and the direct supervisor: `supervisor_nip`, `supervisor_name`, `supervisor_email`, and `supervisor` (their account, when a user has the DS NIP) |
 | `GET` `PUT` `DELETE` | `/api/me/photo` | Signed in | The user's photo (`ETag`, `304` when unchanged; `404` without one); upload PNG/JPEG/WebP up to 2 MB as multipart `photo` |
 | `GET` | `/api/users` | `scca.access`, `ra.access`, `ra_branch.access` or `admin.users.manage` | Active users for pickers (`q`; `permission=` narrows it: `scca.access` for SCCA participants, `ra.access` / `ra_branch.access` for RA and RA Branch signers, LIC and LICOM) |
 | | `/api/admin/*` | `admin.*` permissions | Users, roles, permissions, menus, email settings, audit log |
