@@ -337,12 +337,13 @@ def _assessment(
             for role, key in picked.items()
         ],
     )
-    row = assessments.create(data, active_version(kind), ctx.users["officer"])
+    # The LIC makes the RA (the assessor is always the LIC).
+    row = assessments.create(data, active_version(kind), lic)
     if due_date is not None:
         # Demo renewal dates (overdue, due soon) are set directly; the app gives one year.
         row.due_date = due_date
         db.session.commit()
-    assessments.set_ratings(row, _ratings(kind, profile, rated), ctx.users["officer"])
+    assessments.set_ratings(row, _ratings(kind, profile, rated), lic)
     return row
 
 

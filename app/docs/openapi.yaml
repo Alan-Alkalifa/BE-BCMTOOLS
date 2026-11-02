@@ -6147,7 +6147,7 @@ components:
         period_year: { type: integer, example: 2025 }
         assessment_date: { type: string, format: date }
         due_date: { type: string, format: date, nullable: true, description: Defaults to one year after the assessment date. }
-        lic_user_id: { type: integer, description: "Location incident coordinator (LIC), a BCM Tools user (users.id); for a branch the BOSM. Signs as Prepared by. Required: can be changed, not cleared." }
+        lic_user_id: { type: integer, description: "Location incident coordinator (LIC); for a branch the BOSM. Always the assessor (the user who makes the RA): it may be left out, and any other user is a 422. Signs as Prepared by." }
         lic_phone: { type: string, minLength: 1, description: "Defaults to the LIC's mobile number in the directory." }
         licom_user_id: { type: integer, description: "Location incident commander (LICOM) or alternate, a BCM Tools user; for a branch the NRSOH. Signs as Reviewed by." }
         licom_phone: { type: string, minLength: 1 }

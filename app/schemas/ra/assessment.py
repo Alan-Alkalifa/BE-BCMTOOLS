@@ -65,7 +65,8 @@ class ChangeSignerIn(Schema):
 class AssessmentUpdate(Schema):
     """Fields omitted from the body are left unchanged. The location incident team (LIC and
     LICOM: a BCM Tools user each, users.id, and a mobile number) is required: it can be changed
-    but not cleared. Their names come from the user directory."""
+    but not cleared. Their names come from the user directory. The LIC is always the assessor
+    (the person who makes the RA): `lic_user_id` may be left out, and any other user is a 422."""
 
     period_year: Annotated[int, Field(ge=2000, le=2100)] = None
     assessment_date: date = None

@@ -40,6 +40,7 @@ HEADER_FIELDS = {"period_year", "assessment_date", "due_date", "lic_phone", "lic
 # The location incident team: LIC and LICOM (for branches the BOSM and the NRSOH), each a BCM
 # Tools user (name copied from the directory) with a mobile number.
 TEAM_MEMBERS = ("lic", "licom")
+LIC_IS_ASSESSOR = "The LIC is the assessor: the person who makes the RA."
 
 
 @dataclass(frozen=True)
@@ -135,7 +136,8 @@ def _build(data: AssessmentCreate, version, location: RaLocation, user: User | N
             for part in ("user", "name", "phone"):
                 setattr(assessment, f"{member}_{part}", getattr(source, f"{member}_{part}"))
     _apply_header(assessment, data, data.model_fields_set - {"location_id", "copy_from_id"})
-    _apply_team(assessment, data, data.model_fields_set)
+    _lic_is_assessor(assessment, data, data.model_fields_set, user)
+    _apply_team(assessment, data, data.model_fields_set - {"lic_user_id"})
     _check_team(assessment)
     _check_period(assessment, location.id)
     _check_reason(assessment, location, "reason" in data.model_fields_set)
@@ -164,6 +166,8 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
     plain = {field for field in fields if field != "signoffs" and hasattr(assessment, field)}
     before = {field: getattr(assessment, field) for field in plain}
     signers_before = _signers(assessment)
+    if "lic_user_id" in fields and data.lic_user_id != assessment.created_by_id:
+        raise ValidationFailed({"lic_user_id": LIC_IS_ASSESSOR})
     with db.session.no_autoflush:
         _apply_header(assessment, data, fields - {"signoffs"})
         _apply_team(assessment, data, fields)
@@ -307,6 +311,23 @@ def _apply_team(assessment: RaAssessment, data, fields: set[str]) -> None:
             setattr(assessment, phone, user.mobile_phone)
     if errors:
         raise ValidationFailed(errors)
+
+
+def _lic_is_assessor(assessment: RaAssessment, data, fields: set[str], user: User | None) -> None:
+    """The person who makes the RA is always its LIC, looked up from the user directory: name,
+    and their mobile number unless one is sent (or copied from their own earlier RA)."""
+    if "lic_user_id" in fields and (user is None or data.lic_user_id != user.id):
+        raise ValidationFailed({"lic_user_id": LIC_IS_ASSESSOR})
+    if user is None:
+        return
+    problem = signer_problem(user, assessment.formula_version.kind)
+    if problem:
+        raise ValidationFailed({"lic_user_id": problem})
+    kept = assessment.lic_user is user and not blank(assessment.lic_phone)
+    assessment.lic_user = user
+    assessment.lic_name = user.display_name or user.email
+    if "lic_phone" not in fields and not kept:
+        assessment.lic_phone = user.mobile_phone
 
 
 def _check_team(assessment: RaAssessment) -> None:

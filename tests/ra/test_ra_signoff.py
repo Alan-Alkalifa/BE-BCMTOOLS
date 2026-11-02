@@ -271,8 +271,9 @@ def test_bcm_approves_on_the_signers_behalf_with_evidence_and_can_reopen(ra, mai
 def test_bcm_approves_on_behalf_only_for_someone_else(ra):
     assessment = complete_assessment(ra)
     admin_id = make_user(ADMIN, ("bcm_admin",)).id
-    assign(ra, assessment, {**ho_signers(), "prepared_by": admin_id})
+    assign(ra, assessment, {**ho_signers(), "acknowledged_by_unit": admin_id})
     act(ra, assessment, "submit")
+    act(ra, assessment, "approve")  # Alan, the LIC, prepares: the admin's step is up
     admin = as_user(ra, ADMIN, roles=("bcm_admin",))
     response = on_behalf(admin, assessment)
     assert response.status_code == 422
@@ -288,8 +289,10 @@ def test_the_assessor_cannot_act_for_the_signer_of_their_own_ra(ra, mails):
     admin = as_user(ra, ADMIN, roles=("bcm_admin",))
     assessment = complete_assessment(admin)
     assert assessment["created_by"] == ADMIN["name"]
-    assign(admin, assessment, ho_signers())
+    # The admin made it, so they are its LIC and prepare it; Rina's step is up next.
+    assign(admin, assessment, {k: v for k, v in ho_signers().items() if k != "prepared_by"})
     assert act(admin, assessment, "submit").status_code == 200
+    assert act(admin, assessment, "approve").status_code == 200
     waiting = admin.get(f"{ASSESSMENTS}/{assessment['id']}").json
     assert (waiting["can_act_for_signer"], waiting["can_return"]) == (False, False)
     refused = on_behalf(admin, assessment)
@@ -304,7 +307,7 @@ def test_the_assessor_cannot_act_for_the_signer_of_their_own_ra(ra, mails):
     assert admin.post(f"{ASSESSMENTS}/{assessment['id']}/nudge").status_code == 200
 
     # Another BCM admin acts for the signer.
-    other = as_user(ra, RINA, roles=("bcm_admin",))
+    other = as_user(ra, DEWI, roles=("bcm_admin",))
     assert other.get(f"{ASSESSMENTS}/{assessment['id']}").json["can_act_for_signer"] is True
     board = other.get("/api/ra/approvals/board?kind=head_office").json["items"]
     assert next(row for row in board if row["id"] == assessment["id"])["can_act"] is True
