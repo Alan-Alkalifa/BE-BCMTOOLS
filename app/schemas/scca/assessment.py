@@ -127,6 +127,17 @@ EmailText = Annotated[
 ]
 
 
+class GenerateIn(Schema):
+    """Monitoring > Renewals > Generate annual review: the last final SCCAs and one contributor."""
+
+    assessment_ids: list[int] = Field(min_length=1, max_length=200)
+    contributor_id: int | None = None
+
+
+class BulkNudgeIn(Schema):
+    assessment_ids: list[int] = Field(min_length=1, max_length=200)
+
+
 class ReassignIn(Schema):
     user_id: int
     reason: Long | None = None
@@ -138,6 +149,7 @@ class SccaSettingsIn(Schema):
     reminder_every_days: int = Field(ge=1, le=30)
     escalate_after_days: int = Field(ge=1, le=90)
     extra_escalation_emails: list[EmailText] = Field(default_factory=list, max_length=20)
+    escalate_to_supervisor: bool = True
     renewal_notice_days: list[int] = Field(min_length=1, max_length=6)
     overdue_repeat_days: int = Field(ge=1, le=365)
     window_start_hour: int = Field(ge=0, le=23)

@@ -13,6 +13,7 @@ FIELDS = (
     "reminder_every_days",
     "escalate_after_days",
     "extra_escalation_emails",
+    "escalate_to_supervisor",
     "renewal_notice_days",
     "overdue_repeat_days",
     "window_start_hour",

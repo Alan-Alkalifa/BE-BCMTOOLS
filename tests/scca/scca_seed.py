@@ -260,3 +260,79 @@ def interdependency(direction: str, name: str, **fields) -> dict:
     }
     row.update(fields)
     return row
+
+
+def give_final(
+    application, due_date=None, category: str = "Normal", created_by=None, assessment_date=None
+):
+    """A minimal final SCCA of `application` (the reason rules need one before an Annual review
+    or a System change); renewal date in two years unless given."""
+    from datetime import date, datetime, timedelta
+
+    from app.extensions import db
+    from app.models import SccaAssessment
+    from app.services.scca.formula import active_version
+
+    count = db.session.scalar(db.select(db.func.count(SccaAssessment.id))) or 0
+    copied = {
+        field: SAMPLE_APPLICATION[field]
+        for field in (
+            "application_owner",
+            "it_support",
+            "business_stakeholders",
+            "country",
+            "vendor_name",
+            "deployment_model",
+            "customer_facing",
+            "business_days",
+            "business_hours",
+        )
+        if field in SAMPLE_APPLICATION
+    }
+    row = SccaAssessment(
+        **copied,
+        formula_version=active_version(),
+        ref_no=f"SCCA-FIX-{count + 1:04d}",
+        application=application,
+        application_code=application.application_code,
+        application_name=application.application_name,
+        assessment_reason="new_application",
+        assessment_date=assessment_date or date.today() - timedelta(days=30),
+        due_date=due_date or date.today() + timedelta(days=700),
+        computed_category=category,
+        final_category=category,
+        status="final",
+        finalised_at=datetime.now() - timedelta(days=29),
+        created_by=created_by,
+    )
+    db.session.add(row)
+    db.session.commit()
+    return row
+
+
+def open_scope(user, *applications, directorate: str = "OTAAI", level: str = "D-2"):
+    """Put `user` and the applications in one directorate, with the default access rule
+    (D-1 and D-2 of their own directorate: Annual review, System change, generate)."""
+    from app.extensions import db
+    from app.models import SccaAccessRule
+
+    user.directorate, user.org_level = directorate, level
+    for application in applications:
+        application.directorate = directorate
+    if db.session.scalar(db.select(db.func.count(SccaAccessRule.id))) == 0:
+        db.session.add(
+            SccaAccessRule(
+                name="Directorate heads",
+                levels=["D-1", "D-2"],
+                directorates=[],
+                reasons=["annual_review", "system_change"],
+                categories=[],
+                renewal_statuses=[],
+                contributor_levels=["D-2"],
+                user_ids=[],
+                can_generate=True,
+                is_active=True,
+                sort_order=0,
+            )
+        )
+    db.session.commit()

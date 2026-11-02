@@ -1,5 +1,6 @@
 """SCCA models. `from app.models.scca import X` works for every constant and model."""
 
+from .access_rule import RENEWAL_STATUSES, SccaAccessRule
 from .assessment import (
     SccaAnswer,
     SccaApprovalEvent,
@@ -99,6 +100,8 @@ __all__ = [
     "SIGNOFF_ROLES",
     "SIGNOFF_STATUSES",
     "STATUSES",
+    "RENEWAL_STATUSES",
+    "SccaAccessRule",
     "SccaAnswer",
     "SccaApprovalEvent",
     "SccaAssessment",

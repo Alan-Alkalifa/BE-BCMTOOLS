@@ -3,6 +3,8 @@
 - The assessor (creator) and one contributor edit, while the assessment is a draft.
 - The users picked for the sign-off steps can view it, and approve their own step.
 - Holders of the `scca.view_all` permission (the BCM Admin role) view every assessment.
+- Users an access scope rule covers view the generated annual reviews of their directorate's
+  applications, read-only (services/scca/scope.py).
 - Every SCCA endpoint also needs `scca.access`: no role, no access, even for a signer.
 - Nobody deletes an assessment: there is no delete endpoint, so the record and its approval
   history are always kept.
@@ -71,6 +73,10 @@ def permissions(assessment: SccaAssessment, user: User | None, roles: list[str])
     editor = is_editor(assessment, user)
     signer = bool(signoff_roles(assessment, user))
     can_view = admin or editor or signer
+    if not can_view:
+        from . import scope
+
+        can_view = scope.can_view_draft(assessment, user, roles)
     draft = assessment.status == "draft"
     in_approval = assessment.status == "in_approval"
 
@@ -104,16 +110,21 @@ def visible_to(query, user: User | None, roles: list[str]):
         return query
     if user is None:
         return query.where(db.false())
+    from . import scope
+
     signer = (
         db.select(SccaSignoff.id)
         .where(SccaSignoff.assessment_id == SccaAssessment.id, SccaSignoff.user_id == user.id)
         .exists()
     )
-    return query.where(
+    condition = (
         (SccaAssessment.created_by_id == user.id)
         | (SccaAssessment.contributor_id == user.id)
         | signer
     )
+    if drafts := scope.viewable_draft_ids(user, roles):
+        condition = condition | SccaAssessment.id.in_(drafts)
+    return query.where(condition)
 
 
 def waiting_for(query, user: User | None):

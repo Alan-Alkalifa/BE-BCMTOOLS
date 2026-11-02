@@ -35,6 +35,7 @@ from .ra import (
     RaStepSigner,
 )
 from .scca import (
+    SccaAccessRule,
     SccaAnswer,
     SccaApprovalEvent,
     SccaAssessment,
@@ -96,6 +97,7 @@ __all__ = [
     "UserRole",
     "role_permissions",
     "SmtpProvider",
+    "SccaAccessRule",
     "SccaAnswer",
     "SccaApprovalEvent",
     "SccaAssessment",

@@ -498,7 +498,7 @@ Gmail allows a personal account about 500 recipients a day; Resend's limit depen
 | `flask ra seed-demo --signer EMAIL [--reset]` | Ten demo buildings and branches (`DEMO …`), one per RA use case: renewal overdue, due in 30 and in 31–90 days, an RA waiting for EMAIL, one escalated, one returned, drafts, a new building and a branch deactivation waiting for approval, an open and a pending incident. Prompts for the demo users' password (`demo.ra.*@example.com`). Refused when `APP_ENV=production` |
 | `flask ra reset-demo` | Delete the DEMO buildings and branches with their RAs and incidents (the demo users stay) |
 | `flask ra import-regions <DataRegion.xlsx>` / `--sample` | Fill the region directory for branches from the DataRegion workbook (replacing it), or with the sheet's structure without names; until the LDAP API integration supplies it |
-| `flask scca seed-demo --signer EMAIL [--reset]` | Demo applications (`DEMO-…`) and 13 SCCAs covering every case in Manage, Approval and Monitoring; EMAIL sees the Approval cases. Prompts for the demo users' password. Refused when `APP_ENV=production` |
+| `flask scca seed-demo --signer EMAIL [--reset]` | Demo applications (`DEMO-…`) and 26 SCCAs covering every case in Manage, Approval, Monitoring and the access scope: two directorates (OTAAI, CEBB) with D-1/D-2 heads, overdue / due-in-30 / due-in-31–90 renewals, a free Active application for a System change and a generated annual review in each, and the example D-3 rule. EMAIL sees the Approval cases and becomes OTAAI's D-2 when their HR fields are empty (it says so). Prompts for the demo users' password. Refused when `APP_ENV=production` |
 | `flask scca reset-demo` | Delete the demo SCCAs and `DEMO-` applications (the demo users stay) |
 
 ## API reference
@@ -564,21 +564,30 @@ Long SCCA text (descriptions, justifications, workarounds, gap notes, comments, 
 
 ### Monitoring
 
-Counts **applications**, each by its latest SCCA (same application = same code, or the same name without a code). With `scca.monitor` (BCM, management) over every SCCA; everyone else sees the SCCAs they assess, contribute to or sign (`Filters.scope`, from `access.visible_to`). Filters (all views): assessment-date period, category, status (the application's state: has a final SCCA, or an open draft / approval), the application owner's department, search. Each overview card is the total of the view it opens.
+Counts **applications**, each by its latest SCCA (same application = same code, or the same name without a code). With `scca.monitor` (BCM, management) over every SCCA; everyone else sees the SCCAs they assess, contribute to or sign (`Filters.scope`, from `access.visible_to`), and Renewals also shows the applications their access scope opens (below). Filters (all views): assessment-date period, category, status (the application's state: has a final SCCA, or an open draft / approval), the application owner's Directorate, Sub Directorate, Division and Department (`GET /api/scca/monitoring/org-values`), search. Each overview card is the total of the view it opens. Every list takes `per_page` 10–100 (default 20).
 
 - **Overview**: applications assessed, in approval, drafts, overdue renewals, due in 90 days, stuck approvals (waiting ≥ the escalation threshold); applications by final category; SCCAs finalised per month (last 12 months by default).
-- **Renewals**: applications whose latest final SCCA is due within 90 days or overdue, with the renewal's status. `bucket=overdue|due_30|due_90` lists one bucket (the KPI cards); `counts` always covers all three.
-- **Register**: one row per application with its latest final SCCA, renewal date, open SCCA and history.
+- **Renewals**: applications whose latest final SCCA is due within 90 days or overdue, with the renewal's status, owner, assessor and contributor. `bucket=overdue|due_30|due_90` lists one bucket (the KPI cards); `counts` always covers all three. Each row has `can_generate`.
+- **Generate annual review** (`POST /api/scca/monitoring/renewals/generate`, `scca.create`; `services/scca/renewals.py`): one or many last final SCCAs and one contributor. The caller becomes the assessor of each new draft (`renewal_of` = the last final); the contributor is a user of the access rules' contributor levels (D-2 by default, `GET .../renewals/contributors`), from any directorate, not the caller. Allowed for BCM, for users an access rule lets generate for the application, and for the last final's editors. An application with an open SCCA is skipped; the answer is `{created, skipped, refused}`. The assessor and contributor are emailed; logged as `scca.renewal_generated`.
+- **Register**: one row per application with its latest final SCCA, renewal date, open SCCA, owner, assessor, contributor and directorate. **SCCA(s)** (`GET /api/scca/monitoring/application-sccas?key=`, `.xlsx` → `SCCA-<code>-history.xlsx`) lists every SCCA of the application, the latest final marked *current* and the earlier finals *replaced*.
 - **Bottlenecks**: every SCCA in approval by working days waiting, plus the average working days per sign-off step: from when the step became current (submit, the previous approval, or a reassign) to its approval, counted to the second on weekdays (`workdays.working_time`), over the approvals in the period (default the last 12 months).
 - **Export**: `GET /api/scca/monitoring/{register|renewals|bottlenecks}.xlsx` with the same filters, all rows.
 
-The application owner's department comes from `scca_assessments.application_owner_user_id`, set when the owner's name (or email) matches exactly one active user.
+The application owner's department comes from `scca_assessments.application_owner_user_id`, set when the owner's name (or email) matches exactly one active user. A final SCCA also sets `applications.directorate` from the owner's directorate (BCM can edit it in Administration > Applications).
+
+### User master and access scope
+
+- **User master** (`users`): NIP (`employee_id`, unique), Directorate, Sub Directorate, Group, Division, Organization level (`org_level`, e.g. D-2), town, province and the direct supervisor (DS NIP / name / email, linked to `supervisor_id` by NIP). **Administration > Users > Import from HR file** (`POST /api/admin/users/import`, `?dry_run=1` previews; `services/auth/hr_import.py`) reads the HR export (.xlsx or .csv): rows match on NIP then email; a row without an email is skipped; new people get no role and no invitation; roles and passwords never change; supervisors are linked after every row; audited as `admin.users_imported`. LDAP will fill the same columns later. Sign-off rows take the designation from Job Name and the sub-directorate from Sub Directorate. With *Also email the approver's direct supervisor* on (default), an escalation also goes to the supervisor.
+- **Reason rules** (everyone, BCM too; `services/scca/scope.py`): an **Annual review** can be started at any time for an active application with a final SCCA and no open SCCA, and links `renewal_of` to the latest final. A **System change** also needs the renewal not to be overdue. The server refuses anything else with `422` on `application_id`; `GET /api/scca/applications?reason=` marks each application `available` with a `problem`.
+- **Access scope** (SCCA configuration > Access scope; `scca_access_rules`, `GET/POST /api/admin/settings/scca/access-rules`, `PUT/DELETE .../{id}`, `GET .../check?user_id=`; audited as `scca.access_rule_changed`): outside BCM (`scca.view_all` or `scca.approval.manage`), a user picks applications for an Annual review or a System change, sees Renewals rows, sees generated annual reviews in Manage (read-only, `my_role: directorate`) and generates, only for the applications an active rule opens to them. A rule covers organization levels or named users (named users need *Valid until*), the user's own directorate or picked directorates, reasons, categories, renewal statuses (Annual review only: overdue, due in 30, due in 31–90 days, active), whether they can generate and the contributor levels. The migration seeds *Directorate heads*: D-1 and D-2, own directorate, both reasons, generate. The last active rule can't be deleted or deactivated.
 
 ### Manage and Start renewal
 
 Manage is for **drafts**: the frontend lists `GET /api/scca/assessments?mine=1&status=draft` (the SCCAs the user assesses or contributes to, including rejected ones), with `my_role` and a `next_step` ("Rate all 18 questions", …). Once submitted, an SCCA is followed in Approval and Monitoring. `needs_action=1` (still accepted) keeps drafts and final SCCAs whose renewal is due within 90 days with none started.
 
-**Start renewal** (on the SCCA in Monitoring; `POST /api/scca/assessments/{id}/renew`, `scca.create`, assessor or contributor of a final SCCA, from 90 days before its renewal date) copies the application tab, the 18 ratings and justifications, interdependencies, recovery values, contributor and sign-off users into a new draft linked by `renewal_of_id` (reason Annual review, assessment date today). Not copied: decisions, comments, the override. Refused with `409` and `open_id` while the application has an open SCCA.
+The list (`per_page` default 20) has the assessor, `renewal_of` and, for generated annual reviews the user's access scope opens, `my_role: directorate`.
+
+**Start renewal** (on the SCCA in Monitoring; `POST /api/scca/assessments/{id}/renew`, `scca.create`, assessor or contributor of the application's latest final SCCA, at any time) copies the application tab, the 18 ratings and justifications, interdependencies, recovery values, contributor and sign-off users into a new draft linked by `renewal_of_id` (reason Annual review, assessment date today). Not copied: decisions, comments, the override. Refused with `409` and `open_id` while the application has an open SCCA.
 
 ### Approval: inbox, history, BCM board
 
@@ -697,6 +706,11 @@ The migrations load V4.2 from `migrations/data/scca_formula_v4_2.json` (`7c2f5a1
 | `GET` | `/api/scca/approvals/inbox` · `/upcoming` · `/history` | My inbox, coming up, my decision history |
 | `GET` | `/api/scca/approvals/board` | BCM board (`scca.approval.manage`) |
 | `POST` | `/api/scca/assessments/{id}/nudge` · `/reassign` · `/approve-on-behalf` | BCM actions (`scca.approval.manage`) |
+| `POST` | `/api/scca/approvals/nudge` | BCM board > Send reminder (n): `{sent, skipped, failed}` |
+| `POST` · `GET` | `/api/scca/monitoring/renewals/generate` · `/renewals/contributors` | Generate annual review and its contributor picker (`scca.create`) |
+| `GET` | `/api/scca/monitoring/application-sccas` (`.xlsx`) · `/org-values` | Register > SCCA(s); the org filters |
+| `GET`, `POST`, `PUT`, `DELETE` | `/api/admin/settings/scca/access-rules` (`/{id}`, `/check`) | Access scope rules |
+| `GET` · `POST` | `/api/admin/users/org-values` · `/api/admin/users/import` | User org values; Import from HR file |
 | `GET` | `/api/scca/assessments/{id}/attachments/{aid}` | Download evidence (anyone who can open the SCCA) |
 | `GET` | `/api/scca/monitoring/overview` · `/renewals` · `/register` · `/bottlenecks` · `/departments` | Monitoring (`scca.access`, scoped; all with `scca.monitor`) |
 | `GET` | `/api/scca/monitoring/{view}.xlsx` | Excel export of a Monitoring view |
