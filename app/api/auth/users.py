@@ -157,11 +157,13 @@ def my_profile():
         org_level=user.org_level,
         city=user.city,
         province=user.province,
+        supervisor_nip=user.supervisor_nip,
+        supervisor_name=user.supervisor_name,
+        supervisor_email=user.supervisor_email,
+        # The direct supervisor's BCM Tools account, linked when a user has the DS NIP.
         supervisor=(
-            {"id": user.supervisor.id, "name": user.supervisor.name}
+            {"id": user.supervisor.id, "name": user.supervisor.name, "email": user.supervisor.email}
             if user.supervisor
-            else {"name": user.supervisor_name, "email": user.supervisor_email}
-            if user.supervisor_name or user.supervisor_email
             else None
         ),
         auth_provider=user.auth_provider,

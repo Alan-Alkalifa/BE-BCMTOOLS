@@ -5422,6 +5422,24 @@ components:
         mobile_phone: { type: string, nullable: true }
         business_phones: { type: array, items: { type: string } }
         preferred_language: { type: string, nullable: true }
+        directorate: { type: string, nullable: true }
+        sub_directorate: { type: string, nullable: true }
+        org_group: { type: string, nullable: true, description: Group }
+        division: { type: string, nullable: true }
+        org_level: { type: string, nullable: true, example: D-2 }
+        city: { type: string, nullable: true, description: Town or city }
+        province: { type: string, nullable: true }
+        supervisor_nip: { type: string, nullable: true, description: DS NIP }
+        supervisor_name: { type: string, nullable: true, description: DS name }
+        supervisor_email: { type: string, nullable: true, description: Email DS }
+        supervisor:
+          type: object
+          nullable: true
+          description: The direct supervisor's account, when a user has the DS NIP.
+          properties:
+            id: { type: integer }
+            name: { type: string }
+            email: { type: string, nullable: true }
         auth_provider: { type: string, enum: [local, ldap] }
         roles:
           type: array
