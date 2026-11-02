@@ -219,3 +219,23 @@ def overdue_notice(
         extra,
         related=assessment,
     )
+
+
+def annual_review_generated(assessment: RaAssessment, actor: User | None) -> bool:
+    """Monitoring > Renewals > Generate annual review: to the new draft's LIC (who generated
+    it) and LICOM, as SCCA tells its assessor and contributor."""
+    body = mail.layout(
+        f"Annual review started: {_title(assessment)}",
+        f"<p>{_who(actor, 'BCM')} started the annual review of this building from its last final"
+        " RA. The details, team, ratings and signers were copied: check each one and change"
+        " anything that is different now, then submit it for approval.</p>" + _details(assessment),
+        _link(assessment, "manage"),
+        "Open the draft",
+    )
+    return _send(
+        [assessment.lic_user, assessment.licom_user],
+        f"Annual review started: {_title(assessment)}",
+        body,
+        actor=actor,
+        related=assessment,
+    )

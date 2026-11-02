@@ -5,7 +5,9 @@ from flask import abort, jsonify, request
 
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
-from ...models.ra import LOCATION_APPROVAL_STATUSES
+from ...extensions import db
+from ...models import RaLocation, User
+from ...models.ra import LOCATION_APPROVAL_STATUSES, SCOPED_REASONS
 from ...schemas.ra import (
     CallTreeIn,
     ContactsIn,
@@ -16,7 +18,7 @@ from ...schemas.ra import (
     RecoveryTeamIn,
     RejectIn,
 )
-from ...services.ra import locations, regions
+from ...services.ra import locations, regions, scope
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE, APPROVE
 from .. import api_bp
 from .common import (
@@ -72,6 +74,41 @@ def ra_list_locations():
         total=page.total,
         pages=page.pages,
     )
+
+
+@api_bp.get("/ra/org-values")
+@require_permission(*ANY_ACCESS)
+def ra_org_values():
+    """Directorates, sub directorates, divisions and departments for a building's organization:
+    the user master's HR values and those already on locations."""
+
+    def distinct(*columns) -> list[str]:
+        values = set()
+        for column in columns:
+            values |= set(
+                db.session.scalars(db.select(column).where(column.is_not(None)).distinct())
+            )
+        return sorted(value for value in values if value)
+
+    return jsonify(
+        directorates=distinct(User.directorate, RaLocation.directorate),
+        sub_directorates=distinct(User.sub_directorate, RaLocation.sub_directorate),
+        divisions=distinct(User.division, RaLocation.division),
+        departments=distinct(User.department, RaLocation.department),
+    )
+
+
+@api_bp.get("/ra/locations/scope")
+@require_permission(*ANY_ACCESS)
+def ra_location_scope():
+    """New assessment: the locations of the side the access scope opens to the user for an
+    Annual review or a Structural change (`all`: every one, for BCM; New building: all)."""
+    kind = require_kind(kind_arg())
+    reason = request.args.get("reason")
+    if reason not in SCOPED_REASONS:
+        return jsonify(all=True, ids=[])
+    ids = scope.scoped_location_ids(current_user(), current_permissions(), kind, reason)
+    return jsonify(all=ids is None, ids=sorted(ids or []))
 
 
 @api_bp.get("/ra/regions")

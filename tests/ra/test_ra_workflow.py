@@ -32,6 +32,12 @@ def ra(signed_in):
     return signed_in
 
 
+def watching(client):
+    """Alan as BCM management too (ra.monitor): Monitoring shows every RA of the side."""
+    sign_in(client, ALAN, roles=("bcm_user", "bcm_management"))
+    return client
+
+
 def approve_all(client, assessment):
     for person in (ALAN, RINA, BUDI, DEWI):
         assert act(as_user(client, person), assessment, "approve").status_code == 200
@@ -67,7 +73,7 @@ def portfolio(ra):
 
 
 def test_overview(ra, portfolio):
-    data = ra.get(f"{MONITORING}/overview").json
+    data = watching(ra).get(f"{MONITORING}/overview").json
     assert data["cards"] == {
         "locations": 4,
         "assessed": 1,
@@ -102,7 +108,7 @@ def test_renewals(ra, portfolio):
 
 
 def test_register_and_filters(ra, portfolio):
-    rows = ra.get(f"{MONITORING}/register").json
+    rows = watching(ra).get(f"{MONITORING}/register").json
     assert rows["total"] == 4
     assert [row["location"]["name"] for row in rows["items"]] == [
         "Graha",
@@ -210,7 +216,7 @@ def test_step_averages(ra, portfolio):
 
 
 def test_excel_exports(ra, portfolio):
-    response = ra.get(f"{MONITORING}/register.xlsx?state=none")
+    response = watching(ra).get(f"{MONITORING}/register.xlsx?state=none")
     assert response.status_code == 200
     assert response.mimetype.endswith("spreadsheetml.sheet")
     assert "ra_register_head_office_all_all.xlsx" in response.headers["Content-Disposition"]
@@ -219,8 +225,9 @@ def test_excel_exports(ra, portfolio):
     assert sheet["A2"].value == "Filters: Status none"
     headers = [cell.value for cell in sheet[5]]
     assert headers == [
-        "Building ID", "Building", "Region", "RA", "Period", "Reason", "Assessment date",
-        "Status", "Waiting for", "Highest residual", "Final on", "Renewal date", "Assessor",
+        "Building ID", "Building", "Region", "Directorate", "Sub Directorate", "Division",
+        "Department", "RA", "Period", "Reason", "Assessment date", "Status", "Waiting for",
+        "Highest residual", "Final on", "Renewal date", "Assessor", "LICOM",
     ]  # fmt: skip
     assert "RAs" not in headers
     assert [sheet.cell(row, 2).value for row in range(6, sheet.max_row + 1)] == [
@@ -230,7 +237,8 @@ def test_excel_exports(ra, portfolio):
     ]
     assert all(sheet.cell(row, 1).value.startswith("RA-HQ-") for row in range(6, sheet.max_row + 1))
     # Statuses in SCCA's words; a building without an RA is one row with the RA left empty.
-    assert [sheet.cell(row, 8).value for row in range(6, 9)] == ["In approval", "Draft", None]
+    assert [sheet.cell(row, 12).value for row in range(6, 9)] == ["In approval", "Draft", None]
+    assert sheet.cell(6, 4).value == "OPS"  # the Directorate column
 
     # The ticked buildings only, with every RA of each: Griya's final RA and its renewal draft.
     griya = portfolio["approved"]["location"]["id"]
@@ -238,15 +246,15 @@ def test_excel_exports(ra, portfolio):
     sheet = openpyxl.load_workbook(io.BytesIO(picked.data)).active
     assert sheet["A2"].value == "Filters: 1 selected"
     rows = [[cell.value for cell in row] for row in sheet.iter_rows(min_row=6)]
-    assert [(row[1], row[3], row[7]) for row in rows] == [
+    assert [(row[1], row[7], row[11]) for row in rows] == [
         ("Griya", portfolio["renewal"]["ref_no"], "Draft"),
         ("Griya", portfolio["approved"]["ref_no"], "Final"),
     ]
     # Dates are Excel dates, not text.
     final = rows[1]
-    assert isinstance(final[6], datetime) and isinstance(final[10], datetime)
-    assert isinstance(final[11], datetime)
-    assert sheet.cell(7, 7).number_format == "d mmm yyyy"
+    assert isinstance(final[10], datetime) and isinstance(final[14], datetime)
+    assert isinstance(final[15], datetime)
+    assert sheet.cell(7, 11).number_format == "d mmm yyyy"
     stuck = openpyxl.load_workbook(io.BytesIO(ra.get(f"{MONITORING}/bottlenecks.xlsx").data))
     assert stuck.active["A6"].value == portfolio["pending"]["ref_no"]
     renewals = ra.get(f"{MONITORING}/renewals.xlsx")

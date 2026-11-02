@@ -1,5 +1,6 @@
 """RA request bodies: locations, assessments, crisis events and the playbook."""
 
+from .access import AccessRuleIn, GenerateIn
 from .assessment import (
     ApproveIn,
     AssessmentCreate,
@@ -49,6 +50,8 @@ from .location import (
 )
 
 __all__ = [
+    "AccessRuleIn",
+    "GenerateIn",
     "ApproveIn",
     "ChangeSignerIn",
     "AssessmentCreate",

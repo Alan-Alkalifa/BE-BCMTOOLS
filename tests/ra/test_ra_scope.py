@@ -1,0 +1,298 @@
+"""RA access scope and Monitoring like SCCA's: the rules (RA configuration > Access scope), who
+may pick a location for an Annual review, what Monitoring shows outside BCM, the organization
+filters, List > RA(s) and Renewals > Generate annual review."""
+
+import io
+from datetime import date, timedelta
+
+import openpyxl
+import pytest
+
+from app.extensions import db
+from app.models import AuditEvent, RaAccessRule, RaAssessment, User
+from tests.conftest import ALAN, RINA, make_user, sign_in
+from tests.ra.ra_seed import ADDRESS, open_ra_scope, seed_ra_formula
+from tests.ra.test_ra_api import ASSESSMENTS, create_location
+from tests.ra.test_ra_signoff import act, assign, complete_assessment, ho_signers
+from tests.ra.test_ra_workflow import approve_all, set_due, watching
+
+MONITORING = "/api/ra/monitoring"
+RULES = "/api/admin/ra-config/access-rules"
+OUT_OF_SCOPE = "is outside your access scope (RA configuration > Access scope)."
+# Takes part in no test RA (Rina signs them all, see ho_signers).
+NINA = {"email": "nina@example.co.id", "name": "Nina"}
+
+
+def alan_id() -> int:
+    return db.session.scalars(db.select(User.id).filter_by(username=ALAN["email"])).one()
+
+
+@pytest.fixture
+def ra(signed_in, monkeypatch):
+    from app.services.ra import notifications
+
+    monkeypatch.setattr(notifications.mail, "send", lambda *args, **kw: True)
+    seed_ra_formula()
+    seed_ra_formula("branch")
+    return signed_in
+
+
+def final_ra(client, name="Griya", due_in=20, **location):
+    """A building with a final RA due in `due_in` days, made by Alan (its LIC)."""
+    building = create_location(client, name=name, **location)
+    assessment = complete_assessment(client, location_id=building["id"])
+    assign(client, assessment, ho_signers())
+    act(client, assessment, "submit")
+    approve_all(client, assessment)
+    set_due(assessment["id"], date.today() + timedelta(days=due_in))
+    return building, assessment
+
+
+def test_access_rules_are_managed_like_sccas(ra):
+    sign_in(ra, ALAN, roles=("bcm_admin",))
+    data = ra.get(RULES).json
+    assert [rule["name"] for rule in data["items"]] == ["Directorate heads"]
+    default = data["items"][0]
+    assert (default["levels"], default["kinds"], default["can_generate"]) == (
+        ["D-1", "D-2"], [], True
+    )  # fmt: skip
+    assert [item["code"] for item in data["options"]["reasons"]] == [
+        "annual_review", "structural_change"
+    ]  # fmt: skip
+    assert {"code": "branch", "label": "Branches"} in data["options"]["kinds"]
+    assert "OPS" in data["options"]["directorates"]
+
+    rina = make_user(RINA, roles=("bcm_user",))
+    body = {"name": "Stand-in", "reasons": ["annual_review"], "user_ids": [rina.id]}
+    assert ra.post(RULES, json=body).json["details"] == {
+        "valid_until": "A rule for named users needs a Valid until date."
+    }
+    created = ra.post(RULES, json={**body, "valid_until": "2026-12-31", "kinds": ["branch"]})
+    assert created.status_code == 201, created.json
+    rule = created.json
+    assert rule["users"] == [{"id": rina.id, "name": RINA["name"]}]
+    wrong = ra.post(RULES, json={**body, "reasons": ["new_building"], "valid_until": "2026-12-31"})
+    assert "reasons" in wrong.json["details"]
+
+    updated = ra.put(f"{RULES}/{rule['id']}", json={**body, "valid_until": "2027-01-31"})
+    assert updated.json["valid_until"] == "2027-01-31"
+    events = db.session.scalars(db.select(AuditEvent).filter_by(event="ra.access_rule_changed"))
+    assert [event.detail["action"] for event in events] == ["created", "updated"]
+
+    # The last active rule stays.
+    assert ra.delete(f"{RULES}/{rule['id']}").status_code == 204
+    only = data["items"][0]["id"]
+    assert ra.delete(f"{RULES}/{only}").json["details"] == {
+        "rule": "Keep at least one active rule."
+    }
+
+    # Check a user: Alan (D-2 of OPS) is in the default rule.
+    checked = ra.get(f"{RULES}/check", query_string={"user_id": alan_id()}).json
+    assert [item["name"] for item in checked["rules"]] == ["Directorate heads"]
+    assert checked["can_generate"] is True
+
+    # A BCM user reads nothing here.
+    sign_in(ra, RINA, roles=("bcm_user",))
+    assert ra.get(RULES).status_code == 403
+
+
+def test_an_annual_review_picks_a_location_the_scope_opens(ra):
+    building, final = final_ra(ra)
+    rina_id = make_user(RINA, roles=("bcm_user",)).id
+    body = {
+        "location_id": building["id"],
+        "period_year": 2026,
+        "assessment_date": "2026-03-02",
+        "reason": "annual_review",
+        "licom_user_id": rina_id,
+        "lic_phone": "0812",
+        "licom_phone": "0813",
+    }
+    # Rina has no organization level: no rule opens the building to her.
+    sign_in(ra, RINA, roles=("bcm_user",))
+    refused = ra.post(ASSESSMENTS, json=body)
+    assert refused.json["details"] == {"location_id": f"Griya {OUT_OF_SCOPE}"}
+    scoped = ra.get("/api/ra/locations/scope", query_string={"reason": "annual_review"}).json
+    assert scoped == {"all": False, "ids": []}
+    # New building is not scoped.
+    assert (
+        ra.get("/api/ra/locations/scope", query_string={"reason": "new_building"}).json["all"]
+        is True
+    )
+
+    # A D-2 of another directorate is still out; of the building's directorate, in.
+    open_ra_scope(RINA, directorate="FIN")
+    assert ra.post(ASSESSMENTS, json=body).status_code == 422
+    open_ra_scope(RINA)
+    scoped = ra.get("/api/ra/locations/scope", query_string={"reason": "annual_review"}).json
+    assert scoped["ids"] == [building["id"]]
+    made = ra.post(ASSESSMENTS, json=body)
+    assert made.status_code == 201, made.json
+
+    # BCM (ra.monitor) works on every location.
+    db.session.delete(db.session.get(RaAssessment, made.json["id"]))
+    db.session.get(User, rina_id).org_level = None
+    db.session.commit()
+    sign_in(ra, RINA, roles=("bcm_user", "bcm_management"))
+    assert (
+        ra.get("/api/ra/locations/scope", query_string={"reason": "annual_review"}).json["all"]
+        is True
+    )
+    assert ra.post(ASSESSMENTS, json=body).status_code == 201
+
+
+def test_monitoring_outside_bcm_shows_my_ras_and_my_scope(ra):
+    final_ra(ra, name="Griya")
+    other, _ = final_ra(ra, name="Graha", directorate="FIN")
+    create_location(ra, name="Sentraya")
+    nina = make_user(NINA, roles=("bcm_user",))
+
+    # BCM sees every building.
+    names = [
+        row["location"]["name"] for row in watching(ra).get(f"{MONITORING}/register").json["items"]
+    ]  # noqa: E501
+    assert names == ["Graha", "Griya", "Sentraya"]
+
+    # Nina takes part in no RA: nothing in the List; Renewals shows what her scope opens.
+    sign_in(ra, NINA, roles=("bcm_user",))
+    assert ra.get(f"{MONITORING}/register").json["total"] == 0
+    assert ra.get(f"{MONITORING}/renewals").json["total"] == 0
+    open_ra_scope(NINA)
+    rows = ra.get(f"{MONITORING}/renewals").json["items"]
+    assert [row["location"]["name"] for row in rows] == ["Griya"]
+    assert ra.get(f"{MONITORING}/register").json["total"] == 0
+
+    # She signs Graha's RA: it is hers to see in the List and in Approval.
+    signoff = db.session.scalars(db.select(RaAssessment).filter_by(location_id=other["id"])).first()
+    signoff.signoffs[0].signer_id = nina.id
+    db.session.commit()
+    names = [row["location"]["name"] for row in ra.get(f"{MONITORING}/register").json["items"]]
+    assert names == ["Graha"]
+
+
+def test_organization_on_buildings_and_in_the_filters(ra):
+    building = create_location(
+        ra, name="Griya", sub_directorate="Ops Support", division="GA", department="Facilities"
+    )
+    assert (building["directorate"], building["division"], building["department"]) == (
+        "OPS", "GA", "Facilities"
+    )  # fmt: skip
+    create_location(ra, name="Graha", directorate="FIN", division="Treasury")
+    # A branch's Sub Directorate is its region.
+    branch = ra.post(
+        "/api/ra/locations",
+        json={**ADDRESS, "kind": "branch", "name": "KCP Bogor", "region": "Region Jabar"},
+    ).json
+    assert branch["sub_directorate"] == "Region Jabar"
+
+    client = watching(ra)
+    values = client.get(f"{MONITORING}/org-values").json
+    assert values["directorates"] == ["FIN", "OPS"]
+    assert values["divisions"] == ["GA", "Treasury"]
+    rows = client.get(f"{MONITORING}/register", query_string={"directorate": "FIN"}).json
+    assert [row["location"]["name"] for row in rows["items"]] == ["Graha"]
+    assert rows["items"][0]["location"]["division"] == "Treasury"
+    rows = client.get(f"{MONITORING}/register", query_string={"department": "Facilities"}).json
+    assert [row["location"]["name"] for row in rows["items"]] == ["Griya"]
+    sheet = openpyxl.load_workbook(
+        io.BytesIO(client.get(f"{MONITORING}/register.xlsx?directorate=FIN").data)
+    ).active
+    assert sheet["A2"].value == "Filters: Directorate FIN"
+    # The building form's lists: the user master's values and the buildings'.
+    form = ra.get("/api/ra/org-values").json
+    assert {"OPS", "FIN"} <= set(form["directorates"]) and "Facilities" in form["departments"]
+
+
+def test_location_ras_lists_every_ra_with_the_current_one(ra):
+    building, final = final_ra(ra)
+    draft = ra.post(
+        ASSESSMENTS,
+        json={
+            "location_id": building["id"],
+            "period_year": 2026,
+            "assessment_date": "2026-03-02",
+            "reason": "annual_review",
+            "copy_from_id": final["id"],
+        },
+    ).json
+    client = watching(ra)
+    data = client.get(f"{MONITORING}/location-ras", query_string={"location_id": building["id"]})
+    rows = data.json["items"]
+    assert [(row["id"], row["mark"]) for row in rows] == [
+        (draft["id"], None),
+        (final["id"], "current"),
+    ]  # noqa: E501
+    assert rows[1]["assessor"] == ALAN["name"] and rows[1]["licom"]
+    exported = client.get(f"{MONITORING}/location-ras.xlsx?location_id={building['id']}")
+    assert exported.status_code == 200
+    assert f"{building['code']}-RA-history.xlsx" in exported.headers["Content-Disposition"]
+    sheet = openpyxl.load_workbook(io.BytesIO(exported.data)).active
+    assert [sheet.cell(6, 1).value, sheet.cell(7, 10).value] == [draft["ref_no"], "Current"]
+    assert client.get(f"{MONITORING}/location-ras").status_code == 422
+
+
+def test_generate_annual_reviews_from_renewals(ra):
+    griya, griya_final = final_ra(ra, name="Griya")
+    graha, graha_final = final_ra(ra, name="Graha", directorate="FIN")
+    rows = {row["location"]["name"]: row for row in ra.get(f"{MONITORING}/renewals").json["items"]}
+    # Alan made both final RAs, so he may renew both, his scope or not.
+    assert rows["Griya"]["can_generate"] is True and rows["Graha"]["can_generate"] is True
+    assert rows["Griya"]["renewal_status"] == "not_started"
+    assert rows["Griya"]["licom"] and rows["Griya"]["location"]["directorate"] == "OPS"
+
+    # Nina, a D-2 of OPS, may generate Griya's (her scope) but not Graha's.
+    make_user(NINA, roles=("bcm_user",), mobile_phone="0815-5555-6666")
+    open_ra_scope(NINA)
+    sign_in(ra, NINA, roles=("bcm_user",))
+    rows = {row["location"]["name"]: row for row in ra.get(f"{MONITORING}/renewals").json["items"]}
+    assert set(rows) == {"Griya"} and rows["Griya"]["can_generate"] is True
+    result = ra.post(
+        f"{MONITORING}/renewals/generate",
+        json={"assessment_ids": [griya_final["id"], graha_final["id"], 999]},
+    ).json
+    assert [row["renews"] for row in result["created"]] == [griya_final["ref_no"]]
+    assert [row["reason"] for row in result["refused"]] == [
+        "Outside your access scope (RA configuration > Access scope).",
+        "Not a final RA.",
+    ]
+    draft = ra.get(f"{ASSESSMENTS}/{result['created'][0]['id']}").json
+    # Nina generated it: she is its assessor and LIC; the LICOM and ratings came along.
+    assert (draft["created_by"], draft["lic_name"], draft["lic_phone"]) == (
+        NINA["name"], NINA["name"], "0815-5555-6666"
+    )  # fmt: skip
+    assert (draft["reason"], draft["status"]) == ("annual_review", "draft")
+    licom = db.session.get(RaAssessment, griya_final["id"]).licom_user_id
+    assert draft["licom_user"]["id"] == licom
+    assert len(draft["ratings"]) == 33
+    assert (
+        db.session.scalars(db.select(AuditEvent).filter_by(event="ra.renewal_generated"))
+        .one()
+        .detail["renews"]
+        == griya_final["ref_no"]
+    )
+
+    # Generated once: the next try skips it (an RA is open), and the row can't generate.
+    again = ra.post(f"{MONITORING}/renewals/generate", json={"assessment_ids": [griya_final["id"]]})
+    assert again.json["skipped"][0]["open_ref_no"] == draft["ref_no"]
+    row = ra.get(f"{MONITORING}/renewals").json["items"][0]
+    assert (row["renewal_status"], row["can_generate"]) == ("draft", False)
+
+    # Without a mobile number, the new LIC can't be set: refused, saying why.
+    sign_in(ra, ALAN, roles=("bcm_admin",))
+    db.session.get(User, alan_id()).mobile_phone = None
+    db.session.get(RaAssessment, graha_final["id"]).lic_user_id = make_user(NINA, roles=None).id
+    db.session.commit()
+    refused = ra.post(
+        f"{MONITORING}/renewals/generate", json={"assessment_ids": [graha_final["id"]]}
+    )  # noqa: E501
+    assert "no mobile number" in refused.json["refused"][0]["reason"]
+    # Viewers can't generate.
+    sign_in(ra, NINA, roles=("viewer",))
+    assert (
+        ra.post(f"{MONITORING}/renewals/generate", json={"assessment_ids": [1]}).status_code == 403
+    )
+
+
+def test_the_default_rule_is_seeded(ra):
+    rule = db.session.scalars(db.select(RaAccessRule)).one()
+    assert rule.reasons == ["annual_review", "structural_change"] and rule.can_generate

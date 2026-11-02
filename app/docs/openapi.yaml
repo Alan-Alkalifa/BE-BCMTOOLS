@@ -2991,6 +2991,110 @@ paths:
         "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/ra-config/access-rules:
+    get:
+      tags: [Administration]
+      summary: RA access scope rules
+      description: |
+        Needs `ra.config.view`. As SCCA's Access scope: outside BCM (`ra.monitor` /
+        `ra.manage`), a user picks a location for an Annual review or a Structural change, sees
+        its Renewals row and generates its annual review only when an active rule opens it to
+        them. A rule covers organization levels or named users (named users need `valid_until`),
+        the user's own directorate or picked `directorates`, `kinds` (head office, branch; empty:
+        both), `reasons`, `renewal_statuses` (Annual review only) and `can_generate`. `options`
+        lists the choices. `POST`, `PUT /{id}`, `DELETE /{id}` need `ra.config.manage`; each
+        change is logged as `ra.access_rule_changed`; the last active rule can't be deleted or
+        deactivated. `GET .../check?user_id=` says which rules match a user and how many
+        locations they open per reason.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/RaAccessRule" } }
+                  options: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Add an RA access scope rule
+      description: "Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RaAccessRule" }
+      responses:
+        "201": { description: Created. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/access-rules/{rule_id}:
+    parameters:
+      - { name: rule_id, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [Administration]
+      summary: Change an RA access scope rule
+      description: "Needs `ra.config.manage`. Logged as `ra.access_rule_changed` with what changed."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RaAccessRule" }
+      responses:
+        "200": { description: OK. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Delete an RA access scope rule
+      description: "Needs `ra.config.manage`. The last active rule can't be deleted (422)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/access-rules/check:
+    get:
+      tags: [Administration]
+      summary: Check a user against the RA access scope
+      description: "Needs `ra.config.view`. The rules that match the user, whether they can generate, and how many locations each reason opens to them."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: user_id, in: query, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/admin/ra-config/settings:
     get:
       tags: [Administration]
@@ -3791,6 +3895,43 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "422":
           $ref: "#/components/responses/ValidationFailed"
+
+  /api/ra/org-values:
+    get:
+      tags: [RA locations]
+      summary: Organization values for a building's Directorate, Sub Directorate, Division and Department
+      description: The user master's HR values and those already on locations.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /api/ra/locations/scope:
+    get:
+      tags: [RA locations]
+      summary: The locations the access scope opens to the user for a reason
+      description: "New assessment: `all` is true for BCM (`ra.monitor` / `ra.manage`) and for New building; otherwise `ids` are the locations an access rule opens for an Annual review or a Structural change."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: reason, in: query, schema: { type: string, enum: [annual_review, new_building, structural_change] } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  all: { type: boolean }
+                  ids: { type: array, items: { type: integer } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
 
   /api/ra/regions:
     get:
@@ -4624,6 +4765,10 @@ paths:
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, description: "Building name or ID (RA-HQ-0001), region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
+        - { name: directorate, in: query, description: "The location's Directorate (GET /api/ra/monitoring/org-values).", schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: division, in: query, schema: { type: string } }
+        - { name: department, in: query, schema: { type: string } }
         - { name: reason, in: query, description: "Reason of the building's RA in force or the one being worked on.", schema: { type: string, enum: [annual_review, new_building, structural_change] } }
         - name: level
           in: query
@@ -4648,7 +4793,12 @@ paths:
     get:
       tags: [RA monitoring and approval]
       summary: Locations whose RA in force is overdue or due within 90 days
-      description: Soonest first, with `counts` per bucket (`overdue`, `due_30`, `due_90`).
+      description: |
+        Soonest first, with `counts` per bucket (`overdue`, `due_30`, `due_90`). As SCCA's:
+        with `ra.monitor` / `ra.manage` (RA Branch: the ra_branch ones) every location of the
+        side; otherwise the locations of the RAs the user makes, is the LIC or LICOM of or
+        signs, and those their access scope opens for an Annual review. Each row has
+        `renewal_status` (the open RA's status, or `not_started`) and `can_generate`.
       security:
         - sessionCookie: []
       parameters:
@@ -4657,6 +4807,10 @@ paths:
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, description: "Building name or ID (RA-HQ-0001), region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
+        - { name: directorate, in: query, description: "The location's Directorate (GET /api/ra/monitoring/org-values).", schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: division, in: query, schema: { type: string } }
+        - { name: department, in: query, schema: { type: string } }
         - { name: reason, in: query, description: "Reason of the building's RA in force or the one being worked on.", schema: { type: string, enum: [annual_review, new_building, structural_change] } }
         - name: level
           in: query
@@ -4696,6 +4850,10 @@ paths:
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, description: "Building name or ID (RA-HQ-0001), region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
+        - { name: directorate, in: query, description: "The location's Directorate (GET /api/ra/monitoring/org-values).", schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: division, in: query, schema: { type: string } }
+        - { name: department, in: query, schema: { type: string } }
         - { name: reason, in: query, description: "Reason of the building's RA in force or the one being worked on.", schema: { type: string, enum: [annual_review, new_building, structural_change] } }
         - name: level
           in: query
@@ -4825,6 +4983,88 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /api/ra/monitoring/renewals/generate:
+    post:
+      tags: [RA monitoring and approval]
+      summary: Generate annual review (one or many last final RAs)
+      description: |
+        Needs `ra.edit` (RA Branch: `ra_branch.edit`). For each last final RA, a new Annual
+        review draft copying it (details, LICOM, ratings, signers), dated today; the caller is
+        its assessor and so its LIC (their own mobile number unless they were its LIC). Allowed
+        for BCM (`ra.monitor` / `ra.manage`), the users an access rule lets generate for the
+        location, and the last final's assessor or LIC. A location with an open RA is skipped.
+        The new draft's LIC and LICOM are emailed; logged as `ra.renewal_generated`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assessment_ids]
+              properties:
+                assessment_ids: { type: array, minItems: 1, maxItems: 100, items: { type: integer } }
+      responses:
+        "200":
+          description: "`created` (id, ref_no, renews, location), `skipped` (with `open_id`, `open_ref_no`) and `refused` (with `reason`)."
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/monitoring/org-values:
+    get:
+      tags: [RA monitoring and approval]
+      summary: Organization values for the Monitoring filters
+      description: Directorates, sub directorates, divisions and departments of the locations in the user's scope.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  directorates: { type: array, items: { type: string } }
+                  sub_directorates: { type: array, items: { type: string } }
+                  divisions: { type: array, items: { type: string } }
+                  departments: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /api/ra/monitoring/location-ras:
+    get:
+      tags: [RA monitoring and approval]
+      summary: List > RA(s) of one location
+      description: |
+        Every RA of the location, newest first (as SCCA's Register > SCCA(s)), with `assessor`,
+        `licom` and `mark`: `current` for the latest final RA, `replaced` for the final RAs
+        before it. `GET /api/ra/monitoring/location-ras.xlsx?location_id=` exports it as
+        `<building ID>-RA-history.xlsx` (logged as `ra.monitoring_exported`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: location_id, in: query, required: true, schema: { type: integer } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        "200":
+          description: A page of RAs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Page" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/ra/monitoring/regions:
     get:
@@ -6374,10 +6614,31 @@ components:
         district: { type: string, minLength: 1 }
         zip_code: { type: string, minLength: 1, maxLength: 10 }
         region: { type: string, nullable: true, description: "A branch's region (Sub Directorate) from GET /api/ra/regions; required for a new branch once the directory has regions, free text while it is empty." }
+        directorate: { type: string, nullable: true, description: "The organization the location belongs to (GET /api/ra/org-values). A branch's Directorate and Sub Directorate follow its region." }
+        sub_directorate: { type: string, nullable: true }
+        division: { type: string, nullable: true }
+        department: { type: string, nullable: true }
         area: { type: string, nullable: true, description: "A branch's area (Group) of that region; required when the region has areas." }
         latitude: { type: number, nullable: true, minimum: -90, maximum: 90, description: "Map pin (WGS 84), stored to six decimals. Set with longitude, or clear both." }
         longitude: { type: number, nullable: true, minimum: -180, maximum: 180 }
         is_active: { type: boolean, default: true }
+
+    RaAccessRule:
+      type: object
+      required: [name, reasons]
+      properties:
+        id: { type: integer, readOnly: true }
+        name: { type: string, maxLength: 120 }
+        levels: { type: array, items: { type: string }, example: [D-1, D-2] }
+        directorates: { type: array, items: { type: string }, description: "Empty: the user's own directorate." }
+        kinds: { type: array, items: { type: string, enum: [head_office, branch] }, description: "Empty: both." }
+        reasons: { type: array, items: { type: string, enum: [annual_review, structural_change] } }
+        renewal_statuses: { type: array, items: { type: string, enum: [overdue, due_30, due_90, active] } }
+        can_generate: { type: boolean }
+        user_ids: { type: array, items: { type: integer } }
+        valid_from: { type: string, format: date, nullable: true }
+        valid_until: { type: string, format: date, nullable: true }
+        is_active: { type: boolean }
 
     RaLocation:
       type: object
@@ -6391,7 +6652,10 @@ components:
         city: { type: string, nullable: true }
         district: { type: string, nullable: true }
         zip_code: { type: string, nullable: true, maxLength: 10 }
-        directorate: { type: string, nullable: true, description: "From the region directory." }
+        directorate: { type: string, nullable: true, description: "The location's Directorate (a branch's comes from the region directory)." }
+        sub_directorate: { type: string, nullable: true, description: "A branch's is its region." }
+        division: { type: string, nullable: true }
+        department: { type: string, nullable: true }
         region: { type: string, nullable: true }
         area: { type: string, nullable: true }
         latitude: { type: number, nullable: true }
@@ -6869,6 +7133,9 @@ components:
         days_left: { type: integer, nullable: true }
         bucket: { type: string, nullable: true, enum: [overdue, due_30, due_90, later] }
         assessor: { type: string, nullable: true, description: "Who made the RA shown (the one in force, else the open one), as SCCA's Assessor." }
+        licom: { type: string, nullable: true, description: "That RA's LICOM." }
+        renewal_status: { type: string, description: "Renewals only: the open RA's status, or `not_started`." }
+        can_generate: { type: boolean, description: "Renewals only: this user may generate its annual review." }
     RaSignoffWaiting:
       allOf:
         - $ref: "#/components/schemas/RaAssessmentRef"

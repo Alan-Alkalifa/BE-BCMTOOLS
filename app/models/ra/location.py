@@ -49,9 +49,16 @@ class RaLocation(db.Model):
     zip_code: Mapped[str | None] = mapped_column(String(16))
     # A branch's place in the Network organisation (the region directory, RaNetworkUnit):
     # directorate, region (the Sub Directorate) and area (the Group).
-    directorate: Mapped[str | None] = mapped_column(String(255))
+    directorate: Mapped[str | None] = mapped_column(String(255), index=True)
     region: Mapped[str | None] = mapped_column(String(255))
     area: Mapped[str | None] = mapped_column(String(255))
+    # The organization the location belongs to, as the HR fields of the user master (SCCA's
+    # application owner): Directorate above, Sub Directorate, Division and Department. A
+    # branch's Sub Directorate is its region. Monitoring filters by them and the access scope
+    # opens a location to the users of its directorate (services/ra/scope.py).
+    sub_directorate: Mapped[str | None] = mapped_column(String(255))
+    division: Mapped[str | None] = mapped_column(String(255))
+    department: Mapped[str | None] = mapped_column(String(255))
     # The building's pin on the map (WGS 84). Both are set, or neither. Six decimals is ~10 cm.
     latitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
     longitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))

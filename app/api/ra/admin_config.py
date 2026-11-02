@@ -8,7 +8,11 @@ from flask import jsonify, request
 
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import RaAccessRule, RaLocation, User
+from ...models.ra import KINDS, RENEWAL_STATUSES, SCOPED_REASONS
 from ...schemas.ra import (
+    AccessRuleIn,
     DivisionIn,
     DivisionUpdate,
     DraftCreate,
@@ -21,12 +25,13 @@ from ...schemas.ra import (
     TextsIn,
     VersionUpdate,
 )
-from ...services.ra import admin_config, divisions, texts
+from ...services.ra import access_rules, admin_config, divisions, scope, texts
 from .. import api_bp
 from .common import body
 from .config import formula_payload
 
 BASE = "/admin/ra-config"
+KIND_LABELS = {"head_office": "Head office buildings", "branch": "Branches"}
 VIEW, MANAGE, PUBLISH = "ra.config.view", "ra.config.manage", "ra.config.publish"
 
 
@@ -239,3 +244,66 @@ def ra_config_settings():
 def ra_config_set_settings():
     row = admin_config.set_settings(body(SettingsIn), current_user())
     return jsonify(admin_config.settings_view(row))
+
+
+# --- Access scope ---------------------------------------------------------------------------
+
+
+def _rule_values() -> dict:
+    return AccessRuleIn.model_validate(request.get_json(silent=True) or {}).model_dump()
+
+
+@api_bp.get(f"{BASE}/access-rules")
+@require_permission(VIEW, MANAGE)
+def ra_access_rules_list():
+    def distinct(column):
+        return sorted(
+            value
+            for value in db.session.scalars(db.select(column).where(column.is_not(None)).distinct())
+            if value
+        )
+
+    return jsonify(
+        items=[access_rules.view(rule) for rule in access_rules.all_rules()],
+        options={
+            "levels": sorted(set(distinct(User.org_level)) | {"D-1", "D-2", "D-3"}),
+            "directorates": sorted(
+                set(distinct(User.directorate)) | set(distinct(RaLocation.directorate))
+            ),
+            "kinds": [{"code": code, "label": KIND_LABELS[code]} for code in KINDS],
+            "reasons": [
+                {"code": code, "label": scope.REASON_LABELS[code]} for code in SCOPED_REASONS
+            ],
+            "renewal_statuses": [
+                {"code": code, "label": scope.STATUS_LABELS[code]} for code in RENEWAL_STATUSES
+            ],
+        },
+    )
+
+
+@api_bp.post(f"{BASE}/access-rules")
+@require_permission(MANAGE)
+def ra_access_rule_create():
+    rule = access_rules.create(_rule_values(), current_user())
+    return jsonify(access_rules.view(rule)), 201
+
+
+@api_bp.put(f"{BASE}/access-rules/<int:rule_id>")
+@require_permission(MANAGE)
+def ra_access_rule_update(rule_id: int):
+    rule = db.get_or_404(RaAccessRule, rule_id)
+    return jsonify(access_rules.view(access_rules.update(rule, _rule_values(), current_user())))
+
+
+@api_bp.delete(f"{BASE}/access-rules/<int:rule_id>")
+@require_permission(MANAGE)
+def ra_access_rule_delete(rule_id: int):
+    access_rules.delete(db.get_or_404(RaAccessRule, rule_id), current_user())
+    return "", 204
+
+
+@api_bp.get(f"{BASE}/access-rules/check")
+@require_permission(VIEW, MANAGE)
+def ra_access_rule_check():
+    user = db.get_or_404(User, request.args.get("user_id", type=int) or 0)
+    return jsonify(scope.check_user(user))

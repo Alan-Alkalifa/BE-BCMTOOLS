@@ -24,7 +24,10 @@ ADDRESS = {
     "city": "Jakarta Selatan",
     "district": "Setiabudi",
     "zip_code": "12920",
+    # The test buildings belong to Alan's directorate, so the default access rule opens them.
+    "directorate": "OPS",
 }
+SCOPE_DIRECTORATE = "OPS"
 
 
 def approve_location(location: dict) -> dict:
@@ -114,7 +117,36 @@ def seed_ra_formula(kind: str = "head_office") -> RaFormulaVersion:
     version.mitigation_examples = [RaMitigationExample(**e) for e in SEED["mitigation_examples"]]
     db.session.add(version)
     db.session.commit()
+    open_ra_scope()
     return version
+
+
+def open_ra_scope(person: dict | None = None, directorate: str = SCOPE_DIRECTORATE, level="D-2"):
+    """The default access rule (as migration e4b9c2a7f1d3 seeds it), and `person` (Alan by
+    default) a D-2 of the test buildings' directorate, so it opens them to them."""
+    from app.models import RaAccessRule, User
+    from tests.conftest import ALAN
+
+    if db.session.scalar(db.select(db.func.count(RaAccessRule.id))) == 0:
+        db.session.add(
+            RaAccessRule(
+                name="Directorate heads",
+                levels=["D-1", "D-2"],
+                directorates=[],
+                kinds=[],
+                reasons=["annual_review", "structural_change"],
+                renewal_statuses=[],
+                user_ids=[],
+                can_generate=True,
+                is_active=True,
+                sort_order=0,
+            )
+        )
+    email = (person or ALAN)["email"].lower()
+    user = db.session.scalars(db.select(User).filter_by(username=email)).first()
+    if user is not None:
+        user.directorate, user.org_level = directorate, level
+    db.session.commit()
 
 
 PLAYBOOK = json.loads(
