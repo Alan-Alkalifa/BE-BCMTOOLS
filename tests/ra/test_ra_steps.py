@@ -11,7 +11,7 @@ from app.extensions import db
 from app.models import AuditEvent, RaAssessment
 from app.services.ra import reports
 from tests.conftest import ALAN, make_user
-from tests.ra.test_ra_api import ASSESSMENTS, LIC, LICOM
+from tests.ra.test_ra_api import ASSESSMENTS, LICOM
 from tests.ra.test_ra_config import BCM_ADMIN, VERSIONS, draft, publish
 from tests.ra.test_ra_reports import load, render
 from tests.ra.test_ra_signoff import BUDI, DEWI, act, as_user, complete_assessment
@@ -120,12 +120,13 @@ def test_configured_steps_run_the_sign_off(admin):
         db.select(AuditEvent).filter_by(event="ra.signer_default_changed")
     ).all()
 
-    # A new RA: the LIC and LICOM sign their steps, the default and fixed signers are filled in.
+    # A new RA: the LIC (Alan, who makes it) and LICOM sign their steps, the default and fixed
+    # signers are filled in.
     assessment = complete_assessment(admin)
     url = f"{ASSESSMENTS}/{assessment['id']}"
     names = {row["role"]: row["name"] for row in assessment["signoffs"]}
     assert names == {
-        "prepared_by": LIC["name"],
+        "prepared_by": ALAN["name"],
         "reviewed_by": LICOM["name"],
         "acknowledged_by_unit": BUDI["name"],
         "acknowledged_by_bcm": DEWI["name"],
@@ -154,7 +155,7 @@ def test_configured_steps_run_the_sign_off(admin):
     assert submitted.status_code == 200, submitted.json
     assert submitted.json["current_signoff_role"] == "prepared_by"
     order = []
-    for person, roles in ((LIC, ()), (DEWI, BCM_ADMIN), (LICOM, ()), (BUDI, ())):
+    for person, roles in ((ALAN, BCM_ADMIN), (DEWI, BCM_ADMIN), (LICOM, ()), (BUDI, ())):
         client = as_user(admin, person, roles or ("bcm_user",))
         order.append(client.get(url).json["current_signoff_role"])
         assert act(client, assessment, "approve").status_code == 200

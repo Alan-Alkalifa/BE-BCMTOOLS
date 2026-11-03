@@ -1,0 +1,231 @@
+"""Directorate scope for RA, as SCCA's (services/scca/scope.py): which locations a user may pick
+for an Annual review or a Structural change, which renewals they see, and who may generate an
+annual review.
+
+- **BCM** of a side (`ra.monitor` / `ra.manage`, or the RA Branch ones) works on every location
+  of that side.
+- **Access scope** (RA configuration > Access scope, `ra_access_rules`): everyone else only
+  picks, sees renewals of and generates for the locations an active rule opens to them. The
+  default rule opens their own directorate's locations to D-1 and D-2.
+- New building picks a location without an RA, so it is not scoped.
+- A generated annual review's assessor (and so its LIC) is the user who generates it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+
+from sqlalchemy import or_
+
+from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import RaAccessRule, RaAssessment, RaLocation, RaSignoff, User
+from ...models.ra import SCOPED_REASONS
+from ..scca.scope import STATUS_LABELS, renewal_status
+from ..scca.workdays import local_today
+from . import access
+
+__all__ = ["STATUS_LABELS", "SCOPED_REASONS"]
+
+OPEN_STATUSES = ("draft", "in_signoff")
+REASON_LABELS = {"annual_review": "Annual review", "structural_change": "Structural change"}
+OUT_OF_SCOPE = "{name} is outside your access scope (RA configuration > Access scope)."
+
+
+def is_bcm(permissions, kind: str) -> bool:
+    """Every location of the side: ra.monitor or ra.manage (RA Branch: the ra_branch ones)."""
+    return access.can(permissions, kind, "monitor") or access.can(permissions, kind, "manage")
+
+
+@dataclass(frozen=True)
+class LocationState:
+    """What the scope rules need to know about a location."""
+
+    location: RaLocation
+    final: RaAssessment | None
+    open: RaAssessment | None
+
+    @property
+    def due_date(self) -> date | None:
+        from .monitoring import renewal_date
+
+        return renewal_date(self.final) if self.final else None
+
+    @property
+    def status(self) -> str | None:
+        return renewal_status(self.due_date)
+
+
+def location_states(
+    location_ids: list[int] | None = None, kind: str | None = None
+) -> dict[int, LocationState]:
+    """Each location's latest final (approved) RA and its open RA."""
+    query = db.select(RaLocation).where(RaLocation.deleted_at.is_(None))
+    if kind:
+        query = query.where(RaLocation.kind == kind)
+    if location_ids is not None:
+        if not location_ids:
+            return {}
+        query = query.where(RaLocation.id.in_(location_ids))
+    states = {}
+    for location in db.session.scalars(query):
+        newest = sorted(
+            location.assessments, key=lambda row: (row.period_year, row.id), reverse=True
+        )
+        states[location.id] = LocationState(
+            location=location,
+            final=next((row for row in newest if row.status == "approved"), None),
+            open=next((row for row in newest if row.status in OPEN_STATUSES), None),
+        )
+    return states
+
+
+# --- access scope rules ---------------------------------------------------------------------
+
+
+def active_rules(today: date | None = None) -> list[RaAccessRule]:
+    today = today or local_today()
+    rules = db.session.scalars(
+        db.select(RaAccessRule)
+        .where(RaAccessRule.is_active.is_(True))
+        .order_by(RaAccessRule.sort_order, RaAccessRule.id)
+    ).all()
+    return [
+        rule
+        for rule in rules
+        if (rule.valid_from is None or rule.valid_from <= today)
+        and (rule.valid_until is None or rule.valid_until >= today)
+    ]
+
+
+def applies_to(rule: RaAccessRule, user: User | None) -> bool:
+    """A rule names its users, or covers organization levels."""
+    if user is None or not user.is_active:
+        return False
+    if rule.user_ids:
+        return user.id in rule.user_ids
+    return bool(user.org_level) and user.org_level in (rule.levels or [])
+
+
+def _directorate_ok(rule: RaAccessRule, user: User, location: RaLocation) -> bool:
+    if not location.directorate:
+        return False
+    if rule.directorates:
+        return location.directorate in rule.directorates
+    return bool(user.directorate) and location.directorate == user.directorate
+
+
+def opens(
+    rule: RaAccessRule, user: User, state: LocationState, reason: str, generate: bool = False
+) -> bool:
+    """Whether the rule opens this location to this user for the reason code."""
+    if reason not in (rule.reasons or []):
+        return False
+    if generate and not rule.can_generate:
+        return False
+    if rule.kinds and state.location.kind not in rule.kinds:
+        return False
+    if not _directorate_ok(rule, user, state.location):
+        return False
+    if reason == "annual_review" and rule.renewal_statuses:
+        return state.status in rule.renewal_statuses
+    return True
+
+
+def allowed(
+    user: User | None,
+    permissions,
+    state: LocationState,
+    reason: str,
+    generate: bool = False,
+    rules: list[RaAccessRule] | None = None,
+) -> bool:
+    if is_bcm(permissions, state.location.kind):
+        return True
+    if user is None:
+        return False
+    rules = active_rules() if rules is None else rules
+    return any(
+        applies_to(rule, user) and opens(rule, user, state, reason, generate) for rule in rules
+    )
+
+
+def scoped_location_ids(
+    user: User | None, permissions, kind: str, reason: str = "annual_review"
+) -> set[int] | None:
+    """The locations of the side this user may work on for the reason; None means all (BCM)."""
+    if is_bcm(permissions, kind):
+        return None
+    if user is None:
+        return set()
+    rules = [rule for rule in active_rules() if applies_to(rule, user)]
+    if not rules:
+        return set()
+    return {
+        location_id
+        for location_id, state in location_states(kind=kind).items()
+        if any(opens(rule, user, state, reason) for rule in rules)
+    }
+
+
+def check_pick(location: RaLocation, reason: str | None, user: User | None, permissions) -> None:
+    """A new Annual review or Structural change must pick a location the access scope opens
+    to the user (422 on location_id). New building is not scoped."""
+    if reason not in SCOPED_REASONS or location is None:
+        return
+    state = location_states([location.id]).get(location.id)
+    if state is not None and not allowed(user, permissions, state, reason):
+        raise ValidationFailed({"location_id": OUT_OF_SCOPE.format(name=location.name)})
+
+
+# --- what a user takes part in --------------------------------------------------------------
+
+
+def involved_assessment_ids(user: User | None, kind: str) -> set[int]:
+    """The RAs of the side this user made, is the LIC or LICOM of, or signs."""
+    if user is None:
+        return set()
+    signs = db.select(RaSignoff.assessment_id).where(RaSignoff.signer_id == user.id)
+    query = (
+        db.select(RaAssessment.id)
+        .join(RaAssessment.location)
+        .where(
+            RaLocation.kind == kind,
+            or_(
+                RaAssessment.created_by_id == user.id,
+                RaAssessment.lic_user_id == user.id,
+                RaAssessment.licom_user_id == user.id,
+                RaAssessment.id.in_(signs),
+            ),
+        )
+    )
+    return set(db.session.scalars(query))
+
+
+def check_user(user: User) -> dict:
+    """RA configuration > Access scope > Check a user."""
+    rules = active_rules()
+    matching = [rule for rule in rules if applies_to(rule, user)]
+    reasons = sorted({reason for rule in matching for reason in (rule.reasons or [])})
+    locations = {}
+    if matching:
+        states = location_states()
+        for reason in reasons:
+            locations[reason] = sum(
+                1
+                for state in states.values()
+                if any(opens(rule, user, state, reason) for rule in matching)
+            )
+    return {
+        "user": {
+            "id": user.id,
+            "name": user.name,
+            "directorate": user.directorate,
+            "org_level": user.org_level,
+        },
+        "rules": [{"id": rule.id, "name": rule.name} for rule in matching],
+        "can_generate": any(rule.can_generate for rule in matching),
+        "reasons": reasons,
+        "locations": locations,
+    }

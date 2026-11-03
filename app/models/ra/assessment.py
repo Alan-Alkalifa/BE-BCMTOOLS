@@ -110,6 +110,7 @@ class RaRating(db.Model):
     residual_reputation: Mapped[int | None] = mapped_column(SmallInteger)
     residual_infrastructure: Mapped[int | None] = mapped_column(SmallInteger)
     action_plan: Mapped[str | None] = mapped_column(Text)
+    # No longer asked for or shown (2 Nov 2026); kept so earlier values are not lost.
     cim_ref_no: Mapped[str | None] = mapped_column(String(64))
 
     # Computed on save. The residual probability is the after-mitigation input itself.
@@ -242,6 +243,10 @@ class RaSettings(db.Model):
     overdue_repeat_days: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
     window_start_hour: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
     window_end_hour: Mapped[int] = mapped_column(Integer, default=17, server_default="17")
+    # A declared incident waiting for approval: the approvers are reminded every N hours and
+    # BCM is told after M hours, at any hour (buildings follow the sign-off rules above).
+    incident_reminder_hours: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    incident_escalate_hours: Mapped[int] = mapped_column(Integer, default=4, server_default="4")
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()

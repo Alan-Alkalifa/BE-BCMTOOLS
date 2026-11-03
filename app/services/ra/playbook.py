@@ -8,7 +8,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaPlaybook, RaPlaybookStep, User
 from ...models.ra import PLAYBOOK_PHASES
-from . import crisis
+from . import activity, crisis
 
 
 def get(code: str) -> RaPlaybook | None:
@@ -47,5 +47,6 @@ def save(code: str, items, user: User | None) -> RaPlaybook:
         )
     playbook.reviewed = True
     playbook.updated_by = user
+    activity.record("guidebook_updated", user, playbook, hazard=code, steps=sum(counters.values()))
     db.session.commit()
     return playbook

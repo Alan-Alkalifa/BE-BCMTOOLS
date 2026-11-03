@@ -49,9 +49,20 @@ class RaLocation(db.Model):
     zip_code: Mapped[str | None] = mapped_column(String(16))
     # A branch's place in the Network organisation (the region directory, RaNetworkUnit):
     # directorate, region (the Sub Directorate) and area (the Group).
-    directorate: Mapped[str | None] = mapped_column(String(255))
+    directorate: Mapped[str | None] = mapped_column(String(255), index=True)
     region: Mapped[str | None] = mapped_column(String(255))
     area: Mapped[str | None] = mapped_column(String(255))
+    # The organization the location belongs to, with the column names of the user master's HR
+    # fields (SCCA's application owner): Directorate above, Sub Directorate, Group, Organisation
+    # level, Division and Department (the last two are no longer on the form but kept). A
+    # branch's Sub Directorate is its region and its Group its area. Monitoring
+    # filters by them and the access scope opens a location to the users of its directorate
+    # (services/ra/scope.py).
+    sub_directorate: Mapped[str | None] = mapped_column(String(255))
+    org_group: Mapped[str | None] = mapped_column(String(255))
+    org_level: Mapped[str | None] = mapped_column(String(64))
+    division: Mapped[str | None] = mapped_column(String(255))
+    department: Mapped[str | None] = mapped_column(String(255))
     # The building's pin on the map (WGS 84). Both are set, or neither. Six decimals is ~10 cm.
     latitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
     longitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
@@ -68,6 +79,11 @@ class RaLocation(db.Model):
     decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
     decision_note: Mapped[str | None] = mapped_column(Text)
+    # The approvers' reminders while it waits (services/ra/approvals.py): how many were sent,
+    # the last one, and when it was escalated to BCM. Cleared by a new request.
+    approval_reminders_sent: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    approval_reminded_at: Mapped[datetime | None] = mapped_column(DateTime)
+    approval_escalated_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

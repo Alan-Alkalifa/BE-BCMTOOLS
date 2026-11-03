@@ -182,7 +182,14 @@ def test_ldap_users_cannot_sign_in_with_a_local_password_yet(app, client):
 def test_menu_follows_permissions(app, client):
     sign_in(client, ALAN, roles=["bcm_user"])
     tree = client.get("/api/me/menu").json["items"]
-    assert [item["code"] for item in tree] == ["home", "scca", "ra", "ra_branch", "locations"]
+    assert [item["code"] for item in tree] == [
+        "home",
+        "scca",
+        "ra",
+        "ra_branch",
+        "locations",
+        "tasks",
+    ]
     assert [child["route"] for child in tree[1]["children"]] == [
         "/scca/monitoring",
         "/scca/manage",
@@ -221,9 +228,12 @@ def test_menu_follows_permissions(app, client):
         "ra",
         "ra_branch",
         "locations",
+        "tasks",
         "admin",
     ]
-    assert [child["code"] for child in tree[5]["children"]] == [
+    # Task Management is one page, across every module.
+    assert (tree[5]["route"], tree[5]["children"]) == ("/tasks", [])
+    assert [child["code"] for child in tree[6]["children"]] == [
         "admin.users",
         "admin.roles",
         "admin.menus",

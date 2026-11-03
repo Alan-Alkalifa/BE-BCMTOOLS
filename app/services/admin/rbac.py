@@ -74,6 +74,16 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "RA Branch: delete any branch or assessment, change a signer, approve on a signer's"
         " behalf, return or reopen an RA; edit the incident guidebook",
     ),
+    "ra.monitor": (
+        "ra",
+        "RA (head office): see every RA in Monitoring and work on any building's annual review"
+        " (without it, Monitoring shows the RAs you take part in and your access scope)",
+    ),
+    "ra_branch.monitor": (
+        "ra",
+        "RA Branch: see every RA in Monitoring and work on any branch's annual review (without"
+        " it, Monitoring shows the RAs you take part in and your access scope)",
+    ),
     "ra.crisis.declare": ("ra", "Declare, update and close incidents on the building map"),
     "ra.location.approve": (
         "ra",
@@ -113,6 +123,8 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
         "ra_branch.access",
         "ra_branch.edit",
         "ra_branch.manage",
+        "ra.monitor",
+        "ra_branch.monitor",
         "ra.crisis.declare",
         "ra.location.approve",
         "ra.config.view",
@@ -122,6 +134,8 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
     "bcm_management": (
         "ra.access",
         "ra_branch.access",
+        "ra.monitor",
+        "ra_branch.monitor",
         "ra.crisis.declare",
         "ra.location.approve",
         "ra.config.view",
@@ -296,6 +310,10 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         40,
         "ra.access",
     ),
+    # What waits for someone, across every module (services/tasks.py): everyone's own tasks,
+    # and for BCM everything waiting, stuck or overdue. Shown with SCCA, RA or RA Branch access
+    # (SHARED_MENU_GROUPS).
+    ("tasks", "Task Management", "i-lucide-list-todo", "/tasks", None, 60, "scca.access"),
     ("admin", "Administration", "i-lucide-settings", None, None, 90, None),
     ("admin.users", "Users", "i-lucide-users", "/admin/users", "admin", 10, "admin.users.manage"),
     (
@@ -434,6 +452,8 @@ class MenuNode:
 # matching RA Branch one.
 SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
     "locations": {"ra.access": ("ra_branch.access",), "ra.edit": ("ra_branch.edit",)},
+    # Task Management spans every module: any module's access opens it.
+    "tasks": {"scca.access": ("ra.access", "ra_branch.access")},
 }
 
 

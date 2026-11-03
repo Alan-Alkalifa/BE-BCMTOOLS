@@ -10,8 +10,11 @@ Scheduler).
   `renewal_notice_days` before its renewal date (until a new assessment is started), and an
   overdue notice every `overdue_repeat_days` once the date has passed and no renewal is
   approved.
-- Emails go out on weekdays inside the sending window (WIB). Every send is recorded (on the
-  sign-off step, or as an `ra_notices` row), so running the command twice sends nothing new.
+- Buildings and incidents waiting for approval remind their approvers (approvals.py, Task
+  Management): buildings like a sign-off step, incidents every few hours at any hour.
+- Emails go out on weekdays inside the sending window (WIB), except incident reminders. Every
+  send is recorded (on the sign-off step or the waiting record, or as an `ra_notices` row), so
+  running the command twice sends nothing new.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from ...models import EmailOutbox, RaAssessment, RaNotice, RaSignoff, User
 from ...models.ra import KINDS
 from ..admin import rbac
 from ..scca.workdays import in_window, local, local_today, now_utc, working_days_between
-from . import monitoring, notifications
+from . import approvals, monitoring, notifications
 from .admin_config import settings
 
 
@@ -32,6 +35,8 @@ from .admin_config import settings
 class RunResult:
     reminded: int = 0
     escalated: int = 0
+    approvals_reminded: int = 0
+    approvals_escalated: int = 0
     renewal_notices: int = 0
     overdue_notices: int = 0
     skipped: str | None = None
@@ -56,8 +61,12 @@ def run(now: datetime | None = None, *, ignore_window: bool = False) -> RunResul
     if not config.reminders_enabled:
         result.skipped = "Reminders are off in RA configuration."
         return result
+    # Waiting buildings and incidents: incidents at any hour, buildings inside the window.
+    waiting = approvals.run(config, now, ignore_window=ignore_window)
+    result.approvals_reminded, result.approvals_escalated = waiting.reminded, waiting.escalated
     if not ignore_window and not in_window(now, config.window_start_hour, config.window_end_hour):
         result.skipped = "Outside the sending window."
+        db.session.commit()
         return result
     bcm = bcm_users()
     for kind in KINDS:

@@ -13,3 +13,4 @@ from .ra import crisis as ra_crisis  # noqa: E402, F401
 from .ra import locations as ra_locations  # noqa: E402, F401
 from .ra import workflow as ra_workflow  # noqa: E402, F401
 from .scca import access, assessments, config, workflow  # noqa: E402, F401
+from .tasks import tasks  # noqa: E402, F401

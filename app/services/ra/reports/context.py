@@ -105,7 +105,6 @@ class HazardRow:
     inputs: dict[str, int | None]
     mitigation: str | None
     action_plan: str | None
-    cim_ref_no: str | None
     result: HazardResult
     issues: list[Issue]
 
@@ -116,10 +115,7 @@ class HazardRow:
 
     @property
     def action_text(self) -> str | None:
-        parts = [part for part in (self.action_plan,) if part]
-        if self.cim_ref_no:
-            parts.append(f"CIM: {self.cim_ref_no}")
-        return "\n".join(parts) or None
+        return self.action_plan or None
 
 
 @dataclass(frozen=True)
@@ -232,7 +228,6 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
                 inputs=values,
                 mitigation=rating.mitigation if rating else None,
                 action_plan=rating.action_plan if rating else None,
-                cim_ref_no=rating.cim_ref_no if rating else None,
                 result=result,
                 issues=evaluation.issues.get(hazard.code, []),
             )

@@ -8,6 +8,9 @@ Head office (RA) and branches (RA Branch) are granted separately:
   what you created.
 - ra.manage / ra_branch.manage: BCM admin for that side: delete any of its locations or
   assessments, change a signer or approve on a signer's behalf, return or reopen an RA.
+- ra.monitor / ra_branch.monitor: see every RA of that side in Monitoring and work on any
+  location's annual review (like scca.monitor). Without it, Monitoring shows the RAs the user
+  takes part in and what their access scope opens (services/ra/scope.py).
 
 Shared by both sides (either access opens them): the Location menus' map, incidents and
 guidebook, and the Buildings register with the kinds the user may see.
@@ -27,10 +30,18 @@ BRANCH_MANAGE = "ra_branch.manage"
 DECLARE = "ra.crisis.declare"
 APPROVE = "ra.location.approve"
 
+MONITOR = "ra.monitor"
+BRANCH_MONITOR = "ra_branch.monitor"
+
 # kind -> level -> permission code
 PERMISSIONS = {
-    "head_office": {"access": ACCESS, "edit": EDIT, "manage": MANAGE},
-    "branch": {"access": BRANCH_ACCESS, "edit": BRANCH_EDIT, "manage": BRANCH_MANAGE},
+    "head_office": {"access": ACCESS, "edit": EDIT, "manage": MANAGE, "monitor": MONITOR},
+    "branch": {
+        "access": BRANCH_ACCESS,
+        "edit": BRANCH_EDIT,
+        "manage": BRANCH_MANAGE,
+        "monitor": BRANCH_MONITOR,
+    },
 }
 ANY_ACCESS = (ACCESS, BRANCH_ACCESS)
 ANY_EDIT = (EDIT, BRANCH_EDIT)

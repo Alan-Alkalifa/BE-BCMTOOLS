@@ -9,6 +9,7 @@ Two workbooks share these tables, told apart by `kind`:
   rated as is and the impact after mitigation; there is no gross impact.
 """
 
+from .access_rule import RENEWAL_STATUSES, SCOPED_REASONS, RaAccessRule
 from .assessment import (
     RaAssessment,
     RaAttachment,
@@ -86,6 +87,9 @@ from .location import (
 )
 
 __all__ = [
+    "RENEWAL_STATUSES",
+    "SCOPED_REASONS",
+    "RaAccessRule",
     "ALTERNATE_COUNT",
     "CALL_TREE_FIELDS",
     "CALL_TREE_LEVELS",

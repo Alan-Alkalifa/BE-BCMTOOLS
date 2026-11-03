@@ -19,7 +19,7 @@ from ...schemas.ra import (
     RatingsIn,
     ReturnIn,
 )
-from ...services.ra import assessments, reminders, reports, signoff
+from ...services.ra import assessments, reminders, reports, scope, signoff
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE
 from .. import api_bp
 from .common import (
@@ -70,6 +70,12 @@ def ra_create_assessment():
     location = db.session.get(RaLocation, data.location_id)
     kind = require_kind(location.kind if location else "head_office", "edit")
     version = require_version(kind)
+    if location is not None:
+        # As SCCA's: an Annual review or a Structural change picks a location the access
+        # scope opens (left out, the reason is Annual review when the location has a final RA).
+        has_final = any(row.status == "approved" for row in location.assessments)
+        reason = data.reason or ("annual_review" if has_final else None)
+        scope.check_pick(location, reason, current_user(), current_permissions())
     assessment = assessments.create(data, version, current_user())
     return jsonify(detail(assessment)), 201
 
@@ -110,7 +116,10 @@ def ra_download_report(assessment_id: int, fmt: str):
 @require_permission(*ANY_EDIT)
 def ra_update_assessment(assessment_id: int):
     assessment = get_assessment(assessment_id, "edit")
-    return jsonify(detail(assessments.update(assessment, body(AssessmentUpdate), current_user())))
+    data = body(AssessmentUpdate)
+    if "reason" in data.model_fields_set and data.reason != assessment.reason:
+        scope.check_pick(assessment.location, data.reason, current_user(), current_permissions())
+    return jsonify(detail(assessments.update(assessment, data, current_user())))
 
 
 @api_bp.put("/ra/assessments/<int:assessment_id>/ratings")
@@ -238,5 +247,5 @@ def ra_delete_assessment(assessment_id: int):
     assessment = get_assessment(assessment_id, ("edit", "manage"))
     if not can_delete(assessment, assessments):
         abort(403)
-    assessments.delete(assessment)
+    assessments.delete(assessment, current_user())
     return "", 204

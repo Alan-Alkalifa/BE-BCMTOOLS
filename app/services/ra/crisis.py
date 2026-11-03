@@ -30,8 +30,8 @@ from ...models import (
 )
 from ...models.ra import ALTERNATE_COUNT, KINDS
 from ...schemas.ra import CrisisCreate, CrisisUpdate
-from ..admin import audit
 from ..common import next_ref_no
+from . import activity
 from .access import APPROVE, is_manager
 from .formula import active_version
 
@@ -175,7 +175,11 @@ def create(data: CrisisCreate, user: User | None) -> RaCrisisEvent:
     event.ref_no = next_ref_no(RaCrisisEvent.ref_no, f"CR-{started.year}-")
     _log(event, "declared", data.note, user)
     db.session.add(event)
+    activity.record("incident_declared", user, event, radius_m=event.radius_m)
     db.session.commit()
+    from . import approvals
+
+    approvals.incident_declared(event)
     return event
 
 
@@ -222,6 +226,7 @@ def approve(
     event.decided_by, event.decided_at, event.decision_note = user, now(), note
     event.updated_by = user
     _log(event, "approved", note, user)
+    activity.record("incident_approved", user, event, note=note)
     db.session.commit()
     return event
 
@@ -233,6 +238,7 @@ def reject(event: RaCrisisEvent, note: str, user: User | None, permissions=None)
     event.decided_by, event.decided_at, event.decision_note = user, now(), note
     event.updated_by = user
     _log(event, "rejected", note, user)
+    activity.record("incident_rejected", user, event, note=note)
     db.session.commit()
     return event
 
@@ -273,6 +279,7 @@ def update(event: RaCrisisEvent, data: CrisisUpdate, user: User | None) -> RaCri
         note = f"{note}. {data.note}" if note else data.note
     event.updated_by = user
     _log(event, "updated", note, user)
+    activity.record("incident_updated", user, event, changes=changes or None, note=data.note)
     db.session.commit()
     return event
 
@@ -280,6 +287,7 @@ def update(event: RaCrisisEvent, data: CrisisUpdate, user: User | None) -> RaCri
 def add_note(event: RaCrisisEvent, note: str, user: User | None) -> RaCrisisEvent:
     _log(event, "note", note, user)
     event.updated_by = user
+    activity.record("incident_note_added", user, event, note=note)
     db.session.commit()
     return event
 
@@ -295,6 +303,7 @@ def close(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisis
     event.closing_note = note
     event.updated_by = user
     _log(event, "closed", note, user)
+    activity.record("incident_closed", user, event, note=note)
     db.session.commit()
     return event
 
@@ -306,6 +315,7 @@ def reopen(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisi
     event.closed_at = event.closed_by = event.closing_note = None
     event.updated_by = user
     _log(event, "reopened", note, user)
+    activity.record("incident_reopened", user, event, note=note)
     db.session.commit()
     return event
 
@@ -314,12 +324,7 @@ def delete(event: RaCrisisEvent, user: User | None = None) -> None:
     """Soft delete, for an incident declared by mistake: kept, but hidden everywhere."""
     event.deleted_at = datetime.now(UTC).replace(tzinfo=None)
     event.deleted_by = user
-    audit.record(
-        "ra.incident_deleted",
-        user,
-        target=event,
-        detail={"ref_no": event.ref_no, "status": event.status},
-    )
+    activity.record("incident_deleted", user, event, status=event.status)
     db.session.commit()
 
 

@@ -7,6 +7,7 @@ from .admin.rbac import Menu, Permission, Role, UserRole, role_permissions
 from .auth.passwords import PasswordHistory, PasswordResetToken
 from .auth.user import User
 from .ra import (
+    RaAccessRule,
     RaAssessment,
     RaAttachment,
     RaCallTreeEntry,
@@ -61,6 +62,7 @@ from .scca import (
 
 __all__ = [
     "Application",
+    "RaAccessRule",
     "RaAssessment",
     "RaAttachment",
     "RaCallTreeEntry",

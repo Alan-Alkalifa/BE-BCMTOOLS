@@ -70,6 +70,10 @@ class RaCrisisEvent(db.Model):
     decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
     decision_note: Mapped[str | None] = mapped_column(Text)
+    # The approvers' reminders while it is pending (services/ra/approvals.py).
+    approval_reminders_sent: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    approval_reminded_at: Mapped[datetime | None] = mapped_column(DateTime)
+    approval_escalated_at: Mapped[datetime | None] = mapped_column(DateTime)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime)
     closed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     closing_note: Mapped[str | None] = mapped_column(Text)

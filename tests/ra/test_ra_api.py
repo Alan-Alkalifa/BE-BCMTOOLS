@@ -19,9 +19,10 @@ LICOM = {"email": "sari.dewi@example.co.id", "name": "Sari Dewi"}
 PHONES = {"lic_phone": "0812-1111-2222", "licom_phone": "0813-3333-4444"}
 
 
-def team(lic=LIC, licom=LICOM) -> dict:
-    """The team as the app sends it: a users.id each, and their mobile numbers."""
-    return {"lic_user_id": user_id(lic), "licom_user_id": user_id(licom), **PHONES}
+def team(licom=LICOM) -> dict:
+    """The team as the app sends it: the LICOM's users.id and both mobile numbers. The LIC is
+    the person who makes the RA."""
+    return {"licom_user_id": user_id(licom), **PHONES}
 
 
 @pytest.fixture
@@ -161,8 +162,10 @@ def test_create_assessment_defaults(ra):
     assessment = create(ra, lic_phone="081312262739")
     assert assessment["ref_no"] == "RA-2025-0001"
     assert assessment["due_date"] == "2026-03-10"
-    assert (assessment["lic_name"], assessment["lic_phone"]) == ("Budi Santoso", "081312262739")
-    assert assessment["lic_user"]["email"] == LIC["email"]
+    # The LIC is the assessor: Alan, who makes it.
+    assert (assessment["lic_name"], assessment["lic_phone"]) == (ALAN["name"], "081312262739")
+    assert assessment["lic_user"]["email"] == ALAN["email"]
+    assert assessment["created_by"] == ALAN["name"]
     assert assessment["licom_user"]["name"] == "Sari Dewi"
     assert assessment["ratings"] == []
     assert assessment["summary"]["rated"] == 0
@@ -278,6 +281,16 @@ def test_ratings_reject_unknown_and_duplicate_codes(ra):
     assert ra.put(url, json={"ratings": [{"code": "H01", "human": 0}]}).status_code == 422
 
 
+def test_a_hazard_has_no_cim_ref_no(ra):
+    """The CIM ref. no. is no longer asked for: refused when sent, never returned."""
+    url = f"{ASSESSMENTS}/{create(ra)['id']}/ratings"
+    sent = ra.put(url, json={"ratings": [{"code": "H01", "cim_ref_no": "CIM-1"}]})
+    assert sent.status_code == 422
+    saved = ra.put(url, json={"ratings": [{"code": "H01", "action_plan": "Insurance."}]}).json
+    hazard = next(row for row in saved["ratings"] if row["code"] == "H01")
+    assert hazard["action_plan"] == "Insurance." and "cim_ref_no" not in hazard
+
+
 def user_id(person) -> int:
     """The users.id of `person` (a BCM User, created if needed)."""
     return make_user(person).id
@@ -305,8 +318,9 @@ def test_update_header_and_signers(ra):
     assert updated["licom_user"]["id"] == crispina
     assert updated["due_date"] == "2025-12-31"
     rows = {s["role"]: s for s in updated["signoffs"]}
-    # Prepared by follows the LIC and Reviewed by the LICOM; designations are job titles.
-    assert rows["prepared_by"]["signer"]["email"] == LIC["email"]
+    # Prepared by follows the LIC (the assessor) and Reviewed by the LICOM; designations are
+    # job titles.
+    assert rows["prepared_by"]["signer"]["email"] == ALAN["email"]
     assert (rows["reviewed_by"]["name"], rows["reviewed_by"]["designation"]) == (
         "Crispina Arumardi",
         "Head of General Affairs",
@@ -335,13 +349,31 @@ def test_update_header_and_signers(ra):
     assert unknown.json["details"] == {
         "signoffs.acknowledged_by_unit.signer_id": "Choose a BCM Tools user."
     }
-    assert ra.put(url, json={"lic_user_id": 999}).json["details"] == {
-        "lic_user_id": "Choose a BCM Tools user."
+    assert ra.put(url, json={"licom_user_id": 999}).json["details"] == {
+        "licom_user_id": "Choose a BCM Tools user."
     }
 
 
+def test_the_lic_is_always_the_assessor(ra):
+    """Whoever makes the RA is its LIC; another LIC is refused, on create and on update."""
+    location = create_location(ra)
+    body = {"location_id": location["id"], "period_year": 2025, "assessment_date": "2025-03-10"}
+    other = ra.post(ASSESSMENTS, json={**body, **team(), "lic_user_id": user_id(LIC)})
+    assert other.json["details"] == {
+        "lic_user_id": "The LIC is the assessor: the person who makes the RA."
+    }
+    created = ra.post(ASSESSMENTS, json={**body, **team(), "lic_user_id": user_id(ALAN)})
+    assert created.status_code == 201, created.json
+    url = f"{ASSESSMENTS}/{created.json['id']}"
+    moved = ra.put(url, json={"lic_user_id": user_id(LIC)})
+    assert moved.json["details"] == {
+        "lic_user_id": "The LIC is the assessor: the person who makes the RA."
+    }
+    assert ra.put(url, json={"lic_user_id": user_id(ALAN)}).status_code == 200
+
+
 def test_copy_from_previous_cycle(ra):
-    first = create(ra, **team(lic=ALAN))
+    first = create(ra)
     ra.put(f"{ASSESSMENTS}/{first['id']}/ratings", json={"ratings": sample_ratings_body()})
 
     second = create(
@@ -370,6 +402,19 @@ def test_copy_from_previous_cycle(ra):
         },
     )
     assert "copy_from_id" in wrong.json["details"]
+
+    # Copied by someone else, the RA is theirs: they are its LIC, with their own number.
+    make_user(RINA, roles=None, mobile_phone="0815-5555-6666")
+    sign_in(ra, RINA, roles=("bcm_user",))
+    third = create(
+        ra,
+        location_id=first["location"]["id"],
+        period_year=2027,
+        assessment_date="2027-03-02",
+        copy_from_id=first["id"],
+    )
+    assert (third["lic_name"], third["lic_phone"]) == (RINA["name"], "0815-5555-6666")
+    assert third["licom_name"] == "Sari Dewi"
 
 
 def test_list_filters_and_paginates(ra):
@@ -415,7 +460,7 @@ def test_delete_permissions(ra):
 def test_location_incident_team_is_required(ra):
     location = create_location(ra)
     body = {"location_id": location["id"], "period_year": 2025, "assessment_date": "2025-03-10"}
-    missing = ra.post(ASSESSMENTS, json={**body, "lic_user_id": user_id(LIC)})
+    missing = ra.post(ASSESSMENTS, json=body)
     assert missing.status_code == 422
     assert set(missing.json["details"]) == {"lic_phone", "licom_user_id", "licom_phone"}
     blank = ra.post(ASSESSMENTS, json={**body, **team(), "licom_phone": "  "})
@@ -425,8 +470,8 @@ def test_location_incident_team_is_required(ra):
     assert typed.status_code == 422
     assert db.session.scalar(db.select(db.func.count(RaAssessment.id))) == 0
 
-    # A picked user's mobile number fills in a number left empty.
-    make_user(LIC, mobile_phone="0812-9999-0000")
+    # The assessor's mobile number fills in the LIC's number left empty.
+    make_user(ALAN, roles=None, mobile_phone="0812-9999-0000")
     no_phone = {key: value for key, value in team().items() if key != "lic_phone"}
     filled = ra.post(ASSESSMENTS, json={**body, **no_phone, "period_year": 2024})
     assert filled.status_code == 201, filled.json
@@ -450,7 +495,7 @@ def test_location_incident_team_is_required(ra):
         copy_from_id=created["id"],
     )
     assert {field: copied[field] for field in PHONES} == PHONES
-    assert (copied["lic_name"], copied["licom_name"]) == ("Budi Santoso", "Sari Dewi")
+    assert (copied["lic_name"], copied["licom_name"]) == (ALAN["name"], "Sari Dewi")
 
 
 def test_map_settings(ra):

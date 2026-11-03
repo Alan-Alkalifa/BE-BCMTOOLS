@@ -325,12 +325,13 @@ def test_branch_signoff_roles(ra):
     branch = create(ra, location_id=create_branch(ra)["id"])
     url = f"{ASSESSMENTS}/{branch['id']}"
     alan = user_id(ALAN)
-    # The BOSM (LIC) prepares and the NRSOH (LICOM) reviews; the branch manager is picked.
+    # The BOSM (the LIC: whoever makes the RA) prepares and the NRSOH (LICOM) reviews; the
+    # branch manager is picked.
     saved = ra.put(url, json={"signoffs": [{"role": "approved_by", "signer_id": alan}]})
     assert saved.status_code == 200
     signers = {row["role"]: row["name"] for row in saved.json["signoffs"]}
     assert signers == {
-        "prepared_by": "Budi Santoso",
+        "prepared_by": ALAN["name"],
         "approved_by": ALAN["name"],
         "reviewed_by": "Sari Dewi",
     }
@@ -357,7 +358,7 @@ def test_branch_copy_from_previous_cycle(ra):
         copy_from_id=first["id"],
     )
     assert second["ref_no"] == "RAB-2026-0001"
-    assert second["lic_name"] == "Budi Santoso"
+    assert second["lic_name"] == ALAN["name"]
     assert second["ratings"][0]["probability"] == 2
 
 
@@ -406,9 +407,9 @@ def test_ra_and_ra_branch_are_granted_separately(ra):
     hq_only = user_id({"email": "hq@example.co.id", "name": "HQ Only"})
     make_user({"email": "hq@example.co.id", "name": "HQ Only"}, roles=["ra_hq_user"])
     body = {"location_id": branch["id"], "period_year": 2025, "assessment_date": "2025-03-10"}
-    refused = ra.post(ASSESSMENTS, json={**body, **team(), "lic_user_id": hq_only})
+    refused = ra.post(ASSESSMENTS, json={**body, **team(), "licom_user_id": hq_only})
     assert refused.status_code == 422
-    assert refused.json["details"]["lic_user_id"] == "Choose a user with RA Branch access."
+    assert refused.json["details"]["licom_user_id"] == "Choose a user with RA Branch access."
 
 
 def test_buildings_get_a_permanent_id_per_kind(ra):

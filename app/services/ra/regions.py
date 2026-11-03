@@ -206,15 +206,31 @@ def replace(rows: list[dict]) -> int:
     return len(rows)
 
 
+PLACE_FIELDS = {"region", "area", "sub_directorate", "org_group"}
+
+
 def apply(location: RaLocation, fields: set[str], required: bool) -> None:
-    """Check a branch's region and area against the directory and set its directorate. With
-    an empty directory (nothing imported, no LDAP yet) they are free text. `required`: a new
-    branch must have a region, and an area when its region has any."""
-    if location.kind != "branch" or not (fields & {"region", "area"} or required):
+    """Check a branch's region and area against the directory and set its directorate.
+    `required`: a new branch must have a region, and an area when its region has any.
+
+    A branch's Sub Directorate is its region and its Group its area. With an empty directory
+    (nothing imported, no LDAP yet) the form picks the Sub Directorate and Group, and the
+    region and area follow them; an API client that sends a region and area still works."""
+    if location.kind != "branch" or not (fields & PLACE_FIELDS or required):
         return
     regions = {item["region"]: item for item in tree()}
     if not regions:
+        if fields & {"region", "area"}:
+            location.sub_directorate = location.region
+            location.org_group = location.area
+        else:
+            location.region = location.sub_directorate
+            location.area = location.org_group
         return
+    if not (fields & {"region", "area"} or required):
+        return
+    location.sub_directorate = location.region
+    location.org_group = location.area
     region = regions.get(location.region or "")
     if region is None:
         if location.region or required:

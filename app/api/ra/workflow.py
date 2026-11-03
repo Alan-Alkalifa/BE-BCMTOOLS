@@ -8,10 +8,15 @@ from io import BytesIO
 
 from flask import jsonify, request, send_file
 
-from ...auth import current_user, require_permission
+from ...auth import current_permissions, current_user, require_permission
+from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import RaAssessment, RaLocation
 from ...models.ra import LEVELS, REASONS
-from ...services.ra import monitoring
-from ...services.ra.access import ANY_ACCESS, ANY_MANAGE
+from ...schemas.ra import GenerateIn
+from ...services.admin import audit
+from ...services.ra import monitoring, renewals, scope, signoff
+from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE
 from ...services.ra.texts import role_title, step_codes
 from .. import api_bp
 from .common import (
@@ -52,14 +57,37 @@ def _page(rows: list, serialise, default: int = PAGE_SIZE) -> dict:
     }
 
 
-def _filters() -> monitoring.Filters:
+def _scope(kind: str, renewals_view: bool = False):
+    """As SCCA's: BCM and management see every RA of the side; everyone else sees the RAs they
+    make, are the LIC or LICOM of or sign, and Renewals also the locations their access scope
+    opens for an Annual review. Returns (location ids, assessment ids), None for everything."""
+    permissions, user = current_permissions(), current_user()
+    if scope.is_bcm(permissions, kind):
+        return None, None
+    assessments = scope.involved_assessment_ids(user, kind)
+    locations = set(
+        db.session.scalars(
+            db.select(RaAssessment.location_id).where(RaAssessment.id.in_(assessments or [0]))
+        )
+    )
+    if renewals_view:
+        locations |= scope.scoped_location_ids(user, permissions, kind) or set()
+    return frozenset(locations), frozenset(assessments)
+
+
+def _filters(renewals_view: bool = False) -> monitoring.Filters:
     level = request.args.get("level") or None
     state = request.args.get("state") or None
     # Accept both 'from'/'to' (frontend) and 'date_from'/'date_to' (SCCA convention)
     date_from = request.args.get("date_from") or request.args.get("from")
     date_to = request.args.get("date_to") or request.args.get("to")
+    kind = require_kind(kind_arg())
+    locations, assessments = _scope(kind, renewals_view)
     return monitoring.Filters(
-        kind=require_kind(kind_arg()),
+        kind=kind,
+        locations=locations,
+        assessments=assessments,
+        **{name: request.args.get(name) or None for name in monitoring.ORG_FIELDS},
         q=request.args.get("q", "").strip() or None,
         region=request.args.get("region") or None,
         level=level if level in (*LEVELS, "none") else None,
@@ -102,16 +130,21 @@ def _ref(assessment) -> dict | None:
     }
 
 
+LOCATION_FIELDS = ("id", "code", "kind", "name", "region", "area", *monitoring.ORG_FIELDS)
+
+
 def _location(row: monitoring.LocationRow) -> dict:
     return {
-        "location": pick(row.location, ("id", "code", "kind", "name", "region", "area")),
+        "location": pick(row.location, LOCATION_FIELDS),
         "approved": _ref(row.approved),
         "open": _ref(row.open),
         "assessment_count": row.count,
         "renewal_date": json_value(row.renewal_date),
         "days_left": row.days_left,
         "bucket": row.bucket,
-        "lic_name": (row.approved or row.open).lic_name if (row.approved or row.open) else None,
+        # Who made the RA shown (the one in force, else the open one), as SCCA's Assessor.
+        "assessor": monitoring.assessor(row.approved or row.open),
+        "licom": monitoring.licom(row.approved or row.open),
         # The building's newest RAs, for the RAs popover (like SCCA's register history).
         "history": [
             _ref(assessment)
@@ -133,6 +166,9 @@ def _signoff(row: monitoring.SignoffRow) -> dict:
         "working_days_in_signoff": row.working_days_in_signoff,
         "submitted_at": json_value(assessment.submitted_at),
         "submitted_by": display_name(assessment.submitted_by),
+        "assessor": monitoring.assessor(assessment),
+        # BCM board: False on an RA the caller made (as SCCA's): reminders only.
+        "can_act": not signoff.is_assessor(assessment, current_user()),
         "reminders_sent": row.reminders_sent,
         "escalated_at": json_value(row.escalated_at),
         "level": row.level,
@@ -151,12 +187,63 @@ def ra_monitoring_overview():
 @api_bp.get("/ra/monitoring/renewals")
 @require_permission(*ANY_ACCESS)
 def ra_monitoring_renewals():
-    rows, counts = monitoring.renewals(_filters())
+    rows, counts = monitoring.renewals(_filters(renewals_view=True))
     # The KPI cards filter the list to one bucket; the counts stay those of every bucket (as SCCA).
     bucket = request.args.get("bucket")
     if bucket in counts:
         rows = [row for row in rows if row.bucket == bucket]
-    return jsonify(counts=counts, **_page(rows, _location))
+    rules = scope.active_rules()
+    permissions, user = current_permissions(), current_user()
+
+    def serialise(row: monitoring.LocationRow) -> dict:
+        state = scope.LocationState(row.location, row.approved, row.open)
+        return {
+            **_location(row),
+            # As SCCA's: the renewal's status, and whether this user may generate it.
+            "renewal_status": row.open.status if row.open else "not_started",
+            "can_generate": renewals.can_generate(state, user, permissions, rules),
+        }
+
+    return jsonify(counts=counts, **_page(rows, serialise))
+
+
+@api_bp.post("/ra/monitoring/renewals/generate")
+@require_permission(*ANY_EDIT)
+def ra_generate_renewals():
+    """Generate annual review for one or more last final RAs: created, skipped, refused."""
+    data = GenerateIn.model_validate(request.get_json(silent=True) or {})
+    return jsonify(renewals.generate(data.assessment_ids, current_user(), current_permissions()))
+
+
+@api_bp.get("/ra/monitoring/org-values")
+@require_permission(*ANY_ACCESS)
+def ra_monitoring_org_values():
+    """Directorates, sub directorates, divisions and departments for the Monitoring filters."""
+    return jsonify(monitoring.org_values(_filters()))
+
+
+def _history_location() -> int:
+    location_id = request.args.get("location_id", type=int)
+    if not location_id:
+        raise ValidationFailed({"location_id": "Name the building."})
+    return location_id
+
+
+@api_bp.get("/ra/monitoring/location-ras")
+@require_permission(*ANY_ACCESS)
+def ra_monitoring_location_ras():
+    """List > RA(s): every RA of one location, newest first (as SCCA's Register > SCCA(s))."""
+    rows = monitoring.location_history(_filters(), _history_location())
+
+    def serialise(assessment) -> dict:
+        return {
+            **_ref(assessment),
+            "assessor": monitoring.assessor(assessment),
+            "licom": monitoring.licom(assessment),
+            "mark": monitoring.history_mark(assessment, rows),
+        }
+
+    return jsonify(_page(rows, serialise))
 
 
 @api_bp.get("/ra/monitoring/register")
@@ -177,6 +264,7 @@ def ra_monitoring_bottlenecks():
         role=role if role in step_codes(kind) else None,
         date_from=filters.date_from,
         date_to=filters.date_to,
+        filters=filters,
     )
     return jsonify(_page(rows, _signoff))
 
@@ -266,10 +354,29 @@ def ra_approvals_board():
 @api_bp.get("/ra/monitoring/<view>.xlsx")
 @require_permission(*ANY_ACCESS)
 def ra_monitoring_export(view: str):
-    """Export monitoring data to Excel. View: register, renewals, bottlenecks."""
-    if view not in {"register", "renewals", "bottlenecks"}:
+    """Export monitoring data to Excel. View: register, renewals, bottlenecks, location-ras
+    (one location's RA history)."""
+    if view not in {"register", "renewals", "bottlenecks", "location-ras"}:
         return jsonify(error="Invalid view"), 400
-    filters = _filters()
+    filters = _filters(renewals_view=view == "renewals")
+    if view == "location-ras":
+        location_id = _history_location()
+        data, count = monitoring.export("location_ras", filters, location_id)
+        location = db.session.get(RaLocation, location_id)
+        code = (location.code if location else None) or str(location_id)
+        audit.record(
+            "ra.monitoring_exported",
+            current_user(),
+            detail={"view": "location_ras", "building": code, "rows": count},
+        )
+        db.session.commit()
+        return send_file(
+            BytesIO(data),
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name=f"{code}-RA-history.xlsx",
+            max_age=0,
+        )
     try:
         data, count = monitoring.export(view, filters)
     except ValueError as e:
