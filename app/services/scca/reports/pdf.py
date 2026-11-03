@@ -113,6 +113,7 @@ def render_pdf(data: ReportData) -> bytes:
         *_interdependency_section(data),
         PageBreak(),
         *_result_section(data),
+        *_gap_section(data),
     ]
     doc.build(story, canvasmaker=_NumberedCanvas)
     return buffer.getvalue()
@@ -176,13 +177,19 @@ class _Document(BaseDocTemplate):
 
 def _rating_section(data: ReportData) -> list:
     header_rows = [
-        ("Nama Aplikasi", data.application_name),
+        (
+            "Nama Aplikasi",
+            f"{data.application_name} ({data.application_code})"
+            if data.application_code
+            else data.application_name,
+        ),
         ("Deskripsi Aplikasi", data.application_description),
         ("Tanggal Assessment", format_date(data.assessment_date)),
         ("Application Owner (Business Unit)", data.application_owner),
         ("IT Support", data.it_support),
         ("Business Stakeholders", data.business_stakeholders),
         ("Pelaksana Assessment", data.assessor),
+        ("Contributor (IT Support)", data.contributor or data.it_support),
     ]
     header = Table(
         [[_p(label, LABEL), _p(":", LABEL), _p(value, VALUE)] for label, value in header_rows],
@@ -352,6 +359,18 @@ def _interdependency_section(data: ReportData) -> list:
 
 
 # --- SCC_Result ------------------------------------------------------------------------------
+
+
+def _gap_section(data: ReportData) -> list:
+    """The gap summary of Manage (never reviewer or approver notes)."""
+    lines = data.gaps or ["No gaps."]
+    return [
+        CondPageBreak(80),
+        Spacer(0, 8),
+        _p("Gaps to explain", TITLE),
+        Spacer(0, 3),
+        *[_p(f"• {line}", TEXT) for line in lines],
+    ]
 
 
 def _result_section(data: ReportData) -> list:

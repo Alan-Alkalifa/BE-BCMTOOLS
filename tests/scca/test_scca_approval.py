@@ -17,7 +17,12 @@ from tests.scca.scca_seed import (
     signer_claims,
 )
 
-ANSWERS = [{"code": code, "rating": rating} for code, rating in SAMPLE_RATINGS.items()]
+ANSWERS = [
+    {"code": code, "rating": rating, "justification": f"Rated {rating} for {code}."}
+    for code, rating in SAMPLE_RATINGS.items()
+]
+# The contributor is the IT support (every submitted SCCA needs one).
+IT_SUPPORT = {"email": "it.support@example.co.id", "name": "Ika IT Support"}
 
 
 @pytest.fixture
@@ -33,14 +38,20 @@ def mails(monkeypatch):
     return sent
 
 
+def it_support_id() -> int:
+    return make_user(IT_SUPPORT, department="IT Application").id
+
+
 def create(client, **fields) -> dict:
-    """A draft with the sample application, every rating and every recovery block."""
+    """A draft with the sample application, every rating and every recovery block, and the IT
+    support as contributor."""
     response = client.post(
         "/api/scca/assessments",
         json={
             **SAMPLE_APPLICATION,
             "answers": ANSWERS,
             "recovery_values": SAMPLE_RECOVERY,
+            "contributor_id": it_support_id(),
             **fields,
         },
     )
@@ -53,7 +64,7 @@ def url(assessment: dict, action: str = "") -> str:
 
 
 def ready(client, **fields) -> dict:
-    """A complete draft with every sign-off step assigned."""
+    """A complete draft with every sign-off step assigned and the IT support as contributor."""
     draft = create(client, **fields)
     response = client.put(url(draft), json={"signoffs": create_signers()})
     assert response.status_code == 200, response.json
@@ -172,7 +183,7 @@ def test_full_sequential_approval(signed_in, mails):
     assert body["finalised_at"]
     assert body["permissions"]["can_edit"] is False
     assert mails[-1]["subject"].startswith("Approved:")
-    assert mails[-1]["to"] == ["alan@example.co.id"]
+    assert mails[-1]["to"] == ["alan@example.co.id", "it.support@example.co.id"]
     assert [e["action"] for e in body["events"]] == ["submitted", *["approved"] * 9, "finalised"]
     assert len(mails) == 1 + 8 + 1
 
@@ -353,7 +364,7 @@ def test_other_tabs_save_even_if_the_application_tab_is_incomplete(signed_in, ma
 
     draft = ready(signed_in)
     row = db.session.get(SccaAssessment, draft["id"])
-    row.it_support = None
+    row.contributor, row.it_support = None, None
     row.override_type, row.override_category, row.cim_ref_no = "downgrade", "Important", None
     row.justification = "Legacy"
     db.session.commit()
@@ -367,13 +378,16 @@ def test_other_tabs_save_even_if_the_application_tab_is_incomplete(signed_in, ma
 
     response = signed_in.post(url(draft, "submit"))
     assert response.status_code == 422
-    assert response.json["details"]["application"] == "Complete the Application tab: IT support."
+    assert (
+        response.json["details"]["application"]
+        == "Complete the Application tab: contributor (IT support)."
+    )
     assert "CIM / MKK / RA" not in response.json["details"]["override"]
     assert "Required for an upgrade or downgrade." in response.json["details"]["override"]
 
     # The Application tab itself still checks the whole header.
-    header = {**SAMPLE_APPLICATION, "it_support": None}
-    assert signed_in.put(url(draft), json=header).json["details"] == {"it_support": "Required."}
+    header = {**SAMPLE_APPLICATION, "country": None}
+    assert signed_in.put(url(draft), json=header).json["details"] == {"country": "Required."}
 
 
 # --- roles ---------------------------------------------------------------------------------
@@ -416,3 +430,49 @@ def test_viewers_cannot_create_or_download(signed_in):
     # Looking up the application master is open to every SCCA user.
     assert signed_in.get("/api/scca/applications").status_code == 200
     assert signed_in.get("/api/scca/assessments/1/report.pdf").status_code == 403
+
+
+def test_comments_on_every_tab_is_a_live_setting(signed_in, mails):
+    """Turning it on for a step reaches an SCCA already in approval at that step."""
+    draft = ready(signed_in)
+    signed_in.post(url(draft, "submit"))
+    as_signer(signed_in, "system_user_lead")
+    assert signed_in.get(url(draft)).json["permissions"]["comment_tabs"] == ["result"]
+
+    sign_in(signed_in, RINA, roles=["bcm_admin"])
+    steps = signed_in.get("/api/admin/settings/scca/step-comments").json["items"]
+    assert {row["code"]: row["comments_all_tabs"] for row in steps}["bcm_reviewer"] is True
+    turned = signed_in.put(
+        "/api/admin/settings/scca/step-comments/system_user_lead", json={"comments_all_tabs": True}
+    )
+    assert turned.status_code == 200 and turned.json["comments_all_tabs"] is True
+
+    as_signer(signed_in, "system_user_lead")
+    assert len(signed_in.get(url(draft)).json["permissions"]["comment_tabs"]) == 5
+    assert comment(signed_in, draft, "rating", "C1 looks high").status_code == 201
+
+    sign_in(signed_in, RINA, roles=["bcm_admin"])
+    signed_in.put(
+        "/api/admin/settings/scca/step-comments/system_user_lead", json={"comments_all_tabs": False}
+    )
+    as_signer(signed_in, "system_user_lead")
+    assert signed_in.get(url(draft)).json["permissions"]["comment_tabs"] == ["result"]
+
+
+def test_submit_needs_every_justification_country_vendor_and_contributor(signed_in, mails):
+    answers = [
+        {**row, "justification": ""} if row["code"] in {"C2", "I4"} else row for row in ANSWERS
+    ]
+    draft = ready(signed_in, answers=answers)
+    problems = signed_in.post(url(draft, "submit")).json["details"]
+    assert problems["answers"] == "Write the justification of every rating: C2, I4."
+    missing = signed_in.post(
+        "/api/scca/assessments",
+        json={
+            **SAMPLE_APPLICATION,
+            "application_code": "NEWAPP",
+            "country": "",
+            "vendor_name": None,
+        },
+    )
+    assert missing.json["details"] == {"country": "Required.", "vendor_name": "Required."}

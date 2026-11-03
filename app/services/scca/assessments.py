@@ -178,10 +178,10 @@ def create(
     cfg = scca_config.for_version(version)
 
     _apply_fields(assessment, data, cfg)
-    _link_owner(assessment)
     _assign_creator(assessment, user)
     if data.contributor_id is not None:
         set_contributor(assessment, data.contributor_id, user)
+    apply_people(assessment)
     if assessment.assessment_reason:
         applications.link(assessment, data.application_id, cfg, user)
         _check_and_link_previous(assessment, cfg, user, permissions, own_id=None)
@@ -224,8 +224,7 @@ def update(
     picked = (assessment.application_id, assessment.assessment_reason)
     _apply_fields(assessment, data, cfg)
     sent = data.model_fields_set
-    if "application_owner" in sent:
-        _link_owner(assessment)
+    apply_people(assessment)
     # The Application tab sends the whole header (with the name), so it is checked as a whole.
     # Other tabs send only their own fields (the Recovery tab sends customer_facing), and must
     # not fail on a header field that belongs to the Application tab.
@@ -346,21 +345,24 @@ def _check_and_link_previous(
         assessment.renewal_of = None
 
 
-def _link_owner(assessment: SccaAssessment) -> None:
-    """Store the application owner as a user (for the department) when the name or email
-    matches exactly one active user."""
-    owner = (assessment.application_owner or "").strip().lower()
-    matches: set[int] = set()
-    if owner:
-        matches = set(
-            db.session.scalars(
-                db.select(User.id).where(
-                    User.is_active.is_(True),
-                    or_(func.lower(User.display_name) == owner, func.lower(User.email) == owner),
-                )
-            )
-        )
-    assessment.application_owner_user_id = next(iter(matches)) if len(matches) == 1 else None
+def person_label(user: User | None) -> str | None:
+    """How a person is printed as application owner or IT support: "<Sub Directorate> - <name>"
+    (the department when HR has no sub directorate)."""
+    if user is None:
+        return None
+    name = user.display_name or user.email
+    unit = user.sub_directorate or user.department
+    return f"{unit} - {name}" if unit else name
+
+
+def apply_people(assessment: SccaAssessment) -> None:
+    """The workbook's roles: the assessor is the application owner and the contributor is the
+    IT support, so both fields follow the two people and are never typed."""
+    assessor = assessment.created_by
+    if assessor is not None:
+        assessment.application_owner = person_label(assessor)
+        assessment.application_owner_user = assessor
+    assessment.it_support = person_label(assessment.contributor)
 
 
 def open_for_application(assessment: SccaAssessment) -> SccaAssessment | None:
@@ -444,6 +446,7 @@ def renew(
         )
     if other is not None and other.id != (user.id if user else None) and can_take_part(other):
         assessment.contributor = other
+    apply_people(assessment)
     _apply_due_date(assessment, required=True, cfg=cfg)
     assessment.ref_no = _next_ref_no(assessment.assessment_date)
 
@@ -721,7 +724,9 @@ REQUIRED_HEADER_LABELS = {
     "assessment_reason": "reason",
     "assessment_date": "assessment date",
     "application_owner": "application owner",
-    "it_support": "IT support",
+    "contributor_id": "contributor (IT support)",
+    "country": "country",
+    "vendor_name": "vendor",
     "business_stakeholders": "business stakeholder",
     "deployment_model": "deployment model",
     "customer_facing": "customer facing",
@@ -756,8 +761,10 @@ def _apply_due_date(assessment: SccaAssessment, required: bool, cfg=None) -> Non
             "assessment_reason": assessment.assessment_reason,
             "assessment_date": assessment.assessment_date,
             "application_owner": assessment.application_owner,
-            "it_support": assessment.it_support,
+            # IT support follows the contributor, required at Submit.
             "business_stakeholders": assessment.business_stakeholders,
+            "country": assessment.country,
+            "vendor_name": assessment.vendor_name,
             "deployment_model": assessment.deployment_model,
             "customer_facing": assessment.customer_facing,
             "business_days": assessment.business_days,

@@ -2365,6 +2365,59 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/admin/settings/scca/step-comments:
+    get:
+      tags: [Administration]
+      summary: Comments on every tab, per sign-off step (live)
+      description: "Needs `scca.settings.manage` or `scca.config.manage`. Every step of the active and draft versions with its live `comments_all_tabs`: the signer of that step comments on Application, Rating, Interdependencies and Recovery too. Applies at once to every SCCA in approval, whatever its version."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The steps.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string }
+                        title: { type: string }
+                        versions: { type: array, items: { type: string } }
+                        comments_all_tabs: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/settings/scca/step-comments/{step_code}:
+    parameters:
+      - { name: step_code, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [Administration]
+      summary: Turn comments on every tab on or off for a step
+      description: "Audited as `scca.step_settings_changed`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [comments_all_tabs]
+              properties:
+                comments_all_tabs: { type: boolean }
+      responses:
+        "200": { description: The step with its new setting. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/settings/scca/access-rules:
     get:
       tags: [Administration]
@@ -5712,6 +5765,24 @@ components:
         mobile_phone: { type: string, nullable: true }
         business_phones: { type: array, items: { type: string } }
         preferred_language: { type: string, nullable: true }
+        directorate: { type: string, nullable: true }
+        sub_directorate: { type: string, nullable: true }
+        org_group: { type: string, nullable: true, description: Group }
+        division: { type: string, nullable: true }
+        org_level: { type: string, nullable: true, example: D-2 }
+        city: { type: string, nullable: true, description: Town or city }
+        province: { type: string, nullable: true }
+        supervisor_nip: { type: string, nullable: true, description: DS NIP }
+        supervisor_name: { type: string, nullable: true, description: DS name }
+        supervisor_email: { type: string, nullable: true, description: Email DS }
+        supervisor:
+          type: object
+          nullable: true
+          description: The direct supervisor's account, when a user has the DS NIP.
+          properties:
+            id: { type: integer }
+            name: { type: string }
+            email: { type: string, nullable: true }
         auth_provider: { type: string, enum: [local, ldap] }
         roles:
           type: array

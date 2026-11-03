@@ -203,14 +203,18 @@ class SccaSignoffStep(db.Model):
 
 
 class SccaStepSigner(db.Model):
-    """The default or fixed signer of a step, by step code. A live setting: it is not part of
-    a version, so a change reaches drafts and the next Submit at once."""
+    """The live settings of a step, by step code: its default or fixed signer and whether its
+    signer comments on every tab. Not part of a version, so a change reaches drafts, the next
+    Submit and every SCCA in approval at once."""
 
     __tablename__ = "scca_step_signers"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     step_code: Mapped[str] = mapped_column(String(40), unique=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # Comments on every tab at this step (live, every SCCA in approval); None follows the
+    # SCCA's configuration version.
+    comments_all_tabs: Mapped[bool | None] = mapped_column(Boolean)
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime | None] = mapped_column(DateTime)
 

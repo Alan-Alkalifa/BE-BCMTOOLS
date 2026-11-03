@@ -105,11 +105,16 @@ class XlsxTemplate:
 
     # --- filling -------------------------------------------------------------------------
 
-    def fill(self, inputs: Mapping[CellKey, object]) -> bytes:
+    def fill(
+        self,
+        inputs: Mapping[CellKey, object],
+        extra_sheets: Mapping[str, list[list[object]]] | None = None,
+    ) -> bytes:
         """Return a copy of the workbook with `inputs` written and all formulas re-cached.
 
         A value of None clears the cell (its style stays). Writing to a formula cell
-        replaces the formula with the value.
+        replaces the formula with the value. `extra_sheets` appends plain sheets after the
+        template's (name -> rows of values), for data the template has no cell for.
         """
         inputs = {(sheet, normalise_ref(ref)): value for (sheet, ref), value in inputs.items()}
         for sheet, _ref in inputs:
@@ -142,12 +147,15 @@ class XlsxTemplate:
         self._sync_checkboxes(members, lookup)
         _drop_calc_chain(members)
         members["xl/workbook.xml"] = _full_calc_on_load(members["xl/workbook.xml"])
+        added = _add_sheets(members, extra_sheets or {})
 
         out = io.BytesIO()
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
             for info in self.infos:
                 if info.filename in members:
                     archive.writestr(info, members[info.filename], zipfile.ZIP_DEFLATED)
+            for name in added:
+                archive.writestr(name, members[name], zipfile.ZIP_DEFLATED)
         return out.getvalue()
 
     def _sync_checkboxes(self, members: dict[str, bytes], lookup: Mapping[CellKey, object]):
@@ -169,6 +177,76 @@ class XlsxTemplate:
 
 
 # --- helpers ---------------------------------------------------------------------------------
+
+_WORKSHEET_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+_WORKSHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+_CT = "http://schemas.openxmlformats.org/package/2006/content-types"
+
+
+def _add_sheets(members: dict[str, bytes], sheets: Mapping[str, list[list[object]]]) -> list[str]:
+    """Append plain worksheets (inline text, two wide columns) to the workbook; returns the new
+    part names."""
+    added: list[str] = []
+    if not sheets:
+        return added
+    workbook = etree.fromstring(members["xl/workbook.xml"])
+    rels = etree.fromstring(members["xl/_rels/workbook.xml.rels"])
+    types = etree.fromstring(members["[Content_Types].xml"])
+    sheets_el = workbook.find("m:sheets", NS)
+    next_id = max(int(sheet.get("sheetId")) for sheet in sheets_el) + 1
+    rel_ids = {rel.get("Id") for rel in rels}
+    number = 1
+    for name, rows in sheets.items():
+        while f"xl/worksheets/sheet{number}.xml" in members:
+            number += 1
+        part = f"xl/worksheets/sheet{number}.xml"
+        rel_id = f"rIdExtra{number}"
+        while rel_id in rel_ids:
+            rel_id += "x"
+        rel_ids.add(rel_id)
+        members[part] = _plain_sheet(rows)
+        added.append(part)
+        etree.SubElement(
+            sheets_el,
+            f"{M}sheet",
+            {"name": name[:31], "sheetId": str(next_id), f"{{{NS['r']}}}id": rel_id},
+        )
+        next_id += 1
+        etree.SubElement(
+            rels,
+            f"{{{NS['rel']}}}Relationship",
+            {"Id": rel_id, "Type": _WORKSHEET_REL, "Target": f"worksheets/sheet{number}.xml"},
+        )
+        etree.SubElement(
+            types, f"{{{_CT}}}Override", {"PartName": f"/{part}", "ContentType": _WORKSHEET_TYPE}
+        )
+    members["xl/workbook.xml"] = _serialise(workbook)
+    members["xl/_rels/workbook.xml.rels"] = _serialise(rels)
+    members["[Content_Types].xml"] = _serialise(types)
+    return added
+
+
+def _plain_sheet(rows: list[list[object]]) -> bytes:
+    root = etree.Element(f"{M}worksheet", nsmap={None: NS["m"]})
+    cols = etree.SubElement(root, f"{M}cols")
+    for index, width in enumerate((34, 110), start=1):
+        etree.SubElement(
+            cols,
+            f"{M}col",
+            {"min": str(index), "max": str(index), "width": str(width), "customWidth": "1"},
+        )
+    data = etree.SubElement(root, f"{M}sheetData")
+    for number, values in enumerate(rows, start=1):
+        row = etree.SubElement(data, f"{M}row", {"r": str(number)})
+        for index, value in enumerate(values, start=1):
+            if value is None or value == "":
+                continue
+            ref = f"{get_column_letter(index)}{number}"
+            cell = etree.SubElement(row, f"{M}c", {"r": ref, "t": "inlineStr"})
+            text = etree.SubElement(etree.SubElement(cell, f"{M}is"), f"{M}t")
+            text.text = clean_text(str(value))
+            text.set(XML_SPACE, "preserve")
+    return _serialise(root)
 
 
 def _relationships(data: bytes, base: str) -> dict[str, str]:

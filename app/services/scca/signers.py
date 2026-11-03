@@ -58,6 +58,28 @@ def set_live_signer(step_code: str, user: User | None, actor: User | None) -> Sc
     return row
 
 
+def comments_all_tabs(step) -> bool:
+    """Whether the signer of this step comments on every tab: the live setting, else the
+    step's flag in the SCCA's configuration version."""
+    if step is None:
+        return False
+    row = db.session.scalars(db.select(SccaStepSigner).filter_by(step_code=step.code)).first()
+    if row is not None and row.comments_all_tabs is not None:
+        return bool(row.comments_all_tabs)
+    return bool(step.comments_all_tabs)
+
+
+def set_comments_all_tabs(step_code: str, value: bool, actor: User | None) -> SccaStepSigner:
+    row = db.session.scalars(db.select(SccaStepSigner).filter_by(step_code=step_code)).first()
+    if row is None:
+        row = SccaStepSigner(step_code=step_code)
+        db.session.add(row)
+    row.comments_all_tabs = value
+    row.updated_by = actor
+    row.updated_at = datetime.now(UTC).replace(tzinfo=None)
+    return row
+
+
 def fill(row: SccaSignoff, user: User | None) -> None:
     """Put `user` on the sign-off row with their directory profile (kept for the reports)."""
     if user is None or row.user_id != user.id:
