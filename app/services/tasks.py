@@ -1,18 +1,22 @@
-"""Task Management across every module: what waits for someone, in one list.
+"""Task Management: what waits for someone, one tab per module, by role.
 
-Two views:
-- **mine** (everyone): the SCCA approvals and RA / RA Branch sign-off steps waiting for me,
-  the buildings and incidents I may approve, and the renewals of the records I am responsible
-  for (an SCCA I created; an RA where I am the LIC, the LICOM or its creator).
-- **all** (BCM): every SCCA in approval and its renewals (`scca.monitor` or
+The modules a user sees (`tabs`): SCCA with `scca.access`, RA HO with `ra.access`, RA Branch with
+`ra_branch.access`, and Location (buildings and incidents waiting for approval) for whoever
+approves them (`ra.location.approve` or a manage permission).
+
+In each module the user sees, by role:
+- **BCM of the module** (`overseen`): every SCCA in approval and its renewals (`scca.monitor` or
   `scca.approval.manage`), every RA HO / RA Branch in sign-off and its renewals (`ra.manage` /
-  `ra_branch.manage`), and every building and incident waiting for approval
-  (`ra.location.approve` or a manage permission).
+  `ra_branch.manage`), every building and incident waiting for approval.
+- **Everyone else**: what waits for them: the SCCA approvals and RA sign-off steps they sign,
+  and the renewals of the records they are responsible for (an SCCA they created; an RA where
+  they are the LIC, the LICOM or its creator).
 
 Each task says its module (scca, ra, ra_branch, location), its type (signoff, renewal, building,
 incident), how urgent it is (`level`: ok, reminder, escalated for waiting steps, overdue, due_30
 and due_90 for renewals), where it is acted on (`url`) and whether it waits for the user (`mine`).
-The Home overview counts them (`summary`).
+Task Management sends no reminders: the reminder rules and the Approval BCM board do. The Home
+overview counts each module at a glance (`summary`).
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ RA_PATHS = {"head_office": "/ra", "branch": "/ra-branch"}
 ACCESS = {"head_office": "ra.access", "branch": "ra_branch.access"}
 MANAGE = {"head_office": "ra.manage", "branch": "ra_branch.manage"}
 SCCA_ALL = ("scca.monitor", "scca.approval.manage")
+TAB_ACCESS = (("scca", "scca.access"), ("ra", "ra.access"), ("ra_branch", "ra_branch.access"))
 
 
 def _iso(value) -> str | None:
@@ -53,8 +58,17 @@ def _name(user: User | None) -> str | None:
 # --- who sees what ------------------------------------------------------------------------
 
 
-def all_modules(permissions) -> list[str]:
-    """The modules whose every waiting item the user may see (the "all" view)."""
+def tabs(permissions) -> list[str]:
+    """The modules whose tab the user sees in Task Management and at a glance on Home."""
+    permissions = set(permissions or ())
+    found = [module for module, code in TAB_ACCESS if code in permissions]
+    if APPROVE in permissions or is_manager(permissions):
+        found.append("location")
+    return found
+
+
+def overseen(permissions) -> list[str]:
+    """The modules whose every waiting item the user sees (BCM of the module)."""
     permissions = set(permissions or ())
     found = []
     if permissions & set(SCCA_ALL):
@@ -65,10 +79,6 @@ def all_modules(permissions) -> list[str]:
     if APPROVE in permissions or is_manager(permissions):
         found.append("location")
     return found
-
-
-def can_see_all(permissions) -> bool:
-    return bool(all_modules(permissions))
 
 
 # --- one task, per module -----------------------------------------------------------------
@@ -88,13 +98,11 @@ def _task(**fields) -> dict:
         "escalated": False,
         "level": "ok",
         "mine": False,
-        "can_remind": False,
-        "remind": None,
     }
     return {**base, **fields}
 
 
-def _scca_signoff(row: dict, user: User, permissions, mine: bool) -> dict:
+def _scca_signoff(row: dict, user: User, mine: bool) -> dict:
     return _task(
         key=f"scca_signoff-{row['id']}",
         module="scca",
@@ -112,8 +120,6 @@ def _scca_signoff(row: dict, user: User, permissions, mine: bool) -> dict:
         level=row.get("level", "ok"),
         mine=mine,
         url=f"/scca/approval/{row['id']}" if mine else f"/scca/{row['id']}",
-        can_remind="scca.approval.manage" in permissions and not mine,
-        remind="scca_signoff",
     )
 
 
@@ -136,7 +142,7 @@ def _scca_renewal(row: dict, mine: bool) -> dict:
     )
 
 
-def _ra_signoff(row: ra_monitoring.SignoffRow, user: User, permissions) -> dict:
+def _ra_signoff(row: ra_monitoring.SignoffRow, user: User) -> dict:
     assessment = row.assessment
     kind = assessment.formula_version.kind
     mine = row.signer is not None and row.signer.id == user.id
@@ -157,8 +163,6 @@ def _ra_signoff(row: ra_monitoring.SignoffRow, user: User, permissions) -> dict:
         level=row.level,
         mine=mine,
         url=f"{RA_PATHS[kind]}/manage/{assessment.id}?tab=signoff",
-        can_remind=MANAGE[kind] in permissions and not mine,
-        remind="ra_signoff",
     )
 
 
@@ -225,8 +229,6 @@ def _location(task: ra_approvals.Task, user: User, permissions) -> dict:
         mine=view["can_decide"],
         own=view["own"],
         url=view["url"],
-        can_remind=True,
-        remind=task.type,
     )
 
 
@@ -241,13 +243,13 @@ def _scca_mine_scope(user: User) -> frozenset[int]:
     )
 
 
-def collect(user: User, permissions, scope: str = "mine", today: date | None = None) -> list:
-    """Every task of the view, unfiltered, most urgent first. "mine" keeps what waits for the
-    user; "all" adds every task of the modules the user oversees."""
+def collect(user: User, permissions, today: date | None = None) -> list:
+    """Every task the user sees, unfiltered, most urgent first: what waits for them, and every
+    task of the modules they oversee."""
     permissions = set(permissions or ())
     now = now_utc()
     today = today or local_today(now)
-    modules = set(all_modules(permissions)) if scope == "all" else set()
+    modules = set(overseen(permissions))
     items: dict[str, dict] = {}
 
     def add(task: dict) -> None:
@@ -263,7 +265,7 @@ def collect(user: User, permissions, scope: str = "mine", today: date | None = N
         )
         for row in rows:
             mine = "approver_id" not in row or row["approver_id"] == user.id
-            add(_scca_signoff(row, user, permissions, mine=mine))
+            add(_scca_signoff(row, user, mine=mine))
         mine_scope = _scca_mine_scope(user)
         filters = scca_monitoring.Filters(scope=None if "scca" in modules else mine_scope)
         if "scca" in modules or mine_scope:
@@ -276,7 +278,7 @@ def collect(user: User, permissions, scope: str = "mine", today: date | None = N
         if ACCESS[kind] not in permissions:
             continue
         for row in ra_monitoring.bottlenecks(kind, now=now):
-            add(_ra_signoff(row, user, permissions))
+            add(_ra_signoff(row, user))
         rows, _counts = ra_monitoring.renewals(ra_monitoring.Filters(kind=kind), today)
         for row in rows:
             add(_ra_renewal(row, user))
@@ -320,31 +322,35 @@ def matches(task: dict, module=None, type_=None, level=None, q=None) -> bool:
 
 
 def summary(user: User, permissions) -> dict:
-    """The Home overview: my tasks by type and, for BCM, every module's waiting, stuck and
-    overdue counts."""
-    mine = collect(user, permissions, "mine")
-    result = {
-        "mine": {
-            "total": len(mine),
-            **{kind: sum(task["type"] == kind for task in mine) for kind in TYPES},
-            "overdue_renewals": sum(
-                task["type"] == "renewal" and task["level"] == "overdue" for task in mine
-            ),
-        },
-        "all": None,
-        "modules": all_modules(permissions),
-    }
-    if can_see_all(permissions):
-        rows = collect(user, permissions, "all")
-        signoffs = [task for task in rows if task["type"] == "signoff"]
-        renewals = [task for task in rows if task["type"] == "renewal"]
-        result["all"] = {
-            "total": len(rows),
-            "in_approval": len(signoffs),
-            "stuck": sum(task["level"] == "escalated" for task in signoffs),
-            "overdue_renewals": sum(task["level"] == "overdue" for task in renewals),
-            "due_renewals": sum(task["level"] in ("due_30", "due_90") for task in renewals),
-            "building": sum(task["type"] == "building" for task in rows),
-            "incident": sum(task["type"] == "incident" for task in rows),
-        }
-    return result
+    """The Home overview: each module the user sees, at a glance. A sign-off module counts what
+    waits for the user and, for its BCM, every sign-off, the stuck ones and the renewals; the
+    others count their own renewals. Location counts the buildings and incidents waiting."""
+    rows = collect(user, permissions)
+    watched = set(overseen(permissions))
+    modules = []
+    for module in tabs(permissions):
+        own = [task for task in rows if task["module"] == module]
+        if module == "location":
+            modules.append(
+                {
+                    "module": module,
+                    "oversees": True,
+                    "building": sum(task["type"] == "building" for task in own),
+                    "incident": sum(task["type"] == "incident" for task in own),
+                }
+            )
+            continue
+        signoffs = [task for task in own if task["type"] == "signoff"]
+        renewals = [task for task in own if task["type"] == "renewal"]
+        modules.append(
+            {
+                "module": module,
+                "oversees": module in watched,
+                "mine": sum(task["mine"] for task in signoffs),
+                "in_approval": len(signoffs),
+                "stuck": sum(task["level"] == "escalated" for task in signoffs),
+                "overdue_renewals": sum(task["level"] == "overdue" for task in renewals),
+                "due_renewals": sum(task["level"] in ("due_30", "due_90") for task in renewals),
+            }
+        )
+    return {"modules": modules}

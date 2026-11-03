@@ -3766,21 +3766,21 @@ paths:
   /api/tasks:
     get:
       tags: [Tasks]
-      summary: Task Management (every module)
+      summary: Task Management (one module's tab)
       description: |
-        What waits for someone, across SCCA, RA HO, RA Branch and Location. `scope=mine` (the
-        default, everyone): the SCCA approvals and RA sign-off steps waiting for me, the
-        buildings and incidents I may approve, and the renewals of what I am responsible for
-        (an SCCA I created; an RA where I am the LIC, the LICOM or its creator). `scope=all`
-        (BCM, falls back to mine otherwise): every task of the modules the user oversees:
-        SCCA with `scca.monitor` or `scca.approval.manage`, RA HO with `ra.manage`, RA Branch
-        with `ra_branch.manage`, Location with `ra.location.approve` or a manage permission.
-        Incidents first, then stuck steps and overdue renewals, then the longest waiting.
-        `counts` are per type and module before the filters.
+        What waits for someone in one module: `module` is a tab the user sees (`tabs`: SCCA with
+        `scca.access`, RA HO with `ra.access`, RA Branch with `ra_branch.access`, Location with
+        `ra.location.approve` or a manage permission); another falls back to the first. By role:
+        BCM of the module (`oversees`: SCCA with `scca.monitor` or `scca.approval.manage`, RA HO
+        with `ra.manage`, RA Branch with `ra_branch.manage`, Location for its approvers) sees
+        every task of it; everyone else the SCCA approvals and RA sign-off steps waiting for them
+        and the renewals of what they are responsible for (an SCCA they created; an RA where they
+        are the LIC, the LICOM or its creator). Incidents first, then stuck steps and overdue
+        renewals, then the longest waiting. `counts` are the module's per type before the
+        filters, `tabs` each module's total. Task Management sends no reminders.
       security:
         - sessionCookie: []
       parameters:
-        - { name: scope, in: query, schema: { type: string, enum: [mine, all], default: mine } }
         - { name: module, in: query, schema: { type: string, enum: [scca, ra, ra_branch, location] } }
         - { name: type, in: query, schema: { type: string, enum: [signoff, renewal, building, incident] } }
         - { name: level, in: query, description: "stuck (sign-offs past the escalation), overdue or due (renewals).", schema: { type: string, enum: [stuck, overdue, due] } }
@@ -3796,10 +3796,10 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Task" } }
-                  scope: { type: string, enum: [mine, all] }
+                  module: { type: string, nullable: true, enum: [scca, ra, ra_branch, location], description: "The tab shown (null: the user sees none)." }
+                  tabs: { type: array, items: { type: object, properties: { module: { type: string }, total: { type: integer } } } }
+                  oversees: { type: boolean, description: "The user sees every task of this module." }
                   counts: { type: object, additionalProperties: { type: integer } }
-                  can_see_all: { type: boolean }
-                  modules: { type: array, items: { type: string }, description: "The modules the user oversees (scope=all)." }
                   page: { type: integer }
                   per_page: { type: integer }
                   total: { type: integer }
@@ -3809,8 +3809,8 @@ paths:
   /api/tasks/summary:
     get:
       tags: [Tasks]
-      summary: The Home overview
-      description: "My tasks by type (and my overdue renewals); for BCM also every overseen module's sign-offs in approval, stuck sign-offs, overdue and due renewals, and buildings and incidents waiting."
+      summary: The Home overview (each module at a glance)
+      description: "One entry per module the user sees. SCCA, RA HO and RA Branch: the sign-offs waiting for the user (`mine`), those in approval and stuck past the escalation, overdue and due renewals (every one for its BCM, `oversees`; otherwise the user's own). Location: the buildings and incidents waiting for approval."
       security:
         - sessionCookie: []
       responses:
@@ -3821,32 +3821,21 @@ paths:
               schema:
                 type: object
                 properties:
-                  mine: { type: object, additionalProperties: { type: integer } }
-                  all: { type: object, nullable: true, additionalProperties: { type: integer } }
-                  modules: { type: array, items: { type: string } }
+                  modules:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        module: { type: string, enum: [scca, ra, ra_branch, location] }
+                        oversees: { type: boolean }
+                        mine: { type: integer }
+                        in_approval: { type: integer }
+                        stuck: { type: integer }
+                        overdue_renewals: { type: integer }
+                        due_renewals: { type: integer }
+                        building: { type: integer }
+                        incident: { type: integer }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-
-  /api/tasks/{remind}/{record_id}/remind:
-    post:
-      tags: [Tasks]
-      summary: Remind whoever must act
-      description: "Emails a sign-off step's signer (`scca_signoff` needs `scca.approval.manage`, once a day; `ra_signoff` the side's manage permission) or a building's or incident's approvers (`building`, `incident`: `ra.location.approve` or a manage permission). It counts as a reminder."
-      security:
-        - sessionCookie: []
-      parameters:
-        - $ref: "#/components/parameters/CsrfToken"
-        - { name: remind, in: path, required: true, schema: { type: string, enum: [scca_signoff, ra_signoff, building, incident] } }
-        - { name: record_id, in: path, required: true, schema: { type: integer } }
-      responses:
-        "200":
-          description: Whether the email was accepted.
-          content:
-            application/json:
-              schema: { type: object, properties: { sent: { type: boolean } } }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "Not waiting any more, or the SCCA approver was already reminded today." }
 
   /api/ra/locations:
     get:
@@ -6033,8 +6022,6 @@ components:
         mine: { type: boolean, description: "It waits for the user." }
         own: { type: boolean, description: "A building or incident the user asked for (someone else decides)." }
         url: { type: string, description: "Where it is acted on." }
-        can_remind: { type: boolean }
-        remind: { type: string, nullable: true, enum: [scca_signoff, ra_signoff, building, incident] }
     RaSignoffStep:
       type: object
       required: [code, label, title]

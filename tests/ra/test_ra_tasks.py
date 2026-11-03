@@ -60,11 +60,14 @@ def test_a_new_building_and_incident_wait_on_task_management(ra, mails):
     assert incident.status_code == 201, incident.json
     assert mails[-1]["subject"].startswith("Approve the incident: Incident CR-")
 
-    # A BCM user (no approval rights) has nothing to decide; an approver sees both.
+    # A BCM user (no approval rights) has no Location tab; an approver sees both on it.
     sign_in(ra, ALAN, roles=("bcm_user",))
-    assert ra.get(TASKS).json["total"] == 0
+    assert "location" not in [tab["module"] for tab in ra.get(TASKS).json["tabs"]]
+    assert ra.get(TASKS, query_string={"module": "location"}).json["module"] != "location"
     sign_in(ra, RINA, roles=("bcm_management",))
-    data = ra.get(TASKS).json
+    data = ra.get(TASKS, query_string={"module": "location"}).json
+    assert data["module"] == "location" and data["oversees"] is True
+    assert {"module": "location", "total": 2} in data["tabs"]
     assert (data["counts"]["building"], data["counts"]["incident"]) == (1, 1)
     # The incident comes first: it is urgent.
     first, second = data["items"]
@@ -76,23 +79,21 @@ def test_a_new_building_and_incident_wait_on_task_management(ra, mails):
     )  # fmt: skip
     assert second["title"] == "New building: Menara Sentraya" and second["mine"] is True
     assert second["requested_by"] == ALAN["name"]
-    assert ra.get(TASKS, query_string={"type": "incident"}).json["total"] == 1
-    assert ra.get(TASKS, query_string={"module": "scca"}).json["total"] == 0
-    assert ra.get(TASKS, query_string={"q": "sentraya"}).json["total"] == 1
-
-    # Remind now: counts as a reminder and is logged.
-    reminded = ra.post(f"{TASKS}/building/{building['id']}/remind")
-    assert reminded.status_code == 200 and reminded.json["sent"] is True
-    assert mails[-1]["subject"] == "Reminder from BCM: New building: Menara Sentraya"
-    assert ra.get(TASKS, query_string={"type": "building"}).json["items"][0]["reminders_sent"] == 1
-    assert ra.post(f"{TASKS}/building/999/remind").status_code == 404
-    sign_in(ra, ALAN, roles=("bcm_user",))
-    assert ra.post(f"{TASKS}/building/{building['id']}/remind").status_code == 403
+    location = {"module": "location"}
+    assert ra.get(TASKS, query_string={**location, "type": "incident"}).json["total"] == 1
+    assert ra.get(TASKS, query_string={"module": "ra"}).json["total"] == 0
+    assert ra.get(TASKS, query_string={**location, "q": "sentraya"}).json["total"] == 1
+    # Task Management sends no reminders: the approvers are the administrators.
+    assert ra.post(f"{TASKS}/building/{building['id']}/remind").status_code in (404, 405)
+    assert "can_remind" not in second
+    # The Home overview counts them under Location.
+    glance = ra.get(f"{TASKS}/summary").json["modules"]
+    assert {"module": "location", "oversees": True, "building": 1, "incident": 1} in glance
 
     # Once decided, it leaves the list.
     sign_in(ra, RINA, roles=("bcm_management",))
     assert ra.post(f"{LOCATIONS}/{building['id']}/approve", json={}).status_code == 200
-    assert ra.get(TASKS).json["counts"]["building"] == 0
+    assert ra.get(TASKS, query_string={"module": "location"}).json["counts"]["building"] == 0
 
 
 def test_waiting_buildings_and_incidents_are_reminded(ra, mails):
