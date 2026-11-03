@@ -412,12 +412,12 @@ Permission codes are `module.action` and are defined in code, in `app/services/a
 | Default role | Permissions |
 |---|---|
 | Administrator (system role) | All |
-| BCM Admin | `scca.access`, `scca.create`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.approval.manage`, `scca.settings.manage`, `scca.config.view`, `scca.config.manage`, `scca.config.publish`, `ra.access`, `ra.edit`, `ra.manage`, `ra_branch.access`, `ra_branch.edit`, `ra_branch.manage`, `ra.crisis.declare`, `ra.location.approve` |
-| BCM Management (read-only) | `scca.access`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.config.view`, `ra.access`, `ra_branch.access`, `ra.crisis.declare`, `ra.location.approve` |
-| BCM User | `scca.access`, `scca.create`, `scca.report.download`, `ra.access`, `ra.edit`, `ra_branch.access`, `ra_branch.edit` |
-| Viewer | `scca.access`, `ra.access`, `ra_branch.access` (sign-off users who only approve) |
-| RA HQ User | `ra.access`, `ra.edit` (head office RAs and buildings only) |
-| RA Branch User | `ra_branch.access`, `ra_branch.edit` (branch RAs and branches only) |
+| BCM Admin | `location.access`, `scca.access`, `scca.create`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.approval.manage`, `scca.settings.manage`, `scca.config.view`, `scca.config.manage`, `scca.config.publish`, `ra.access`, `ra.edit`, `ra.manage`, `ra_branch.access`, `ra_branch.edit`, `ra_branch.manage`, `ra.crisis.declare`, `ra.location.approve` |
+| BCM Management (read-only) | `location.access`, `scca.access`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.config.view`, `ra.access`, `ra_branch.access`, `ra.crisis.declare`, `ra.location.approve` |
+| BCM User | `location.access`, `scca.access`, `scca.create`, `scca.report.download`, `ra.access`, `ra.edit`, `ra_branch.access`, `ra_branch.edit` |
+| Viewer | `location.access`, `scca.access`, `ra.access`, `ra_branch.access` (sign-off users who only approve) |
+| RA HQ User | `location.access`, `ra.access`, `ra.edit` (head office RAs and buildings only) |
+| RA Branch User | `location.access`, `ra_branch.access`, `ra_branch.edit` (branch RAs and branches only) |
 
 **Menus** (`menus`): code, label, icon, route, parent, order, active flag and permission. A group (a menu without a route) can hold pages and other groups, three groups deep (group > group > group > page); a menu can't move under itself or its own items, and a page can't be a parent. `GET /api/me/menu` returns the active items the user's permissions allow, as a tree; a group shows only when something under it does. Built-in items can be renamed, reordered and hidden but not deleted. Hiding an item never grants or removes access: the API checks the permission.
 
@@ -824,11 +824,12 @@ Each hazard has eleven ratings: Historical occurrence, Probability of occurrence
 
 ### Access
 
-RA (head office) and RA Branch are granted separately: `ra.access`, `ra.edit`, `ra.manage` open head office RAs and buildings; `ra_branch.access`, `ra_branch.edit`, `ra_branch.manage` open branch RAs and branches (`services/ra/access.py`); `ra.monitor` / `ra_branch.monitor` show every RA of the side in Monitoring (see *Monitoring like SCCA's*). Every route checks the side of the record or of `?kind=` (403 otherwise); `kind=all` lists the sides the user holds. The Location menus are shared: either side's access opens the Buildings register (with that side's buildings), the building map and incidents (both sides, for everyone) and the guidebook. The LIC, LICOM and signers of an RA need access to its side. Upgrading an existing database (`d4a8c2f6b1e9`) gives every role holding `ra.*` the matching `ra_branch.*`, so nobody loses access; narrow roles in Roles and permissions, or use the RA HQ User and RA Branch User roles.
+RA (head office) and RA Branch are granted separately: `ra.access`, `ra.edit`, `ra.manage` open head office RAs and buildings; `ra_branch.access`, `ra_branch.edit`, `ra_branch.manage` open branch RAs and branches (`services/ra/access.py`); `ra.monitor` / `ra_branch.monitor` show every RA of the side in Monitoring (see *Monitoring like SCCA's*). Every route checks the side of the record or of `?kind=` (403 otherwise); `kind=all` lists the sides the user holds. The **Location module has its own permission**, `location.access` (migration `c8e2f4a7d1b9`, granted to every role): it opens the Location menu (Buildings, Building map, Incidents, Incident guidebook) and reads every building and branch, the map, incidents and the guidebook, without RA access (`access.LOCATION_READ`, the `location` level of `access.allows` / `kinds`). Adding and editing buildings, declaring incidents and approving keep their RA permissions. Without it, a side's RA access still reads that side's buildings (the RA pages link there), but the Location menu is hidden. The LIC, LICOM and signers of an RA need access to its side. Upgrading an existing database (`d4a8c2f6b1e9`) gives every role holding `ra.*` the matching `ra_branch.*`, so nobody loses access; narrow roles in Roles and permissions, or use the RA HQ User and RA Branch User roles.
 
 | Permission | Allows | Default roles |
 |---|---|---|
-| `ra.access` / `ra_branch.access` | The RA (RA Branch) menus and the Location menus; opening its assessments and buildings (branches); approving or returning a step assigned to you | Every default role (RA HQ User: `ra.access` only; RA Branch User: `ra_branch.access` only) |
+| `location.access` | The Location menu: reading every building and branch, the building map, incidents and the incident guidebook | Every role (the migration grants it to every existing role; take it off in Roles and permissions) |
+| `ra.access` / `ra_branch.access` | The RA (RA Branch) menus; opening its assessments and buildings (branches); approving or returning a step assigned to you | Every default role (RA HQ User: `ra.access` only; RA Branch User: `ra_branch.access` only) |
 | `ra.edit` / `ra_branch.edit` | Creating and editing that side's buildings (branches) and assessments, submitting; deleting what you created | BCM Admin, BCM User, RA HQ User / RA Branch User |
 | `ra.manage` / `ra_branch.manage` | On that side: deleting any building or assessment, changing a signer, approving on a signer's behalf, returning or reopening an RA, the BCM board; either one: editing the incident guidebook, deleting an incident declared by mistake | BCM Admin |
 | `ra.crisis.declare` | Declaring, updating, closing and reopening incidents | BCM Admin, BCM Management |

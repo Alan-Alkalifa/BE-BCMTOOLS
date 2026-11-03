@@ -19,7 +19,7 @@ from ...schemas.ra import (
     RejectIn,
 )
 from ...services.ra import assessments, crisis, playbook
-from ...services.ra.access import ANY_ACCESS, ANY_MANAGE, APPROVE, DECLARE, is_manager
+from ...services.ra.access import ANY_MANAGE, APPROVE, DECLARE, LOCATION_READ, is_manager
 from .. import api_bp
 from .common import CONTACT_FIELDS, body, display_name, json_value, pick
 
@@ -175,7 +175,7 @@ def _event(event_id: int) -> RaCrisisEvent:
 
 
 @api_bp.get("/ra/map")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_map():
     """Every active, pinned head office building and branch with its latest RA, the open
     crises, and how many active locations have no pin yet."""
@@ -203,7 +203,7 @@ def ra_map():
 
 
 @api_bp.get("/ra/crises")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_list_crises():
     status = request.args.get("status") or None
     page = crisis.list_events(
@@ -231,7 +231,7 @@ def ra_declare_crisis():
 
 
 @api_bp.get("/ra/crises/<int:event_id>")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_get_crisis(event_id: int):
     return jsonify(_detail(_event(event_id)))
 
@@ -263,7 +263,7 @@ def ra_reject_crisis(event_id: int):
 
 
 @api_bp.post("/ra/crises/<int:event_id>/notes")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_add_crisis_note(event_id: int):
     data = body(CrisisNoteIn)
     return jsonify(_detail(crisis.add_note(_event(event_id), data.note, current_user())))
@@ -296,7 +296,7 @@ def _playbook_item(hazard: RaHazard, row) -> dict:
 
 
 @api_bp.get("/ra/playbook")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_list_playbook():
     rows = playbook.all_by_code()
     return jsonify(

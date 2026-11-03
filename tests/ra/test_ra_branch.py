@@ -6,6 +6,7 @@ from datetime import datetime
 import pytest
 
 from app.extensions import db
+from app.models import Permission, Role
 from app.models.ra import KIND_INPUTS, NOT_APPLICABLE, RaAssessment, RaLocation
 from app.services.ra.calculator import (
     hazard_issues,
@@ -378,7 +379,8 @@ def test_assessment_needs_the_formula_of_its_kind(signed_in):
 
 
 def test_ra_and_ra_branch_are_granted_separately(ra):
-    """An RA Branch user (ra_branch.*) works on branches only; head office stays closed."""
+    """An RA Branch user (ra_branch.*) works on branches only; head office RAs stay closed, and
+    head office buildings only read through the Location module (location.access)."""
     head_office = create(ra)
     branch = approve_location(ra.post(LOCATIONS, json=BRANCH).json)
 
@@ -391,16 +393,30 @@ def test_ra_and_ra_branch_are_granted_separately(ra):
     assert ra.get(f"{ASSESSMENTS}?kind=head_office").status_code == 403
     assert ra.get("/api/ra/monitoring/register?kind=head_office").status_code == 403
     assert ra.get("/api/ra/approvals/inbox?kind=head_office").status_code == 403
-    assert ra.get(f"{LOCATIONS}/{head_office['location']['id']}").status_code == 403
     assert ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara X"}).status_code == 403
+    # The Location module has its own permission (every default role holds it): the head
+    # office building reads there, but stays read-only.
+    assert ra.get(f"{LOCATIONS}/{head_office['location']['id']}").status_code == 200
+    listed = ra.get(f"{LOCATIONS}?kind=all&page=1").json["items"]
+    assert {row["id"] for row in listed} == {head_office["location"]["id"], branch["id"]}
 
-    # Branches: open. The shared register lists branches only; the map shows both sides.
+    # Branches: open.
     assert ra.get(f"{ASSESSMENTS}?kind=branch").status_code == 200
     assert ra.get("/api/ra/monitoring/register?kind=branch").status_code == 200
+    assert ra.get(f"{LOCATIONS}/{branch['id']}").status_code == 200
+    assert ra.get("/api/ra/map").status_code == 200
+
+    # Without location.access, RA Branch access still reads its branches (the RA pages link
+    # there) but not head office buildings, and the Location menu is gone.
+    role = db.session.scalars(db.select(Role).filter_by(code="ra_branch_user")).one()
+    role.permissions = [perm for perm in role.permissions if perm.code != "location.access"]
+    db.session.commit()
+    sign_in(ra, RINA, roles=["ra_branch_user"])
+    assert "locations" not in [node["code"] for node in ra.get("/api/me/menu").json["items"]]
+    assert ra.get(f"{LOCATIONS}/{head_office['location']['id']}").status_code == 403
     listed = ra.get(f"{LOCATIONS}?kind=all&page=1").json["items"]
     assert [row["id"] for row in listed] == [branch["id"]]
     assert ra.get(f"{LOCATIONS}/{branch['id']}").status_code == 200
-    assert ra.get("/api/ra/map").status_code == 200
 
     # The branch's team and signers need RA Branch access.
     sign_in(ra, ALAN, roles=["bcm_admin"])
@@ -410,6 +426,45 @@ def test_ra_and_ra_branch_are_granted_separately(ra):
     refused = ra.post(ASSESSMENTS, json={**body, **team(), "licom_user_id": hq_only})
     assert refused.status_code == 422
     assert refused.json["details"]["licom_user_id"] == "Choose a user with RA Branch access."
+
+
+def test_the_location_module_has_its_own_permission(ra):
+    """location.access opens the Location module read-only to anyone, without RA access."""
+    head_office = create(ra)
+    branch = approve_location(ra.post(LOCATIONS, json=BRANCH).json)
+    codes = ("scca.access", "location.access")
+    role = Role(code="scca_and_location", name="SCCA and Location", description="")
+    role.permissions = list(
+        db.session.scalars(db.select(Permission).where(Permission.code.in_(codes)))
+    )
+    db.session.add(role)
+    db.session.commit()
+
+    sign_in(ra, RINA, roles=["scca_and_location"])
+    menu = {node["code"]: node for node in ra.get("/api/me/menu").json["items"]}
+    assert "locations" in menu and "ra" not in menu and "ra_branch" not in menu
+    routes = [child["route"] for child in menu["locations"]["children"]]
+    assert routes == ["/locations", "/locations/map", "/crises", "/crises/guidebook"]
+    # Every building and branch, the map, incidents and the guidebook read.
+    listed = ra.get(f"{LOCATIONS}?kind=all&page=1").json["items"]
+    assert {row["id"] for row in listed} == {head_office["location"]["id"], branch["id"]}
+    for path in (
+        f"{LOCATIONS}/{head_office['location']['id']}",
+        f"{LOCATIONS}/{branch['id']}",
+        f"{LOCATIONS}/provinces",
+        "/api/ra/map",
+        "/api/ra/map-settings",
+        "/api/ra/crises",
+        "/api/ra/playbook",
+        "/api/ra/building-types",
+        "/api/ra/regions",
+    ):
+        assert ra.get(path).status_code == 200, path
+    # Nothing else: no RA, no editing.
+    assert ra.get(f"{ASSESSMENTS}/{head_office['id']}").status_code == 403
+    assert ra.get(f"{ASSESSMENTS}?kind=head_office").status_code == 403
+    assert ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara X"}).status_code == 403
+    assert ra.put(f"{LOCATIONS}/{branch['id']}", json={"name": "KCP X"}).status_code == 403
 
 
 def test_buildings_get_a_permanent_id_per_kind(ra):
