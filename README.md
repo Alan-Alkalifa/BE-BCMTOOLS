@@ -931,6 +931,27 @@ Updating an incident records what changed (hazard, place, radius, start time, de
 
 Before filling, a copy of each template is cleaned of what belongs to the sample it was saved with: reviewers' comments and their authors, the RA Report pivot cache, the links to other files (their formulas now read this workbook's own sheets, e.g. `[1]Rating Code` → `Rating Code`) and the signature pasted into the sample's sign-off box; the document properties name BCM Tools. Every formula is then re-cached by the shared engine, which reproduces every value saved in both templates (`tests/ra/test_ra_reports.py`). Building a workbook takes about 2 seconds.
 
+### Import from Excel
+
+`app/services/ra/imports.py`, `POST /api/ra/imports/preview` and `POST /api/ra/imports` (`ra.edit` for the HO workbook, `ra_branch.edit` for the Cabang one). It reads the official workbook as BCM fills it by hand, or as BCM Tools exports it, in two steps: the **preview** reads it and saves nothing; the **import** sends the same file with the review page's choices (`options`, `ImportOptions`) and saves through the same services as the pages, so every check applies (a new building waits for approval, one RA per building per period, the access scope, the LIC is the person who imports). Everything is checked before anything is saved. Audited as `ra.workbook_imported` (Buildings group of RA activity).
+
+| Workbook | Read into |
+|---|---|
+| LRP (front) F10, M10, F11 (branch) | Name, address, region |
+| LIC and LICOM cells ("Bp. Legiran HP: 0813…") | Name and phone split; the name matched to BCM Tools users (suggested on the review page) |
+| Sign-off boxes | Names, designations and dates shown on the review page; the earliest date suggests the assessment date |
+| Floor Warden 1–5, Floor Warden 6 dst (BCM Tools' own numbered list), Rumah Sakit, Polisi, Damkar | Emergency contacts (several numbered names, phones and addresses in one slot become several contacts) |
+| LRP(rating), by the "No." column | Every hazard's inputs (N/A or 1–5), existing mitigation and action plan, matched to the active configuration's hazards by number. HO after-mitigation probability is read from Q (P where Q is blank) |
+| LCP-Profil Pengguna Gedung + Strategi Keberlanjutan Bisnis (HO) | Occupants: Section C and F rows matched by order or unit name; a unit named like a division in the division list is linked to it (its MTD then follows the list) |
+| LCP-Recovery Team Structure (HO) | Recovery team: rows before the first level 2 heading are the Location Recovery Team, then DAT, ERT and Core Support Team; a role written once applies to the rows under it; floor wardens by floor become "Floor Warden (lantai B1)" |
+| LCP-Call Tree (HO) | Call tree per level; a caller in a merged cell or over two rows ("Albert Suhandinata" / "/ Crispina Arumardi (Alt.)") applies to its whole block; lines in one cell are joined with " · " |
+
+The template's prompts (`[Isikan …]`, `Contoh: …`) count as empty. N/A, `-` and TBA count as empty for phones and counts. A recovery team or call tree row that has a person but lacks a required field (mobile, caller, division) is kept with "-" and a warning (as the test sample does), so no named person is lost. A contact without its phone, group, floor or address is left out with a warning. Every warning names its sheet and cell.
+
+**What the workbook doesn't have** (asked for on the review page or filled in afterwards): province, city, district and postal code (one address cell); organization fields and the map pin; the period and the reason for assessment; the LICOM and the signers as BCM Tools users (the workbook holds names); the Cabang workbook has no LCP sheets, so a branch's occupants, recovery team and call tree are added on its profile. **What BCM Tools doesn't import:** the risk summary text (computed), the sign-off approvals (the RA starts as a draft), the RA Report pivot, the "Floor Warden 6 dst" attachment the workbook refers to, and contacts written only in the note.
+
+Tests: `tests/ra/test_ra_import.py` reads the Griya CIMB Niaga 2 workbook (`tests/data/ra_ho_griya_niaga_2.xlsx`), whose 33 hazards must match the sample taken from it, imports it as a new building and into an existing one, and reads back workbooks BCM Tools exported for both kinds.
+
 ### Formula versions
 
 These are the RA configuration versions above. Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), the risk matrix and the suggested mitigation strategies (Table 4) are stored in `ra_formula_versions` and its child tables. The migration `2026_10_19_0350-5b7e3d2c9a41_seed_ra_formula_2025_r4` loads `migrations/data/ra_formula_v2025_4.json`, extracted from the workbook. Hazards have stable codes (`H01`–`H33`), so "copy from the previous assessment" also works across versions. RA Branch has its own version, `branch-2025-r4`, seeded by `2026_10_20_0310-3fa9b6e0c172_seed_ra_branch_formula_2025_r4` from `migrations/data/ra_formula_branch_v2025_4.json` (the HO hazards and Lampiran tables, which are identical in both workbooks, with the branch short names, instructions, sign-off statement, CIM note and matrix). Each kind has one active version. Hazard groups and hazards are named in English (the migration `b2f7c4e9a1d3` translates the workbooks' Indonesian names, `migrations/data/ra_hazards_en.json`; a name BCM changed is kept). The rating guides and the mitigation examples are in English too (`a4c9e2f7b1d5`, `migrations/data/ra_guides_en.json`, also in the seed files; a text BCM changed is kept). A hazard's existing mitigation measures and action plan take up to 3,000 characters each. Codes are numbered per kind, `V.04`, `V.05`, … (RA and RA Branch can both have V.04; the migration `c5e2b8d4f1a6` renamed `2025-r4` / `branch-2025-r4` to `V.04`); a new draft takes the next number, and its code is edited on Administration > RA configuration > Versions. The admin API takes `?kind=` with a code.
@@ -969,6 +990,8 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `POST` | `/api/ra/calculate` | Preview hazard results, issues and warnings without saving (`?kind=`) |
 | `GET` | `/api/ra/map-settings` | Tile server URL, attribution and max zoom for the location maps |
 | `GET` | `/api/ra/diagrams/{recovery_team\|call_tree}?kind=` | The team chart as an image (uploaded, else the workbook's), with an `ETag` |
+| `POST` | `/api/ra/imports/preview` | Read an HO or Cabang workbook (multipart `file`): what it holds, lacks and leaves out; saves nothing |
+| `POST` | `/api/ra/imports` | The same file with `options`: create or reuse the building, save its profile, create the draft RA with the ratings |
 | `GET` / `POST` | `/api/ra/locations` | List (`kind` — `head_office` by default, `branch`, or `all` for both; `q`, `region`, `active`; `page`/`per_page` to page it, otherwise every match) / create (`kind`, `region` for branches) |
 | `GET` / `PUT` / `DELETE` | `/api/ra/locations/{id}` | Detail with its profile and assessments / update / delete (creator or `ra.manage`; `409` while it has assessments — deactivate it instead) |
 | `GET` | `/api/ra/locations/provinces` | The provinces of the buildings (`kind=all`, `head_office` or `branch`), for the Buildings filter; `GET /api/ra/locations?province=` filters by one |

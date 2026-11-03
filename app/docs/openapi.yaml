@@ -3865,6 +3865,98 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/ra/imports/preview:
+    post:
+      tags: [RA]
+      summary: Read an RA workbook before importing it
+      description: |
+        Reads the official HO or Cabang workbook (`.xlsx`, 10 MB or less, multipart field
+        `file`) without saving anything: the building or branch (and the registered one of the
+        same name, `existing`), the LIC and LICOM with the BCM Tools users they may be, the
+        sign-off box names, the emergency contacts, the LCP sheets (HO only), every hazard's
+        ratings matched to the RA configuration by number with their gross and residual level,
+        what BCM Tools needs that the workbook lacks (`missing`) and every row left out or
+        changed (`warnings`, with sheet and cell). Needs `ra.edit` (HO) or `ra_branch.edit`
+        (Cabang) for the workbook's kind.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: What the workbook holds.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  kind: { type: string, enum: [head_office, branch] }
+                  template: { type: string }
+                  location: { type: object, properties: { name: { type: string, nullable: true }, address: { type: string, nullable: true }, region: { type: string, nullable: true } } }
+                  existing: { type: object, nullable: true, description: "The registered location of that name and kind, with its profile row counts." }
+                  lic: { type: object, nullable: true, description: "name, phone, the suggested user, candidates, is_me." }
+                  licom: { type: object, nullable: true }
+                  signers: { type: array, items: { type: object } }
+                  assessment_date: { type: string, format: date, nullable: true }
+                  period_year: { type: integer }
+                  contacts: { type: array, items: { type: object } }
+                  occupants: { type: array, items: { type: object } }
+                  recovery_team: { type: array, items: { type: object } }
+                  call_tree: { type: array, items: { type: object } }
+                  ratings: { type: object, description: "total, found, rated, counts per level and items." }
+                  missing: { type: array, items: { type: object, properties: { field: { type: string }, label: { type: string }, why: { type: string } } } }
+                  warnings: { type: array, items: { type: object, properties: { sheet: { type: string }, cell: { type: string, nullable: true }, message: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/imports:
+    post:
+      tags: [RA]
+      summary: Import a building and its RA from an RA workbook
+      description: |
+        The same `file` and `options` (JSON): `location_id` to use a registered location of the
+        workbook's kind, or `location` to create one (province, city, district and postal code
+        are required; name, address and region default to the workbook's) — a new building waits
+        for approval as usual. Its profile is saved from the workbook (an existing one only with
+        `replace_profile`; only the parts the workbook has). With `assessment` (period, date,
+        reason, LICOM user, phones) a draft RA is created with every hazard's ratings, the
+        importer as its LIC. Everything is checked before anything is saved. Logged as
+        `ra.workbook_imported`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+                options: { type: string, description: "JSON: location_id | location, replace_profile, assessment." }
+      responses:
+        "201":
+          description: Imported.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  location: { type: object, properties: { id: { type: integer }, code: { type: string }, name: { type: string }, kind: { type: string }, created: { type: boolean } } }
+                  assessment: { type: object, nullable: true, properties: { id: { type: integer }, ref_no: { type: string }, kind: { type: string } } }
+                  saved: { type: object, description: "Rows saved per profile part." }
+                  ratings: { type: integer }
+                  warnings: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/tasks:
     get:
       tags: [Tasks]
