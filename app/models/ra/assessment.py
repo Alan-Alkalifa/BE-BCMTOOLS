@@ -253,3 +253,31 @@ class RaSettings(db.Model):
     )
 
     updated_by = relationship("User")
+
+
+class RaDiagram(db.Model):
+    """A chart shown beside the location profile: the recovery team structure or the location
+    call tree, per kind. Without a row the picture of the HO workbook's LCP sheet is shown;
+    BCM replaces it in Administration > RA configuration > Team diagrams."""
+
+    __tablename__ = "ra_diagrams"
+    __table_args__ = (UniqueConstraint("kind", "diagram", name="uq_ra_diagrams_kind_diagram"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    diagram: Mapped[str] = mapped_column(String(32))
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = deferred(
+        mapped_column(LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql"), nullable=False)
+    )
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    updated_by = relationship("User")

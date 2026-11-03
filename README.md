@@ -893,9 +893,14 @@ Administration > RA configuration (`/admin/ra-config`, `app/services/ra/admin_co
 | Statements and notes | Building type description (Building Data Entry), hazards introduction, instructions, the sign-off statement and the CIM note of the Risk Summary, each in Indonesian and English. An empty text uses the default (`services/ra/texts.py`) | Yes |
 | Divisions | The division list (below) | No |
 | Reminders and escalation | The reminder rules (above) | No |
+| Team diagrams | Per kind, the **recovery team structure** and the **location call tree** charts (below) | No |
 | Changes | What the version changes against the one it was copied from (`…/diff`) | — |
 
-The risk matrix is not edited here. Every change is in the audit log (`ra.config_draft_started`, `ra.config_changed`, `ra.config_publish_requested`, `ra.config_publish_withdrawn`, `ra.config_published`, `ra.config_discarded`, `ra.signer_default_changed`, `ra.division_*`, `ra.settings_updated`).
+The risk matrix is not edited here. Every change is in the audit log (`ra.config_draft_started`, `ra.config_changed`, `ra.config_publish_requested`, `ra.config_publish_withdrawn`, `ra.config_published`, `ra.config_discarded`, `ra.signer_default_changed`, `ra.division_*`, `ra.settings_updated`, `ra.config_diagram_updated`, `ra.config_diagram_reset`).
+
+### Team diagrams
+
+The location page's Recovery team and Call tree tabs (and each affected place of an incident) have a button that opens a chart of how the teams are organized: the **recovery team structure** and the **location call tree**. By default both kinds show the pictures of the HO workbook's LCP sheets ("LCP-Recovery Team Structure" and "LCP-Call Tree", kept in `app/services/ra/diagrams/`). In RA configuration > Team diagrams, `ra.config.manage` replaces a kind's chart with a PNG or JPEG (5 MB or less, at most 10,000 pixels a side; checked from the file's own header, so an SVG or a renamed file is refused) or goes back to the workbook's picture. The uploaded chart is kept in `ra_diagrams` (`app/services/ra/diagrams.py`), is live (not part of a version) and is also used by the downloads: the HO workbook shows it in place of the sheet's picture (fitted into the same box with its own proportions, `XlsxPackage.replace_picture`), and the PDF shows the chart above the recovery team and call tree tables (for branches too).
 
 ### Divisions
 
@@ -920,9 +925,9 @@ Updating an incident records what changed (hazard, place, radius, start time, de
 
 | Module | Role |
 |---|---|
-| `excel.py` | The official workbook filled in: `templates/ra_head_office_2025_r4.xlsx` (*HO Risk Assessment Location 2025 r4*) or `templates/ra_branch_2025_r4.xlsx` (*Cabang rev4*), with the cell map of each (`LAYOUTS`). LRP (front): building or branch, region, LIC/LICOM, the sign-off statement and boxes (name, designation, date, and "Approved in BCM Tools …" with any comment), five floor-warden slots (more go to "Floor Warden 6 dst"), hospitals, police and fire brigade (several are numbered in one slot), other contacts under the note. LRP(rating): the inputs, mitigation and action plan of every hazard, matched to the template's rows by number, and the risk summary (High / Medium / Low). HO only: RA Report (rebuilt from RA Summary), and the LCP sheets — occupants (Section C), continuity strategy (Section F), recovery team and call tree — whose tables grow or shrink with the location's rows, totals and print area following. The branch workbook has no LCP sheets |
-| `pdf.py` | ReportLab, in the workbook's order: Sections A and B with the sign-off boxes, Section D (gross and residual levels coloured), the risk summary and heat maps (residual only for branches), the location continuity plan (for branches too) and the sign-off history. A header marks an assessment that is not approved yet |
-| `app/services/reports/xlsx_editor.py` | XML-level edits openpyxl can't make without losing drawings and drop-down extensions: write cells, rebuild a block of rows (styles, heights and merges copied from template rows), estimate row heights for wrapped text, drop parts |
+| `excel.py` | The official workbook filled in: `templates/ra_head_office_2025_r4.xlsx` (*HO Risk Assessment Location 2025 r4*) or `templates/ra_branch_2025_r4.xlsx` (*Cabang rev4*), with the cell map of each (`LAYOUTS`). LRP (front): building or branch, region, LIC/LICOM, the sign-off statement and boxes (name, designation, date, and "Approved in BCM Tools …" with any comment), five floor-warden slots (more go to "Floor Warden 6 dst"), hospitals, police and fire brigade (several are numbered in one slot), other contacts under the note. LRP(rating): the inputs, mitigation and action plan of every hazard, matched to the template's rows by number, and the risk summary (High / Medium / Low). HO only: RA Report (rebuilt from RA Summary), and the LCP sheets — occupants (Section C), continuity strategy (Section F), recovery team and call tree — whose tables grow or shrink with the location's rows, totals and print area following; a chart uploaded in RA configuration > Team diagrams replaces the picture on the recovery team and call tree sheets. The branch workbook has no LCP sheets |
+| `pdf.py` | ReportLab, in the workbook's order: Sections A and B with the sign-off boxes, Section D (gross and residual levels coloured), the risk summary and heat maps (residual only for branches), the location continuity plan (for branches too, with the recovery team structure and call tree charts of RA configuration > Team diagrams) and the sign-off history. A header marks an assessment that is not approved yet |
+| `app/services/reports/xlsx_editor.py` | XML-level edits openpyxl can't make without losing drawings and drop-down extensions: write cells, rebuild a block of rows (styles, heights and merges copied from template rows), estimate row heights for wrapped text, drop parts, replace a sheet's picture |
 
 Before filling, a copy of each template is cleaned of what belongs to the sample it was saved with: reviewers' comments and their authors, the RA Report pivot cache, the links to other files (their formulas now read this workbook's own sheets, e.g. `[1]Rating Code` → `Rating Code`) and the signature pasted into the sample's sign-off box; the document properties name BCM Tools. Every formula is then re-cached by the shared engine, which reproduces every value saved in both templates (`tests/ra/test_ra_reports.py`). Building a workbook takes about 2 seconds.
 
@@ -938,6 +943,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `ra_divisions` | The division list: name (unique), MTD band, critical rating, active flag |
 | `ra_settings` | The reminder rules (one row): on/off, first reminder, repeat, escalation, extra addresses, renewal notice days, overdue repeat, sending window |
 | `ra_notices` | Each renewal or overdue notice sent for an approved assessment |
+| `ra_diagrams` | RA configuration > Team diagrams: an uploaded recovery team structure or call tree chart per kind (image, type, size in pixels, file name, who changed it); without a row the workbook's picture is shown |
 | `ra_access_rules` | RA configuration > Access scope: who (levels or named users, with validity) may pick, see and generate for which locations (own or picked directorates, kinds, reasons, renewal statuses) |
 | `ra_locations` | Kind, building ID (`code`: `RA-HQ-0001…` head office, `RA-BR-0001…` branches; numbered per kind from `ra_location_counters`, so an ID is never reused), name (unique per kind), address, province, city, district, zip code, organization (directorate, sub directorate, group `org_group`, organization level `org_level`, division, department), region and area (branches, from the region directory), map pin (`latitude`, `longitude`, WGS 84, six decimals, both or neither), active flag |
 | `ra_assessments` | Location, period, `RA-<period>-NNNN` / `RAB-<period>-NNNN` reference, reason for assessment (`annual_review`, `new_building`, `structural_change`), dates, LIC/LICOM, result snapshot (rated count, highest gross and residual level, completed at), sign-off status, current role, submitted / approved / returned (with comment) |
@@ -962,6 +968,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET` / `POST` | `/api/ra/divisions` | The active divisions / add one while adding a unit to a building (`ra.edit`) |
 | `POST` | `/api/ra/calculate` | Preview hazard results, issues and warnings without saving (`?kind=`) |
 | `GET` | `/api/ra/map-settings` | Tile server URL, attribution and max zoom for the location maps |
+| `GET` | `/api/ra/diagrams/{recovery_team\|call_tree}?kind=` | The team chart as an image (uploaded, else the workbook's), with an `ETag` |
 | `GET` / `POST` | `/api/ra/locations` | List (`kind` — `head_office` by default, `branch`, or `all` for both; `q`, `region`, `active`; `page`/`per_page` to page it, otherwise every match) / create (`kind`, `region` for branches) |
 | `GET` / `PUT` / `DELETE` | `/api/ra/locations/{id}` | Detail with its profile and assessments / update / delete (creator or `ra.manage`; `409` while it has assessments — deactivate it instead) |
 | `GET` | `/api/ra/locations/provinces` | The provinces of the buildings (`kind=all`, `head_office` or `branch`), for the Buildings filter; `GET /api/ra/locations?province=` filters by one |
@@ -1010,6 +1017,8 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET` / `POST` | `/api/admin/ra-config/divisions` | Every division with how many building units use it / add one |
 | `PATCH` / `DELETE` | `/api/admin/ra-config/divisions/{id}` | Change (the buildings' units follow) / delete one nobody uses |
 | `GET` / `PUT` | `/api/admin/ra-config/settings` | The reminder rules |
+| `GET` | `/api/admin/ra-config/diagrams?kind=` | Both team charts of the kind: uploaded or the workbook's (`ra.config.view`) |
+| `PUT` / `DELETE` | `/api/admin/ra-config/diagrams/{diagram}?kind=` | Replace a chart (multipart `file`) / go back to the workbook's picture (`ra.config.manage`) |
 
 ## Database and migrations
 

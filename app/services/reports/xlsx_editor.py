@@ -310,6 +310,70 @@ class XlsxPackage:
                     if not self._referenced(target):
                         self.members.pop(target, None)
 
+    def replace_picture(
+        self, sheet_name: str, data: bytes, extension: str, width: int, height: int
+    ) -> bool:
+        """Show another image in the sheet's first picture: fitted into the same box with its
+        own proportions, anchored at the same top-left cell. False when the sheet has none."""
+        xdr = "{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}"
+        a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+        embed = f"{{{NS['r']}}}embed"
+        sheet_part = self.sheet_parts()[sheet_name]
+        for _rid, rel_type, drawing in self.relationships(sheet_part):
+            if not rel_type.endswith("/drawing"):
+                continue
+            root = self.xml(drawing)
+            for anchor in list(root):
+                pic = anchor.find(f"{xdr}pic")
+                blip = pic.find(f".//{a}blip") if pic is not None else None
+                size = pic.find(f"{xdr}spPr/{a}xfrm/{a}ext") if pic is not None else None
+                if blip is None or size is None:
+                    continue
+                # The new image as its own part, so its content type matches its extension.
+                stem = basename(drawing).rsplit(".", 1)[0]
+                part = f"xl/media/{stem}_picture.{extension}"
+                self.members[part] = data
+                self._ensure_default_type(extension, f"image/{extension}")
+                rels = self.xml(_rels_path(drawing))
+                old = None
+                for rel in rels:
+                    if rel.get("Id") == blip.get(embed):
+                        old = _resolve(dirname(drawing), rel.get("Target"))
+                        rel.set("Target", f"../media/{basename(part)}")
+                if old and old != part and not self._referenced(old):
+                    self.members.pop(old, None)
+                # Fit the box, keep the proportions; no crop of the old picture.
+                box_cx, box_cy = int(size.get("cx")), int(size.get("cy"))
+                scale = min(box_cx / width, box_cy / height)
+                cx, cy = str(max(1, round(width * scale))), str(max(1, round(height * scale)))
+                size.set("cx", cx)
+                size.set("cy", cy)
+                for crop in pic.iter(f"{a}srcRect"):
+                    crop.getparent().remove(crop)
+                if anchor.tag == f"{xdr}twoCellAnchor":
+                    # One cell and a size: the box no longer depends on the rows below.
+                    one = etree.Element(f"{xdr}oneCellAnchor")
+                    one.append(anchor.find(f"{xdr}from"))
+                    one.append(etree.Element(f"{xdr}ext", cx=cx, cy=cy))
+                    one.append(pic)
+                    client = anchor.find(f"{xdr}clientData")
+                    one.append(client if client is not None else etree.Element(f"{xdr}clientData"))
+                    root.replace(anchor, one)
+                return True
+        return False
+
+    def _ensure_default_type(self, extension: str, content_type: str) -> None:
+        types = self.xml("[Content_Types].xml")
+        ct = f"{{{NS['ct']}}}"
+        if any(
+            (item.get("Extension") or "").lower() == extension
+            for item in types.iter(f"{ct}Default")
+        ):
+            return
+        types.insert(
+            0, etree.Element(f"{ct}Default", Extension=extension, ContentType=content_type)
+        )
+
     def _referenced(self, part: str) -> bool:
         for name in self.members:
             if name.endswith(".rels"):
@@ -337,9 +401,13 @@ class XlsxPackage:
                 self.members[part] = _serialise(root)
         out = io.BytesIO()
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+            written = set()
             for info in self.infos:
                 if info.filename in self.members:
                     archive.writestr(info, self.members[info.filename], zipfile.ZIP_DEFLATED)
+                    written.add(info.filename)
+            for name in sorted(set(self.members) - written):  # parts added while editing
+                archive.writestr(name, self.members[name], zipfile.ZIP_DEFLATED)
         return out.getvalue()
 
 

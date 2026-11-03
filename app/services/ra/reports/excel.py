@@ -145,12 +145,29 @@ def render_excel(data: ReportData) -> bytes:
         package.set_print_area("Strategi Keberlanjutan Bisnis", f"$A$1:$I${last}")
         _recovery_team(package.sheet("LCP-Recovery Team Structure"), data)
         _call_tree(package.sheet("LCP-Call Tree"), data)
+        _diagrams(package, data)
     package.set_properties(
         title=f"Risk Assessment {data.ref_no} – {data.location_name}",
         author="BCM Tools",
         when=data.generated_at,
     )
     return XlsxTemplate(package.to_bytes()).fill({})
+
+
+DIAGRAM_SHEETS = {
+    "recovery_team": "LCP-Recovery Team Structure",
+    "call_tree": "LCP-Call Tree",
+}
+
+
+def _diagrams(package: XlsxPackage, data: ReportData) -> None:
+    """A chart BCM uploaded in RA configuration replaces the workbook's picture."""
+    for name, sheet in DIAGRAM_SHEETS.items():
+        picture = data.diagrams.get(name)
+        if picture is not None and picture.custom:
+            package.replace_picture(
+                sheet, picture.data, picture.extension, picture.width, picture.height
+            )
 
 
 # --- LRP (front) -----------------------------------------------------------------------------

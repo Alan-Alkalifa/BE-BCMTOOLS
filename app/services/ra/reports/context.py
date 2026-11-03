@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 from ....models import RaAssessment
 from ....models.ra import KIND_INPUTS, LEVELS, NOT_APPLICABLE, REASONS
 from ...scca.workdays import now_utc
+from .. import diagrams as team_diagrams
 from ..assessments import evaluate
 from ..calculator import HazardResult, Issue
 from ..formula import load_config
@@ -166,6 +167,8 @@ class ReportData:
     short_names: dict[str, str] = field(default_factory=dict)
     # (when, action, step, by, comment) from the sign-off history, oldest first.
     history: list[tuple[datetime, str, str, str, str | None]] = field(default_factory=list)
+    # The recovery team structure and call tree charts (RA configuration > Team diagrams).
+    diagrams: dict[str, team_diagrams.Picture] = field(default_factory=dict)
 
     @property
     def single_risk(self) -> bool:
@@ -302,6 +305,7 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         generated_at=now or now_utc(),
         returned_comment=assessment.returned_comment if assessment.status == "draft" else None,
         short_names={row.code: row.short_name for row in hazards},
+        diagrams={name: team_diagrams.picture(kind, name) for name in team_diagrams.DIAGRAMS},
         history=[
             (
                 event.created_at,

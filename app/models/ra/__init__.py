@@ -13,6 +13,7 @@ from .access_rule import RENEWAL_STATUSES, SCOPED_REASONS, RaAccessRule
 from .assessment import (
     RaAssessment,
     RaAttachment,
+    RaDiagram,
     RaNotice,
     RaRating,
     RaSettings,
@@ -137,6 +138,7 @@ __all__ = [
     "RaHazardCategory",
     "RaLocation",
     "RaLocationCounter",
+    "RaDiagram",
     "RaMitigationExample",
     "RaNotice",
     "RaOccupantUnit",

@@ -3187,6 +3187,80 @@ paths:
         "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/ra-config/diagrams:
+    get:
+      tags: [Administration]
+      summary: RA team diagrams of a kind
+      description: |
+        The recovery team structure and the location call tree charts of `kind`: the uploaded
+        one (`custom`) or the HO workbook's picture. The image itself is `GET /api/ra/diagrams/{diagram}`;
+        `version` changes with the image. Needs `ra.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "200":
+          description: Both charts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/RaDiagram" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/diagrams/{diagram}:
+    parameters:
+      - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
+      - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+    put:
+      tags: [Administration]
+      summary: Replace a team diagram
+      description: |
+        A PNG or JPEG of 5 MB or less (at most 10,000 pixels a side), as multipart field `file`.
+        The location pages and the Excel and PDF downloads use it from then on. Logged as
+        `ra.config_diagram_updated`. Needs `ra.config.manage`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDiagram" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Go back to the workbook's picture
+      description: "Logged as `ra.config_diagram_reset`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The chart, now the workbook's.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDiagram" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/admin/scca-config/versions:
     get:
       tags: [Administration]
@@ -3762,6 +3836,34 @@ paths:
                   max_zoom: { type: integer, example: 19 }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+
+  /api/ra/diagrams/{diagram}:
+    get:
+      tags: [RA]
+      summary: Recovery team structure or call tree chart
+      description: |
+        The chart of `kind` as an image: the one RA configuration uploaded, else the picture of
+        the HO workbook's LCP sheet. Sent with an `ETag` and `Cache-Control private, no-cache`, so
+        browsers revalidate with `304`. Needs `location.access`, `ra.access` or `ra_branch.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "200":
+          description: The image.
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "304":
+          description: Not modified since the `If-None-Match` ETag.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/tasks:
     get:
@@ -7017,6 +7119,22 @@ components:
                 publish: { type: boolean }
                 discard: { type: boolean }
 
+    RaDiagram:
+      type: object
+      description: A team chart of RA configuration (the image is `GET /api/ra/diagrams/{diagram}?kind=`).
+      properties:
+        diagram: { type: string, enum: [recovery_team, call_tree] }
+        label: { type: string, example: Recovery team structure }
+        kind: { type: string, enum: [head_office, branch] }
+        custom: { type: boolean, description: "False: the HO workbook's picture is shown." }
+        filename: { type: string, nullable: true, description: The uploaded file name. }
+        content_type: { type: string, enum: [image/png, image/jpeg] }
+        width: { type: integer, example: 1070 }
+        height: { type: integer, example: 739 }
+        size: { type: integer, description: Bytes. }
+        version: { type: string, description: Changes with the image (use it to refresh a cached copy). }
+        updated_at: { type: string, format: date-time, nullable: true }
+        updated_by: { type: string, nullable: true }
     RaSettings:
       type: object
       required: [reminder_after_days, reminder_every_days, escalate_after_days, renewal_notice_days, overdue_repeat_days, window_start_hour, window_end_hour]
