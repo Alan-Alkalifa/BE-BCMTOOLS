@@ -12,6 +12,7 @@ The companion frontend lives in a separate repository (`bcm-frontend`). In every
 - [Architecture](#architecture)
 - [Project structure](#project-structure)
 - [Getting started](#getting-started)
+- [Environments: DEV and PROD](#environments-dev-and-prod)
 - [Configuration](#configuration)
 - [Authentication](#authentication)
 - [Roles, permissions and menus](#roles-permissions-and-menus)
@@ -23,7 +24,6 @@ The companion frontend lives in a separate repository (`bcm-frontend`). In every
 - [Testing and linting](#testing-and-linting)
 - [Docker images](#docker-images)
 - [CI/CD](#cicd)
-- [Azure setup](#azure-setup)
 - [Compatibility with the frontend](#compatibility-with-the-frontend)
 - [Troubleshooting](#troubleshooting)
 
@@ -39,7 +39,7 @@ The companion frontend lives in a separate repository (`bcm-frontend`). In every
 | Auth | ID and password, Argon2id hashes (`argon2-cffi`); a provider switch for LDAP later; CSRF token per session |
 | Sessions | Flask-Session 0.8, server-side in Redis |
 | ORM / migrations | SQLAlchemy 2, Flask-SQLAlchemy, Flask-Migrate (Alembic) |
-| Database | MySQL 8.4 (Azure Database for MySQL Flexible Server in Azure) |
+| Database | MySQL 8.4 (a container next to the backend, or the bank's database server) |
 | Email | `smtplib` (STARTTLS or SSL); several SMTP providers (Gmail, Resend, ...) in the database, one active; passwords and API keys encrypted with Fernet (`cryptography`) |
 | Tests / lint | pytest, ruff |
 
@@ -47,8 +47,9 @@ The companion frontend lives in a separate repository (`bcm-frontend`). In every
 
 ```mermaid
 flowchart LR
-    Browser --> FE["Frontend (nginx)"]
-    FE -->|"/api"| API["Flask (gunicorn)"]
+    Browser --> FE["Frontend (Vercel)"]
+    FE -->|"/api + x-bcm-edge-key"| NG["ngrok endpoint (one per environment)"]
+    NG --> API["Flask (gunicorn)"]
     API --> Redis[("Redis: sessions, rate limits")]
     API --> MySQL[("MySQL: users, roles, menus, settings, SCCA")]
     API --> SMTP["SMTP provider (Gmail or Resend now, bank relay later)"]
@@ -59,7 +60,8 @@ Key design decisions:
 - **Server-side sessions.** The browser only holds an `HttpOnly` session cookie (`bcm_session`); the session (user id, CSRF token, permission codes) is in Redis. Writes need the session's CSRF token.
 - **Access in the database.** Roles, permissions and menus are rows, managed in Administration; the API checks a permission on every endpoint, the menu only hides what the API already refuses.
 - **Secrets in the database are encrypted** (SMTP passwords and API keys) with `SETTINGS_ENCRYPTION_KEY` from the environment.
-- **Configuration from environment variables only.** The same image runs in every environment; Azure App Service supplies settings, with secrets as Key Vault references.
+- **Configuration from environment variables only.** The same image runs in every environment; each environment's `.env` (never in Git) supplies the settings, and the frontend's Vercel project holds `BACKEND_URL` and `BACKEND_EDGE_KEY`.
+- **One way in per environment.** Vercel's middleware forwards `/api` to that environment's ngrok endpoint with `x-bcm-edge-key`; ngrok's traffic policy refuses anything else.
 - **Stateless app instances.** Sessions are in Redis, so you can run several instances behind a load balancer.
 
 ## Project structure
@@ -122,9 +124,13 @@ backend/
 │   ├── auth/              # test_auth.py
 │   ├── admin/             # test_admin.py
 │   └── scca/              # scca_seed.py (V4.2 seed loader, the workbook's sample), test_scca_<area>.py
-├── .github/workflows/     # ci.yml, deploy.yml, deploy-env.yml
-├── compose.yaml           # Local dev stack: MySQL, Redis, backend (hot reload)
-├── compose.ci.yaml        # Override: run the prod image instead of dev
+├── .github/workflows/     # ci.yml, deploy-dev.yml, deploy-prod.yml, deploy-server.yml, rollback.yml, codeql.yml
+├── compose.yaml           # Local dev stack: MySQL, Redis, backend (hot reload), ngrok profile
+├── compose.ci.yaml        # Override: run the prod image instead of dev (CI)
+├── compose.prod.yaml      # PROD on one PC: copy to compose.override.yaml (Environments)
+├── deploy/                # compose.server.yaml, ngrok-policy.template.yml: DEV/PROD servers
+├── scripts/               # server/deploy.sh, ci/prod-gate.sh, ci/release-tag.sh, github/apply-settings.sh
+├── docs/ci-cd.md          # CI/CD setup and day-to-day use
 ├── Dockerfile             # Targets: dev, prod
 ├── docker-entrypoint.sh   # Optional migrations, then exec the command
 ├── gunicorn.conf.py
@@ -223,6 +229,8 @@ To let a frontend on another machine (a teammate's laptop, a test server) use th
 
 > Anyone with the URL reaches the API. Change the bootstrap administrator's temporary password, don't seed demo users with a guessable password, and stop the tunnel when you're done. Changing `SECRET_KEY` signs everyone out.
 
+> This is the quick way for one developer. DEV and PROD each have their own ngrok account, domain and edge-key policy: see [Environments: DEV and PROD](#environments-dev-and-prod).
+
 ### Running without Docker
 
 You still need MySQL and Redis; the simplest option is to start only those from Compose.
@@ -254,6 +262,71 @@ docker compose down                                    # stop (keeps the MySQL v
 docker compose down -v                                 # stop and wipe the database
 ```
 
+## Environments: DEV and PROD
+
+Two environments, kept apart in everything: code branch, Docker project, database, ngrok account and domain, edge key and Vercel environment. Code reaches PROD only through DEV ([docs/ci-cd.md](docs/ci-cd.md)).
+
+| | DEV | PROD |
+|---|---|---|
+| Branch | `DEV-BCMTOOLS` (work on `DEV/<name>`) | `PROD-BCMTOOLS` |
+| Folder on the PC | `BCMTOOLS\backend` | `BCMTOOLS\backend-prod` (a clone on `PROD-BCMTOOLS`) |
+| Docker project | `bcm-backend` (default) | `bcm-prod` (`COMPOSE_PROJECT_NAME`) |
+| Backend / MySQL on the PC | `127.0.0.1:8001` / `3308` | `127.0.0.1:8002` / `3309` |
+| Mode | `compose.yaml` as is: `APP_ENV=local`, Flask dev server, source mounted | `compose.yaml` + `compose.override.yaml` (a copy of `compose.prod.yaml`): `APP_ENV=prod`, gunicorn, secrets from `.env` |
+| ngrok | DEV account, its own domain, compose profile `ngrok` (inspector 4040) | PROD account, `divisive-eleonore-pseudosacrilegiously.ngrok-free.dev`, profile `ngrok` (inspector 4041) with `policy.yaml` |
+| Vercel (frontend) | Preview: `BACKEND_URL` = DEV ngrok domain, `BACKEND_EDGE_KEY` = DEV key | Production: `BACKEND_URL` = PROD ngrok domain, `BACKEND_EDGE_KEY` = PROD key |
+| Later, on servers | DEV server, `deploy/compose.server.yaml`, deployed by `deploy-dev.yml` | PROD server, same, deployed by `deploy-prod.yml` |
+
+### PROD on one PC (until the PROD server is ready)
+
+1. A second clone on the PROD branch, next to `backend`:
+   ```powershell
+   cd ..
+   git clone -b PROD-BCMTOOLS https://github.com/Alan-Alkalifa/BE-BCMTOOLS.git backend-prod
+   cd backend-prod
+   ```
+2. `.env`: copy `.env.example.production` to `.env`, fill in every `change-me` (each secret: `openssl rand -base64 48`, or the PowerShell line in the template), and set these lines so it doesn't collide with DEV:
+   ```dotenv
+   COMPOSE_PROJECT_NAME=bcm-prod
+   BACKEND_HOST_PORT=8002
+   MYSQL_HOST_PORT=3309
+   COMPOSE_PROFILES=ngrok
+   NGROK_AUTHTOKEN=<the PROD ngrok account's token>
+   NGROK_URL=<the PROD ngrok domain, without https://>
+   PUBLIC_BASE_URL=https://<the PROD Vercel domain>
+   ```
+   Keep `SECRET_KEY`, `SETTINGS_ENCRYPTION_KEY`, `DB_PASSWORD` and `MYSQL_ROOT_PASSWORD` in your password vault too.
+3. Production mode: `Copy-Item compose.prod.yaml compose.override.yaml`.
+4. The ngrok policy with the PROD edge key (the same key goes into Vercel > Production > `BACKEND_EDGE_KEY`):
+   ```powershell
+   $key = Read-Host "PROD edge key"      # or generate one, see the .env template
+   (Get-Content deploy\ngrok-policy.template.yml -Raw).Replace('__BACKEND_EDGE_KEY__', $key) | ForEach-Object { [IO.File]::WriteAllText("$PWD\policy.yaml", $_) }
+   ```
+5. Keep the local files out of Git: `Add-Content .git\info\exclude "compose.override.yaml"; Add-Content .git\info\exclude "policy.yaml"`.
+6. Start and check:
+   ```powershell
+   docker compose up -d --build
+   docker compose ps                                        # bcm-prod-*: backend, mysql, redis, scheduler, ngrok
+   curl.exe http://localhost:8002/api/health                # {"status":"ok",...}
+   curl.exe https://<PROD ngrok domain>/api/health          # Forbidden: correct, no edge key
+   curl.exe https://<PROD Vercel domain>/api/health         # {"status":"ok",...} through Vercel
+   docker compose logs backend | Select-String "Temporary password"
+   ```
+7. Sign in on the PROD Vercel site (not localhost: the cookie is HTTPS-only) and change the temporary password. Import the real users in **Administration > Users > Import from HR file**; demo data is refused on PROD.
+
+After a `git pull` in `backend-prod` (a release merged into `PROD-BCMTOOLS`): `docker compose up -d --build`. There is no source mount in production mode.
+
+### Keeping DEV and PROD apart
+
+- Never run `docker compose` for PROD without `COMPOSE_PROJECT_NAME=bcm-prod` in its `.env`: the default name is DEV's, and the two folders would share containers and the database.
+- One ngrok agent per domain. Use each account's own authtoken; when running ngrok by hand, give each its own config (`ngrok config add-authtoken <token> --config "$HOME\ngrok-prod.yml"`, then `--config` on `ngrok http`).
+- Different `SECRET_KEY`, `SETTINGS_ENCRYPTION_KEY`, database passwords and edge keys in each `.env`. A PROD key in DEV, or the reverse, lets one environment's frontend reach the other's backend.
+- `docker compose down -v` wipes **that folder's** database: check `docker compose config --format json | Select-String '"name"'` first.
+
+### PROD on the server
+
+When the PROD server is ready, PROD moves to `deploy/compose.server.yaml` under `/opt/bcm`, deployed by GitHub Actions through the server's self-hosted runner (backup, migrate, health check, automatic rollback). The same `.env` content works there with `COMPOSE_PROFILES=db` and without the PC-only lines (`COMPOSE_PROJECT_NAME`, ports). Setup: [docs/ci-cd.md](docs/ci-cd.md). To move the data, restore a backup of the PC's PROD database on the server.
+
 ## Configuration
 
 All configuration comes from environment variables, read once in `app/config.py`. Templates: `.env.example.dev` (local development) and `.env.example.production` (deployed environments, every variable below).
@@ -268,14 +341,14 @@ All configuration comes from environment variables, read once in `app/config.py`
 | `APP_ENV` | No | `prod` | `local`, `dev`, `test` or `prod`. Default `local`. |
 | `SECRET_KEY` | Yes | (random 64 chars) | Signs the session cookie. Unique per environment. |
 | `PUBLIC_BASE_URL` | Yes | `https://bcm.example.co.id` | Public URL of the **frontend**. Used for links in emails (SCCA, invitations, password resets). No trailing slash. |
-| `DB_HOST` | Yes¹ | `bcm-mysql-prod.mysql.database.azure.com` | MySQL host. |
+| `DB_HOST` | Yes¹ | `mysql` | MySQL host: `mysql` for the container next to the backend, or the bank's database server. |
 | `DB_PORT` | No | `3306` | Default `3306`. |
 | `DB_NAME` | Yes¹ | `bcm` | Database name. |
 | `DB_USER` | Yes¹ | `bcm_app` | Database user. |
 | `DB_PASSWORD` | Yes¹ | | Database password. |
-| `DB_SSL_CA` | Azure | `/etc/ssl/certs/ca-certificates.crt` | Enables TLS to MySQL using this CA bundle. Required for Azure MySQL (the image's system bundle includes the needed root). |
+| `DB_SSL_CA` | No | `/etc/ssl/certs/ca-certificates.crt` | Enables TLS to MySQL using this CA bundle, when the database server requires TLS. |
 | `DATABASE_URL` | No | `sqlite://` | Overrides all `DB_*` settings with a full SQLAlchemy URL. Used by tests. |
-| `REDIS_URL` | Yes | `rediss://:<key>@bcm-redis.redis.cache.windows.net:6380/0` | Session store. Use `rediss://` (TLS) in Azure. |
+| `REDIS_URL` | Yes | `redis://redis:6379/0` | Session store. `rediss://` for a Redis that requires TLS. |
 | `SETTINGS_ENCRYPTION_KEY` | Yes² | (random 64 chars) | Encrypts secrets stored in the database (SMTP passwords and API keys). Keep it stable; after changing it run `flask settings rotate-key`. |
 | `BOOTSTRAP_ADMIN_EMAIL` | No | `alanalkalifa77@gmail.com` | Made an active Administrator when migrations run; a new account's temporary password is printed once. |
 | `BOOTSTRAP_ADMIN_NAME` | No | `Alan Alkalifa` | Display name for a new bootstrap account. |
@@ -290,6 +363,18 @@ All configuration comes from environment variables, read once in `app/config.py`
 | `MAP_MAX_ZOOM` | No | `19` | Highest zoom the tile server offers. |
 
 ¹ Unless `DATABASE_URL` is set. ² In `dev`, `test` and `prod`.
+
+Read by Docker Compose, ngrok and the deploy script, not by the app:
+
+| Variable | Example | Description |
+|---|---|---|
+| `COMPOSE_PROJECT_NAME` | `bcm-prod` | Docker project name. DEV keeps the default `bcm-backend`; PROD on the same PC **must** use another name, or both folders share one set of containers and one database. |
+| `COMPOSE_PROFILES` | `ngrok` | `ngrok` starts the ngrok service with `docker compose up -d` (PC). On a server with `deploy/compose.server.yaml`: `db` runs MySQL as a container. |
+| `BACKEND_HOST_PORT` / `MYSQL_HOST_PORT` | `8002` / `3309` | Host ports. DEV on the PC: 8001 / 3308; PROD: 8002 / 3309. |
+| `MYSQL_ROOT_PASSWORD` | | MySQL root password for the container (PROD and servers). |
+| `NGROK_AUTHTOKEN` | | The ngrok account's token for this environment (DEV and PROD use different accounts). |
+| `NGROK_URL` | `divisive-eleonore-pseudosacrilegiously.ngrok-free.dev` | This environment's ngrok domain; the frontend's `BACKEND_URL` is `https://` + this. |
+| `BACKEND_EDGE_KEY` | | Same value as `BACKEND_EDGE_KEY` in Vercel (Preview for DEV, Production for PROD) and in `policy.yaml`. |
 
 Fixed settings worth knowing (in `config.py`):
 
@@ -1088,7 +1173,16 @@ Get-NetTCPConnection -State Listen -LocalPort 3307 | ForEach-Object { Get-Proces
 
 If anything other than `com.docker.backend`/`wslrelay` is listed, pick a free port by adding `MYSQL_HOST_PORT=3308` to `.env`, run `docker compose up -d`, and use that port in DBeaver. The backend container is unaffected; it reaches MySQL on the internal Docker network.
 
-These credentials exist only in the local Compose stack. Azure MySQL is private (VNet only); connect to it from a machine inside the VNet with TLS required.
+These credentials are the local Compose defaults. DEV and PROD on one PC each have their own MySQL:
+
+| | DEV (`backend`) | PROD (`backend-prod`) |
+|---|---|---|
+| Host | `127.0.0.1` | `127.0.0.1` |
+| Port | `3308` (`MYSQL_HOST_PORT`) | `3309` |
+| Database | `bcm` | `DB_NAME` in `backend-prod/.env` |
+| Username / Password | `bcm` / `bcm` | `DB_USER` / `DB_PASSWORD` in `backend-prod/.env` (root: `MYSQL_ROOT_PASSWORD`) |
+
+Use `127.0.0.1`, not `localhost`: PROD's port is bound to 127.0.0.1 only. In DBeaver set PROD's *Connection type* to **Production**, so it is coloured and asks before changes.
 
 ### Create a migration
 
@@ -1103,9 +1197,9 @@ These credentials exist only in the local Compose stack. Azure MySQL is private 
 4. Apply it: `docker compose exec backend flask db upgrade` (or restart the container).
 5. Commit the revision with the model change.
 
-### How migrations run in Azure
+### How migrations run on DEV and PROD
 
-Each container runs `python -m app.migrate` on startup when `RUN_MIGRATIONS=true`. It takes a MySQL advisory lock (`GET_LOCK('bcm_migrations')`), so when several instances start at once only one applies migrations while the others wait (up to 5 minutes).
+On the servers, `scripts/server/deploy.sh` backs up the database and runs `python -m app.migrate` once, as a one-off container, before the new containers start (they run with `RUN_MIGRATIONS=false`). With `compose.yaml` (DEV, and PROD on one PC) the backend container runs it on startup when `RUN_MIGRATIONS=true`. It takes a MySQL advisory lock (`GET_LOCK('bcm_migrations')`), so when several instances start at once only one applies migrations while the others wait (up to 5 minutes).
 
 Rules that follow from this:
 
@@ -1144,7 +1238,7 @@ def test_viewers_cannot_create(app, client):
 | Target | Command | Use |
 |---|---|---|
 | `dev` | `flask run --debug` on port 8000, with dev dependencies | Local development (`compose.yaml`), source bind-mounted |
-| `prod` | `gunicorn -c gunicorn.conf.py wsgi:app` on port 8000 | CI and Azure |
+| `prod` | `gunicorn -c gunicorn.conf.py wsgi:app` on port 8000 | CI, PROD on one PC (`compose.prod.yaml`), the DEV and PROD servers (`deploy/compose.server.yaml`, image from ghcr.io) |
 
 Both use `docker-entrypoint.sh`, which runs migrations when `RUN_MIGRATIONS=true` and then `exec`s the command.
 
@@ -1164,91 +1258,18 @@ docker build --target prod --build-arg APP_VERSION=$(git rev-parse HEAD) -t bcm-
 
 ## CI/CD
 
-```mermaid
-flowchart LR
-    PR["Pull request"] --> CI["CI: lint, tests, prod image check"]
-    Main["Push to main"] --> CI2["CI"] --> Build["Build + push bcm-backend:SHA to ACR"]
-    Build --> Dev["Deploy dev"] --> Test["Deploy test (approval)"] --> Prod["Deploy prod (approval)"]
-```
+Pull requests, DEV and PROD deploys and rollbacks run in GitHub Actions; the backend goes to the on-premises DEV and PROD servers through a self-hosted runner on each, the frontend to Vercel. **Setup and day-to-day use: [docs/ci-cd.md](docs/ci-cd.md).** (The earlier Azure workflows were removed on 4 Nov 2026.)
 
-| Workflow | Trigger | What it does |
-|---|---|---|
-| `ci.yml` | Pull requests; called by `deploy.yml` | `ruff check`, `ruff format --check`, `pytest`; then starts the **prod** image with MySQL and Redis and checks `/api/health` and `/api/health/ready` |
-| `deploy.yml` | Push to `main`, manual | Runs CI, builds the image once, tagged with the commit SHA, pushes to ACR, then promotes the **same image** through `dev`, `test`, `prod` |
-| `deploy-env.yml` | Called per environment | Points the App Service at the new image, then polls `BACKEND_URL/api/health` until it reports the new SHA and checks readiness |
+| Workflow | When | What it does |
+| --- | --- | --- |
+| `ci.yml` | Pull requests into DEV-BCMTOOLS / PROD-BCMTOOLS; called by the deploys | `lint`, `test`, `migrations` (empty MySQL 8.4, one head, `flask db check`), `image` (prod image healthy with MySQL and Redis), `security` (pip-audit), `secrets` (gitleaks) |
+| `deploy-dev.yml` | Merge into DEV-BCMTOOLS, manual | CI, image `ghcr.io/<owner>/bcm-backend:<sha>` built once (SBOM, provenance), deployed to the DEV server, status `deploy-dev` |
+| `deploy-prod.yml` | Merge into PROD-BCMTOOLS, manual | `scripts/ci/prod-gate.sh` (approver, release window, same files green on DEV), CI, the DEV image on the PROD server, tag `vYYYY.MM.DD` + release |
+| `deploy-server.yml` | Called by the three above | `scripts/server/deploy.sh` on the server's runner (`bcm-dev` / `bcm-prod`) |
+| `rollback.yml` | Manual | The previous (or given) image on DEV or PROD, no migration |
+| `codeql.yml` | Pull requests, weekly | Code scanning |
 
-Branching is trunk-based: short-lived feature branches, pull requests into `main`, protected `main`.
-
-### GitHub configuration
-
-Authentication to Azure uses OpenID Connect (federated credentials) — no Azure secrets are stored in GitHub.
-
-**Repository variables** (*Settings → Secrets and variables → Actions → Variables*):
-
-| Variable | Example | Purpose |
-|---|---|---|
-| `AZURE_TENANT_ID` | | Tenant of the deployment identity |
-| `AZURE_SUBSCRIPTION_ID` | | Subscription containing the resources |
-| `AZURE_CLIENT_ID` | | Identity used by the **build** job to push to ACR |
-| `ACR_NAME` | `bcmacr` | Container registry name (without `.azurecr.io`) |
-| `DEPLOY_RUNNER` | `bcm-vnet` | Label of the self-hosted runner inside the VNet. Leave empty to use `ubuntu-latest` (only works if ACR and App Service are reachable publicly) |
-
-**Environments** `dev`, `test`, `prod` (*Settings → Environments*), each with:
-
-| Variable | Example | Purpose |
-|---|---|---|
-| `AZURE_CLIENT_ID` | | Deployment identity for this environment (overrides the repository value) |
-| `BACKEND_APP_NAME` | `bcm-api-dev` | App Service name |
-| `BACKEND_URL` | `https://bcm-api-dev.azurewebsites.net` | Backend URL reachable **from the runner**, used for the post-deploy health check. Leave empty to skip the check |
-
-Protection rules: require reviewers on `test` and `prod`; restrict `prod` to the `main` branch.
-
-### Self-hosted runner
-
-Because the backend, ACR and MySQL sit behind private endpoints, GitHub-hosted runners can't reach them. Register a self-hosted runner (preferably at the organization level, so the frontend repository can share it) on a VM inside the VNet with Docker, Azure CLI and `curl` installed, and set `DEPLOY_RUNNER` to its label.
-
-## Azure setup
-
-Per environment (`dev`, `test`, `prod`):
-
-| Resource | Notes |
-|---|---|
-| App Service (Linux, container) | e.g. `bcm-api-<env>`. VNet integration for outbound; private endpoint for inbound; public access disabled. |
-| Azure Database for MySQL Flexible Server 8.x | Private access (VNet). TLS required. |
-| Azure Cache for Redis | Private endpoint; TLS port 6380. |
-| Key Vault | Holds `SECRET_KEY`, `SETTINGS_ENCRYPTION_KEY`, `DB_PASSWORD`, Redis key. |
-| Application Insights | Optional, for logs and metrics. |
-
-Shared: one Azure Container Registry (private endpoint) for both repositories.
-
-### App Service settings
-
-| Setting | Value |
-|---|---|
-| `WEBSITES_PORT` | `8000` |
-| `APP_ENV` | `dev` / `test` / `prod` |
-| `PUBLIC_BASE_URL` | Frontend URL for that environment |
-| `RUN_MIGRATIONS` | `true` |
-| `DB_HOST`, `DB_NAME`, `DB_USER` | |
-| `DB_SSL_CA` | `/etc/ssl/certs/ca-certificates.crt` |
-| `SECRET_KEY`, `SETTINGS_ENCRYPTION_KEY`, `DB_PASSWORD`, `REDIS_URL` | Key Vault references: `@Microsoft.KeyVault(SecretUri=https://<vault>.vault.azure.net/secrets/<name>/)` |
-| `BOOTSTRAP_ADMIN_EMAIL` | The first Administrator, for a new environment |
-
-Also:
-
-- Give the App Service a **managed identity** with *Key Vault Secrets User* on the vault and *AcrPull* on the registry, and enable "use managed identity for ACR pull" (`acrUseManagedIdentityCreds`).
-- Set the App Service **health check path** to `/api/health`.
-- Run at least 2 instances in `prod`.
-
-### Deployment identity (GitHub → Azure)
-
-For each environment create a user-assigned managed identity (or app registration) with a **federated credential**:
-
-- Issuer: `https://token.actions.githubusercontent.com`
-- Subject: `repo:<org>/<backend-repo>:environment:<env>` (and `repo:<org>/<backend-repo>:ref:refs/heads/main` for the build identity)
-- Audience: `api://AzureADTokenExchange`
-
-Grant it *AcrPush* on the registry (build identity) and *Website Contributor* on the App Service (environment identities). Put its client ID in the matching `AZURE_CLIENT_ID` variable.
+`scripts/server/deploy.sh` backs up the database, migrates once, restarts `deploy/compose.server.yaml` on the new tag, waits for `/api/health` to report it and `/api/health/ready`, and starts the previous tag again when that fails. `scripts/github/apply-settings.sh` sets the branch rules, variables and secrets of both repos.
 
 ## Compatibility with the frontend
 
@@ -1279,6 +1300,13 @@ The frontend and backend deploy independently, so at any moment production may r
 | Test fails with `Name or service not known` or a timeout | The server can't reach the SMTP host: allow outbound `smtp.resend.com:465` (or `smtp.gmail.com:587`) through the firewall or proxy. |
 | Times in the audit log or outbox are 7 hours off | The database connection isn't in UTC. It is set on connect; if you connect through a proxy that drops it, set the MySQL server's `time_zone` to `+00:00`. |
 | `The stored secret cannot be decrypted with this key` | `SETTINGS_ENCRYPTION_KEY` changed. Run `flask settings rotate-key` with the old key, or enter the SMTP passwords and API keys again. |
-| Every API call returns 401 after sign-in in Azure | The cookie is `Secure`; the site must be served over HTTPS. Also check Redis is reachable (sessions live there). |
-| `/api/health/ready` returns 500 in Azure | MySQL unreachable or TLS misconfigured. Check `DB_SSL_CA`, the private DNS zone, and the firewall/VNet rules. |
+| Sign-in doesn't stick on PROD (`APP_ENV=prod`) | The cookie is `Secure`: open PROD through its HTTPS Vercel URL, not `http://localhost:8002`. Also check Redis is reachable (sessions live there). |
+| `/api/health/ready` returns 500 | MySQL unreachable, wrong `DB_*`, or TLS misconfigured (`DB_SSL_CA`). |
+| DEV and PROD containers replace each other (`exited (137)`), one database for both | Both folders use the project name `bcm-backend`. Add `COMPOSE_PROJECT_NAME=bcm-prod` (and its own ports) to `backend-prod/.env` (Environments). |
+| ngrok `ERR_NGROK_313` (custom subdomain needs a paid plan) | A free account can only use the one domain ngrok assigned to it: copy it from dashboard.ngrok.com > Domains. |
+| ngrok `ERR_NGROK_334` (endpoint already online) | Another agent serves that domain (a manual `ngrok` window, or the other compose project). Stop it: `Get-Process ngrok \| Stop-Process`. |
+| `Bind for 127.0.0.1:4040 failed` / `4041` | Two ngrok agents on one PC. DEV's compose ngrok uses 4040, PROD's (`compose.prod.yaml`) 4041; stop any manual `ngrok` first. |
+| `curl https://<ngrok domain>/api/health` returns `Forbidden` | Correct: the traffic policy refuses calls without `x-bcm-edge-key`. Test through the Vercel URL. |
+| The site through Vercel gets `Forbidden` from the API | `BACKEND_EDGE_KEY` in Vercel and in `policy.yaml` (or the server's `.env`) differ, or Vercel wasn't redeployed after changing it. |
+| DBeaver ``Access denied`` on PROD (3309) | PROD uses the `.env` login, not `bcm`/`bcm`. After changing `DB_USER`/`DB_PASSWORD`, an existing volume keeps the old users: `docker compose down -v` in `backend-prod` (wipes PROD's database), then `up -d --build`. |
 | A user sees only Home | They have no role. Give them one in **Administration > Users**; it applies on their next click. |

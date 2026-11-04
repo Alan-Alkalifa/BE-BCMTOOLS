@@ -11,6 +11,18 @@ from .models import SmtpProvider
 from .services.admin import mail, rbac, secrets
 from .services.auth import users
 
+# APP_ENV of a production server: `prod` (config.DEPLOYED_ENVS); `production` is refused too.
+PRODUCTION_ENVS = {"prod", "production"}
+# Where `seed-demo --wipe-all` may delete every SCCA.
+WIPE_ALL_ENVS = {"local", "dev"}
+
+
+def _refuse_in_production(message: str) -> None:
+    from flask import current_app
+
+    if current_app.config.get("APP_ENV") in PRODUCTION_ENVS:
+        raise click.ClickException(message)
+
 
 def register_commands(app: Flask) -> None:
     app.cli.add_command(rbac_group)
@@ -251,8 +263,9 @@ def scca_seed_demo(signer: str, reset: bool, wipe_all: bool, fill_users: bool, p
 
     from .services.scca import demo
 
-    if current_app.config.get("APP_ENV") == "production":
-        raise click.ClickException("Demo data is never created in production.")
+    _refuse_in_production("Demo data is never created in production.")
+    if wipe_all and current_app.config.get("APP_ENV", "local") not in WIPE_ALL_ENVS:
+        raise click.ClickException("--wipe-all deletes every SCCA: only on local or dev.")
     if wipe_all:
         from .extensions import db
         from .models import SccaAssessment
@@ -299,12 +312,10 @@ def scca_seed_demo(signer: str, reset: bool, wipe_all: bool, fill_users: bool, p
 
 @scca_group.command("reset-demo", help="Delete the demo SCCAs and DEMO- applications.")
 def scca_reset_demo():
-    from flask import current_app
 
     from .services.scca import demo
 
-    if current_app.config.get("APP_ENV") == "production":
-        raise click.ClickException("There is no demo data in production.")
+    _refuse_in_production("There is no demo data in production.")
     removed = demo.reset()
     click.echo(f"Removed {removed['sccas']} demo SCCAs and {removed['applications']} applications.")
 
@@ -359,12 +370,10 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
     help="Password for the demo.ra.*@example.com users.",
 )
 def ra_seed_demo(signer: str, reset: bool, password: str):
-    from flask import current_app
 
     from .services.ra import demo
 
-    if current_app.config.get("APP_ENV") == "production":
-        raise click.ClickException("Demo data is never created in production.")
+    _refuse_in_production("Demo data is never created in production.")
     if reset:
         removed = demo.reset()
         click.echo(
@@ -383,12 +392,10 @@ def ra_seed_demo(signer: str, reset: bool, password: str):
 
 @ra_group.command("reset-demo", help="Delete the DEMO buildings and branches, RAs and incidents.")
 def ra_reset_demo():
-    from flask import current_app
 
     from .services.ra import demo
 
-    if current_app.config.get("APP_ENV") == "production":
-        raise click.ClickException("There is no demo data in production.")
+    _refuse_in_production("There is no demo data in production.")
     removed = demo.reset()
     click.echo(
         f"Removed {removed['locations']} demo places, {removed['assessments']} RAs and "
