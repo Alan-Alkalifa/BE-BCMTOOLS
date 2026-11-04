@@ -3,3 +3,8 @@
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+.env.*
+!.env.example.*
+# PROD on one PC: local production override and the ngrok policy with the edge key
+compose.override.yaml
+policy.yaml
