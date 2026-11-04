@@ -17,6 +17,31 @@ Checks on every pull request (required by name in the branch rules):
 - Backend: `lint` (ruff), `test` (pytest), `migrations` (empty MySQL 8.4 → `flask db upgrade`, one head, `flask db check`), `image` (prod image + MySQL + Redis healthy), `security` (pip-audit), `secrets` (gitleaks).
 - Frontend: `lint`, `typecheck`, `build`, `e2e` (Playwright UI on the nginx image), `security` (npm audit, a warning until `NPM_AUDIT_BLOCKING=true`), `secrets` (gitleaks).
 
+## Backend deploys: by hand now, by runner later
+
+The repository variable **`BACKEND_RUNNERS`** chooses how the backend reaches DEV and PROD.
+
+| `BACKEND_RUNNERS` | Deploy DEV | Deploy PROD | Roll back backend |
+| --- | --- | --- | --- |
+| not set (**today**: DEV and PROD on one PC with Docker Desktop) | CI, then status `deploy-dev`; you update DEV by hand | gate, CI, tag `vYYYY.MM.DD`; the run's summary lists the commands to update PROD by hand | refuses; check out the previous tag and rebuild (below) |
+| `true` (a Linux server per environment with its self-hosted runner, step 3) | image built once, pushed to GHCR, deployed by `deploy.sh`, health and smoke checked | the DEV image deployed by `deploy.sh`, then the tag | starts the previous tag |
+
+By hand on the PC (PowerShell):
+
+```powershell
+# DEV, after a merge into DEV-BCMTOOLS
+cd <BCMTOOLS>\backend;      git switch DEV-BCMTOOLS;  git pull --ff-only origin DEV-BCMTOOLS;  docker compose up -d --build
+# PROD, after Deploy PROD tagged the release
+cd <BCMTOOLS>\backend-prod; git switch PROD-BCMTOOLS; git pull --ff-only origin PROD-BCMTOOLS; docker compose up -d --build
+curl.exe http://localhost:8002/api/health
+# Roll back PROD: the previous tag (git tag --sort=-creatordate | Select-Object -First 3)
+git switch --detach <previous tag>; docker compose up -d --build
+```
+
+The backend starts migrations itself (`RUN_MIGRATIONS=true`). Before a release with migrations,
+back up the PROD database (DBeaver > Tools > Dump database, or `mysqldump` in the mysql container).
+`compose.override.yaml`, `policy.yaml` and `.env` in `backend-prod` stay on the PC, never in Git.
+
 ## One-time setup
 
 Do it in this order. Nothing here needs a secret written into a file in Git.

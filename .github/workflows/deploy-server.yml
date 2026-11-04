@@ -1,0 +1,42 @@
+# Deploys one backend image to one on-premises server, through that server's self-hosted runner
+# (labels bcm-dev / bcm-prod). Called by deploy-dev.yml, deploy-prod.yml and rollback.yml.
+# The server keeps its settings in $BCM_DIR/.env (default /opt/bcm), never in GitHub.
+name: Deploy to a server
+
+on:
+  workflow_call:
+    inputs:
+      server:
+        description: dev or prod
+        required: true
+        type: string
+      tag:
+        description: Image tag (the commit SHA it was built from); empty with rollback = previous tag
+        required: false
+        type: string
+        default: ""
+      rollback:
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, "bcm-${{ inputs.server }}"]
+    timeout-minutes: 30
+    env:
+      BCM_DIR: ${{ vars.BCM_DIR || '/opt/bcm' }}
+      BACKEND_IMAGE: ghcr.io/${{ github.repository_owner }}/bcm-backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image name in lower case (registry rule)
+        run: echo "BACKEND_IMAGE=${BACKEND_IMAGE,,}" >> "$GITHUB_ENV"
+      - name: Deploy
+        if: ${{ !inputs.rollback }}
+        run: bash scripts/server/deploy.sh deploy "${{ inputs.tag }}"
+      - name: Roll back
+        if: ${{ inputs.rollback }}
+        run: bash scripts/server/deploy.sh rollback "${{ inputs.tag }}"
