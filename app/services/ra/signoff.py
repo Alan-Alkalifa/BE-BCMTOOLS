@@ -368,6 +368,10 @@ def _advance(assessment: RaAssessment, now: datetime) -> None:
         assessment.status = "approved"
         assessment.current_signoff_role = None
         assessment.approved_at = now
+        # The approved RA keeps the building's profile as it is now (its PDF and Excel show it).
+        from .locations import profile_snapshot
+
+        assessment.profile_snapshot = profile_snapshot(assessment.location, now)
 
 
 def return_to_draft(assessment, comment: str, user: User | None, permissions) -> None:
@@ -379,6 +383,7 @@ def return_to_draft(assessment, comment: str, user: User | None, permissions) ->
     assessment.status = "draft"
     assessment.current_signoff_role = None
     assessment.approved_at = None
+    assessment.profile_snapshot = None
     assessment.returned_at = _now()
     assessment.returned_by = user
     assessment.returned_comment = comment

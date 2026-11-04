@@ -300,6 +300,7 @@ def _front(data: ReportData) -> list:
         Spacer(0, 8),
         _band("Section B : Nomor Telepon Penting"),
         Spacer(0, 3),
+        *_profile_note(data),
         _contacts_table(data),
         Spacer(0, 2),
         _p("Note: *Data Floor Warden dapat mengalami perubahan sewaktu-waktu", SMALL),
@@ -712,8 +713,20 @@ def _yes_no(value: bool | None, yes: str = "Ya", no: str = "Tidak") -> str:
     return "" if value is None else yes if value else no
 
 
+def _profile_note(data: ReportData) -> list:
+    """An approved RA shows the building profile kept at its final approval: say so."""
+    if data.profile_as_of is None:
+        return []
+    when = day_text(wib(data.profile_as_of))
+    return [_p(f"As at the final approval on {when}.", TINY), Spacer(0, 2)]
+
+
 def _continuity(data: ReportData) -> list:
-    story: list = [_band("Section C: Profil Unit Kerja Pengguna Gedung"), Spacer(0, 3)]
+    story: list = [
+        _band("Section C: Profil Unit Kerja Pengguna Gedung"),
+        Spacer(0, 3),
+        *_profile_note(data),
+    ]
     head = [
         "Lantai",
         "Nama Direktorat",

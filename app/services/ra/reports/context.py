@@ -18,6 +18,7 @@ from .. import diagrams as team_diagrams
 from ..assessments import evaluate
 from ..calculator import HazardResult, Issue
 from ..formula import load_config
+from ..locations import snapshot_rows
 from ..texts import role_label, steps, text
 
 WIB_OFFSET = timedelta(hours=7)
@@ -167,6 +168,8 @@ class ReportData:
     short_names: dict[str, str] = field(default_factory=dict)
     # (when, action, step, by, comment) from the sign-off history, oldest first.
     history: list[tuple[datetime, str, str, str, str | None]] = field(default_factory=list)
+    # When the building profile shown was kept (an approved RA's final approval), else None.
+    profile_as_of: datetime | None = None
     # The recovery team structure and call tree charts (RA configuration > Team diagrams).
     diagrams: dict[str, team_diagrams.Picture] = field(default_factory=dict)
 
@@ -263,9 +266,16 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         )
 
     summary = evaluation.summary
+    # An approved RA shows the building's profile as it was at the final approval.
+    kept = assessment.profile_snapshot if assessment.status == "approved" else None
+
+    def profile(part: str) -> list:
+        rows = snapshot_rows(kept, part)
+        return rows if rows is not None else list(getattr(location, part))
+
     contacts = [
         Contact(c.kind, c.name, c.phone, c.group_name, c.floor, c.address)
-        for c in sorted(location.contacts, key=lambda c: (c.kind, c.seq))
+        for c in sorted(profile("contacts"), key=lambda c: (c.kind, c.seq))
     ]
     return ReportData(
         kind=kind,
@@ -296,12 +306,13 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         heat_maps=summary.heat_maps,
         matrix=dict(config.matrix),
         contacts=contacts,
-        occupants=sorted(location.occupants, key=lambda o: o.seq),
+        occupants=sorted(profile("occupants"), key=lambda o: o.seq),
         recovery_team=sorted(
-            location.recovery_team,
+            profile("recovery_team"),
             key=lambda m: (list(RECOVERY_TEAM_LABELS).index(m.team), m.seq),
         ),
-        call_tree=sorted(location.call_tree, key=lambda e: (e.level, e.seq)),
+        call_tree=sorted(profile("call_tree"), key=lambda e: (e.level, e.seq)),
+        profile_as_of=_snapshot_time(kept),
         generated_at=now or now_utc(),
         returned_comment=assessment.returned_comment if assessment.status == "draft" else None,
         short_names={row.code: row.short_name for row in hazards},
@@ -317,6 +328,13 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
             for event in sorted(assessment.signoff_events, key=lambda e: (e.created_at, e.id))
         ],
     )
+
+
+def _snapshot_time(snapshot: dict | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(snapshot["taken_at"]) if snapshot else None
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _role_text(version, role: str | None) -> str:

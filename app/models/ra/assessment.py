@@ -57,6 +57,10 @@ class RaAssessment(db.Model):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
     submitted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # The building's profile (contacts, occupants, recovery team, call tree) as it was at the
+    # final approval: an approved RA's PDF and Excel show it, not today's profile. Cleared when
+    # the RA goes back to draft. JSON without DEFAULT (MySQL).
+    profile_snapshot: Mapped[dict | None] = mapped_column(JSON)
     # The latest return to draft, shown until the assessment is submitted again.
     returned_at: Mapped[datetime | None] = mapped_column(DateTime)
     returned_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
