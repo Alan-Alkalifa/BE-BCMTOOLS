@@ -1,0 +1,65 @@
+# PROD on this PC: loaded automatically on top of compose.yaml (don't commit it; git pull never
+# touches it). It turns the developer stack into production:
+#   - backend and scheduler from the Dockerfile's `prod` target (gunicorn), no source mount
+#   - APP_ENV=prod, secrets and the database login from .env instead of the developer defaults
+#   - ports only on 127.0.0.1 (DBeaver and health checks from this PC still work)
+#   - restart: unless-stopped everywhere
+#   - ngrok with its own inspector port and the edge-key traffic policy (policy.yaml)
+# Needs in .env: SECRET_KEY, SETTINGS_ENCRYPTION_KEY, PUBLIC_BASE_URL, DB_USER, DB_PASSWORD,
+# MYSQL_ROOT_PASSWORD, NGROK_AUTHTOKEN, NGROK_URL (see the PROD .env template).
+
+x-prod-env: &prod-env
+  APP_ENV: prod
+  SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+  SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?set SETTINGS_ENCRYPTION_KEY in .env}
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL in .env}
+  DB_NAME: ${DB_NAME:-bcm}
+  DB_USER: ${DB_USER:?set DB_USER in .env}
+  DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+  BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+  BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  WEB_CONCURRENCY: ${WEB_CONCURRENCY:-3}
+  API_DOCS_ENABLED: "false"
+
+services:
+  mysql:
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-bcm}
+      MYSQL_USER: ${DB_USER:?set DB_USER in .env}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+    ports: !override
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3309}:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u\"$$MYSQL_USER\" -p\"$$MYSQL_PASSWORD\""]
+    restart: unless-stopped
+
+  redis:
+    command: ["redis-server", "--appendonly", "yes"]
+    restart: unless-stopped
+
+  backend:
+    build:
+      target: prod
+    volumes: !reset []
+    environment: *prod-env
+    ports: !override
+      - "127.0.0.1:${BACKEND_HOST_PORT:-8002}:8000"
+    restart: unless-stopped
+
+  scheduler:
+    build:
+      target: prod
+    volumes: !reset []
+    environment: *prod-env
+    restart: unless-stopped
+
+  ngrok:
+    ports: !override
+      - "127.0.0.1:4041:4040"
+    volumes:
+      - ./policy.yaml:/etc/ngrok/policy.yml:ro
+    command: !override
+      - "exec ngrok http http://backend:8000 --log stdout --url=$${NGROK_URL} --traffic-policy-file=/etc/ngrok/policy.yml"
+    restart: unless-stopped
