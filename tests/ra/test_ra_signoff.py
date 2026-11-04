@@ -9,7 +9,7 @@ from app.models import AuditEvent
 from app.services.ra import notifications as ra_notifications
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import ADDRESS, approve_location, sample_ratings_body, seed_ra_formula
-from tests.ra.test_ra_api import ASSESSMENTS, create, create_location, team, user_id
+from tests.ra.test_ra_api import ASSESSMENTS, create, create_location, final_ra, team, user_id
 
 BUDI = {"email": "budi@example.co.id", "name": "Budi"}
 DEWI = {"email": "dewi@example.co.id", "name": "Dewi"}
@@ -446,13 +446,12 @@ def test_reason_for_assessment(ra):
     first = complete_assessment(ra)
     assert first["reason"] == "new_building"  # left out: the building has no RA yet
     location_id = first["location"]["id"]
-    # Annual review needs a final RA to renew.
+    # Annual review and Structural change follow a final RA (as SCCA's).
     url = f"{ASSESSMENTS}/{first['id']}"
-    refused = ra.put(url, json={"reason": "annual_review"})
-    assert refused.json["details"] == {
-        "reason": "Annual review renews the last final RA; this building has none yet."
-    }
-    assert ra.put(url, json={"reason": "structural_change"}).json["reason"] == "structural_change"
+    name = first["location"]["name"]
+    for reason in ("annual_review", "structural_change"):
+        refused = ra.put(url, json={"reason": reason})
+        assert refused.json["details"] == {"location_id": f"{name} has no final RA yet."}
     assert ra.put(url, json={"reason": "new_building"}).json["reason"] == "new_building"
 
     assign(ra, first, ho_signers())
@@ -488,7 +487,9 @@ def test_reason_for_assessment(ra):
 def test_structural_change_picks_its_renewal_date(ra):
     """Like SCCA's System change: the renewal date is required and at most a year after the
     assessment; every other reason renews a year after it."""
-    assessment = complete_assessment(ra)  # assessed 2025-03-10, New building
+    building = create_location(ra)
+    final_ra(ra, building["id"])  # a Structural change follows a final RA in force
+    assessment = complete_assessment(ra, location_id=building["id"])  # assessed 2025-03-10
     url = f"{ASSESSMENTS}/{assessment['id']}"
     assert assessment["due_date"] == "2026-03-10"
     # Another reason can't move the date.
@@ -502,7 +503,7 @@ def test_structural_change_picks_its_renewal_date(ra):
     sooner = ra.put(url, json={"reason": "structural_change", "due_date": "2025-09-01"}).json
     assert (sooner["reason"], sooner["due_date"]) == ("structural_change", "2025-09-01")
     # Back to another reason: the standard date again.
-    assert ra.put(url, json={"reason": "new_building"}).json["due_date"] == "2026-03-10"
+    assert ra.put(url, json={"reason": "annual_review"}).json["due_date"] == "2026-03-10"
     # "After an incident" is no longer a reason.
     assert ra.put(url, json={"reason": "after_incident"}).status_code == 422
 

@@ -553,15 +553,13 @@ def test_a_structural_change_can_follow_a_final_ra_in_the_same_period(ra):
         **team(),
     }
     structural = {**body, "reason": "structural_change", "due_date": "2027-02-01"}
-    # The period's RA is still a draft: neither another RA nor a structural change.
+    # The period's RA is still a draft: neither another RA nor a structural change (as SCCA's
+    # rule: they follow a final RA while no other RA is open).
     assert ra.post(ASSESSMENTS, json={**body, "reason": "annual_review"}).json["details"] == {
-        "period_year": "This location already has an assessment for 2026."
+        "location_id": "Menara S has no final RA yet."
     }
     waiting = ra.post(ASSESSMENTS, json=structural)
-    assert waiting.json["details"] == {
-        "period_year": f"The RA for 2026 ({first['ref_no']}) isn't final yet. "
-        "A structural change can start once it is final."
-    }
+    assert waiting.json["details"] == {"location_id": "Menara S has no final RA yet."}
     db.session.get(RaAssessment, first["id"]).status = "approved"
     db.session.commit()
     made = ra.post(ASSESSMENTS, json=structural)

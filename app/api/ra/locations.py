@@ -104,13 +104,22 @@ def ra_org_values():
 @require_permission(*ANY_ACCESS)
 def ra_location_scope():
     """New assessment: the locations of the side the access scope opens to the user for an
-    Annual review or a Structural change (`all`: every one, for BCM; New building: all)."""
+    Annual review or a Structural change (`all`: every one, for BCM; New building: all), and
+    why a location can't be picked for the reason (`problems`, by id, as SCCA's application
+    lookup: no final RA, another RA open, or an overdue renewal for a Structural change).
+    `assessment_id`: the RA whose reason changes (its own draft doesn't count as open)."""
     kind = require_kind(kind_arg())
     reason = request.args.get("reason")
     if reason not in SCOPED_REASONS:
-        return jsonify(all=True, ids=[])
+        return jsonify(all=True, ids=[], problems={})
     ids = scope.scoped_location_ids(current_user(), current_permissions(), kind, reason)
-    return jsonify(all=ids is None, ids=sorted(ids or []))
+    own_id = request.args.get("assessment_id", type=int)
+    problems = scope.reason_problems(kind, reason, own_id)
+    return jsonify(
+        all=ids is None,
+        ids=sorted(ids or []),
+        problems={str(location_id): text for location_id, text in sorted(problems.items())},
+    )
 
 
 @api_bp.get("/ra/regions")

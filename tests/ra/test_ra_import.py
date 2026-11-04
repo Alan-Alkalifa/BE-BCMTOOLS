@@ -18,7 +18,15 @@ from app.services.ra.imports import read_workbook
 from app.services.ra.reports.excel import MIME_TYPE as MIME
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import SAMPLE, sample_ratings_body, seed_ra_formula
-from tests.ra.test_ra_api import ASSESSMENTS, LICOM, PHONES, create, create_location, user_id
+from tests.ra.test_ra_api import (
+    ASSESSMENTS,
+    LICOM,
+    PHONES,
+    create,
+    create_location,
+    final_ra,
+    user_id,
+)
 from tests.ra.test_ra_branch import BRANCH, branch_inputs, create_branch
 from tests.ra.test_ra_signoff import as_user
 
@@ -244,6 +252,28 @@ def test_import_into_an_existing_building_keeps_its_profile_unless_asked(ra):
     assert profile.status_code == 201 and profile.json["assessment"] is None
     assert len(ra.get(url).json["call_tree"]) == 39
     assert db.session.query(RaAssessment).count() == 1
+
+
+def test_import_follows_the_reason_rules_like_sccas(ra):
+    """An imported Annual review or Structural change follows the building's final RA while
+    no other RA of it is open, as on New assessment (and SCCA)."""
+    location = create_location(ra)
+    final_ra(ra, location["id"])
+    draft = create(ra, location_id=location["id"])  # 2025, open
+    options = {"location_id": location["id"]}
+    busy = upload(ra, GRIYA.read_bytes(), IMPORT, options={**options, "assessment": plan(
+        period_year=2026, assessment_date="2026-03-10", reason="annual_review",
+    )})  # fmt: skip
+    assert busy.status_code == 422
+    assert busy.json["details"] == {
+        "location_id": f"{draft['ref_no']} is already open for {location['name']}."
+    }
+    db.session.delete(db.session.get(RaAssessment, draft["id"]))
+    db.session.commit()
+    made = upload(ra, GRIYA.read_bytes(), IMPORT, options={**options, "assessment": plan(
+        period_year=2026, assessment_date="2026-03-10", reason="annual_review",
+    )})  # fmt: skip
+    assert made.status_code == 201, made.json
 
 
 def test_import_checks_before_saving(ra):

@@ -4178,12 +4178,13 @@ paths:
     get:
       tags: [RA locations]
       summary: The locations the access scope opens to the user for a reason
-      description: "New assessment: `all` is true for BCM (`ra.monitor` / `ra.manage`) and for New building; otherwise `ids` are the locations an access rule opens for an Annual review or a Structural change."
+      description: "New assessment: `all` is true for BCM (`ra.monitor` / `ra.manage`) and for New building; otherwise `ids` are the locations an access rule opens for an Annual review or a Structural change. `problems` says why a location can't be picked for the reason, as SCCA's rule: no final RA, another RA open, or (Structural change) an overdue renewal."
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
         - { name: reason, in: query, schema: { type: string, enum: [annual_review, new_building, structural_change] } }
+        - { name: assessment_id, in: query, description: "The RA whose reason changes: its own draft doesn't count as open.", schema: { type: integer } }
       responses:
         "200":
           description: OK.
@@ -4194,6 +4195,7 @@ paths:
                 properties:
                   all: { type: boolean }
                   ids: { type: array, items: { type: integer } }
+                  problems: { type: object, additionalProperties: { type: string }, description: "By location id: why it can't be picked for the reason." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
 
   /api/ra/regions:
