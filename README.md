@@ -933,7 +933,7 @@ Before filling, a copy of each template is cleaned of what belongs to the sample
 
 ### Import from Excel
 
-`app/services/ra/imports.py`, `POST /api/ra/imports/preview` and `POST /api/ra/imports` (`ra.edit` for the HO workbook, `ra_branch.edit` for the Cabang one). It reads the official workbook as BCM fills it by hand, or as BCM Tools exports it, in two steps: the **preview** reads it and saves nothing; the **import** sends the same file with the review page's choices (`options`, `ImportOptions`) and saves through the same services as the pages, so every check applies (a new building waits for approval, one RA per building per period, the access scope, the LIC is the person who imports). Everything is checked before anything is saved. Audited as `ra.workbook_imported` (Buildings group of RA activity).
+`app/services/ra/imports.py`, `POST /api/ra/imports/preview` and `POST /api/ra/imports` (`ra.edit` for the HO workbook, `ra_branch.edit` for the Cabang one). **Template** (`GET /api/ra/imports/template?kind=`): the empty workbook to fill in, built like the export of an RA with nothing in it (`reports/excel.py:build_template`, `context.blank_report_data`), so it has the official sheets, formulas and layout, the hazards and sign-off boxes of the active configuration, and none of the HO sample's building, people or ratings (the HO master in `templates/` is the filled Griya sample). Named `RA_Import-template_HO_<version>.xlsx` or `RAB_Import-template_Cabang_<version>.xlsx`. The import reads it back as empty. It reads the official workbook as BCM fills it by hand, or as BCM Tools exports it, in two steps: the **preview** reads it and saves nothing; the **import** sends the same file with the review page's choices (`options`, `ImportOptions`) and saves through the same services as the pages, so every check applies (a new building waits for approval, one RA per building per period, the access scope, the LIC is the person who imports). Everything is checked before anything is saved. Audited as `ra.workbook_imported` (Buildings group of RA activity).
 
 | Workbook | Read into |
 |---|---|
@@ -1004,6 +1004,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `POST` | `/api/ra/calculate` | Preview hazard results, issues and warnings without saving (`?kind=`) |
 | `GET` | `/api/ra/map-settings` | Tile server URL, attribution and max zoom for the location maps |
 | `GET` | `/api/ra/diagrams/{recovery_team\|call_tree}?kind=` | The team chart as an image (uploaded, else the workbook's), with an `ETag` |
+| `GET` | `/api/ra/imports/template?kind=head_office\|branch` | The empty official workbook to fill in and import, on the active configuration (`ra.edit` or `ra_branch.edit` for that kind) |
 | `POST` | `/api/ra/imports/preview` | Read an HO or Cabang workbook (multipart `file`): what it holds, lacks and leaves out; saves nothing |
 | `POST` | `/api/ra/imports` | The same file with `options`: create or reuse the building, save its profile, create the draft RA with the ratings |
 | `GET` / `POST` | `/api/ra/locations` | List (`kind` — `head_office` by default, `branch`, or `all` for both; `q`, `region`, `active`; `page`/`per_page` to page it, otherwise every match) / create (`kind`, `region` for branches) |

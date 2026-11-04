@@ -8,13 +8,15 @@ import io
 import json
 from pathlib import Path
 
+import openpyxl
 import pytest
 
 from app.extensions import db
 from app.models import AuditEvent, RaAssessment, RaLocation
 from app.services.ra import reports
 from app.services.ra.imports import read_workbook
-from tests.conftest import ALAN, RINA, make_user
+from app.services.ra.reports.excel import MIME_TYPE as MIME
+from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import SAMPLE, sample_ratings_body, seed_ra_formula
 from tests.ra.test_ra_api import ASSESSMENTS, LICOM, PHONES, create, create_location, user_id
 from tests.ra.test_ra_branch import BRANCH, branch_inputs, create_branch
@@ -396,3 +398,57 @@ def test_a_branch_import_takes_its_region_from_the_directory(ra):
     assert (made["region"], made["area"], made["region_description"]) == (
         JABAR, JABAR_I, "Region Jabar",
     )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("kind", "filename"),
+    [("head_office", "RA_Import-template_HO_"), ("branch", "RAB_Import-template_Cabang_")],
+)
+def test_the_template_to_download_is_the_official_workbook_with_nothing_filled_in(
+    ra, kind, filename
+):
+    """Built like an export of an empty RA: the HO sample's building, people and ratings are
+    gone, the sheets and hazards stay, and the import reads it back as empty."""
+    response = ra.get(f"/api/ra/imports/template?kind={kind}")
+    assert response.status_code == 200
+    assert response.mimetype == MIME
+    disposition = response.headers["Content-Disposition"]
+    assert filename in disposition and ".xlsx" in disposition
+
+    workbook = read_workbook(response.data)
+    assert workbook.kind == kind
+    assert (workbook.name, workbook.address, workbook.lic, workbook.licom) == (None,) * 4
+    assert workbook.contacts == workbook.occupants == workbook.recovery_team == []
+    assert workbook.call_tree == []
+    assert all(signer.name is None for signer in workbook.signers)
+    assert len(workbook.ratings) == 33
+    assert all(
+        value in (None, "")
+        for rating in workbook.ratings.values()
+        for name, value in rating.items()
+        if name != "_row"
+    )
+    # Not a name or number of the Griya sample anywhere in the file.
+    book = openpyxl.load_workbook(io.BytesIO(response.data))
+    text = " ".join(
+        str(cell.value)
+        for sheet in book.worksheets
+        for row in sheet.iter_rows()
+        for cell in row
+        if cell.value is not None
+    )
+    for sample in ("Griya", "Legiran", "Crispina", "Satrio", "081312262739", "Bernard"):
+        assert sample not in text, sample
+    # The preview of the empty template says what is missing, as for any workbook.
+    preview = ra.post(
+        "/api/ra/imports/preview",
+        data={"file": (io.BytesIO(response.data), "template.xlsx")},
+        content_type="multipart/form-data",
+    )
+    assert preview.status_code == 200
+
+
+def test_the_template_needs_edit_rights_on_its_kind(ra):
+    assert ra.get("/api/ra/imports/template?kind=shop").status_code == 422
+    sign_in(ra, ALAN, roles=("bcm_management",))
+    assert ra.get("/api/ra/imports/template?kind=head_office").status_code == 403

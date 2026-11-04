@@ -3865,6 +3865,33 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/ra/imports/template:
+    get:
+      tags: [RA]
+      summary: Download the empty workbook to import
+      description: |
+        The official HO (`head_office`) or Cabang (`branch`) workbook with nothing filled in, on
+        the active RA configuration: built like the export of an empty RA, so it has the
+        workbook's sheets, formulas and layout, the configuration's hazards and sign-off boxes,
+        and no building, people or ratings. Fill it in, then import it. Needs `ra.edit` (HO) or
+        `ra_branch.edit` (Cabang).
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          schema: { type: string, enum: [head_office, branch], default: head_office }
+      responses:
+        "200":
+          description: The workbook, sent as an attachment named `RA_Import-template_HO_<version>.xlsx` or `RAB_Import-template_Cabang_<version>.xlsx`.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/NoRaFormula" }
   /api/ra/imports/preview:
     post:
       tags: [RA]

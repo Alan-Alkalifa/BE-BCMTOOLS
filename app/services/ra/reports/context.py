@@ -8,10 +8,11 @@ current profile, as on screen.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 
-from ....models import RaAssessment
+from ....models import RaAssessment, RaFormulaVersion
 from ....models.ra import KIND_INPUTS, LEVELS, NOT_APPLICABLE, REASONS
 from ...scca.workdays import now_utc
 from .. import diagrams as team_diagrams
@@ -172,6 +173,8 @@ class ReportData:
     profile_as_of: datetime | None = None
     # The recovery team structure and call tree charts (RA configuration > Team diagrams).
     diagrams: dict[str, team_diagrams.Picture] = field(default_factory=dict)
+    # The empty workbook offered as the import template: no building, ratings or approvals.
+    template: bool = False
 
     @property
     def single_risk(self) -> bool:
@@ -328,6 +331,27 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
             for event in sorted(assessment.signoff_events, key=lambda e: (e.created_at, e.id))
         ],
     )
+
+
+def blank_report_data(version: RaFormulaVersion, now: datetime | None = None) -> ReportData:
+    """An RA with nothing filled in, on `version`: the import template. Its hazards, sign-off
+    boxes and statement follow the version; every value BCM fills in by hand is empty."""
+    location = SimpleNamespace(
+        name="", address=None, region=None, contacts=[], occupants=[], recovery_team=[],
+        call_tree=[],
+    )  # fmt: skip
+    assessment = SimpleNamespace(
+        id=0, ref_no="Template", formula_version=version, location=location, ratings=[],
+        signoffs=[], signoff_events=[], status="draft", current_signoff_role=None,
+        profile_snapshot=None, period_year=(now or now_utc()).year, assessment_date=None,
+        due_date=None, reason=None, lic_name=None, lic_phone=None, licom_name=None,
+        licom_phone=None, returned_comment=None,
+    )  # fmt: skip
+    data = build_report_data(assessment, now)  # type: ignore[arg-type]
+    # Every box is left to fill in, the optional ones too.
+    data.signoffs = [replace(signoff, skipped=False) for signoff in data.signoffs]
+    data.template = True
+    return data
 
 
 def _snapshot_time(snapshot: dict | None) -> datetime | None:
