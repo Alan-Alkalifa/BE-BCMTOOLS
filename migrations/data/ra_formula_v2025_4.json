@@ -1,0 +1,633 @@
+{
+  "version": {
+    "code": "2025-r4",
+    "name": "HO Risk Assessment Location Version 2025 r4"
+  },
+  "levels": [
+    "Low",
+    "Medium",
+    "High"
+  ],
+  "instructions": [
+    "1. Identifikasi semua ancaman yang relefan dengan lokasi. Ancaman yang tidak relefan dengan lokasi kerja tidak perlu diisikan dan dapat diartikan Not Applicable (NA). Ancaman yang bersifat \"Historical of Occurrence\" harus dilakukan penilaian.",
+    "2. Lihat Tabel 1 untuk rating. Historical Occurrence rating berdasarkan historis dalam 10 tahun kebelakang.",
+    "3. Lihat Tabel 2 untuk Probability of Occurrence",
+    "4. Lihat Tabel 3 untuk rating Monetary Impact, Human Impact, Reputation Impact dan Infrastructure Impact. Ini adalah nilai dampak yang juga dipakai untuk penilaian dampak setelah diterapkannya mitigation measures",
+    "5. Mohon isikan kolom Existing Mitigation Measures dengan mitigasi yang telah dimiliki oleh gedung/ lokasi kerja terkait dengan masing-masing ancaman sehingga dapat mengurangi baik Prob. Of Occurrence maupun Impact.",
+    "Note: Setiap Gross Risk dengan nilai 1 baik untuk \"Probability\" dan \"Impact\" tidak butuh untuk mengisikan Existing Mitigation Measures"
+  ],
+  "signoff_statement": "Saya menyatakan bahwa Risk Assessment yang telah dilakukan terhadap fungsi bisnis adalah AKURAT dan BENAR. Implementasi upaya mitigasi, baik yang sudah ada maupun tindakan lainnya sebagai strategi untuk menurunkan/mengurangi dampak risiko. Kertas kerja Risk Assessment ini akan selalu kami review dan dikinikan untuk menandakan perubahan yang terjadi pada lokasi kerja.\n\nSaya bertanggung jawab untuk memastikan kertas kerja RA ini dikinikan sesuai jadwal dan memberi update Unit Kerja BCM untuk perubahan yang dilakukan",
+  "risk_summary_note": "Risk Summary : Semua Ancaman dengan nilai Risiko Residual diatas \"Medium\" perlu ditindaklanjuti dengan Control Issue Management (CIM) oleh unit terkait, berupa:\n1. Tindak lanjut/ Rencana Pemulihan (Recovery Plan) setelah terjadinya bencana.\n2. Setiap tindakan pencegahan (preventive actions) yang sedang direncanakan\n3. Pertanggungan Asuransi untuk kemungkinan kerugian",
+  "categories": [
+    {
+      "code": "NAT",
+      "name": "Bencana Alam",
+      "label": "Natural disasters",
+      "sort_order": 1
+    },
+    {
+      "code": "ENV",
+      "name": "Lingkungan (Kesehatan & Keselamatan)",
+      "label": "Environment (health and safety)",
+      "sort_order": 2
+    },
+    {
+      "code": "SEC",
+      "name": "Ancaman Keamanan",
+      "label": "Security threats",
+      "sort_order": 3
+    },
+    {
+      "code": "INF",
+      "name": "Infrastruktur/ Gangguan Peralatan",
+      "label": "Infrastructure and equipment failure",
+      "sort_order": 4
+    },
+    {
+      "code": "ITD",
+      "name": "Gangguan Teknologi Informasi",
+      "label": "Information technology disruption",
+      "sort_order": 5
+    },
+    {
+      "code": "MAN",
+      "name": "Buatan-Manusia (Kesengajaan dan Kecelakaan)",
+      "label": "Man-made (deliberate and accidental)",
+      "sort_order": 6
+    }
+  ],
+  "hazards": [
+    {
+      "code": "H01",
+      "category": "NAT",
+      "no": 1,
+      "short_name": "Banjir/ Banjir Bandang",
+      "name": "Banjir/ Banjir Bandang"
+    },
+    {
+      "code": "H02",
+      "category": "NAT",
+      "no": 2,
+      "short_name": "Tanah Longsor/ Penurunan Tanah/ Likuifaksi",
+      "name": "Tanah Longsor/ Penurunan Tanah/ Likuifaksi"
+    },
+    {
+      "code": "H03",
+      "category": "NAT",
+      "no": 3,
+      "short_name": "Gempa Bumi",
+      "name": "Gempa Bumi"
+    },
+    {
+      "code": "H04",
+      "category": "NAT",
+      "no": 4,
+      "short_name": "Tsunami",
+      "name": "Tsunami"
+    },
+    {
+      "code": "H05",
+      "category": "NAT",
+      "no": 5,
+      "short_name": "Angin Topan/ Hujan Badai/ Badai",
+      "name": "Angin Topan/ Hujan Badai/ Badai"
+    },
+    {
+      "code": "H06",
+      "category": "NAT",
+      "no": 6,
+      "short_name": "Cuaca Ekstream",
+      "name": "Cuaca Ekstream"
+    },
+    {
+      "code": "H07",
+      "category": "NAT",
+      "no": 7,
+      "short_name": "Sambaran/ Gangguan Petir",
+      "name": "Sambaran/ Gangguan Petir"
+    },
+    {
+      "code": "H08",
+      "category": "NAT",
+      "no": 8,
+      "short_name": "Erupsi Gunung Berapi",
+      "name": "Erupsi Gunung Berapi"
+    },
+    {
+      "code": "H09",
+      "category": "NAT",
+      "no": 9,
+      "short_name": "Kebakaran dalam skala besar",
+      "name": "Kebakaran dalam skala besar (kebakaran hutan)"
+    },
+    {
+      "code": "H10",
+      "category": "ENV",
+      "no": 10,
+      "short_name": "Kabut/Kualitas udara yang buruk",
+      "name": "Kabut / Kualitas udara yang buruk"
+    },
+    {
+      "code": "H11",
+      "category": "ENV",
+      "no": 11,
+      "short_name": "Wabah Penyakit Epidemi /Pandemi",
+      "name": "Wabah Penyakit Epidemi /Pandemi (Covid-19, SARS, Avian Flu, Dengue, etc)"
+    },
+    {
+      "code": "H12",
+      "category": "ENV",
+      "no": 12,
+      "short_name": "Kontaminasi Air",
+      "name": "Kontaminasi Air"
+    },
+    {
+      "code": "H13",
+      "category": "ENV",
+      "no": 13,
+      "short_name": "Insiden Material Berbahaya",
+      "name": "Insiden Material Berbahaya (Kebocoran Gas, Tumpahan bahan kimia beracun)"
+    },
+    {
+      "code": "H14",
+      "category": "SEC",
+      "no": 14,
+      "short_name": "Kebakaran",
+      "name": "Kebakaran"
+    },
+    {
+      "code": "H15",
+      "category": "SEC",
+      "no": 15,
+      "short_name": "Ledakan/ Bom - Ancaman & Saat Terjadi Ledakan",
+      "name": "Ledakan/ Bom - Ancaman & Saat Terjadi Ledakan"
+    },
+    {
+      "code": "H16",
+      "category": "SEC",
+      "no": 16,
+      "short_name": "Perampokan",
+      "name": "Perampokan"
+    },
+    {
+      "code": "H17",
+      "category": "SEC",
+      "no": 17,
+      "short_name": "Situasi Penyanderaan",
+      "name": "Situasi Penyanderaan"
+    },
+    {
+      "code": "H18",
+      "category": "SEC",
+      "no": 18,
+      "short_name": "Demo Karyawan",
+      "name": "Demo karyawan"
+    },
+    {
+      "code": "H19",
+      "category": "SEC",
+      "no": 19,
+      "short_name": "Kerusuhan/ huru-hara",
+      "name": "Kerusuhan/ huru-hara"
+    },
+    {
+      "code": "H20",
+      "category": "SEC",
+      "no": 20,
+      "short_name": "Ketidakstabilan politis/Kudeta dalam Pemerintahan/ Perang/ Perlakuan Jam Malam",
+      "name": "Ketidakstabilan politis/Kudeta dalam Pemerintahan/ Perang/ Perlakuan Jam Malam"
+    },
+    {
+      "code": "H21",
+      "category": "SEC",
+      "no": 21,
+      "short_name": "Terorisme",
+      "name": "Terorisme"
+    },
+    {
+      "code": "H22",
+      "category": "INF",
+      "no": 22,
+      "short_name": "Gangguan pasokan listrik",
+      "name": "Gangguan pasokan listrik"
+    },
+    {
+      "code": "H23",
+      "category": "INF",
+      "no": 23,
+      "short_name": "Gangguan Pasokan Air Bersih",
+      "name": "Gangguan pasokan air bersih"
+    },
+    {
+      "code": "H24",
+      "category": "INF",
+      "no": 24,
+      "short_name": "Gangguan Pipa Air Bocor",
+      "name": "Gangguan Pipa Air Bocor"
+    },
+    {
+      "code": "H25",
+      "category": "INF",
+      "no": 25,
+      "short_name": "Gangguan Telekomunikasi, Voice & Network",
+      "name": "Gangguan telekomunikasi, Voice dan Network"
+    },
+    {
+      "code": "H26",
+      "category": "INF",
+      "no": 26,
+      "short_name": "Kerusakan Struktur Gedung",
+      "name": "Kerusakan Struktur Gedung"
+    },
+    {
+      "code": "H27",
+      "category": "ITD",
+      "no": 27,
+      "short_name": "Serangan Virus Komputer",
+      "name": "Serangan Virus komputer"
+    },
+    {
+      "code": "H28",
+      "category": "ITD",
+      "no": 28,
+      "short_name": "Peretasan Sistem Komputer",
+      "name": "Peretasan Sistem Komputer"
+    },
+    {
+      "code": "H29",
+      "category": "ITD",
+      "no": 29,
+      "short_name": "Gangguan Sistem/ Software/ Hardware",
+      "name": "Gangguan Sistem/ Software/ Hardware"
+    },
+    {
+      "code": "H30",
+      "category": "MAN",
+      "no": 30,
+      "short_name": "Sabotase",
+      "name": "Sabotase (external maupun internal)/Pembakaran secara sengaja/ Pelanggaran Akses"
+    },
+    {
+      "code": "H31",
+      "category": "MAN",
+      "no": 31,
+      "short_name": "Perusakan aset fisik secara sengaja",
+      "name": "Perusakan aset fisik secara sengaja"
+    },
+    {
+      "code": "H32",
+      "category": "MAN",
+      "no": 32,
+      "short_name": "Kekerasan ditempat kerja",
+      "name": "Kekerasan ditempat kerja"
+    },
+    {
+      "code": "H33",
+      "category": "MAN",
+      "no": 33,
+      "short_name": "Kerentanan Keamanan Fisik Gedung",
+      "name": "Kerentanan Keamanan Fisik Gedung"
+    }
+  ],
+  "guides": [
+    {
+      "scale": "historical",
+      "rating": 1,
+      "label": null,
+      "guidance": "Once in the past 10 years"
+    },
+    {
+      "scale": "historical",
+      "rating": 2,
+      "label": null,
+      "guidance": "2 to 5 times in the past 10 years"
+    },
+    {
+      "scale": "historical",
+      "rating": 3,
+      "label": null,
+      "guidance": "6 to 9 times in the past 10 years"
+    },
+    {
+      "scale": "historical",
+      "rating": 4,
+      "label": null,
+      "guidance": "10 to 14 times in the past 10 years"
+    },
+    {
+      "scale": "historical",
+      "rating": 5,
+      "label": null,
+      "guidance": "More than 15 times in the past 10 years"
+    },
+    {
+      "scale": "probability",
+      "rating": 1,
+      "label": "Rare",
+      "guidance": "May happen once in the next 5 years"
+    },
+    {
+      "scale": "probability",
+      "rating": 2,
+      "label": "Unlikely",
+      "guidance": "May happen once in the next 3 years"
+    },
+    {
+      "scale": "probability",
+      "rating": 3,
+      "label": "Possible",
+      "guidance": "May happen once in the next year"
+    },
+    {
+      "scale": "probability",
+      "rating": 4,
+      "label": "Likely",
+      "guidance": "May happen once in the next 3 months"
+    },
+    {
+      "scale": "probability",
+      "rating": 5,
+      "label": "Almost certain",
+      "guidance": "May happen once in the next month"
+    },
+    {
+      "scale": "monetary",
+      "rating": 1,
+      "label": "Insignificant",
+      "guidance": "Actual or potential loss below Rp 175 million, or no loss"
+    },
+    {
+      "scale": "monetary",
+      "rating": 2,
+      "label": "Minor",
+      "guidance": "Actual or potential loss of Rp 175 million ≤ x < Rp 350 million"
+    },
+    {
+      "scale": "monetary",
+      "rating": 3,
+      "label": "Moderate",
+      "guidance": "Actual or potential loss of Rp 350 million ≤ x < Rp 1.75 billion"
+    },
+    {
+      "scale": "monetary",
+      "rating": 4,
+      "label": "Major",
+      "guidance": "Actual or potential loss of Rp 1.75 billion ≤ x < Rp 3.5 billion"
+    },
+    {
+      "scale": "monetary",
+      "rating": 5,
+      "label": "Critical",
+      "guidance": "Actual or potential loss of Rp 3.5 billion or more"
+    },
+    {
+      "scale": "human",
+      "rating": 1,
+      "label": "Insignificant",
+      "guidance": "No safety or health impact on employees"
+    },
+    {
+      "scale": "human",
+      "rating": 2,
+      "label": "Minor",
+      "guidance": "No injury or health problem, or a minor injury to employees or third parties"
+    },
+    {
+      "scale": "human",
+      "rating": 3,
+      "label": "Moderate",
+      "guidance": "An injury or health problem that needs outpatient treatment at a hospital for employees or third parties"
+    },
+    {
+      "scale": "human",
+      "rating": 4,
+      "label": "Major",
+      "guidance": "An injury or health problem that needs inpatient treatment at a hospital for employees or third parties"
+    },
+    {
+      "scale": "human",
+      "rating": 5,
+      "label": "Critical",
+      "guidance": "Significant injuries or health problems, or death, of employees or third parties"
+    },
+    {
+      "scale": "reputation",
+      "rating": 1,
+      "label": "Insignificant",
+      "guidance": "Negative media coverage with minimal impact on the company's reputation"
+    },
+    {
+      "scale": "reputation",
+      "rating": 2,
+      "label": "Minor",
+      "guidance": "Actual or potential negative coverage in local media that affects the company's reputation in one country"
+    },
+    {
+      "scale": "reputation",
+      "rating": 3,
+      "label": "Moderate",
+      "guidance": "Actual or potential negative coverage in national media in one country"
+    },
+    {
+      "scale": "reputation",
+      "rating": 4,
+      "label": "Major",
+      "guidance": "Actual or potential wide or repeated negative coverage in national media in one country"
+    },
+    {
+      "scale": "reputation",
+      "rating": 5,
+      "label": "Critical",
+      "guidance": "Actual or potential wide or repeated negative coverage in national media in several countries"
+    },
+    {
+      "scale": "infrastructure",
+      "rating": 1,
+      "label": "Insignificant",
+      "guidance": "IT systems and infrastructure, including network devices, electronic equipment and their supporting facilities, are not affected"
+    },
+    {
+      "scale": "infrastructure",
+      "rating": 2,
+      "label": "Minor",
+      "guidance": "IT systems are damaged, lost, unavailable or affected, but infrastructure, network devices, electronic equipment and other supporting facilities are not"
+    },
+    {
+      "scale": "infrastructure",
+      "rating": 3,
+      "label": "Moderate",
+      "guidance": "IT systems and infrastructure, including network devices, are damaged, lost, unavailable or affected, but electronic equipment and other supporting facilities are not"
+    },
+    {
+      "scale": "infrastructure",
+      "rating": 4,
+      "label": "Major",
+      "guidance": "IT systems and infrastructure, including network devices and electronic equipment, are damaged, lost, unavailable or affected, but other supporting facilities are not"
+    },
+    {
+      "scale": "infrastructure",
+      "rating": 5,
+      "label": "Critical",
+      "guidance": "IT systems and infrastructure, including network devices, electronic equipment and other supporting facilities, are damaged, lost, unavailable or affected"
+    }
+  ],
+  "matrix": [
+    {
+      "probability": 1,
+      "impact": 1,
+      "level": "Low"
+    },
+    {
+      "probability": 1,
+      "impact": 2,
+      "level": "Low"
+    },
+    {
+      "probability": 1,
+      "impact": 3,
+      "level": "Medium"
+    },
+    {
+      "probability": 1,
+      "impact": 4,
+      "level": "Medium"
+    },
+    {
+      "probability": 1,
+      "impact": 5,
+      "level": "Medium"
+    },
+    {
+      "probability": 2,
+      "impact": 1,
+      "level": "Low"
+    },
+    {
+      "probability": 2,
+      "impact": 2,
+      "level": "Low"
+    },
+    {
+      "probability": 2,
+      "impact": 3,
+      "level": "Medium"
+    },
+    {
+      "probability": 2,
+      "impact": 4,
+      "level": "Medium"
+    },
+    {
+      "probability": 2,
+      "impact": 5,
+      "level": "Medium"
+    },
+    {
+      "probability": 3,
+      "impact": 1,
+      "level": "Low"
+    },
+    {
+      "probability": 3,
+      "impact": 2,
+      "level": "Medium"
+    },
+    {
+      "probability": 3,
+      "impact": 3,
+      "level": "Medium"
+    },
+    {
+      "probability": 3,
+      "impact": 4,
+      "level": "High"
+    },
+    {
+      "probability": 3,
+      "impact": 5,
+      "level": "High"
+    },
+    {
+      "probability": 4,
+      "impact": 1,
+      "level": "Medium"
+    },
+    {
+      "probability": 4,
+      "impact": 2,
+      "level": "Medium"
+    },
+    {
+      "probability": 4,
+      "impact": 3,
+      "level": "Medium"
+    },
+    {
+      "probability": 4,
+      "impact": 4,
+      "level": "High"
+    },
+    {
+      "probability": 4,
+      "impact": 5,
+      "level": "High"
+    },
+    {
+      "probability": 5,
+      "impact": 1,
+      "level": "Medium"
+    },
+    {
+      "probability": 5,
+      "impact": 2,
+      "level": "Medium"
+    },
+    {
+      "probability": 5,
+      "impact": 3,
+      "level": "High"
+    },
+    {
+      "probability": 5,
+      "impact": 4,
+      "level": "High"
+    },
+    {
+      "probability": 5,
+      "impact": 5,
+      "level": "High"
+    }
+  ],
+  "mitigation_examples": [
+    {
+      "area": "KEY PERSONNEL /LOSS OF PEOPLE",
+      "example": "Replacement staff are available, who may need training or special qualifications.\nDetailed work instructions and scenarios are also needed to support the plan.",
+      "sort_order": 1
+    },
+    {
+      "area": "ACCESS TO OFFICE PREMISES",
+      "example": "An alternate site is available or, in some cases, the premises can be repaired quickly.",
+      "sort_order": 2
+    },
+    {
+      "area": "INFORMATION & RECORDS",
+      "example": "Information can be recovered by recreating it (e.g. running end of day again) or by restoring the data.",
+      "sort_order": 3
+    },
+    {
+      "area": "IT & COMMUNICATION",
+      "example": "Regular backups, process workarounds (another way to work when a system or application has a problem or limit), backup systems and spare infrastructure are in place.",
+      "sort_order": 4
+    },
+    {
+      "area": "FUNCTIONS",
+      "example": "Alternative equipment is provided or used. Another option is to use equipment from another party while the main equipment is repaired.",
+      "sort_order": 5
+    },
+    {
+      "area": "KEY SUPPLIER/ VENDORS",
+      "example": "Supplies of material arrive on time in an emergency. This may need advance orders, alternative suppliers or a comprehensive list of needs.\nThe details vary with the urgency, volume and uniqueness of the supply needed.",
+      "sort_order": 6
+    }
+  ]
+}

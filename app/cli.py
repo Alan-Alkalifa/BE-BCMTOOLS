@@ -1,0 +1,427 @@
+"""`flask` commands for operators: RBAC sync, admin accounts, SMTP settings, key rotation,
+and the SCCA reminder run."""
+
+from __future__ import annotations
+
+import click
+from flask import Flask
+
+from .extensions import db
+from .models import SmtpProvider
+from .services.admin import mail, rbac, secrets
+from .services.auth import users
+
+# APP_ENV of a production server: `prod` (config.DEPLOYED_ENVS); `production` is refused too.
+PRODUCTION_ENVS = {"prod", "production"}
+# Where `seed-demo --wipe-all` may delete every SCCA.
+WIPE_ALL_ENVS = {"local", "dev"}
+
+
+def _refuse_in_production(message: str) -> None:
+    from flask import current_app
+
+    if current_app.config.get("APP_ENV") in PRODUCTION_ENVS:
+        raise click.ClickException(message)
+
+
+def register_commands(app: Flask) -> None:
+    app.cli.add_command(rbac_group)
+    app.cli.add_command(users_group)
+    app.cli.add_command(mail_group)
+    app.cli.add_command(settings_group)
+    app.cli.add_command(scca_group)
+    app.cli.add_command(ra_group)
+
+
+@click.group("rbac", help="Roles, permissions and menus.")
+def rbac_group():
+    pass
+
+
+@rbac_group.command("sync", help="Add missing permissions, system roles and menus.")
+def rbac_sync():
+    added = rbac.sync()
+    click.echo(", ".join(f"{count} {kind} added" for kind, count in added.items()))
+
+
+@click.group("users", help="Accounts.")
+def users_group():
+    pass
+
+
+@users_group.command("create-admin", help="Make EMAIL an Administrator (creating the account).")
+@click.argument("email")
+@click.option("--name", default=None, help="Display name for a new account.")
+def users_create_admin(email: str, name: str | None):
+    user, password = users.bootstrap_admin(email, name)
+    click.echo(f"{user.username} is an Administrator.")
+    if password:
+        click.echo(f"Temporary password (change it at first sign-in): {password}")
+
+
+@users_group.command("set-password", help="Set a temporary password for EMAIL.")
+@click.argument("email")
+@click.password_option()
+def users_set_password(email: str, password: str):
+    user = users.get_by_username(email)
+    if user is None:
+        raise click.ClickException(f"No user {email}.")
+    users.set_password(user, password, temporary=True)
+    db.session.commit()
+    click.echo(f"Password set for {user.username}; they must change it at the next sign-in.")
+
+
+@click.group("mail", help="SMTP email: providers, test and retry.")
+def mail_group():
+    pass
+
+
+KNOWN_HOSTS = {"smtp.gmail.com": ("gmail", "Gmail"), "smtp.resend.com": ("resend", "Resend")}
+
+
+@mail_group.command(
+    "set-smtp",
+    help="Add or update an SMTP provider (matched by name); prompts for the password or API key.",
+)
+@click.option("--name", default=None, help="Defaults to Gmail / Resend / the host.")
+@click.option("--host", default="smtp.gmail.com", show_default=True)
+@click.option("--port", default=587, show_default=True, type=int)
+@click.option(
+    "--security",
+    default="starttls",
+    show_default=True,
+    type=click.Choice(["starttls", "ssl", "none"]),
+)
+@click.option(
+    "--username", required=True, help="SMTP user: the Gmail address, or 'resend' for Resend."
+)
+@click.option("--from-address", default=None, help="Defaults to the username.")
+@click.option("--from-name", default="BCM Tools", show_default=True)
+@click.option("--activate/--no-activate", default=True, show_default=True, help="Send through it.")
+@click.password_option(
+    "--password", prompt="SMTP password (app password or API key)", confirmation_prompt=False
+)
+def mail_set_smtp(
+    name, host, port, security, username, from_address, from_name, activate, password
+):
+    kind, default_name = KNOWN_HOSTS.get(host.strip().lower(), ("custom", host))
+    name = name or default_name
+    row = db.session.scalars(db.select(SmtpProvider).filter_by(name=name)).first()
+    from_address = from_address or (username if "@" in username else None)
+    if from_address is None:
+        raise click.UsageError("Give --from-address (an address on your verified domain).")
+    row = mail.save_provider(
+        row,
+        {
+            "name": name,
+            "kind": kind,
+            "host": host,
+            "port": port,
+            "security": security,
+            "username": username,
+            "from_address": from_address,
+            "from_name": from_name,
+        },
+        None,
+        password,
+    )
+    if activate:
+        mail.activate(row, None)
+    db.session.commit()
+    state = "active" if row.is_active else "saved, not active"
+    click.echo(f"{name}: {username} via {host}:{port} ({security}), {state}. Password encrypted.")
+
+
+@mail_group.command("list", help="Show the SMTP providers; * marks the active one.")
+def mail_list():
+    rows = mail.providers()
+    if not rows:
+        click.echo("No SMTP providers.")
+    for row in rows:
+        mark = "*" if row.is_active else " "
+        key = "password set" if row.password_encrypted else "no password"
+        click.echo(
+            f"{mark} {row.name} [{row.kind}] {row.host}:{row.port} {row.security},"
+            f" from {row.from_address}, {key}"
+        )
+
+
+@mail_group.command("use", help="Send every email through the provider called NAME.")
+@click.argument("name")
+def mail_use(name: str):
+    row = db.session.scalars(db.select(SmtpProvider).filter_by(name=name)).first()
+    if row is None:
+        raise click.ClickException(f"No SMTP provider {name!r}. See `flask mail list`.")
+    try:
+        mail.activate(row, None)
+    except Exception as error:  # noqa: BLE001 (Conflict: no password yet)
+        raise click.ClickException(getattr(error, "description", str(error))) from error
+    db.session.commit()
+    click.echo(f"Emails now go through {name}.")
+
+
+@mail_group.command("test", help="Send a test email to TO through the active provider.")
+@click.argument("to")
+@click.option("--provider", "name", default=None, help="Use this provider instead (by name).")
+def mail_test(to: str, name: str | None):
+    provider = None
+    if name:
+        provider = db.session.scalars(db.select(SmtpProvider).filter_by(name=name)).first()
+        if provider is None:
+            raise click.ClickException(f"No SMTP provider {name!r}. See `flask mail list`.")
+    row = mail.send_test(to, provider)
+    if row is not None and row.status == "sent":
+        click.echo(f"Sent to {to} via {row.provider_name}.")
+    else:
+        raise click.ClickException(f"Not sent: {row.last_error if row else 'unknown error'}")
+
+
+@mail_group.command("retry", help="Send queued and failed emails again.")
+def mail_retry():
+    sent, failed = mail.retry_failed()
+    click.echo(f"{sent} sent, {failed} still failing.")
+
+
+@click.group("settings", help="Encrypted settings.")
+def settings_group():
+    pass
+
+
+@settings_group.command(
+    "rotate-key", help="Re-encrypt stored secrets after changing SETTINGS_ENCRYPTION_KEY."
+)
+@click.option(
+    "--old-key", prompt=True, hide_input=True, help="The previous SETTINGS_ENCRYPTION_KEY."
+)
+def settings_rotate_key(old_key: str):
+    count = 0
+    for row in db.session.scalars(db.select(SmtpProvider)):
+        if row.password_encrypted:
+            row.password_encrypted = secrets.encrypt(
+                secrets.decrypt(row.password_encrypted, old_key)
+            )
+            count += 1
+    db.session.commit()
+    click.echo(f"{count} secret(s) re-encrypted with the current key.")
+
+
+@click.group("scca", help="SCCA reminders, escalation and renewal notices.")
+def scca_group():
+    pass
+
+
+@scca_group.command(
+    "run-reminders",
+    help="Send the approval reminders, escalations and renewal notices that are due. Safe to "
+    "run often (every 30 minutes): nothing is sent twice.",
+)
+@click.option("--now", "now_text", default=None, help="Pretend it is this UTC time (testing).")
+@click.option("--ignore-window", is_flag=True, help="Send outside the weekday sending window.")
+def scca_run_reminders(now_text: str | None, ignore_window: bool):
+    from datetime import datetime
+
+    from .services.scca import reminders
+
+    now = datetime.fromisoformat(now_text) if now_text else None
+    result = reminders.run(now, ignore_window=ignore_window)
+    if result.skipped:
+        click.echo(f"Nothing sent: {result.skipped}")
+        return
+    click.echo(
+        f"{result.reminded} reminders, {result.escalated} escalations, "
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+    )
+
+
+@scca_group.command(
+    "seed-demo",
+    help="Create demo applications and SCCAs for every case in Manage, Approval and "
+    "Monitoring. SIGNER is the user who sees the Approval cases. Not in production.",
+)
+@click.option("--signer", required=True, help="Email of the user who signs the demo steps.")
+@click.option("--reset", is_flag=True, help="Delete the demo data first, then create it again.")
+@click.option(
+    "--wipe-all",
+    is_flag=True,
+    help="Delete EVERY SCCA in the database (not only the demo ones) first. Asks to confirm.",
+)
+@click.option(
+    "--fill-users",
+    is_flag=True,
+    help="Give every user dummy HR fields where theirs are empty and link their supervisor.",
+)
+@click.option(
+    "--password",
+    prompt="Password for the demo users (empty: they can't sign in)",
+    hide_input=True,
+    default="",
+    show_default=False,
+    help="Password for the demo.*@example.com users.",
+)
+def scca_seed_demo(signer: str, reset: bool, wipe_all: bool, fill_users: bool, password: str):
+    from flask import current_app
+
+    from .services.scca import demo
+
+    _refuse_in_production("Demo data is never created in production.")
+    if wipe_all and current_app.config.get("APP_ENV", "local") not in WIPE_ALL_ENVS:
+        raise click.ClickException("--wipe-all deletes every SCCA: only on local or dev.")
+    if wipe_all:
+        from .extensions import db
+        from .models import SccaAssessment
+
+        count = db.session.scalar(db.select(db.func.count(SccaAssessment.id)))
+        click.confirm(
+            f"Delete all {count} SCCAs (drafts, approvals and finals), with their comments,"
+            " approvals and reports? This can't be undone.",
+            abort=True,
+        )
+        removed = demo.reset(all_sccas=True)
+        click.echo(
+            f"Removed {removed['sccas']} SCCAs and {removed['applications']} demo applications."
+        )
+    elif reset:
+        removed = demo.reset()
+        click.echo(
+            f"Removed {removed['sccas']} demo SCCAs and {removed['applications']} applications."
+        )
+    try:
+        result = demo.seed(signer.strip().lower(), password or None, fill_users=fill_users)
+    except demo.DemoError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"{result['applications']} demo applications and {len(result['sccas'])} SCCAs:")
+    for case, ref_no in result["sccas"].items():
+        click.echo(f"  {case}: {ref_no}")
+    click.echo("Demo users: " + ", ".join(result["users"]))
+    if fill_users:
+        click.echo(f"Dummy HR fields filled in for {result['users_filled']} users.")
+    if result["signer_profile"] == "kept":
+        click.echo(f"{signer}: HR fields kept as they were (directorate, level).")
+    else:
+        click.echo(
+            f"{signer}: HR fields were empty, {result['signer_profile']} (Administration >"
+            " Users to change)."
+        )
+    if result["fixed_steps"]:
+        click.echo(
+            "Kept the fixed signer of: "
+            + ", ".join(result["fixed_steps"])
+            + ". Cases waiting on those steps wait on that signer instead of the demo one."
+        )
+
+
+@scca_group.command("reset-demo", help="Delete the demo SCCAs and DEMO- applications.")
+def scca_reset_demo():
+
+    from .services.scca import demo
+
+    _refuse_in_production("There is no demo data in production.")
+    removed = demo.reset()
+    click.echo(f"Removed {removed['sccas']} demo SCCAs and {removed['applications']} applications.")
+
+
+@click.group("ra", help="RA reminders, escalation and renewal notices.")
+def ra_group():
+    pass
+
+
+@ra_group.command(
+    "run-reminders",
+    help="Send the RA sign-off reminders, escalations and renewal notices, and the reminders "
+    "for buildings and incidents waiting for approval, that are due. Safe to run often (every "
+    "30 minutes): nothing is sent twice.",
+)
+@click.option("--now", "now_text", default=None, help="Pretend it is this UTC time (testing).")
+@click.option("--ignore-window", is_flag=True, help="Send outside the weekday sending window.")
+def ra_run_reminders(now_text: str | None, ignore_window: bool):
+    from datetime import datetime
+
+    from .services.ra import reminders
+
+    now = datetime.fromisoformat(now_text) if now_text else None
+    result = reminders.run(now, ignore_window=ignore_window)
+    waiting = (
+        f"{result.approvals_reminded} approval reminders, "
+        f"{result.approvals_escalated} approval escalations"
+    )
+    if result.skipped:
+        click.echo(f"{waiting}. Nothing else sent: {result.skipped}")
+        return
+    click.echo(
+        f"{result.reminded} reminders, {result.escalated} escalations, {waiting}, "
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+    )
+
+
+@ra_group.command(
+    "seed-demo",
+    help="Create ten demo buildings and branches (DEMO ...), one per RA use case: renewals, "
+    "sign-off waiting and escalated, returned, drafts, approvals of buildings and incidents. "
+    "SIGNER is the user who sees the Approval cases. Not in production.",
+)
+@click.option("--signer", required=True, help="Email of the user who signs the demo steps.")
+@click.option("--reset", is_flag=True, help="Delete the demo data first, then create it again.")
+@click.option(
+    "--password",
+    prompt="Password for the demo users (empty: they can't sign in)",
+    hide_input=True,
+    default="",
+    show_default=False,
+    help="Password for the demo.ra.*@example.com users.",
+)
+def ra_seed_demo(signer: str, reset: bool, password: str):
+
+    from .services.ra import demo
+
+    _refuse_in_production("Demo data is never created in production.")
+    if reset:
+        removed = demo.reset()
+        click.echo(
+            f"Removed {removed['locations']} demo places, {removed['assessments']} RAs and "
+            f"{removed['incidents']} incidents."
+        )
+    try:
+        result = demo.seed(signer.strip().lower(), password or None)
+    except demo.DemoError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"{result['locations']} demo buildings and branches:")
+    for case, text in result["cases"].items():
+        click.echo(f"  {case}: {text}")
+    click.echo("Demo users: " + ", ".join(result["users"]))
+
+
+@ra_group.command("reset-demo", help="Delete the DEMO buildings and branches, RAs and incidents.")
+def ra_reset_demo():
+
+    from .services.ra import demo
+
+    _refuse_in_production("There is no demo data in production.")
+    removed = demo.reset()
+    click.echo(
+        f"Removed {removed['locations']} demo places, {removed['assessments']} RAs and "
+        f"{removed['incidents']} incidents."
+    )
+
+
+@ra_group.command(
+    "import-regions",
+    help="Fill the region directory from the DataRegion workbook (until LDAP is connected).",
+)
+@click.argument("path", required=False, type=click.Path(exists=True, dir_okay=False))
+@click.option(
+    "--sample", is_flag=True, help="Load the structure of the sheet, without names, instead."
+)
+def ra_import_regions(path: str | None, sample: bool):
+    from .errors import ValidationFailed
+    from .services.ra import regions
+
+    if bool(path) == sample:
+        raise click.UsageError("Give the DataRegion workbook, or --sample.")
+    try:
+        rows = regions.sample_rows() if sample else regions.rows_from_workbook(path)
+    except ValidationFailed as error:
+        raise click.ClickException(next(iter(error.details.values()))) from error
+    regions.replace(rows)
+    areas = sum(1 for row in rows if row["group_name"])
+    names = len({row["sub_directorate"] for row in rows})
+    click.echo(f"Region directory: {names} regions and {areas} areas.")

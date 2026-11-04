@@ -1,8 +1,8 @@
 # BCM Tools — Backend
 
-Flask API for BCM Tools. It signs users in with Microsoft Entra ID, calls Microsoft Graph on their behalf, and stores application data in MySQL.
+Flask API for BCM Tools. Users sign in with an ID (their email address) and a password; roles, permissions and the menu live in the database; email goes out over SMTP; application data is in MySQL. The sign-in check is ready to move to LDAP later.
 
-The companion frontend lives in a separate repository (`bcm-frontend`). In every environment the browser talks only to the frontend; the frontend's nginx forwards `/api/*` and `/auth/*` to this service, so the session cookie is always first-party and the backend is never exposed directly.
+The companion frontend lives in a separate repository (`bcm-frontend`). In every environment the browser talks only to the frontend; the frontend's nginx forwards `/api/*` to this service, so the session cookie is always first-party and the backend is never exposed directly.
 
 ---
 
@@ -14,13 +14,15 @@ The companion frontend lives in a separate repository (`bcm-frontend`). In every
 - [Getting started](#getting-started)
 - [Configuration](#configuration)
 - [Authentication](#authentication)
-- [Microsoft Graph](#microsoft-graph)
+- [Roles, permissions and menus](#roles-permissions-and-menus)
+- [Email (SMTP)](#email-smtp)
 - [API reference](#api-reference)
+- [SCCA module](#scca-module)
+- [RA module](#ra-module)
 - [Database and migrations](#database-and-migrations)
 - [Testing and linting](#testing-and-linting)
 - [Docker images](#docker-images)
 - [CI/CD](#cicd)
-- [Azure setup](#azure-setup)
 - [Compatibility with the frontend](#compatibility-with-the-frontend)
 - [Troubleshooting](#troubleshooting)
 
@@ -33,29 +35,29 @@ The companion frontend lives in a separate repository (`bcm-frontend`). In every
 | Language | Python 3.12 |
 | Web framework | Flask 3 (app factory + blueprints) |
 | WSGI server | gunicorn 23 |
-| Auth | MSAL for Python (OAuth 2.0 authorization code flow with PKCE, confidential client) |
+| Auth | ID and password, Argon2id hashes (`argon2-cffi`); a provider switch for LDAP later; CSRF token per session |
 | Sessions | Flask-Session 0.8, server-side in Redis |
 | ORM / migrations | SQLAlchemy 2, Flask-SQLAlchemy, Flask-Migrate (Alembic) |
 | Database | MySQL 8.4 (Azure Database for MySQL Flexible Server in Azure) |
-| Graph HTTP client | httpx |
-| Tests / lint | pytest, respx, ruff |
+| Email | `smtplib` (STARTTLS or SSL); several SMTP providers (Gmail, Resend, ...) in the database, one active; passwords and API keys encrypted with Fernet (`cryptography`) |
+| Tests / lint | pytest, ruff |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     Browser --> FE["Frontend (nginx)"]
-    FE -->|"/api, /auth"| API["Flask (gunicorn)"]
-    API --> Redis[("Redis: sessions + MSAL token cache")]
-    API --> MySQL[("MySQL")]
-    API --> Entra["Entra ID"]
-    API --> Graph["Microsoft Graph"]
+    FE -->|"/api"| API["Flask (gunicorn)"]
+    API --> Redis[("Redis: sessions, rate limits")]
+    API --> MySQL[("MySQL: users, roles, menus, settings, SCCA")]
+    API --> SMTP["SMTP provider (Gmail or Resend now, bank relay later)"]
 ```
 
 Key design decisions:
 
-- **Backend-for-frontend auth.** Access and refresh tokens never reach the browser. They live in the MSAL token cache, which is stored inside the server-side session in Redis. The browser only holds an `HttpOnly` session cookie (`bcm_session`).
-- **Delegated Graph permissions.** Graph is always called as the signed-in user. Emails are sent from that user's mailbox. There is no unattended/background Graph access (see [Microsoft Graph](#microsoft-graph)).
+- **Server-side sessions.** The browser only holds an `HttpOnly` session cookie (`bcm_session`); the session (user id, CSRF token, permission codes) is in Redis. Writes need the session's CSRF token.
+- **Access in the database.** Roles, permissions and menus are rows, managed in Administration; the API checks a permission on every endpoint, the menu only hides what the API already refuses.
+- **Secrets in the database are encrypted** (SMTP passwords and API keys) with `SETTINGS_ENCRYPTION_KEY` from the environment.
 - **Configuration from environment variables only.** The same image runs in every environment; Azure App Service supplies settings, with secrets as Key Vault references.
 - **Stateless app instances.** Sessions are in Redis, so you can run several instances behind a load balancer.
 
@@ -64,16 +66,62 @@ Key design decisions:
 ```text
 backend/
 ├── app/
-│   ├── __init__.py        # create_app(): config, extensions, blueprints
+│   ├── __init__.py        # create_app(): config, logging, extensions, blueprints, error handlers
 │   ├── config.py          # Reads all settings from environment variables
 │   ├── extensions.py      # db, migrate, server_session singletons
-│   ├── auth.py            # /auth routes, token cache, login_required, require_role
-│   ├── graph.py           # GraphClient: retries, paging, user/manager/mail helpers
-│   ├── api.py             # /api routes (health, me)
+│   ├── log.py             # Logging to stdout, level from LOG_LEVEL
+│   ├── errors.py          # JSON error responses for every 4xx/5xx
+│   ├── auth.py            # Session guard: login_required, require_permission, CSRF, current_user()
+│   ├── cli.py             # flask rbac / users / mail / settings / scca commands
+│   ├── api/               # /api blueprint. Each layer below has one sub-folder per module:
+│   │   ├── __init__.py    #   api_bp; imports the route modules
+│   │   ├── auth/          #   users.py: /api/auth/*, /api/me*, /api/users · health.py: /api/health*
+│   │   ├── admin/         #   users, roles, menus, mail (SMTP providers), audit, applications; common.py
+│   │   ├── ra/            #   config.py (formula, calculate, map settings), locations.py,
+│   │   │                  #   assessments.py (incl. sign-off), crisis.py (map, incidents, guidebook)
+│   │   └── scca/          #   assessments.py: /api/scca/assessments, formula, calculate, config
+│   │                      #   workflow.py: monitoring, approvals, BCM board, settings
+│   │                      #   config.py: /api/admin/scca-config/*, signers
+│   ├── docs/              # Swagger UI at /api/docs; openapi.yaml is the API spec
+│   ├── models/            # SQLAlchemy models (__init__.py imports them all, for Alembic)
+│   │   ├── auth/          #   user.py, passwords.py (history, reset links)
+│   │   ├── admin/         #   rbac.py (roles, permissions, menus), mail.py (SMTP, outbox), audit.py,
+│   │   │                  #   application.py (the application master)
+│   │   └── scca/          #   constants.py, config.py (versions and their parts), assessment.py
+│   ├── schemas/           # Pydantic request bodies (invalid input → 422)
+│   │   ├── common.py      #   Schema base and text types
+│   │   ├── auth/          #   account.py (sign-in, passwords)
+│   │   ├── admin/         #   users, roles, menus, mail, applications
+│   │   └── scca/          #   assessment.py, config.py
+│   ├── services/          # Business logic, independent of Flask request/session
+│   │   ├── auth/          #   users.py (sign-in, lockout, reset links, admin changes), passwords.py, ratelimit.py
+│   │   ├── admin/         #   rbac.py (permission catalogue, default roles and menus, sync()),
+│   │   │                  #   mail.py (SMTP, outbox, layout), audit.py, secrets.py (settings encryption),
+│   │   │                  #   applications.py (application master, its link to SCCA)
+│   │   ├── common.py      #   Helpers shared by the assessment modules (RA uses them)
+│   │   ├── ra/            #   calculator.py (pure scoring), formula.py, assessments.py, locations.py,
+│   │   │                  #   signoff.py, access.py (permission codes), crisis.py, playbook.py
+│   │   └── scca/
+│   │       ├── assessments.py   # Create/update, recompute, validation
+│   │       ├── calculator.py    # Pure scoring (no Flask, no database)
+│   │       ├── formula.py       # Loads a formula version (active, draft, by code) from the database
+│   │       ├── config.py        # A version's choice lists, sign-off steps and rating notes
+│   │       ├── admin_config.py  # Versions, the draft's edits, four-eyes publish, impact, diff
+│   │       ├── signers.py       # Who may sign; live default and fixed signers
+│   │       ├── recovery.py      # Allowed recovery values and gap checks
+│   │       ├── demo.py          # flask scca seed-demo: demo applications and SCCAs (not in production)
+│   │       └── reports/         # Excel and PDF exports (see "Reports" below)
 │   └── migrate.py         # Runs migrations under a MySQL lock (used at startup)
-├── migrations/            # Alembic environment and revision scripts
-├── tests/                 # pytest suite (no MySQL/Redis/Graph needed)
-├── .github/workflows/     # ci.yml, deploy.yml, deploy-env.yml
+├── migrations/            # Alembic environment; revisions in migrations/versions/,
+│   │                      # named YYYY_MM_DD_HHMM-<revision>_<slug>.py so they sort by date
+│   └── data/              # Seed data loaded by data migrations (SCCA V4.2, RA 2025-r4 HO and branch, RA starter incident guidebook)
+├── tests/                 # pytest suite (no MySQL/Redis/SMTP needed)
+│   ├── conftest.py        # app, client, make_user(), sign_in(), signed_in and outbox fixtures
+│   ├── test_config.py, test_docs.py, test_errors.py  # app-wide
+│   ├── auth/              # test_auth.py
+│   ├── admin/             # test_admin.py
+│   └── scca/              # scca_seed.py (V4.2 seed loader, the workbook's sample), test_scca_<area>.py
+├── .github/workflows/     # ci.yml, deploy-dev.yml, deploy-prod.yml, deploy-server.yml, rollback.yml, codeql.yml
 ├── compose.yaml           # Local dev stack: MySQL, Redis, backend (hot reload)
 ├── compose.ci.yaml        # Override: run the prod image instead of dev
 ├── Dockerfile             # Targets: dev, prod
@@ -81,27 +129,34 @@ backend/
 ├── gunicorn.conf.py
 ├── wsgi.py                # WSGI entry point (wsgi:app)
 ├── requirements.txt       # Runtime dependencies
-├── requirements-dev.txt   # + pytest, respx, ruff
+├── requirements-dev.txt   # + pytest, ruff
 └── pyproject.toml         # ruff and pytest configuration
 ```
+
+### Naming conventions
+
+| What | Convention | Example |
+|---|---|---|
+| Python modules and packages | `snake_case`; each layer has one sub-folder per module (`auth`, `admin`, `scca`) | `api/scca/assessments.py`, `services/scca/calculator.py` |
+| A module across layers | Same sub-folder name in `api/`, `models/`, `schemas/`, `services/`, `tests/` | `scca` in all five |
+| Route functions | `<domain>_<verb>_<thing>` | `scca_create_assessment`, `scca_download_report` |
+| Database tables | `<domain>_<plural noun>` | `scca_assessments`, `scca_recovery_values` |
+| Migrations | `YYYY_MM_DD_HHMM-<revision>_<slug>.py` (set in `alembic.ini`) | `2026_10_18_1420-a4c8e2b91d10_add_scca_reference_and_reason.py` |
+| Seed data and templates | `<domain>_<what>_v<major>_<minor>` | `scca_formula_v4_2.json`, `scca_tools_v4_2.xlsx` |
+| Tests | `tests/<module>/test_<module>_<area>.py` (unique file names); shared fixtures in `tests/conftest.py` | `tests/scca/test_scca_reports.py` |
+
+All text files use LF line endings (`.gitattributes`).
 
 ## Getting started
 
 ### Prerequisites
 
 - Docker Desktop (with Docker Compose v2.24 or newer)
-- An Entra ID app registration for local development (see [Azure setup](#app-registration-entra-id)) with redirect URI `http://localhost:3000/auth/callback`
 - Optional, for running outside Docker: Python 3.12+
 
-### 1. Configure Entra credentials
+### 1. Configure (optional)
 
-```powershell
-Copy-Item .env.example .env
-```
-
-Fill in `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` and `ENTRA_CLIENT_SECRET`. `.env` is git-ignored — never commit it.
-
-Everything else (database, Redis, secret key) is preset for local use in `compose.yaml`.
+Everything (database, Redis, secret keys, the first administrator `alanalkalifa77@gmail.com`) is preset for local use in `compose.yaml`. For host ports and optional settings, `Copy-Item .env.example.dev .env` and edit it; `.env` is git-ignored — never commit it. Values set in `compose.yaml` win over `.env`.
 
 ### 2. Start the stack
 
@@ -113,11 +168,15 @@ This starts:
 
 | Service | Host port | Notes |
 |---|---|---|
-| `backend` | 8000 | Flask dev server with auto-reload; source is bind-mounted |
+| `backend` | 8000 | Flask dev server with auto-reload; source is bind-mounted. Host port is configurable with `BACKEND_HOST_PORT` (default 8000) |
 | `mysql` | 3307 | Host port is configurable with `MYSQL_HOST_PORT` (default 3307 avoids clashing with a locally installed MySQL on 3306) |
 | `redis` | — | Internal only |
 
-Migrations run automatically on startup (`RUN_MIGRATIONS=true`).
+Migrations run automatically on startup (`RUN_MIGRATIONS=true`), then `flask rbac sync` and the first-administrator bootstrap. The first time, the log prints the administrator's temporary password:
+
+```powershell
+docker compose logs backend | Select-String "Temporary password"
+```
 
 Check it is up:
 
@@ -128,9 +187,40 @@ curl.exe http://localhost:8000/api/health
 
 ### 3. Start the frontend
 
-Run `docker compose up` in the frontend repository and open <http://localhost:3000>. The frontend dev server proxies `/api` and `/auth` to `http://localhost:8000`.
+Run `docker compose up` in the frontend repository and open <http://localhost:3000>. The frontend dev server proxies `/api` to `http://localhost:8000`. Sign in with `alanalkalifa77@gmail.com` and the temporary password, then choose your own. Next, in **Administration > Email settings**, enter the Gmail app password (or the Resend API key), send a test email and choose the provider that sends.
 
-> Sign-in must go through `http://localhost:3000`, not port 8000: the redirect URI and the session cookie are both bound to the frontend origin (`PUBLIC_BASE_URL`).
+> Use the app through `http://localhost:3000`, not port 8000: the session cookie and the links in emails are bound to the frontend origin (`PUBLIC_BASE_URL`).
+
+### Expose the backend with ngrok
+
+To let a frontend on another machine (a teammate's laptop, a test server) use this backend, publish it on a public HTTPS URL with ngrok. The frontend keeps proxying `/api` (same origin), so no CORS or cookie changes are needed.
+
+1. Create a free account at <https://dashboard.ngrok.com>, copy **Your Authtoken**, and claim the free **static domain** (Domains) so the URL stays the same.
+2. Add to `backend/.env` (never commit it):
+
+   ```dotenv
+   NGROK_AUTHTOKEN=<your authtoken>
+   NGROK_URL=https://<your-name>.ngrok-free.app
+   # The backend is now public: use your own session key, keep the API docs off, refuse plain passwords.
+   SECRET_KEY=<python -c "import secrets; print(secrets.token_urlsafe(48))">
+   API_DOCS_ENABLED=false
+   SEAL_SECRETS=required
+   # The URL people open the frontend on (links in emails).
+   PUBLIC_BASE_URL=http://localhost:3000
+   ```
+
+3. Start the stack with the ngrok service and read the URL:
+
+   ```powershell
+   docker compose --profile ngrok up -d
+   docker compose logs ngrok | Select-String "url="
+   curl.exe https://<your-name>.ngrok-free.app/api/health
+   ```
+
+   Requests show live at <http://localhost:4040>. Stop the tunnel with `docker compose stop ngrok`.
+4. On the frontend machine, set `BACKEND_URL=https://<your-name>.ngrok-free.app` in the frontend's `.env` (Docker) or `NUXT_DEV_BACKEND_URL` (`npm run dev`) and open <http://localhost:3000> there (frontend README > Run against a remote backend).
+
+> Anyone with the URL reaches the API. Change the bootstrap administrator's temporary password, don't seed demo users with a guessable password, and stop the tunnel when you're done. Changing `SECRET_KEY` signs everyone out.
 
 ### Running without Docker
 
@@ -147,9 +237,9 @@ $env:PUBLIC_BASE_URL = "http://localhost:3000"
 $env:DB_HOST = "127.0.0.1"; $env:DB_PORT = "3307"
 $env:DB_NAME = "bcm"; $env:DB_USER = "bcm"; $env:DB_PASSWORD = "bcm"
 $env:REDIS_URL = "redis://127.0.0.1:6379/0"   # expose Redis first: add ports ["6379:6379"] to compose.yaml
-$env:ENTRA_TENANT_ID = "..."; $env:ENTRA_CLIENT_ID = "..."; $env:ENTRA_CLIENT_SECRET = "..."
+$env:BOOTSTRAP_ADMIN_EMAIL = "alanalkalifa77@gmail.com"
 
-.\.venv\Scripts\flask --app wsgi db upgrade
+.\.venv\Scripts\python -m app.migrate     # migrations, rbac sync, first administrator
 .\.venv\Scripts\flask --app wsgi run --port 8000 --debug
 ```
 
@@ -165,18 +255,18 @@ docker compose down -v                                 # stop and wipe the datab
 
 ## Configuration
 
-All configuration comes from environment variables, read once in `app/config.py`.
+All configuration comes from environment variables, read once in `app/config.py`. Templates: `.env.example.dev` (local development) and `.env.example.production` (deployed environments, every variable below).
 
 `APP_ENV` controls strictness:
 
-- `local` (default): Entra variables may be empty (the app starts, sign-in fails); session cookie is not `Secure` so it works over plain HTTP.
-- `dev`, `test`, `prod`: Entra variables are required (startup fails if missing) and the session cookie is `Secure`.
+- `local` (default): `SETTINGS_ENCRYPTION_KEY` falls back to `SECRET_KEY`; the session cookie is not `Secure` so it works over plain HTTP.
+- `dev`, `test`, `prod`: `SETTINGS_ENCRYPTION_KEY` is required (startup fails if missing) and the session cookie is `Secure`.
 
 | Variable | Required | Example | Description |
 |---|---|---|---|
 | `APP_ENV` | No | `prod` | `local`, `dev`, `test` or `prod`. Default `local`. |
 | `SECRET_KEY` | Yes | (random 64 chars) | Signs the session cookie. Unique per environment. |
-| `PUBLIC_BASE_URL` | Yes | `https://bcm.example.co.id` | Public URL of the **frontend**. Used to build the OAuth redirect URI and the post-logout URL. No trailing slash. |
+| `PUBLIC_BASE_URL` | Yes | `https://bcm.example.co.id` | Public URL of the **frontend**. Used for links in emails (SCCA, invitations, password resets). No trailing slash. |
 | `DB_HOST` | Yes¹ | `bcm-mysql-prod.mysql.database.azure.com` | MySQL host. |
 | `DB_PORT` | No | `3306` | Default `3306`. |
 | `DB_NAME` | Yes¹ | `bcm` | Database name. |
@@ -185,118 +275,230 @@ All configuration comes from environment variables, read once in `app/config.py`
 | `DB_SSL_CA` | Azure | `/etc/ssl/certs/ca-certificates.crt` | Enables TLS to MySQL using this CA bundle. Required for Azure MySQL (the image's system bundle includes the needed root). |
 | `DATABASE_URL` | No | `sqlite://` | Overrides all `DB_*` settings with a full SQLAlchemy URL. Used by tests. |
 | `REDIS_URL` | Yes | `rediss://:<key>@bcm-redis.redis.cache.windows.net:6380/0` | Session store. Use `rediss://` (TLS) in Azure. |
-| `ENTRA_TENANT_ID` | Yes² | | Directory (tenant) ID. |
-| `ENTRA_CLIENT_ID` | Yes² | | Application (client) ID of the app registration. |
-| `ENTRA_CLIENT_SECRET` | Yes² | | Client secret of the app registration. |
+| `SETTINGS_ENCRYPTION_KEY` | Yes² | (random 64 chars) | Encrypts secrets stored in the database (SMTP passwords and API keys). Keep it stable; after changing it run `flask settings rotate-key`. |
+| `BOOTSTRAP_ADMIN_EMAIL` | No | `alanalkalifa77@gmail.com` | Made an active Administrator when migrations run; a new account's temporary password is printed once. |
+| `BOOTSTRAP_ADMIN_NAME` | No | `Alan Alkalifa` | Display name for a new bootstrap account. |
 | `RUN_MIGRATIONS` | No | `true` | Run `alembic upgrade head` before starting the server. |
 | `WEB_CONCURRENCY` | No | `3` | Number of gunicorn workers. Default `3`. |
+| `API_DOCS_ENABLED` | No | `true` | Serve Swagger UI at `/api/docs/`. Default `true`, except `false` when `APP_ENV=prod`. |
+| `SEAL_SECRETS` | No | `required` | `required` or `optional`: whether passwords must arrive sealed (see [Authentication](#authentication)). Default `required` in `dev`/`test`/`prod`, `optional` in `local`. |
+| `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Applies to the app and gunicorn. Default `INFO`. |
 | `APP_VERSION` | No | | Set at image build time to the git commit; returned by `/api/health`. |
+| `MAP_TILE_URL` | No | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Raster tile server for the RA location maps (`{z}/{x}/{y}` template). Default OpenStreetMap, which suits light internal use; point it at a company-approved provider for production. The frontend reads it from `/api/ra/map-settings`, so no rebuild is needed. |
+| `MAP_TILE_ATTRIBUTION` | No | | HTML attribution the tile provider requires. Default the OpenStreetMap credit. |
+| `MAP_MAX_ZOOM` | No | `19` | Highest zoom the tile server offers. |
 
 ¹ Unless `DATABASE_URL` is set. ² In `dev`, `test` and `prod`.
 
 Fixed settings worth knowing (in `config.py`):
 
-- Session lifetime: 8 hours. Cookie: `bcm_session`, `HttpOnly`, `SameSite=Lax`.
-- Graph scopes requested at sign-in: `User.Read`, `User.Read.All`, `GroupMember.Read.All`, `Mail.Send` (MSAL adds `openid`, `profile`, `offline_access`).
-
-Outbound HTTP (MSAL and Graph) honours the standard `HTTPS_PROXY` / `NO_PROXY` variables if the bank network requires an egress proxy.
+- Session lifetime: 1 hour. Cookie: `bcm_session`, `HttpOnly`, `SameSite=Lax`.
+- Sign-in: 5 wrong passwords lock the account for 15 minutes; 10 attempts a minute per ID. Reset links: 30 minutes; invitations: 72 hours.
+- SMTP providers are in the database (`smtp_providers`), not the environment. The backend needs outbound access to the active provider's host and port: `smtp.gmail.com:587` for Gmail, `smtp.resend.com:465` (or `587`) for Resend.
+- MySQL sessions run in UTC (`SET time_zone = '+00:00'` on connect), so timestamps the database fills match the ones the app writes even when the server's clock is on WIB.
 
 ## Authentication
 
-### Sign-in flow
+Users sign in with an **ID** (their email address, stored lowercase in `users.username`) and a **password**. There is no Microsoft Entra ID, MSAL or Graph any more.
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant F as Frontend (nginx)
     participant A as Flask
-    participant E as Entra ID
-    B->>F: GET /auth/login?next=/somewhere
+    participant R as Redis
+    B->>F: GET /api/auth/seal-key
+    F-->>B: RSA public key + one-time nonce
+    B->>F: POST /api/auth/login {sealed: ID + password encrypted}
     F->>A: proxy
-    A->>A: create PKCE auth flow, store in session
-    A-->>B: 302 to Entra authorize URL
-    B->>E: sign in (MFA, conditional access)
-    E-->>B: 302 to PUBLIC_BASE_URL/auth/callback?code=...
-    B->>F: GET /auth/callback
-    F->>A: proxy
-    A->>E: exchange code for tokens
-    A->>A: regenerate session ID, store user + token cache in Redis
-    A-->>B: 302 to /somewhere, Set-Cookie bcm_session
+    A->>A: open the seal, rate limit, lockout check, password check (users.auth_provider)
+    A->>R: new session: user id, CSRF token, permission codes
+    A-->>B: 200 user + csrf_token, Set-Cookie bcm_session
+    B->>F: POST /api/... with X-CSRF-Token
+    F->>A: proxy; each request reloads the user and their permissions
 ```
-
-Routes (all under `/auth`):
 
 | Route | Behaviour |
 |---|---|
-| `GET /auth/login?next=/path` | Starts sign-in. `next` must be a relative path (open redirects are rejected and fall back to `/`). |
-| `GET /auth/callback` | Completes sign-in. On failure redirects to `/login?error=signin_failed`. On success regenerates the session ID (prevents session fixation) and redirects to `next`. |
-| `GET /auth/logout` | Clears the session and redirects to Entra's logout, which returns the user to `/login`. |
+| `POST /api/auth/login` | Signs in. Wrong ID, wrong password and inactive accounts all answer `401 invalid_credentials`. 5 wrong passwords lock the account for 15 minutes (`401 locked`). At most 10 attempts a minute per ID and 20 per IP (`429`). Regenerates the session ID (prevents session fixation). |
+| `GET /api/auth/seal-key` | The RSA public key and a one-time nonce for sealing a password (below). `Cache-Control: no-store`; 60 a minute per IP. |
+| `POST /api/auth/logout` | Clears the session. |
+| `POST /api/auth/password` | Changes the user's own password. |
+| `POST /api/auth/forgot` | Emails a single-use reset link valid for 30 minutes. Always `202`, so it doesn't reveal which IDs exist. Local users only. |
+| `POST /api/auth/reset` | Sets a new password with a reset or invitation token. |
+| `GET /api/me`, `GET /api/me/menu` | The user with roles, permission codes and `csrf_token`; the menu tree they may see. |
 
-After sign-in the session holds:
+**Password policy (local users):** at least 12 characters with letters and digits, not one of the last 5 (`password_history`), hashed with Argon2id. LDAP users never have a local password: once the LDAP API integration exists, LDAP checks the password and applies its own policy (length, expiry, MFA).
 
-```json
-{ "id": "<Entra object id>", "name": "...", "email": "<UPN>", "roles": ["BCM.Admin"] }
+**Sealed passwords.** Passwords never travel as readable JSON. The frontend encrypts them in the request body (`frontend/app/utils/seal.ts`, Web Crypto), so they don't show in the browser's developer tools, a TLS-terminating proxy, load balancer or WAF log, or a captured request. HTTPS still protects the whole request; sealing is a second layer (`services/auth/sealing.py`):
+
+1. `GET /api/auth/seal-key` returns the current RSA-2048 public key (`kid`) and a nonce that lives 5 minutes. The key pair is kept in Redis, shared by every worker, its private half encrypted with `SETTINGS_ENCRYPTION_KEY`; a new pair is made every 12 hours.
+2. The browser encrypts `{purpose, nonce, fields}` with a fresh AES-256-GCM key, wraps that key with RSA-OAEP (SHA-256) and sends `{"sealed": {"v": 1, "kid", "key", "iv", "data"}}` with the other, non-secret fields.
+3. The endpoint opens it: known key, the endpoint's own purpose (a sealed login can't be sent as a password change), and a nonce used once (a captured request can't be replayed). Any failure is `400 sealed_invalid`; the frontend fetches a new key and tries once more.
+
+| Purpose | Endpoint | Sealed fields |
+|---|---|---|
+| `login` | `POST /api/auth/login` | `username`, `password` |
+| `change_password` | `POST /api/auth/password` | `current_password`, `password` |
+| `reset_password` | `POST /api/auth/reset` | `token`, `password` |
+| `user_password` | `POST /api/admin/users`, `POST /api/admin/users/{id}/reset-password` | `password` |
+| `smtp_password` | `POST`/`PUT /api/admin/settings/mail/providers` | `password` (app password or API key) |
+
+`SEAL_SECRETS=required` (default when `APP_ENV` is `dev`, `test` or `prod`) refuses a password sent in plain JSON with `400 sealed_invalid`. `optional` (the `local` default) also accepts plain ones, so the API tests and `curl` keep working on a developer machine. Web Crypto only runs on HTTPS pages or `localhost`, which the deployed site is anyway.
+
+**Temporary passwords.** A password set by an administrator (or printed by the bootstrap) sets `must_change_password`. Until the user chooses their own, every endpoint except `/api/me`, `/api/me/menu`, `/api/auth/password` and `/api/auth/logout` answers `403 password_change_required`.
+
+**CSRF.** The session has a random token, returned as `csrf_token`. Every POST, PUT and DELETE must send it as `X-CSRF-Token` (`403 csrf_failed` otherwise). The frontend does this for every `$fetch`.
+
+**Session.** Redis, 1 hour, cookie `bcm_session` (`HttpOnly`, `SameSite=Lax`, `Secure` outside `local`). Each request reloads the user: a deactivated user is signed out at once, and a role change takes effect on the next request (`users.permissions_version`).
+
+**LDAP later.** `users.auth_provider` is `local` or `ldap`. `services/auth/users.py::_check_password` is the one place the LDAP API integration plugs in; until then `ldap` users cannot sign in. Roles stay in BCM Tools: LDAP only supplies the password check and profile information.
+
+### First administrator
+
+When migrations run (`python -m app.migrate`, `RUN_MIGRATIONS=true`), `BOOTSTRAP_ADMIN_EMAIL` is made an active Administrator. A new account gets a temporary password printed once in the log:
+
+```text
+Administrator alanalkalifa77@gmail.com created. Temporary password: 9dkH4tlDb7k1Lx7l
 ```
+
+Sign in with it at <http://localhost:3000>; you must set your own password first. Or run `flask users create-admin <email> --name "Full name"` yourself.
+
+Existing users from the Entra ID era keep their row, SCCAs and sign-offs. Their ID is their email address and they have no password: an Administrator sends each a link from **Administration > Users** (Reset password / Send invitation again). The migration gives them **BCM User** (`BCM.Admin` holders also get **BCM Admin**), so nobody loses access they had.
 
 ### Protecting endpoints
 
 ```python
-from app.auth import login_required, require_role
+from app.auth import current_user, login_required, require_permission
+
 
 @api_bp.get("/plans")
-@login_required                      # 401 if not signed in
+@login_required  # 401 if not signed in; 403 if a new password is required
 def list_plans(): ...
 
+
 @api_bp.delete("/plans/<int:plan_id>")
-@require_role("BCM.Admin")           # 401 if not signed in, 403 if role missing
+@require_permission("plans.manage")  # 401 if not signed in, 403 without the permission
 def delete_plan(plan_id): ...
 ```
 
-`require_role` accepts several roles and passes if the user has **any** of them.
+`require_permission` accepts several codes and passes if the user holds **any** of them. `current_user()` and `current_permissions()` give the request's user and codes.
 
-### Roles
+## Roles, permissions and menus
 
-Roles are **Entra app roles**, not database rows. Define them on the app registration (for example `BCM.Admin`, `BCM.Coordinator`, `BCM.Viewer`) and assign them to users or groups in *Enterprise applications → Users and groups*. They arrive in the ID token's `roles` claim at sign-in.
+Users hold **roles** (`user_roles`); roles grant **permissions** (`role_permissions`); each **menu** item names the permission needed to see it. All in the database, managed in **Administration**. A user with no role can sign in but opens nothing.
 
-Role changes take effect at the user's next sign-in.
+Permission codes are `module.action` and are defined in code, in `app/services/admin/rbac.py` (`PERMISSIONS`). Admins grant them to roles but cannot invent new ones. `flask rbac sync` (run with every migration) adds missing permissions, default roles and menus without touching what admins changed, and keeps every permission on the Administrator role.
 
-## Microsoft Graph
+| Permission | Allows |
+|---|---|
+| `scca.access` | The SCCA menu and every SCCA endpoint; open the SCCAs you take part in (assessor, contributor, sign-off) |
+| `scca.create` | Create an assessment and search applications |
+| `scca.view_all` | Open and list every SCCA |
+| `scca.report.download` | Download the PDF and Excel of a final SCCA |
+| `scca.monitor` | SCCA > Monitoring over **every** SCCA (without it, Monitoring shows only the user's own SCCAs) |
+| `scca.approval.manage` | SCCA > Approval > BCM board: nudge, reassign a step, approve on behalf |
+| `scca.settings.manage` | SCCA configuration > Reminders and escalation: reminder, escalation and renewal rules; default and fixed signers (also `scca.config.manage`) |
+| `scca.config.view` | Administration > SCCA configuration: read every version, the calculator, impact and changes |
+| `scca.config.manage` | Start, edit and discard the draft configuration version; request its publish |
+| `scca.config.publish` | Approve the publish requested by **someone else** (four eyes) |
+| `admin.users.manage` | Users: create, edit, roles, deactivate, unlock, reset password |
+| `admin.roles.manage` | Roles and their permissions |
+| `admin.menus.manage` | Menu items |
+| `admin.settings.mail` | SMTP providers: add, edit, test, choose the active one |
+| `admin.audit.view` | Sign-in, admin and email logs |
 
-`app/graph.py` wraps all Graph calls. Get a client for the current user inside a request:
+| Default role | Permissions |
+|---|---|
+| Administrator (system role) | All |
+| BCM Admin | `scca.access`, `scca.create`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.approval.manage`, `scca.settings.manage`, `scca.config.view`, `scca.config.manage`, `scca.config.publish`, `ra.access`, `ra.edit`, `ra.manage`, `ra_branch.access`, `ra_branch.edit`, `ra_branch.manage`, `ra.crisis.declare`, `ra.location.approve` |
+| BCM Management (read-only) | `scca.access`, `scca.view_all`, `scca.report.download`, `scca.monitor`, `scca.config.view`, `ra.access`, `ra_branch.access`, `ra.crisis.declare`, `ra.location.approve` |
+| BCM User | `scca.access`, `scca.create`, `scca.report.download`, `ra.access`, `ra.edit`, `ra_branch.access`, `ra_branch.edit` |
+| Viewer | `scca.access`, `ra.access`, `ra_branch.access` (sign-off users who only approve) |
+| RA HQ User | `ra.access`, `ra.edit` (head office RAs and buildings only) |
+| RA Branch User | `ra_branch.access`, `ra_branch.edit` (branch RAs and branches only) |
 
-```python
-from app.graph import graph_client
+**Menus** (`menus`): code, label, icon, route, parent, order, active flag and permission. A group (a menu without a route) can hold pages and other groups, three groups deep (group > group > group > page); a menu can't move under itself or its own items, and a page can't be a parent. `GET /api/me/menu` returns the active items the user's permissions allow, as a tree; a group shows only when something under it does. Built-in items can be renamed, reordered and hidden but not deleted. Hiding an item never grants or removes access: the API checks the permission.
 
-with graph_client() as graph:
-    me = graph.get_user(session["user"]["id"])
-    manager = graph.get_manager(me["id"])          # None if the user has no manager
-    reports = graph.get_direct_reports(me["id"])   # follows @odata.nextLink paging
-    graph.send_mail(["someone@example.co.id"], "Subject", "<p>HTML body</p>")
+**Adding a module:** add its permission codes to `PERMISSIONS` (and to a default role if needed), its menu items to `DEFAULT_MENUS`, protect its endpoints with `require_permission`, and run `flask rbac sync` (or deploy: migrations run it).
+
+**Audit.** `audit_events` records sign-ins (`auth.login`, `auth.login_failed`, `auth.locked`, `auth.password_changed`, `auth.reset_*`) and admin changes (`admin.user_*`, `admin.role_*`, `admin.menu_*`, `admin.mail_provider_*`) with who, when, IP and what changed. Passwords never appear in it.
+
+**SCCA activity** is in the same table (`scca.*`), written in the same transaction as the change (`services/scca/activity.py`), and shown in **Audit log > SCCA activity**:
+
+| Event | When | Detail |
+|---|---|---|
+| `scca.created` | An assessment is created | reason, category |
+| `scca.updated` | A tab is saved (Application, Recovery, Result and sign-off, contributor) | `sections` and `fields` that changed; `category_from`/`category_to` when the category moved |
+| `scca.ratings_saved` | Ratings are saved | as above |
+| `scca.interdependencies_saved` | Interdependencies are saved | as above |
+| `scca.submitted`, `scca.approved`, `scca.rejected`, `scca.recalled`, `scca.finalised` | Each approval step | sign-off `role`, `note` (first 300 characters) |
+| `scca.comment_added` | A review comment | `tab`, `role`, `note` |
+| `scca.report_downloaded` | The PDF or Excel report is downloaded | `format` |
+| `scca.renewal_started` | Start renewal (logged on the new draft) | `renewal_of` |
+| `scca.nudged`, `scca.reassigned`, `scca.approved_on_behalf` | BCM board actions | step, approver, from/to, reason, attachment name and SHA-256 |
+| `scca.reminded`, `scca.escalated` | The reminder run | step, approver, working days waiting |
+| `scca.renewal_notice` | A renewal or overdue email | `kind` (`renewal_90` / `renewal_30` / `renewal_7` / `overdue`), days |
+| `scca.monitoring_exported` | An Excel export from Monitoring | view, filters, rows |
+| `scca.settings_updated` | Reminder rules saved | what changed (from, to) |
+| `scca.signer_changed` | A default or fixed signer is set | step, mode, from, to |
+| `scca.version_moved` | A draft moves to the active configuration version | from and to version, what was cleared |
+| `scca.config_draft_started`, `scca.config_changed`, `scca.config_publish_requested`, `scca.config_publish_withdrawn`, `scca.config_published`, `scca.config_discarded` | Administration > SCCA configuration | version, the part changed with before and after, whether a publish request was withdrawn, the version retired |
+
+Each row keeps the reference number and application name of the time. A save that changes nothing writes nothing. `GET /api/admin/audit/events?kind=scca` (permission `admin.audit.view`) filters by `q` (user, ref. no. or application), `assessment_id` and `event`; without `kind` the endpoint returns sign-in and admin events only (`kind=ra` is RA activity, see the RA module). The migration `f1a7c3d9e5b2` copied the history kept before this log existed (creations, approval steps and comments, marked `backfilled`); earlier edits were never recorded.
+
+## Email (SMTP)
+
+Every email (SCCA approvals, invitations, password resets) goes out over SMTP. Admins keep several **SMTP providers** in `smtp_providers` and choose which one sends, in **Administration > Email settings**, without a redeploy. At most one provider is active; with none active, email is off.
+
+| Provider | Host, port, security | Username | Password | From address |
+|---|---|---|---|---|
+| Gmail | `smtp.gmail.com`, `587`, STARTTLS | the Gmail address (`alanalkalifa77@gmail.com`) | a Google **app password** | the Gmail address |
+| Resend | `smtp.resend.com`, `465`, SSL/TLS (or `587` STARTTLS) | `resend` | a Resend **API key** with Sending access (`re_…`) | an address on a domain verified in Resend, e.g. `noreply@bemlanja.com` |
+| Other | any server (e.g. the bank's relay later) | as the server needs; empty for none | as the server needs | as the server allows |
+
+Passwords and API keys are stored Fernet-encrypted with `SETTINGS_ENCRYPTION_KEY`, never returned by the API and never logged.
+
+The migration keeps the existing Gmail row (active) and adds an inactive **Resend** row without a key. To switch to Resend:
+
+1. In **Email settings**, on the Resend card, choose **Add API key** and paste the key.
+2. Under **Send a test email**, pick Resend and send one to yourself. A provider can be tested before it is used.
+3. Choose **Use this provider** on the Resend card. Gmail stops sending at once; switch back the same way.
+
+From the command line:
+
+```powershell
+docker compose exec backend flask mail set-smtp --name Resend --host smtp.resend.com --port 465 --security ssl --username resend --from-address noreply@bemlanja.com
+# prompts for the API key; nothing is written to files or the shell history; --no-activate to only save it
+docker compose exec backend flask mail test alanalkalifa77@gmail.com --provider Resend
+docker compose exec backend flask mail use Resend
+docker compose exec backend flask mail list
 ```
 
-Behaviour built into `GraphClient`:
+Every email is an `email_outbox` row (to, reply-to, subject, body, status, attempts, last error, and the provider of the last attempt). It is sent at once through the active provider; a failure is kept on the row and never blocks the action that sent it (an SCCA approval still goes through). Failed emails can be sent again from **Audit log > Email outbox**, or with `flask mail retry` (3 attempts), through whichever provider is active then. SCCA emails are sent with **Reply-To** the person who acted.
 
-- **Token handling.** `graph_client()` gets a token silently from the session's MSAL cache, refreshing it if needed. If that's impossible (session expired, consent revoked) the request aborts with `401` and the frontend sends the user back to sign in.
-- **Throttling.** Responses `429`, `503` and `504` are retried up to 3 times, honouring `Retry-After`.
-- **Paging.** `get_all(url)` follows `@odata.nextLink` and returns every item.
-- **Errors.** Other non-2xx responses raise `httpx.HTTPStatusError`.
+Gmail allows a personal account about 500 recipients a day; Resend's limit depends on the plan. Changing `SETTINGS_ENCRYPTION_KEY` makes the stored passwords and keys unreadable: run `flask settings rotate-key` (prompts for the old key) right after.
 
-Use `graph.request(method, url, ...)` or `graph.get_all(url)` for endpoints without a helper.
+### Operator commands
 
-### Permissions
-
-All delegated. Configure on the app registration under *API permissions*:
-
-| Permission | Used for | Admin consent |
-|---|---|---|
-| `User.Read` | Sign-in, own profile | No |
-| `User.Read.All` | Read other users, manager, direct reports | **Yes** |
-| `GroupMember.Read.All` | Read group memberships | **Yes** |
-| `Mail.Send` | Send mail as the signed-in user | No |
-
-### Limitation: no background jobs
-
-Delegated permissions only work while a user is signed in. Scheduled jobs (e.g. a nightly directory sync, timed reminders) or sending from a shared mailbox need a separate app registration with **application** permissions, restricted with an Exchange application access policy. Keep Graph calls inside `graph.py` so that can be added later without touching business code.
+| Command | What it does |
+|---|---|
+| `flask rbac sync` | Add missing permissions, default roles and menus |
+| `flask users create-admin EMAIL [--name NAME]` | Make EMAIL an Administrator (a new account gets a temporary password) |
+| `flask users set-password EMAIL` | Set a temporary password (prompts) |
+| `flask mail set-smtp --username U [--name N --host H --port P --security S --from-address A --no-activate]` | Add or update an SMTP provider by name and, by default, make it active (prompts for the password or API key) |
+| `flask mail list` | Show the SMTP providers; `*` marks the active one |
+| `flask mail use NAME` | Send every email through provider NAME |
+| `flask mail test TO [--provider NAME]` | Send a test email through the active provider, or through NAME |
+| `flask mail retry` | Send queued and failed emails again |
+| `flask settings rotate-key` | Re-encrypt stored secrets after changing `SETTINGS_ENCRYPTION_KEY` |
+| `flask scca run-reminders [--ignore-window]` | Send the approval reminders, escalations and renewal notices that are due (every 30 minutes) |
+| `flask ra run-reminders [--ignore-window]` | The same for RA and RA Branch: sign-off reminders, escalations, renewal and overdue notices (every 30 minutes) |
+| `flask ra seed-demo --signer EMAIL [--reset]` | Ten demo buildings and branches (`DEMO …`), one per RA use case: renewal overdue, due in 30 and in 31–90 days, an RA waiting for EMAIL, one escalated, one returned, drafts, a new building and a branch deactivation waiting for approval, an open and a pending incident. Prompts for the demo users' password (`demo.ra.*@example.com`). Refused when `APP_ENV=production` |
+| `flask ra reset-demo` | Delete the DEMO buildings and branches with their RAs and incidents (the demo users stay) |
+| `flask ra import-regions <DataRegion.xlsx>` / `--sample` | Fill the region directory for branches from the DataRegion workbook (replacing it), or with the sheet's structure without names; until the LDAP API integration supplies it |
+| `flask scca seed-demo --signer EMAIL [--reset] [--wipe-all] [--fill-users]` | `--wipe-all` (asks to confirm) deletes **every** SCCA (demo or not, with its answers, comments, approvals, notices and attachments) and the demo applications before seeding; `--fill-users` gives every existing user a dummy HR profile (email kept; full name, job, department, NIP, mobile, Directorate › Sub Directorate › Group › Division, org level, town, province, direct supervisor's NIP, name and email, and the supervisor account linked when a user has that NIP; `EMAIL` keeps their own). Demo applications (`DEMO-…`) and 26 SCCAs covering every case in Manage, Approval, Monitoring and the access scope: two directorates (OTAAI, CEBB) with D-1/D-2 heads, overdue / due-in-30 / due-in-31–90 renewals, a free Active application for a System change and a generated annual review in each, and the example D-3 rule. EMAIL sees the Approval cases and becomes OTAAI's D-2 when their HR fields are empty (it says so). Prompts for the demo users' password. Refused when `APP_ENV=production` |
+| `flask scca reset-demo` | Delete the demo SCCAs and `DEMO-` applications (the demo users stay) |
 
 ## API reference
 
@@ -304,24 +506,544 @@ Delegated permissions only work while a user is signed in. Scheduled jobs (e.g. 
 |---|---|---|---|
 | `GET` | `/api/health` | None | `{"status": "ok", "version": "<git sha>"}` — liveness; used by the deploy pipeline to detect the new version |
 | `GET` | `/api/health/ready` | None | `{"status": "ready"}` — runs `SELECT 1` against MySQL; `500` if the database is unreachable |
-| `GET` | `/api/me` | Signed in | Current user (`id`, `name`, `email`, `roles`); `401` if not signed in |
+| `POST` | `/api/auth/login`, `/logout`, `/password`, `/forgot`, `/reset` | See [Authentication](#authentication) | Sign-in and passwords |
+| `GET` | `/api/me` | Signed in | Current user (`id`, `username`, `name`, `email`, `roles`, `permissions`, `must_change_password`, `csrf_token`); `401` if not signed in |
+| `GET` | `/api/me/menu` | Signed in | The menu tree the user's permissions allow |
+| `GET` | `/api/me/profile` | Signed in | The user's record, roles and permissions, with the HR fields (NIP, Job Name, Directorate, Sub Directorate, Group, Division, Department, organization level, town or city, province) and the direct supervisor: `supervisor_nip`, `supervisor_name`, `supervisor_email`, and `supervisor` (their account, when a user has the DS NIP) |
+| `GET` `PUT` `DELETE` | `/api/me/photo` | Signed in | The user's photo (`ETag`, `304` when unchanged; `404` without one); upload PNG/JPEG/WebP up to 2 MB as multipart `photo` |
+| `GET` | `/api/users` | `scca.access`, `ra.access`, `ra_branch.access` or `admin.users.manage` | Active users for pickers (`q`; `permission=` narrows it: `scca.access` for SCCA participants, `ra.access` / `ra_branch.access` for RA and RA Branch signers, LIC and LICOM) |
+| | `/api/admin/*` | `admin.*` permissions | Users, roles, permissions, menus, email settings, audit log |
+| | `/api/scca/*` | `scca.*` permissions | SCCA assessments; see [SCCA module](#scca-module) |
+| | `/api/ra/*` | `ra.*` permissions | RA locations, assessments, the location map and incidents; see [RA module](#ra-module) |
 
-Error format for auth failures: `{"error": "unauthenticated"}` (401) and `{"error": "forbidden"}` (403).
+Every error response is JSON of the form `{"error": "<code>"}`, often with a `message` to show: `unauthenticated` (401), `forbidden`, `csrf_failed` or `password_change_required` (403), `too_many_requests` (429), `not_found` (404), `method_not_allowed` (405), and so on, with `internal_server_error` (500) for unhandled exceptions (the traceback is logged, never returned). Invalid request bodies return `422` with `{"error": "validation_failed", "details": {"<field>": "<message>"}}`. All responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
+
+### Swagger UI
+
+Interactive docs are at <http://localhost:3000/api/docs/> (open them through the frontend so "Try it out" sends your session cookie; sign in first on the frontend's `/login`; writes also need the `X-CSRF-Token` header with the `csrf_token` from `/api/me`). The spec is `app/docs/openapi.yaml`, served at `/api/docs/openapi.yaml`. Swagger UI's files come from the `swagger-ui-bundle` package, so no CDN is needed.
+
+Docs are off in `prod` by default (`API_DOCS_ENABLED`).
 
 ### Adding an endpoint
 
-1. Put HTTP handling in a blueprint (start in `app/api.py`; split into `app/api/<domain>.py` as it grows).
-2. Put business logic in plain functions or services that don't import Flask, so they're easy to test.
-3. Protect it with `@login_required` or `@require_role(...)`.
-4. Add tests in `tests/`.
+1. Put HTTP handling in a route module in the module's folder under `app/api/` (e.g. `app/api/bcp/plans.py` using `api_bp`) and add it to the import in `app/api/__init__.py`. Models, schemas, services and tests go in the same-named folder of their layer.
+2. Put business logic in `app/services/<module>/`, without importing Flask's `request` or `session`, so it's easy to test.
+3. Protect it with `@login_required` or `@require_permission("<module>.<action>")`, adding new codes to `PERMISSIONS` in `app/services/admin/rbac.py`.
+4. Document it in `app/docs/openapi.yaml`. `tests/test_docs.py` fails if an `/api` or `/auth` route is missing from the spec.
+5. Add tests in `tests/`.
+
+## SCCA module
+
+The System Criticality Categorisation Assessment reproduces the workbook *SCCA Tools V4.2 for CIMB Niaga*. Each assessment has the application header, 18 rated questions with justifications (`SCC_Rating`), upstream and downstream applications (`A3 Interdependency`), and the result with an optional upgrade/downgrade, application details, five recovery-value blocks and the sign-off steps (`SCC_Result`), followed by a sequential approval flow.
+
+The SCCA menu has three items, each for one job:
+
+| Menu | Route | Needs | Backend |
+|---|---|---|---|
+| Monitoring | `/scca/monitoring` | `scca.access` (every SCCA with `scca.monitor`, otherwise the user's own) | `services/scca/monitoring.py`, `GET /api/scca/monitoring/*` |
+| Manage | `/scca/manage` | `scca.access` | `GET /api/scca/assessments?mine=1`, `POST …/{id}/renew` |
+| Approval | `/scca/approval` | `scca.access` (BCM board: `scca.approval.manage`) | `services/scca/approvals.py`, `GET /api/scca/approvals/*` and the BCM actions |
+
+### Application master
+
+`applications` (Administration > Applications, `scca.application.view` / `scca.application.manage`; `GET/POST /api/applications`, `GET/PATCH/DELETE /api/applications/{id}`) holds one row per application, with or without an SCCA: code (unique, upper case), name, category, RTO (hours), RPO (LDB / LST / NA), description, active. `services/admin/applications.py`:
+
+- **The reason decides how an SCCA gets its application** (the reason's `lookup` rule in SCCA configuration > Lists). Annual review and System change pick an existing, active application (`application_id`; code and name are copied from the master). New application types a code that must not exist yet; the SCCA gets a new **inactive** row that follows the draft's code and name and becomes active when the SCCA is final. Switching a draft from New application to a review drops that row.
+- **Upstream and downstream applications** (`scca_interdependencies.application_id`) are picked from the master too: active, not the SCCA's own, once per direction, every field required except workaround and the gap notes (`gaps_note`, kept next to the automatic `gaps`).
+- **A final SCCA writes its final characteristics** (category, RTO, RPO) to its application and logs `application.final_characteristics`. A manual edit is overwritten by the next final SCCA. The code can't change once an SCCA uses the application; an application in use can be deactivated, not deleted.
+- `GET /api/scca/applications` (the Application tab's lookup, `scca.access`) returns active applications with the header of their latest SCCA and their final characteristics (`characteristics`: category, RTO, RPO, DR capacity in % from the latest final SCCA), which the forms fill in.
+
+The migration `e3b7c1a9d4f2` started SCCA clean: it deleted every SCCA (with its children and its activity in the audit log) and kept the configuration, users, roles, menus and email settings. **Take a backup before running it on a database with SCCAs.**
+
+### Submit checks and gaps
+
+`approval.submit_problems` refuses Submit (`422`, keyed by tab) until every mandatory field is filled: the Application tab header, all 18 ratings, every interdependency field but workaround and gap notes, every recovery block except Regulatory requirements (`Current IT`, `Business`, `CIMBN standard`, `Final`), the override fields when the category is changed, and a user on every required sign-off step. Gaps (rating-note warnings, interdependency gaps, recovery gaps against the business, regulatory and CIMBN standard values) never block Submit; the frontend shows the same gap check in Manage, Approval and Monitoring.
+
+Long SCCA text (descriptions, justifications, workarounds, gap notes, comments, approval notes) is limited to 2,000 characters; the forms show a counter on every text field.
+
+### Monitoring
+
+Counts **applications**, each by its latest SCCA (same application = same code, or the same name without a code). With `scca.monitor` (BCM, management) over every SCCA; everyone else sees the SCCAs they assess, contribute to or sign (`Filters.scope`, from `access.visible_to`), and Renewals also shows the applications their access scope opens (below). Filters (all views): assessment-date period, category, status (the application's state: has a final SCCA, or an open draft / approval), the application owner's Directorate, Sub Directorate, Division and Department (`GET /api/scca/monitoring/org-values`), search. Each overview card is the total of the view it opens. Every list takes `per_page` 10–100 (default 20).
+
+- **Overview**: applications assessed, in approval, drafts, overdue renewals, due in 90 days, stuck approvals (waiting ≥ the escalation threshold); applications by final category; SCCAs finalised per month (last 12 months by default).
+- **Renewals**: applications whose latest final SCCA is due within 90 days or overdue, with the renewal's status, owner, assessor and contributor. `bucket=overdue|due_30|due_90` lists one bucket (the KPI cards); `counts` always covers all three. Each row has `can_generate`.
+- **Generate annual review** (`POST /api/scca/monitoring/renewals/generate`, `scca.create`; `services/scca/renewals.py`): one or many last final SCCAs and one contributor. The caller becomes the assessor of each new draft (`renewal_of` = the last final); the contributor is a user of the access rules' contributor levels (D-2 by default, `GET .../renewals/contributors`), from any directorate, not the caller. Allowed for BCM, for users an access rule lets generate for the application, and for the last final's editors. An application with an open SCCA is skipped; the answer is `{created, skipped, refused}`. The assessor and contributor are emailed; logged as `scca.renewal_generated`.
+- **Register**: one row per application with its latest final SCCA, renewal date, open SCCA, owner, assessor, contributor and directorate. **SCCA(s)** (`GET /api/scca/monitoring/application-sccas?key=`, `.xlsx` → `SCCA-<code>-history.xlsx`) lists every SCCA of the application, the latest final marked *current* and the earlier finals *replaced*.
+- **Bottlenecks**: every SCCA in approval by working days waiting, plus the average working days per sign-off step: from when the step became current (submit, the previous approval, or a reassign) to its approval, counted to the second on weekdays (`workdays.working_time`), over the approvals in the period (default the last 12 months).
+- **Export**: `GET /api/scca/monitoring/{register|renewals|bottlenecks}.xlsx` with the same filters, all rows.
+
+The application owner's department comes from `scca_assessments.application_owner_user_id`, set when the owner's name (or email) matches exactly one active user. A final SCCA also sets `applications.directorate` from the owner's directorate (BCM can edit it in Administration > Applications).
+
+### User master and access scope
+
+- **User master** (`users`): NIP (`employee_id`, unique), Directorate, Sub Directorate, Group, Division, Organization level (`org_level`, e.g. D-2), town, province and the direct supervisor (DS NIP / name / email, linked to `supervisor_id` by NIP). **Administration > Users > Import from HR file** (`POST /api/admin/users/import`, `?dry_run=1` previews; `services/auth/hr_import.py`) reads the HR export (.xlsx or .csv): rows match on NIP then email; a row without an email is skipped; new people get no role and no invitation; roles and passwords never change; supervisors are linked after every row; audited as `admin.users_imported`. LDAP will fill the same columns later. Sign-off rows take the designation from Job Name and the sub-directorate from Sub Directorate. With *Also email the approver's direct supervisor* on (default), an escalation also goes to the supervisor.
+- **Reason rules** (everyone, BCM too; `services/scca/scope.py`): an **Annual review** can be started at any time for an active application with a final SCCA and no open SCCA, and links `renewal_of` to the latest final. A **System change** also needs the renewal not to be overdue. The server refuses anything else with `422` on `application_id`; `GET /api/scca/applications?reason=` marks each application `available` with a `problem`.
+- **Access scope** (SCCA configuration > Access scope; `scca_access_rules`, `GET/POST /api/admin/settings/scca/access-rules`, `PUT/DELETE .../{id}`, `GET .../check?user_id=`; audited as `scca.access_rule_changed`): outside BCM (`scca.view_all` or `scca.approval.manage`), a user picks applications for an Annual review or a System change, sees Renewals rows, sees generated annual reviews in Manage (read-only, `my_role: directorate`) and generates, only for the applications an active rule opens to them. A rule covers organization levels or named users (named users need *Valid until*), the user's own directorate or picked directorates, reasons, categories, renewal statuses (Annual review only: overdue, due in 30, due in 31–90 days, active), whether they can generate and the contributor levels. The migration seeds *Directorate heads*: D-1 and D-2, own directorate, both reasons, generate. The last active rule can't be deleted or deactivated.
+
+### Manage and Start renewal
+
+Manage is for **drafts**: the frontend lists `GET /api/scca/assessments?mine=1&status=draft` (the SCCAs the user assesses or contributes to, including rejected ones), with `my_role` and a `next_step` ("Rate all 18 questions", …). Once submitted, an SCCA is followed in Approval and Monitoring. `needs_action=1` (still accepted) keeps drafts and final SCCAs whose renewal is due within 90 days with none started.
+
+The list (`per_page` default 20) has the assessor, `renewal_of` and, for generated annual reviews the user's access scope opens, `my_role: directorate`.
+
+**Start renewal** (on the SCCA in Monitoring; `POST /api/scca/assessments/{id}/renew`, `scca.create`, assessor or contributor of the application's latest final SCCA, at any time) copies the application tab, the 18 ratings and justifications, interdependencies, recovery values, contributor and sign-off users into a new draft linked by `renewal_of_id` (reason Annual review, assessment date today). Not copied: decisions, comments, the override. Refused with `409` and `open_id` while the application has an open SCCA.
+
+### Approval: inbox, history, BCM board
+
+Every list endpoint is **server-paginated**: `page` (default 1) and `per_page` (default 25, at most 100; Coming up 10), and the response has `items`, `page`, `per_page`, `total` and `pages`.
+
+- **My inbox** (`/api/scca/approvals/inbox`): steps waiting for me, longest first, with working days waiting. **Coming up**: SCCAs where I sign a later step. **My history**: my approvals, rejections, steps approved on my behalf or reassigned away, and my comments; filters `decision`, `step`, `category`, `reason`, `q` (code, name or ref. no.), `from`, `to`.
+- **BCM board** (`scca.approval.manage`): every SCCA in approval; filters `step`, `level` (ok, reminder, escalated), `approver_id`, `category`, `reason`, `q` and the Monitoring ones. **Nudge** emails the approver now (counts as a reminder, once per day). **Reassign** moves the step to another active user with `scca.access` (reason required) and restarts its clock. **Approve on behalf** needs a reason and an evidence file (PDF, PNG, JPG, Outlook .msg or .eml, checked by content, ≤ 10 MB, stored in `scca_attachments`); the step shows "on behalf, by …; evidence attached" in the PDF and Excel reports. Nobody acts on an SCCA they assess or contribute to (`403` with the reason).
+
+### Reminders, escalation and renewal notices
+
+`flask scca run-reminders` (Docker Compose runs it every 30 minutes in the `scheduler` service; on Windows without Docker, schedule it in Task Scheduler) sends what is due and records each send, so running it twice sends nothing new:
+
+- A pending step (`scca_signoffs.pending_since`, set on submit, approval of the previous step and reassignment) gets a reminder after **3 working days**, then every **2**; at **7** the approver and every user with `scca.approval.manage` (plus extra addresses) get one escalation. Working days are Monday to Friday, WIB; holidays count as working days.
+- The latest final SCCA of each application gets a renewal notice **90, 30 and 7 days** before its renewal date (assessor, contributor, application owner) until a renewal exists, and an **overdue** notice every **30 days** after it (copied to BCM) until a renewal is final (`scca_notices`).
+- Emails go out on weekdays 08:00–17:00 WIB. Everything above is set in **Administration > SCCA configuration > Reminders and escalation** (`scca_settings`, `scca.settings.manage`). These rules are not part of a configuration version. The old menu Administration > SCCA settings was removed by migration `4e8a1c6d2f57`, which also gave `scca.config.view` to every role holding `scca.settings.manage`; `/admin/settings/scca` opens the tab.
+
+### Access, contributor, sign-off and approval
+
+| Who | Can |
+|---|---|
+| Assessor (the creator) | Edit while draft, pick **one contributor**, submit; once submitted, only read (no recall, no comments) |
+| Contributor (`contributor_id`) | Edit while draft, submit; once submitted, only read |
+| Sign-off users | Open it; approve or reject their own step when it is their turn |
+| `scca.view_all` (BCM Admin role) | Open every assessment |
+| No `scca.access` | Nothing, not even an SCCA they are a signer of, until an admin gives them a role |
+| Anyone else | Nothing: `403`, and it is not in their list |
+
+- **Contributor and sign-off steps** are picked from active users who hold `scca.access` (`GET /api/users?permission=scca.access`); anyone else is refused with `422`. Name, designation (job title) and sub-directorate (department) are copied from the profile when the user is picked. Approval order: System User/ User Lead → IT Support PIC → **BCM Reviewer** (BCM Tools step, not on the workbook form) → Enterprise Architecture → Service Level Mgt. → App Owner D-2 → D-1 → IT Support → BCM.
+- **Application owner and IT support** are not typed. The assessor (`created_by`) is the application owner and the contributor is IT support; both are written as `<Sub Directorate> - <full name>` (the department when the sub directorate is empty) on every save and on renewal (`assessments.apply_people`). A generated annual review keeps its generator as assessor and owner. Saving a draft needs the contributor, country and vendor; Submit lists any of them still missing.
+- **Submit** needs all 18 ratings, **a justification on every rating** (non-empty, no minimum length; "Write the justification of every rating: C2, I4.") and a user on all 9 steps. It locks editing (`409` on any change) and emails the first approver.
+- **Approve** (optional note) moves to the next step and emails its user; the last approval makes the assessment `final` and emails the assessor and contributor. **Reject** needs a reason, returns it to `draft` and emails the assessor and contributor. There is **no recall**: once submitted, only an approver's rejection returns it to draft (old histories may still show `recalled`). Resubmitting restarts at step 1. Every action is stored in `scca_approval_events`.
+- **Comments** (`scca_comments`) can be added only while in approval, and **not by the assessor or contributor** (they read them; `403`). **Result and sign-off** is open to every other user who can open the assessment. **Application, Rating, Interdependencies and Recovery** are for the **BCM reviewer** only, at the BCM reviewer step (`OPEN_COMMENT_TABS` in `models/scca/constants.py`). Someone picked for the BCM reviewer and another step comments as that other step while it is their turn there. **Comments on every tab** opens those four tabs to another step too; it is a **live per-step setting** (`scca_step_signers.comments_all_tabs`, migration `d2f8a6c4e1b7`; `GET/PUT /api/admin/settings/scca/step-comments[/{step}]`, audited as `scca.step_settings_changed`), read when the comment is made, so it applies at once to SCCAs already in approval of every version (before, it was frozen in each configuration version and SCCAs on an older version never got it). Left unset, a step uses its version's value.
+- **Emails** go over SMTP from the sender in **Administration > Email settings**, with Reply-To the person who acted and a link to `PUBLIC_BASE_URL/scca/{id}?tab=result`, which the frontend sends to the reader's section (Manage for a draft they edit, Approval while in approval, otherwise Monitoring). A failed email never blocks the step; the response has `email_sent: false` and the email stays in the outbox with its error.
+- **No one can delete an assessment** (there is no delete endpoint), so every record and its approval history stay. To change a submitted SCCA, an approver rejects it back to draft.
+- The detail response has `permissions` (`can_edit`, `can_submit`, `can_decide`, `comment_tabs`, ...) so the frontend shows only what the user can do. Rules live in `app/services/scca/access.py`; the flow in `approval.py`; emails in `notifications.py`; step order and titles in `roles.py`.
+- Reports: the PDF shows all 9 boxes with an "Approved dd-Mon-yyyy hh:mm WIB" stamp; the Excel workbook has 8 boxes (no BCM reviewer) and the stamp goes in each box's signature line.
+
+### Scoring
+
+The questions are Confidentiality C1–C5, Integrity I1–I5, Availability A1–A4 and Potential Loss P1–P4. Some only allow certain ratings (for example C1 allows 1, 3 and 5), exactly as the workbook's drop-downs do.
+
+1. Each question scores `rating / 5 × weight`, and a dimension's score is the sum of its questions.
+2. Confidentiality uses 0.2 per question, unless a question is rated 5: then the first such question (in order C1..C5) gets 0.70 and the others 0.075. Integrity uses 0.2 each and Availability 0.25 / 0.30 / 0.25 / 0.20.
+3. CIA score = 0.3 × C + 0.3 × I + 0.4 × A.
+4. Potential Loss uses 0.25 each, or 0.07 / 0.07 / 0.79 / 0.07 when P3 (Reputation) is rated 5.
+5. Levels: at least 0.81 is 5, 0.61 is 4, 0.41 is 3, 0.21 is 2, otherwise 1. The CIA score is rounded to 2 decimals first; the Potential Loss score is not (as in the workbook).
+6. The category comes from the CIA level × Potential Loss level matrix: Critical, Very Important, Important, Necessary or Other.
+7. The final category is the computed one, or the override category on an upgrade or downgrade. Both need a justification and a CIM / MKK / RA reference (`cim_ref_no`).
+
+Scores stay `null` until all 18 questions are rated. All arithmetic uses `Decimal`, so threshold comparisons are exact. `app/services/scca/calculator.py` is a pure function with no Flask or database code; `tests/scca/test_scca_calculator.py` checks it against the workbook's sample (C 88%, I 64%, A 96%, CIA 84% level 5, Potential Loss 70% level 4, Critical) and every matrix cell.
+
+### Configuration versions
+
+Everything an SCCA form offers or computes is stored per **version** (`scca_formula_versions` and its child tables), not in code:
+
+| Part | Tables | Notes |
+|---|---|---|
+| Questions and guides | `scca_questions`, `scca_question_options` | Codes fixed (the weights refer to them); texts, allowed ratings, rating labels and the Indonesian guides change |
+| Formula | `scca_weights` (sets `D:TYPE0`, `D:<code>=5`, `D`, and `CIA` for the C/I/A mix), `scca_level_thresholds`, `scca_category_matrix` | Each set adds up to 1; levels 1–5 rise from 0; 25 matrix cells |
+| Recovery standards | `scca_recovery_standards` | Text for the forms and reports, and numbers (`mtd_to_h`, `rto_to_h`, `uptime_min_pct`) for the gap checks |
+| Choice lists | `scca_list_items` | 13 lists: reason, deployment model, business days and hours, category, hours, RPO, HA, instance, DR type, DR capacity, processing mode, dependency. An item has a code (stored on the SCCA), a label (form), a report text (Excel cell and PDF) and rules (`attrs`: renewal, custom_due_date, rank, a3_rating, color, hours, counts_as_ha, percent, counts_for_a3, needs_workaround) |
+| Sign-off steps | `scca_signoff_steps` | Order, title, short name, required (the last always), signer mode `chosen` / `default` / `fixed`, signer roles, Excel box 1–8, comments on every tab |
+| Rating notes | `scca_rating_notes` | `follows`, `a3`, `i4` warnings under the questions |
+| Renewal period | `scca_formula_versions.renewal_months` | 24 in V4.2 |
+
+- **Status:** one `active`, at most one `draft`, the rest `retired`. A draft starts as a full copy of the active version; only the draft can be edited, and every edit withdraws a pending publish request.
+- **Four eyes:** a user with `scca.config.manage` requests the publish (`problems` must be empty); another user with `scca.config.publish` approves it. The active version then retires.
+- **SCCAs keep their version** (`scca_assessments.formula_version_id`): forms, checks, approval and reports read that version's configuration (`services/scca/config.py`). A draft can move to the active version (`POST .../move-version`): ratings, choices and sign-off users the new version no longer allows are cleared and listed.
+- **Retired items stay valid** on the SCCAs that already store them; published codes are retired (inactive), never deleted. Category codes are fixed.
+- **Signers:** `default` fills the live default signer in on a new SCCA (the assessor can change it); `fixed` applies the live fixed signer at Submit and nobody on the SCCA changes it (BCM reassigns the step if they are away). Live signers are in `scca_step_signers`, not in a version; they are picked under each default or fixed step on the Sign-off steps tab (`scca.config.manage` or `scca.settings.manage`). An optional step without a signer is skipped at Submit and reads "Not required" on the reports.
+
+The migrations load V4.2 from `migrations/data/scca_formula_v4_2.json` (`7c2f5a1d9b30`) and `migrations/data/scca_config_v4_2.json` (`9d4b7e2a6c13`), both extracted from the workbook. `9d4b7e2a6c13` also prepares a **V4.3 draft** with the decided sign-off defaults: default signers for BCM Reviewer, Enterprise Architecture and Service Level Mgt.; a fixed signer for BCM acknowledgement; BCM steps limited to `bcm_admin` / `bcm_user`. Pick the signers on the Sign-off steps tab, then request and approve the publish.
+
+### Tables
+
+| Table | Contents |
+|---|---|
+| `scca_assessments` | Header, application details, override, result snapshot, created/updated by |
+| `scca_answers` | One rating and justification per question |
+| `applications` | The application master (see Application master) |
+| `scca_interdependencies` | Upstream and downstream applications (`application_id`), with the automatic `gaps` and the assessor's `gaps_note` |
+| `scca_recovery_values` | `current_it`, `business`, `regulatory`, `cimbn_standard` and `final` blocks |
+| `scca_signoffs` | Picked user, profile snapshot (name, designation, sub-directorate), decision and note per sign-off step |
+| `scca_comments` | Review comments per tab, written during approval |
+| `scca_approval_events` | Submitted, approved, rejected, recalled, finalised, reassigned, approved on behalf, nudged, reminded, escalated (who, when, note, from/to user, evidence) |
+| `scca_attachments` | Evidence files for approvals on behalf (content checked, SHA-256, ≤ 10 MB) |
+| `scca_notices` | Renewal and overdue notices sent, so each goes out once |
+| `scca_settings` | Reminder, escalation and renewal-notice rules (one row) |
+| `scca_formula_versions` (+ questions, options, weights, thresholds, matrix, recovery standards, `scca_list_items`, `scca_signoff_steps`, `scca_rating_notes`) | Configuration versions (see above) |
+| `scca_step_signers` | Live default and fixed signer per step code |
+
+### Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/scca/config` | A version's whole configuration (`?version=`, default the active one; a draft needs `scca.config.view`) with the live default and fixed signers |
+| `GET` | `/api/scca/formula` | A version's questions, allowed ratings and guidance (`?version=`) |
+| `GET` | `/api/scca/recovery-standards` | CIMBN Recovery Architecture Standard per category (`?version=`) |
+| `POST` | `/api/scca/calculate` | Preview a result from `{"ratings": {...}}` without saving (`?version=`) |
+| `GET` | `/api/scca/applications` | Active applications of the master (`q` = code or name), with the header of their latest SCCA and their final characteristics |
+| `GET`, `POST` | `/api/applications` | The application master, paged (`q`, `active`, `category`, `exclude`, `characteristics=1`); add (`scca.application.manage`) |
+| `GET`, `PATCH`, `DELETE` | `/api/applications/{id}` | One application with its final characteristics; edit; delete one nothing refers to |
+| `GET` | `/api/scca/assessments` | Paginated list of what the user may open; filters `q`, `category`, `reason`, `status`, `waiting=1` (my turn), `mine=1` (Manage), `needs_action=1` |
+| `POST` | `/api/scca/assessments` | Create; answers and interdependencies are optional |
+| `GET` | `/api/scca/assessments/{id}` | Full assessment and result |
+| `PUT` | `/api/scca/assessments/{id}` | Update header, details, override, recovery values, sign-offs (only fields sent) |
+| `PUT` | `/api/scca/assessments/{id}/answers` | Save ratings and justifications, then recompute |
+| `PUT` | `/api/scca/assessments/{id}/interdependencies` | Replace upstream and downstream applications |
+| `POST` | `/api/scca/assessments/{id}/move-version` | Move a draft to the active configuration version; returns `cleared` |
+| `GET` | `/api/scca/assessments/{id}/report.xlsx` | Download the filled SCCA Tools V4.2 workbook (final only, else `409`) |
+| `GET` | `/api/scca/assessments/{id}/report.pdf` | Download the PDF report, workbook print layout (final only, else `409`) |
+| `POST` | `/api/scca/assessments/{id}/submit` | Assessor/contributor: start approval |
+| `POST` | `/api/scca/assessments/{id}/approve` | Current step's user: approve (`{"note"}` optional) |
+| `POST` | `/api/scca/assessments/{id}/reject` | Current step's user: reject (`{"note"}` required) |
+| `POST` | `/api/scca/assessments/{id}/comments` | `{"tab", "body"}` while in approval |
+| `POST` | `/api/scca/assessments/{id}/renew` | Start renewal (see above) |
+| `GET` | `/api/scca/approvals/inbox` · `/upcoming` · `/history` | My inbox, coming up, my decision history |
+| `GET` | `/api/scca/approvals/board` | BCM board (`scca.approval.manage`) |
+| `POST` | `/api/scca/assessments/{id}/nudge` · `/reassign` · `/approve-on-behalf` | BCM actions (`scca.approval.manage`) |
+| `POST` | `/api/scca/approvals/nudge` | BCM board > Send reminder (n): `{sent, skipped, failed}` |
+| `POST` · `GET` | `/api/scca/monitoring/renewals/generate` · `/renewals/contributors` | Generate annual review and its contributor picker (`scca.create`) |
+| `GET` | `/api/scca/monitoring/application-sccas` (`.xlsx`) · `/org-values` | Register > SCCA(s); the org filters |
+| `GET`, `POST`, `PUT`, `DELETE` | `/api/admin/settings/scca/access-rules` (`/{id}`, `/check`) | Access scope rules |
+| `GET` · `POST` | `/api/admin/users/org-values` · `/api/admin/users/import` | User org values; Import from HR file |
+| `GET` | `/api/scca/assessments/{id}/attachments/{aid}` | Download evidence (anyone who can open the SCCA) |
+| `GET` | `/api/scca/monitoring/overview` · `/renewals` · `/register` · `/bottlenecks` · `/departments` | Monitoring (`scca.access`, scoped; all with `scca.monitor`) |
+| `GET` | `/api/scca/monitoring/{view}.xlsx` | Excel export of a Monitoring view |
+| `GET`, `PUT` | `/api/admin/settings/scca` | Reminder rules, the Reminders and escalation tab (`scca.settings.manage`) |
+| `GET` · `PUT {step}` | `/api/admin/settings/scca/step-comments` | Live *Comments on every tab* per step (`scca.settings.manage` or `scca.config.manage`) |
+| `GET` · `PUT {step}` | `/api/admin/settings/scca/signers` | Default and fixed signers, on the Sign-off steps tab (`scca.settings.manage` or `scca.config.manage`) |
+| `GET`, `POST` | `/api/admin/scca-config/versions` | Versions; start the draft (`scca.config.manage`) |
+| `GET`, `PATCH`, `DELETE` | `/api/admin/scca-config/versions/{code}` | One version with `problems` and `can`; rename, notes, renewal months; discard the draft |
+| `PUT` | `.../{code}/lists/{name}` · `/questions` · `/steps` · `/formula` · `/notes` | Edit the draft |
+| `POST`, `GET` | `.../{code}/calculate` · `/impact` · `/diff` | Calculator, impact on the active version's SCCAs, changes against the version it was copied from |
+| `POST` | `.../{code}/request-publish` · `/withdraw-request` · `/publish` | Four-eyes publish (`publish` needs `scca.config.publish` and another user) |
+
+Request and response fields are documented in Swagger UI.
+
+### Reports (Excel and PDF)
+
+Both downloads are built from the saved assessment by `app/services/scca/reports/` (the workbook tools in `app/services/reports/` are shared with RA):
+
+| Module | Role |
+|---|---|
+| `context.py` | Reads the assessment into one `ReportData` object and holds the workbook's wording (hours as "2 hours", business hours as "08.00-18.00", ...) |
+| `excel.py` | Cell map of the V4.2 workbook: header C1–C7, ratings E/F on `SCC_Rating`, 50 upstream + 50 downstream rows on `A3 Interdependency`, recovery values, application details, override tick boxes and sign-offs on `SCC_Result` |
+| `app/services/reports/xlsx_template.py` (shared with RA) | Writes those cells straight into the workbook's XML, so charts, tick boxes, comments, drop-downs and print settings are kept (openpyxl would drop some of them) |
+| `app/services/reports/formula_engine.py` (shared with RA) | Evaluates the workbook's 162 formulas and stores the results as cached values, so Excel shows the right numbers immediately, including in Protected View; the file also recalculates on open |
+| `pdf.py` | ReportLab layout in the workbook's print order: `SCC_Rating` (with all rating guides, the chosen one highlighted), `A3 Interdependency`, then `SCC_Result` with the four rating charts, the categorisation matrix, recovery blocks and the eight sign-off boxes; then **Gaps to explain** |
+| `gaps.py` (`app/services/scca/`) | The gaps Manage shows (rating notes, interdependency and recovery gaps) for both reports |
+
+Both reports carry everything on Manage except reviewer and approver comments and notes: the header names the contributor (IT Support), interdependencies show the application code, and the workbook gets an extra **SCCA details** sheet with what the form has no cell for (ref. no., configuration version, status, application code, reason, assessment and renewal dates, assessor (application owner), contributor (IT support), final category, sign-off steps without a box such as BCM Reviewer, and the gaps) after the official sheets (`xlsx_template.fill(..., extra_sheets=)`).
+
+The template is the official workbook, `app/services/scca/reports/templates/scca_tools_v4_2.xlsx`. Every input cell is overwritten (blank when the assessment has no value), so its sample data never leaks into a report. To move to a newer workbook, replace the file and check the cell map in `excel.py`; `tests/scca/test_scca_reports.py` checks that the engine reproduces every cached value in the template and that the workbook's Computation sheet agrees with `calculator.py` for 150 random rating sets.
+
+## RA module
+
+The Risk Assessment Location module reproduces the workbook *HO Risk Assessment Location – Version 2025 – r4* (the Location Risk Profile, LRP, scorecard). A **location** (an office building such as Griya CIMB Niaga 2) is kept once, with its **building profile**: the emergency contacts of Section B and the Location Continuity Plan (LCP) sheets — the units working in the building (Section C) with their business continuity strategy (Section F, same rows), the recovery team and the call tree. The profile is kept up to date on the location and shared by all of its RA cycles. Each RA cycle is an **assessment** of that location for a period (year), with the Location Incident Coordinator (LIC) and Commander (LICOM), the 33-hazard questionnaire of Section D, the gross and residual heat maps, the risk summary and four sign-offs, approved in turn by assigned BCM Tools users (see *Sign-off workflow*).
+
+Because the profile lives on the location, an assessment always shows the building's current profile; it isn't frozen per year. An assessment downloads as the filled official workbook or as a PDF (see *Reports*).
+
+The location incident team — LIC and LICOM — is required on every assessment, each a BCM Tools user from the directory (the name is copied for the reports) with a mobile number (the directory's mobile number when left empty). **The LIC is always the assessor**, the user who makes the RA (`created_by`): `lic_user_id` may be left out, and any other user is a 422 ("The LIC is the assessor: the person who makes the RA."), on create and on update; a copy from an earlier cycle makes whoever copies it the LIC (their own number, unless it was already theirs). The LICOM is picked (`licom_user_id`) when the assessment is created (or copied from the earlier cycle) and can be changed but not cleared. The LIC and the LICOM sign the steps RA configuration gives them (by default **Prepared by** and **Reviewed by**, `TEAM_SIGNER_MODES`); assessments from before keep their typed names until a user is picked.
+
+**RA Branch** is the same module for branches, from the workbook *Risk Assessment Location – Version 2025-2026 – Cabang rev4*. It shares every table and endpoint; formula versions and locations have a `kind` (`head_office` or `branch`) and list endpoints take `?kind=branch`. The differences, all decided by the kind:
+
+| | RA (`head_office`) | RA Branch (`branch`) |
+|---|---|---|
+| Building | Head office building: name, address, province, city, district, zip code (all required) | Branch: the same, plus its region and area from the region directory (below) |
+| Profile | Contacts and the LCP sheets | The same: contacts, occupants, recovery team and call tree |
+| LIC / LICOM | Location incident commander / alternate | The BOSM / the NRSOH |
+| Ratings | Gross and after mitigation (eleven inputs) | One risk: Historical, Probability and the four impacts after mitigation (six inputs) |
+| Matrix | RA Summary sheet | Rating Code sheet |
+| Sign-offs | Prepared, acknowledged by unit, reviewed, acknowledged by BCM | Prepared (BOSM), approved (BM), reviewed (NRSOH) |
+| Reference | `RA-<period>-NNNN` | `RAB-<period>-NNNN` |
+
+### Monitoring, Manage and Approval
+
+RA and RA Branch each have three menus, as SCCA does; every list takes `?kind=` (`head_office` by default) and is read-only for everyone with `ra.access`.
+
+| Menu | Route | Needs | Backend |
+|---|---|---|---|
+| Monitoring | `/ra/monitoring`, `/ra-branch/monitoring` | `ra.access` | `services/ra/monitoring.py`, `GET /api/ra/monitoring/*` |
+| Manage | `/ra/manage`, `/ra-branch/manage` | `ra.access` (New assessment: `ra.edit`) | `GET /api/ra/assessments?status=draft` (`mine=1`: created by me) |
+| Approval | `/ra/approval`, `/ra-branch/approval` | `ra.access` (BCM board: `ra.manage`) | `GET /api/ra/approvals/*`, then `…/approve` and `…/return` on the assessment |
+
+- **Monitoring** works per location: its RA in force (the latest approved one), its renewal date (the due date, else the assessment date plus one year) and the RA being worked on (a draft or one in sign-off). Filters: `q` (name or reference), `region` (branches), `level` (highest residual of the RA in force, or `none`), `state` (`approved`, `draft`, `in_signoff`, `none` = never approved). **Overview**: locations, assessed, never approved, drafts, in sign-off, overdue renewals, due in 90 days, high residual; locations by residual level; RAs approved per month (12 months). **Renewals**: overdue or due within 90 days, with counts per bucket (`overdue`, `due_30`, `due_90`). **Register**: every active location, with the **Assessor** (`assessor`: who made the RA shown, as SCCA's; also the Assessor column of the List and Renewals exports, which used to show the LIC). **Bottlenecks**: every RA in sign-off by working days waiting at its current step (`step=` filters a role).
+
+**Monitoring like SCCA's** (`services/ra/scope.py`, `services/ra/renewals.py`):
+
+- **Who sees what.** With `ra.monitor` / `ra.manage` (RA Branch: `ra_branch.monitor` / `ra_branch.manage`), every location of the side. Everyone else sees the RAs they make, are the LIC or LICOM of or sign (the List, Overview and Approval), and Renewals also shows the locations their access scope opens for an Annual review. `ra.monitor` and `ra_branch.monitor` (`e4b9c2a7f1d3`) go to Administrator, BCM admin and BCM management, like `scca.monitor`.
+- **Organization.** Each location has a Directorate, Sub Directorate, Group, Organization level, Division and Department (`ra_locations`: `directorate`, `sub_directorate`, `org_group`, `org_level` (migration `a7d2e9c4b1f8`), `division`, `department`, named as the user master's HR fields; `GET /api/ra/org-values` for the building form, `levels` among them). The form no longer asks for Division and Department; saved values are kept. A branch's Sub Directorate is its region and its Group its area (`f5c1d8b3a2e6` filled them in), and its Directorate comes from the region directory. While the directory is empty, a branch's Sub Directorate and Group are picked and its region and area follow them. Monitoring filters by all five (values from `GET /api/ra/monitoring/org-values`), and the List and Renewals exports have them as columns, with the LICOM.
+- **Renewals** rows have the Directorate, Assessor, LICOM, `renewal_status` (the open RA's status, or `not_started`) and `can_generate`. **Generate annual review** (`POST /api/ra/monitoring/renewals/generate`, `ra.edit` / `ra_branch.edit`, one or many last final RAs): a new Annual review draft copying each (details, LICOM, ratings, signers), dated today. The caller becomes its assessor and so its LIC, with their own mobile number unless they were its LIC already. Allowed for BCM, for users an access rule lets generate for the location, and for the last final's assessor or LIC. A location with an open RA is skipped; the answer is `{created, skipped, refused}`. The new draft's LIC and LICOM are emailed; logged as `ra.renewal_generated`.
+- **List > RA(s)** (`GET /api/ra/monitoring/location-ras?location_id=`, `.xlsx` → `<building ID>-RA-history.xlsx`): every RA of the location, the latest final marked *current* and the earlier finals *replaced*.
+- **Access scope** (RA configuration > Access scope; `ra_access_rules`, `GET/POST /api/admin/ra-config/access-rules`, `PUT/DELETE .../{id}`, `GET .../check?user_id=`; audited as `ra.access_rule_changed`): outside BCM, a user picks a location for an Annual review or a Structural change (`422` on `location_id` otherwise; `GET /api/ra/locations/scope?reason=` lists them for New assessment), sees its Renewals row and generates its annual review only when an active rule opens it to them. A rule covers organization levels or named users (named users need *Valid until*), the user's own directorate or picked directorates, head office buildings and/or branches, the reasons, renewal statuses (Annual review only) and whether they can generate. The migration seeds *Directorate heads*: D-1 and D-2, own directorate, both kinds, both reasons, generate. New building is not scoped. The last active rule can't be deleted or deactivated.
+- **Manage** lists the drafts, including those returned for changes. A record opens at `/ra/manage/{id}` (editable); Monitoring opens any RA read-only at `/ra/monitoring/{id}`; Approval opens it on the Sign-off tab at `/ra/approval/{id}`. The old `/ra`, `/ra/new` and `/ra/{id}` links redirect (`/ra/{id}` picks the section from the RA's status and what the reader may do).
+- **Approval**: **my inbox** (`/inbox`, steps whose signer is me, longest-waiting first), **coming up** (`/upcoming`, RAs where I sign a later step; 10 per page), **my history** (`/history`, what I submitted, approved or returned, approvals BCM gave on my behalf and steps moved away from me; `q=` searches the building, its ID or the RA code; `action=` filters: `approved`, `returned`, `submitted`, `reassigned`, `on_behalf`) and the **BCM board** (`/board`, `ra.manage`: every RA in sign-off, `q=` search and `step=` filter, with the reminders sent and escalations). From the board, as SCCA's, BCM sends the signer a reminder now (`POST /api/ra/assessments/{id}/nudge`), **changes the signer** of the waiting step (`/change-signer`: the new signer and a reason; they are emailed and the reminder clock starts again) or **approves on the signer's behalf** (`/approve-on-behalf`, multipart: a reason and the evidence, the signer's email or memo, kept in `ra_attachments`; the signer is emailed and the step shows "by … on their behalf; evidence attached" on the RA and both reports). Approve itself is for the signer; BCM can still return an RA from the record.
+- **Step titles.** Like SCCA, a step is shown by who signs it (`step_title`, e.g. *Location Incident Coordinator (LIC)*), taken from the assessment's configuration version (`services/ra/texts.py`); `current_step_title` does the same for the open RA of a register row and `role_title` for history rows. The Excel export uses the titles too. **Excel exports** (`GET /api/ra/monitoring/{register|renewals|bottlenecks}.xlsx`, same filters, every row): the List has one row per RA of each building, newest first (every RA of a building with several; one row with the RA columns empty for a building without any) and no RA count; `ids=12,15` limits it to the ticked buildings. Dates are Excel date cells (`d mmm yyyy`), statuses and buckets are words, a filter row sits on the header.
+
+Working days are counted in WIB without weekends (`services/scca/workdays.py`). Every list is server-paginated (`page`, `per_page`, default 25, at most 100). The migration `d5a3c9e1f7b4` renames the *Assessments* menus to *Manage* (`/ra/manage`, `/ra-branch/manage`) and adds *Monitoring* and *Approval* to an existing database; `flask rbac sync` does the same for a fresh one.
+
+### Scoring
+
+Each hazard has eleven ratings: Historical occurrence, Probability of occurrence and four impacts (Monetary, Human, Reputation, Infrastructure), then the probability and the four impacts after the existing mitigation. Every rating is `"N/A"`, 1–5, or empty.
+
+1. Gross probability = the higher of Historical and Probability; gross impact = the highest of the four impacts. Residual probability is the after-mitigation probability; residual impact = the highest after-mitigation impact.
+2. As with Excel's `MAX`, `N/A` is ignored, and a group that is all `N/A` rates 0 (not applicable). If any rating in a group is empty, that rating stays `null`.
+3. The level comes from the RA Summary matrix (probability × impact → Low, Medium or High) when both ratings are at least 1. Not-applicable hazards are left off the heat maps.
+
+   | Probability \ Impact | 1 | 2 | 3 | 4 | 5 |
+   |---|---|---|---|---|---|
+   | 5 | Medium | Medium | High | High | High |
+   | 4 | Medium | Medium | Medium | High | High |
+   | 3 | Low | Medium | Medium | High | High |
+   | 2 | Low | Low | Medium | Medium | Medium |
+   | 1 | Low | Low | Medium | Medium | Medium |
+
+   The workbook's heat map colours Probability 2 × Impact 5 red, but its RA Summary table (used here, as agreed with BCM) says Medium.
+4. Issues: an empty rating; a probability without an impact (or the reverse); and missing existing mitigation, unless the gross risk is 1 × 1 or not applicable (the workbook's note under the questionnaire). The action plan is optional, also for a High residual risk; the summary still points High residual risks to CIM follow-up (the workbook's Risk Summary note). Issues never block saving. An assessment is **complete** when all 33 hazards are rated without issues.
+5. Warnings (informational): an after-mitigation rating higher than the gross one.
+
+**RA Branch** rates one risk per hazard (the Cabang workbook's LRP(rating) sheet): probability = the higher of Historical and Probability (column J), impact = the highest of the four impacts after mitigation (column O), and the level from the branch matrix (Rating Code sheet). The same `N/A` and empty rules apply. Existing mitigation is needed for every applicable hazard (the branch workbook has no 1 × 1 exception); the action plan is optional. There are no warnings. Branch ratings are stored in the same columns: `historical`, `probability` and `residual_monetary` … `residual_infrastructure`; the gross impact and after-mitigation probability columns stay empty.
+
+   | Probability \ Impact | 1 | 2 | 3 | 4 | 5 |
+   |---|---|---|---|---|---|
+   | 5 | Medium | High | High | High | High |
+   | 4 | Medium | Medium | High | High | High |
+   | 3 | Medium | Medium | Medium | Medium | High |
+   | 2 | Low | Low | Medium | Medium | Medium |
+   | 1 | Low | Low | Low | Medium | Medium |
+
+`tests/ra/test_ra_branch.py` checks every cell of the branch matrix and the branch rules end to end.
+
+`app/services/ra/calculator.py` is pure (no Flask or database). `tests/ra/test_ra_calculator.py` checks every matrix cell and that the Griya CIMB Niaga 2 sample (`tests/data/ra_sample_griya_niaga_2.json`, taken from the workbook) lands in the same cells of both heat maps as in the workbook. `tests/ra/test_ra_lcp.py` saves the sample's contacts, occupants, recovery team and call tree on a location and checks the employee total against the workbook's TOTAL row (1,725).
+
+### Access
+
+RA (head office) and RA Branch are granted separately: `ra.access`, `ra.edit`, `ra.manage` open head office RAs and buildings; `ra_branch.access`, `ra_branch.edit`, `ra_branch.manage` open branch RAs and branches (`services/ra/access.py`); `ra.monitor` / `ra_branch.monitor` show every RA of the side in Monitoring (see *Monitoring like SCCA's*). Every route checks the side of the record or of `?kind=` (403 otherwise); `kind=all` lists the sides the user holds. The Location menus are shared: either side's access opens the Buildings register (with that side's buildings), the building map and incidents (both sides, for everyone) and the guidebook. The LIC, LICOM and signers of an RA need access to its side. Upgrading an existing database (`d4a8c2f6b1e9`) gives every role holding `ra.*` the matching `ra_branch.*`, so nobody loses access; narrow roles in Roles and permissions, or use the RA HQ User and RA Branch User roles.
+
+| Permission | Allows | Default roles |
+|---|---|---|
+| `ra.access` / `ra_branch.access` | The RA (RA Branch) menus and the Location menus; opening its assessments and buildings (branches); approving or returning a step assigned to you | Every default role (RA HQ User: `ra.access` only; RA Branch User: `ra_branch.access` only) |
+| `ra.edit` / `ra_branch.edit` | Creating and editing that side's buildings (branches) and assessments, submitting; deleting what you created | BCM Admin, BCM User, RA HQ User / RA Branch User |
+| `ra.manage` / `ra_branch.manage` | On that side: deleting any building or assessment, changing a signer, approving on a signer's behalf, returning or reopening an RA, the BCM board; either one: editing the incident guidebook, deleting an incident declared by mistake | BCM Admin |
+| `ra.crisis.declare` | Declaring, updating, closing and reopening incidents | BCM Admin, BCM Management |
+| `ra.location.approve` | Approving or rejecting a new building, a building's deactivation or a declared incident that someone else asked for (four-eyes, like a configuration publish); with `ra.manage` (Administrator, BCM Admin) also one's own | BCM Admin, BCM Management |
+| `ra.config.view` | Reading Administration > RA configuration | BCM Admin, BCM Management |
+| `ra.config.manage` | Editing the draft version, the divisions and the reminder rules; requesting the publish | BCM Admin |
+| `ra.config.publish` | Approving a publish someone else requested | BCM Admin |
+
+The codes live in `app/services/ra/access.py` and `app/services/admin/rbac.py` (`RA_GRANTS`). The migration `8f3c2d6e1a94` adds them, the grants and the RA and RA Branch menus to an existing database; `flask rbac sync` does the same for a fresh one.
+
+**Menus.** RA and RA Branch each have Monitoring, Manage and Approval. **Task Management** (`/tasks`) is a top-level page after Location, for everyone with SCCA, RA or RA Branch access. The places both share sit in a third group, **Location**: Buildings (`/locations`, one register of head office buildings and branches), Building map (`/locations/map`), Incidents (`/crises`) and Incident guidebook (`/crises/guidebook`). The migration `7b2e4d9a1c63` moved those menus out of RA into the group (then called Locations) and removed RA Branch > Branches; `b4d8e2f6a1c3` renames its first two menus to Buildings and Building map and adds Administration > RA configuration (`/admin/ra-config`, `ra.config.view`); `d9e4a7c2b1f5` labels the group Location, as the breadcrumbs say (Home › Location › Buildings). A label an admin changed is kept. The routes and API paths keep their `locations` names. `f1c6a8e3d2b7` merges the application master's line (DEV-BCMTOOLS) with RA configuration; `a7d3f9b2c5e8` adds the four-eyes approval of buildings and incidents and `ra.location.approve`.
+
+### Sign-off workflow
+
+An assessment is `draft`, `in_signoff` or `approved` (`app/services/ra/signoff.py`).
+
+The **sign-off steps** come from the assessment's configuration version (`ra_formula_versions.signoff_steps`, `services/ra/texts.py` `steps()`; NULL is the workbook's steps) and are set in RA configuration like SCCA's: steps are added, removed and reordered; each has a code, a label (the box heading), a title (who signs), Required or optional (the last is always required), who picks the signer and its box on the Excel report. Signer modes (`SIGNER_MODES`): `chosen` (picked on the Sign-off tab), `default` (BCM's default signer is filled in on a new RA and can be changed), `fixed` (BCM's fixed signer is put on the step at Submit and can't be picked on the RA), `lic` and `licom` (the LIC or LICOM of the Details tab; at most one step each). A step can be limited to role codes (`signer_roles`). The live default and fixed signers are kept per kind and step code in `ra_step_signers` (`services/ra/signers.py`, `GET/PUT /api/admin/ra-config/signers`), not per version. The workbook steps: HO prepared by (LIC) → acknowledged by (unit) → reviewed by (LICOM) → acknowledged by (BCM); Branch prepared by (BOSM, the LIC) → approved by (BM) → reviewed by (NRSOH, the LICOM).
+
+1. **Assign signers (draft).** Each step gets a BCM Tools user holding the RA's side (`ra.access` for head office, `ra_branch.access` for branches) and, when the step limits it, one of its roles; the designation is their job title in the user directory. Chosen and default steps are set through `PUT /api/ra/assessments/{id}` `signoffs: [{role, signer_id}]` (sending an LIC, LICOM or fixed step there is a 422). "Copy from previous assessment" keeps last cycle's team and the signers of its chosen and default steps.
+2. **Submit.** `POST …/submit` puts the fixed signers on their steps and needs a complete assessment (every hazard rated without open issues) and a signer on every required step (a fixed step without a fixed signer who may sign names the step). An optional step without a signer is skipped ("Not required" on the reports). The assessment is locked: details, LIC/LICOM, ratings and signers can't change (422 with `details.status`). The location profile stays editable; it belongs to the location.
+3. **Approve in order.** The steps with a signer, in the version's order. `POST …/approve` (optional comment) is for the signer of the current step (403 otherwise); BCM approves for them with `…/approve-on-behalf` and evidence, or changes the signer of the waiting step, but not on an RA they made: as in SCCA, the **assessor** (the RA's creator, shown under Assessment date) cannot act for a signer of their own RA (`403` with the reason; `can_act_for_signer` is false and the BCM board row has `can_act: false`, reminders only); it records the approval time and date and who pressed it. The last approval makes the assessment `approved`, locked for good.
+4. **Return.** `POST …/return` with a required comment, by the current signer or someone with `ra.manage` (who can also reopen an approved assessment), sends it back to `draft`, clears the approvals and keeps the signers. The comment shows on the assessment until it is submitted again.
+
+Every step is kept in `ra_signoff_events`. `GET /api/ra/assessments?awaiting=me` lists the assessments whose current step is the signed-in user's; `?status=` filters by status and `?reason=` by reason.
+
+**Reason for assessment** (`reason`, like SCCA's): Annual review (`annual_review`, renews the building's last final RA, so it needs one), New building (`new_building`, the building's first RA, so it needs none), Structural change (`structural_change`, like SCCA's System change: its renewal date `due_date` is required, not before the assessment date and at most one year after it). After an incident was dropped (`c8e4a2f6d1b3` turned its RAs into Structural change, keeping their renewal date). Every reason but Structural change renews one year after the assessment date (a `due_date` sent with another reason is replaced by that date). The list is fixed (`models/ra/constants.py:REASONS`). Left out on `POST /api/ra/assessments` it is Annual review when the building has a final RA, otherwise New building; the app's form always sends it. It can be changed while the RA is a draft, shows in Manage, Monitoring, Approval and the PDF report, and filters Manage (`GET /api/ra/assessments?reason=`) and Monitoring (`?reason=`: the reason of the building's RA in force or the one being worked on). Existing RAs were given New building for each building's first RA and Annual review for the later ones (`f3c7a1e5b9d2`).
+
+**Region directory** (`ra_network_units`, `services/ra/regions.py`, migration `d2f7b9c4e6a1`): the Network organisation branches belong to, as HR's DataRegion sheet lists it (LDAP in production): Directorate › Sub Directorate › Group, with the organisation level (D-1 heads a Sub Directorate, D-2 a Group), the head (Emp Name), the office they work from (Location, e.g. `KC - Bandung - Asia Afrika - BAA`) and its Town or City. RA calls a Sub Directorate a branch's **region** and a Group its **area**; `ra_locations` keeps `directorate`, `region` and `area`. `GET /api/ra/regions` returns the regions with their heads and areas for the branch form. Until the LDAP API integration replaces `regions.units()`, the table is filled by `flask ra import-regions DataRegion.xlsx` (the first sheet with a *Sub Directorate* header; merged Directorate and Sub Directorate cells carry down; a row without a Group is the region's own row when it has a level, otherwise another person of the unit and skipped; each unit's first row is its head) or `--sample` (the structure, without names). With regions in the directory a new branch needs a region from it and, when the region has areas, one of its areas (422 otherwise), and its directorate is set from it; while the directory is empty the region and area follow the branch's Sub Directorate and Group (a client that sends them still sets them). Branches keep a region that is not in the directory until it is changed. `flask ra seed-demo` loads the sample when the directory is empty and gives the demo branches an area.
+
+Each building in `GET /api/ra/locations` carries `final_assessment` (its last final RA, or null) beside `latest_assessment`, so New assessment can list only the buildings a reason fits (Annual review: one with a final RA; New building: one without any RA), as the API checks.
+
+**Statuses** read as in SCCA everywhere, including the PDF report and the Excel exports: Draft, In approval, Final (`draft`, `in_signoff`, `approved` in the API). The RA (head office) menu group is **RA HO** (`e5a1c3d8f2b4`; a label an admin chose is kept).
+
+**Building ID** (`ra_locations.code`): `RA-HQ-0001`, `RA-HQ-0002`, … for head office buildings and `RA-BR-0001`, … for branches, given when the building is created and never changed or reused (`e1b5c9d3a7f2` numbered the existing ones by creation order). It shows under the building's name in Monitoring, the Buildings register and the pickers, is in the Excel exports, and searches (`q`) find it. **Deleting a building or an incident is a soft delete** (`b6d2f8a4c1e7`): the row keeps `deleted_at` and `deleted_by` (audit `ra.building_deleted`, `ra.incident_deleted`), and is gone from every list, the map, Monitoring and the pickers; its URL answers 404. A deleted building's ID is never reused, but its name can be (names are unique among the buildings not deleted). The Buildings register (`GET /api/ra/locations?page=…`) sorts by `sort` (`updated_at`, `name`, `code`, `kind`, `province`, `assessments`) and `dir` (`asc`/`desc`), newest change first by default. Only drafts can be deleted by their creator; `ra.manage` can delete any assessment. Submitting and approving send no e-mail yet; the reminders below do, and so do BCM's signer changes and approvals on the signer's behalf (audit log: `ra.signer_changed`, `ra.approved_on_behalf`).
+
+### Reminders, escalation and renewal notices
+
+Like SCCA's (`app/services/ra/reminders.py`, `notifications.py`). `flask ra run-reminders` (Docker Compose runs it every 30 minutes in the `scheduler` service, after the SCCA one; on Windows without Docker, schedule it in Task Scheduler) sends what is due and records each send, so running it twice sends nothing new:
+
+- **Reminders.** A step waiting `reminder_after_days` working days (since the submission, the last approval or its signer was changed) gets a reminder to its signer, then one every `reminder_every_days`. A reminder sent from the BCM board (`POST …/nudge`, `ra.manage`) counts as one. The count and last time are kept on the step (`ra_signoffs.reminders_sent`, `last_reminded_at`) and start over when the assessment is submitted again or returned.
+- **Escalation.** After `escalate_after_days` the signer, everyone with `ra.manage` and the extra addresses get one escalation email (`escalated_at`).
+- **Renewal notices.** The approved RA in force of each active building gets a notice `renewal_notice_days` before its renewal date (default 90, 30 and 7; the due date, else the assessment date plus a year) to its LIC, LICOM and creator, until a new assessment of the building is started; once overdue, an overdue notice every `overdue_repeat_days`, copied to BCM and the extra addresses, until a renewal is approved (`ra_notices`).
+- **Waiting for approval** (`app/services/ra/approvals.py`). A new building or branch, a building to make inactive and a declared incident wait for someone else with `ra.location.approve` (four-eyes). When one starts waiting, every approver but the requester is emailed at once (`ra.approval_notice_sent`). The run then reminds them: a building after `reminder_after_days` working days and every `reminder_every_days`, escalated once to everyone with `ra.manage` and the extra addresses after `escalate_after_days`, inside the sending window; an incident every `incident_reminder_hours` (default 1) and escalated after `incident_escalate_hours` (default 4), **at any hour**. The counts are kept on the record (`approval_reminders_sent`, `approval_reminded_at`, `approval_escalated_at`, cleared by a new request) and every send is RA activity.
+- Emails go out on weekdays inside the sending window (`window_start_hour`–`window_end_hour`, WIB), except the incident reminders, through Administration > Email settings, and stay in the email outbox.
+
+**Task Management** (`app/services/tasks.py`, `GET /api/tasks`, a top-level page at `/tasks` after Location, menu `tasks`, shown with SCCA, RA or RA Branch access; migrations `d1a7c3e9f5b2`, `e8b4d2f6a9c1`) is what waits for someone, **one tab per module by role** (`tabs`): SCCA with `scca.access`, RA HO with `ra.access`, RA Branch with `ra_branch.access`, Location (buildings and incidents waiting for approval) for whoever approves them (`ra.location.approve` or a manage permission); `module=` picks the tab (another falls back to the first). In each tab the module's BCM (`oversees`) sees every task: every SCCA in approval and its renewals (`scca.monitor` or `scca.approval.manage`), every RA HO / RA Branch in sign-off and its renewals (`ra.manage` / `ra_branch.manage`), every building and incident waiting; everyone else sees what waits for them: the SCCA approvals and RA sign-off steps they sign and the renewals of what they are responsible for (an SCCA they created; an RA where they are the LIC, the LICOM or its creator). Each task has its type (`signoff`, `renewal`, `building`, `incident`), level (`ok`, `reminder`, `escalated`, `overdue`, `due_30`, `due_90`), who must act, how long it has waited or how many days are left, and the page where it is done; filters `type`, `level` (stuck, overdue, due) and `q`. Task Management sends **no reminders** (building and incident approvers are the administrators; sign-off reminders follow the reminder rules and the Approval BCM board). `GET /api/tasks/summary` gives each module at a glance for the Home overview.
+
+**RA activity** (`app/services/ra/activity.py`, Administration > Audit log > RA activity, `GET /api/admin/audit/events?kind=ra`): every change is an `ra.*` audit event whose detail names the record (`building`, `building_id`, `code`, `ref_no`, `kind`): a building's details (`ra.building_updated` with the changed `fields`), emergency contacts, occupants, recovery team and call tree (`ra.building_*_saved` with the rows before and after; a save that changes nothing writes nothing), its approval and deletion; an RA created, edited (fields and signers), its ratings (`hazards`), submitted, each step approved, returned, its signer changed, approved on behalf, deleted; incidents declared, approved, rejected, updated, noted, closed, reopened, deleted; approval notices, reminders and escalations; the guidebook and RA configuration. `group` (buildings, assessments, signoff, incidents, approvals, configuration), `building_id` (a building with its RAs and incidents) and `q` (user, building, building ID, RA or incident ref.) filter it. The sign-in and admin view leaves `ra.*` out.
+
+The rules are one row in `ra_settings`, edited in RA configuration > Reminders and escalation (`GET`/`PUT /api/admin/ra-config/settings`); they are live, not part of a version.
+
+### RA configuration
+
+Administration > RA configuration (`/admin/ra-config`, `app/services/ra/admin_config.py`) works like the SCCA configuration. Each kind (RA and RA Branch) has **versions** of its configuration: one `active`, at most one `draft`, the rest `retired` (`ra_formula_versions.status`). A draft starts as a full copy of the active version of its kind; only the draft can be edited, and any edit withdraws a pending publish request. Publishing takes two people: one with `ra.config.manage` requests it, another with `ra.config.publish` approves it, and the previous active version retires. **Assessments keep the version they were created on** (`GET /api/ra/formula?version=<code>`); new ones use the active version.
+
+| Tab | What | Versioned |
+|---|---|---|
+| Versions | Name and notes of the draft; who started, requested and published each version; how many assessments use it | — |
+| Hazards and guides | Hazard groups (name, English label) and the Type of Hazard in each (short and full name), in order; the rating guides of ratings 1–5 per scale; the mitigation strategy examples. Hazard codes are kept (incidents and the guidebook refer to them); a new hazard or group gets the next free code of its kind | Yes |
+| Sign-off steps | Like SCCA's: the steps in approval order (add, remove, reorder), each with its label, title, code, Required, who picks the signer (Chosen, Default, Fixed, the LIC, the LICOM), the roles that may sign and its Excel report box (4 for RA, 3 for RA Branch). The default and fixed signers are picked under the step and saved at once for every version of the kind | Yes (the signers: no) |
+| Statements and notes | Building type description (Building Data Entry), hazards introduction, instructions, the sign-off statement and the CIM note of the Risk Summary, each in Indonesian and English. An empty text uses the default (`services/ra/texts.py`) | Yes |
+| Divisions | The division list (below) | No |
+| Reminders and escalation | The reminder rules (above) | No |
+| Changes | What the version changes against the one it was copied from (`…/diff`) | — |
+
+The risk matrix is not edited here. Every change is in the audit log (`ra.config_draft_started`, `ra.config_changed`, `ra.config_publish_requested`, `ra.config_publish_withdrawn`, `ra.config_published`, `ra.config_discarded`, `ra.signer_default_changed`, `ra.division_*`, `ra.settings_updated`).
+
+### Divisions
+
+The units working in a building are picked from a **division list** (`ra_divisions`: name, MTD band `0-4 hours` … `> 48 hours`, critical rating — the SCCA categories Critical, Very Important, Important, Necessary, Other). A building's unit (`ra_location_occupants.division_id`) takes the division's name and MTD; its critical rating is shown from the division. Renaming a division or changing its MTD in RA configuration updates every building that lists it. Anyone with `ra.edit` can add a division while adding a unit to a building (`POST /api/ra/divisions`; its MTD and rating are set then, once). A division in use can only be made inactive. Units typed before the list existed keep their name until a division is picked.
+
+### Location map and incidents
+
+`/locations/map` in the frontend shows every active head office building and branch that has a map pin (`GET /api/ra/map`), with its latest RA, and measures the straight-line distance between any two places. A pin is set on the location's Map tab.
+
+An **incident** (`ra_crisis_events`) is one of the 33 hazards happening at a point — a location's pin, or coordinates — with an affected radius (50 m to 200 km) and a start time; its reference is `CR-<year>-NNNN`. It shows on the map for everyone until it is closed. Every active pinned location inside the radius, and the incident's own location, is affected. For each, `GET /api/ra/crises/{id}` gives the instructions:
+
+1. The **guidebook** steps for the hazard (the incident guidebook; in the code and API it is the *playbook*): what to do right away, within the first hours, and in recovery (`ra_playbooks`, `ra_playbook_steps`). The module ships starter steps (`migrations/data/ra_crisis_playbook_starter.json`, marked *not reviewed*); BCM replaces them per hazard (`ra.manage`).
+2. The location's own **RA** for that hazard: the latest approved assessment, else the latest one — its residual level, existing mitigation and action plan.
+3. Its **emergency contacts**, **call tree** and **recovery team**.
+4. The **nearest alternate places** outside the affected area, measured from it (three, any kind).
+
+Updating an incident records what changed (hazard, place, radius, start time, description) in `ra_crisis_updates`, with notes anyone with `ra.access` can add; closing and reopening are kept too. Distances are great-circle (haversine), not road distances; the frontend links to Google Maps for directions.
+
+### Reports (Excel and PDF)
+
+`GET /api/ra/assessments/{id}/report.xlsx` and `report.pdf` (`ra.access`; only once the assessment is approved, 409 before) are built by `app/services/ra/reports/` from one `ReportData` (`context.py`), so both always agree:
+
+| Module | Role |
+|---|---|
+| `excel.py` | The official workbook filled in: `templates/ra_head_office_2025_r4.xlsx` (*HO Risk Assessment Location 2025 r4*) or `templates/ra_branch_2025_r4.xlsx` (*Cabang rev4*), with the cell map of each (`LAYOUTS`). LRP (front): building or branch, region, LIC/LICOM, the sign-off statement and boxes (name, designation, date, and "Approved in BCM Tools …" with any comment), five floor-warden slots (more go to "Floor Warden 6 dst"), hospitals, police and fire brigade (several are numbered in one slot), other contacts under the note. LRP(rating): the inputs, mitigation and action plan of every hazard, matched to the template's rows by number, and the risk summary (High / Medium / Low). HO only: RA Report (rebuilt from RA Summary), and the LCP sheets — occupants (Section C), continuity strategy (Section F), recovery team and call tree — whose tables grow or shrink with the location's rows, totals and print area following. The branch workbook has no LCP sheets |
+| `pdf.py` | ReportLab, in the workbook's order: Sections A and B with the sign-off boxes, Section D (gross and residual levels coloured), the risk summary and heat maps (residual only for branches), the location continuity plan (for branches too) and the sign-off history. A header marks an assessment that is not approved yet |
+| `app/services/reports/xlsx_editor.py` | XML-level edits openpyxl can't make without losing drawings and drop-down extensions: write cells, rebuild a block of rows (styles, heights and merges copied from template rows), estimate row heights for wrapped text, drop parts |
+
+Before filling, a copy of each template is cleaned of what belongs to the sample it was saved with: reviewers' comments and their authors, the RA Report pivot cache, the links to other files (their formulas now read this workbook's own sheets, e.g. `[1]Rating Code` → `Rating Code`) and the signature pasted into the sample's sign-off box; the document properties name BCM Tools. Every formula is then re-cached by the shared engine, which reproduces every value saved in both templates (`tests/ra/test_ra_reports.py`). Building a workbook takes about 2 seconds.
+
+### Formula versions
+
+These are the RA configuration versions above. Hazard categories, the 33 hazards, the rating guides (Lampiran Tables 1–3), the risk matrix and the suggested mitigation strategies (Table 4) are stored in `ra_formula_versions` and its child tables. The migration `2026_10_19_0350-5b7e3d2c9a41_seed_ra_formula_2025_r4` loads `migrations/data/ra_formula_v2025_4.json`, extracted from the workbook. Hazards have stable codes (`H01`–`H33`), so "copy from the previous assessment" also works across versions. RA Branch has its own version, `branch-2025-r4`, seeded by `2026_10_20_0310-3fa9b6e0c172_seed_ra_branch_formula_2025_r4` from `migrations/data/ra_formula_branch_v2025_4.json` (the HO hazards and Lampiran tables, which are identical in both workbooks, with the branch short names, instructions, sign-off statement, CIM note and matrix). Each kind has one active version. Hazard groups and hazards are named in English (the migration `b2f7c4e9a1d3` translates the workbooks' Indonesian names, `migrations/data/ra_hazards_en.json`; a name BCM changed is kept). The rating guides and the mitigation examples are in English too (`a4c9e2f7b1d5`, `migrations/data/ra_guides_en.json`, also in the seed files; a text BCM changed is kept). A hazard's existing mitigation measures and action plan take up to 3,000 characters each. Codes are numbered per kind, `V.04`, `V.05`, … (RA and RA Branch can both have V.04; the migration `c5e2b8d4f1a6` renamed `2025-r4` / `branch-2025-r4` to `V.04`); a new draft takes the next number, and its code is edited on Administration > RA configuration > Versions. The admin API takes `?kind=` with a code.
+
+### Tables
+
+| Table | Contents |
+|---|---|
+| `ra_formula_versions` | Code, kind, name, status (draft / active / retired) and active flag, notes, copied from, started / requested / published by and when; instructions, sign-off statement and CIM note (Indonesian and English), hazards introduction, building type description, sign-off role labels and titles (JSON) |
+| `ra_divisions` | The division list: name (unique), MTD band, critical rating, active flag |
+| `ra_settings` | The reminder rules (one row): on/off, first reminder, repeat, escalation, extra addresses, renewal notice days, overdue repeat, sending window |
+| `ra_notices` | Each renewal or overdue notice sent for an approved assessment |
+| `ra_access_rules` | RA configuration > Access scope: who (levels or named users, with validity) may pick, see and generate for which locations (own or picked directorates, kinds, reasons, renewal statuses) |
+| `ra_locations` | Kind, building ID (`code`: `RA-HQ-0001…` head office, `RA-BR-0001…` branches; numbered per kind from `ra_location_counters`, so an ID is never reused), name (unique per kind), address, province, city, district, zip code, organization (directorate, sub directorate, group `org_group`, organization level `org_level`, division, department), region and area (branches, from the region directory), map pin (`latitude`, `longitude`, WGS 84, six decimals, both or neither), active flag |
+| `ra_assessments` | Location, period, `RA-<period>-NNNN` / `RAB-<period>-NNNN` reference, reason for assessment (`annual_review`, `new_building`, `structural_change`), dates, LIC/LICOM, result snapshot (rated count, highest gross and residual level, completed at), sign-off status, current role, submitted / approved / returned (with comment) |
+| `ra_ratings` | One row per hazard: the eleven ratings (0 = N/A, `NULL` = empty), mitigation, action plan (`cim_ref_no` stays in the table but is no longer asked for, returned or printed), computed gross and residual ratings and levels |
+| `ra_signoffs` | One row per role — HO: prepared by (LIC), acknowledged by (unit), reviewed by (Alt. LICOM), acknowledged by (BCM); branch: prepared by (BOSM), approved by (BM), reviewed by (NRSOH) — with the assigned signer (`users`), designation, the approval (time, date, who pressed it, comment) and the reminder clock (reminders sent, last reminded, escalated) |
+| `ra_signoff_events` | Sign-off history: submitted, approved (per role; on the signer's behalf with `for_user_id` and the evidence), returned, signer changed (`reassigned`, from `for_user_id` to `to_user_id`), with user, comment and time |
+| `ra_attachments` | Files kept with an RA: the evidence of an approval on the signer's behalf (checked by content, at most 10 MB) |
+| `ra_location_contacts` | Section B: floor wardens, hospital, police, fire brigade, other |
+| `ra_location_occupants` | Section C (division from the list, floor, directorate, unit name, company, employees, disabled, pregnant and due dates, shift work) and Section F (MTD, BCP yes/no, alternate work location yes/no, remarks) for the same unit |
+| `ra_location_recovery_team` | Team (Location Recovery Team = level 1; Damage Assessment, Emergency Response and Core Support teams = level 2), role, name, mobile, home phone |
+| `ra_location_call_tree` | Level 1–3, caller, contact, division, mobile, home phone |
+| `ra_crisis_events` | `CR-<year>-NNNN`, hazard code, location (optional), point, radius in metres, description, start, open/closed, closed by/at with a note, declared by |
+| `ra_crisis_updates` | Incident history: declared, updated (what changed), note, closed, reopened — user, note, time |
+| `ra_playbooks` / `ra_playbook_steps` | Per hazard code: reviewed flag, who saved it; steps by phase (immediate, stabilise, recover) in order |
+
+### Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/ra/formula` | Active version of a kind (`?kind=branch`; default `head_office`), or `?version=<code>` (the one an assessment was created on): its inputs, sign-off steps (`signoff_steps`), categories, hazards, rating guides, matrix, mitigation examples and texts |
+| `GET` | `/api/ra/building-types` | Head office building and branch, with the description RA configuration gives each |
+| `GET` / `POST` | `/api/ra/divisions` | The active divisions / add one while adding a unit to a building (`ra.edit`) |
+| `POST` | `/api/ra/calculate` | Preview hazard results, issues and warnings without saving (`?kind=`) |
+| `GET` | `/api/ra/map-settings` | Tile server URL, attribution and max zoom for the location maps |
+| `GET` / `POST` | `/api/ra/locations` | List (`kind` — `head_office` by default, `branch`, or `all` for both; `q`, `region`, `active`; `page`/`per_page` to page it, otherwise every match) / create (`kind`, `region` for branches) |
+| `GET` / `PUT` / `DELETE` | `/api/ra/locations/{id}` | Detail with its profile and assessments / update / delete (creator or `ra.manage`; `409` while it has assessments — deactivate it instead) |
+| `GET` | `/api/ra/locations/provinces` | The provinces of the buildings (`kind=all`, `head_office` or `branch`), for the Buildings filter; `GET /api/ra/locations?province=` filters by one |
+| `POST` | `/api/ra/locations/{id}/approve`, `/reject` | Approve (optional `note`) or reject (`note` required) a new building or its deactivation that someone else asked for (`ra.location.approve`). A new building is `pending` until then; making one inactive (`PUT` with `is_active: false`) only asks |
+| `POST` | `/api/ra/locations/{id}/withdraw`, `/resubmit` | Withdraw a deactivation request (who asked, or an approver) / submit a rejected new building again (`ra.edit`) |
+| `PUT` | `/api/ra/locations/{id}/contacts` | Replace the emergency contacts (every field required: name, phone, and a floor warden's group and floor or another contact's address) |
+| `PUT` | `/api/ra/locations/{id}/occupants` | Replace the occupants and their continuity strategy (Sections C and F); disabled and pregnant counts can't exceed employees |
+| `PUT` | `/api/ra/locations/{id}/recovery-team` | Replace the recovery team (all but the home phone required) |
+| `PUT` | `/api/ra/locations/{id}/call-tree` | Replace the call tree (all but the home phone required) |
+| `GET` | `/api/ra/assessments` | Paginated list of a kind; filters `q` (location or reference), `location_id`, `year`, `level` (highest residual), `status`, `awaiting=me`, `mine=1` (created by me) |
+| `POST` | `/api/ra/assessments` | Create, on the formula of the location's kind; one per location and period (a Structural change may follow once that period's RA is final, `f8b2d6e4a9c3` dropped the unique key); LIC/LICOM required unless `copy_from_id` copies them with the ratings, mitigation and action plans |
+| `GET` / `PUT` / `DELETE` | `/api/ra/assessments/{id}` | Full assessment with summary and heat maps / header, LIC/LICOM and signers (draft only) / delete (creator while a draft, or `ra.manage`) |
+| `PUT` | `/api/ra/assessments/{id}/ratings` | Save hazard ratings (only the fields sent), then recompute. Draft only |
+| `POST` | `/api/ra/assessments/{id}/submit` | Submit a complete draft with every signer assigned |
+| `POST` | `/api/ra/assessments/{id}/approve` | Approve the current step (its signer or `ra.manage`) |
+| `POST` | `/api/ra/assessments/{id}/return` | Back to draft with a comment (current signer or `ra.manage`) |
+| `POST` | `/api/ra/assessments/{id}/nudge` | Email the waiting signer a reminder now (`ra.manage`, BCM board) |
+| `POST` | `/api/ra/assessments/{id}/change-signer` | Give the waiting step to another signer, with a reason (`ra.manage`, BCM board) |
+| `POST` | `/api/ra/assessments/{id}/approve-on-behalf` | Approve the waiting step for its signer, with a reason and the evidence (multipart; `ra.manage`) |
+| `GET` | `/api/ra/assessments/{id}/attachments/{attachment_id}` | Download the evidence of an approval on the signer's behalf |
+| `GET` | `/api/ra/monitoring/overview` | Monitoring cards and charts (`kind`, `q`, `region`, `level`, `state`) |
+| `GET` | `/api/ra/monitoring/renewals`, `/register` | Locations with their RA in force, renewal date and open RA (same filters, paginated; renewals with `counts` per bucket) |
+| `GET` | `/api/ra/monitoring/bottlenecks` | RAs in sign-off by working days waiting (`kind`, `q`, `step`, paginated) |
+| `GET` | `/api/ra/monitoring/regions` | The branch regions, for the filter |
+| `GET` | `/api/ra/monitoring/org-values` · `/location-ras` (`.xlsx`) | The org filters; List > RA(s) of one location |
+| `POST` | `/api/ra/monitoring/renewals/generate` | Generate annual review for one or many last final RAs (`ra.edit` / `ra_branch.edit`) |
+| `GET` | `/api/ra/org-values` · `/api/ra/locations/scope` | A building's organization values; the locations the access scope opens for a reason |
+| `GET`, `POST`, `PUT`, `DELETE` | `/api/admin/ra-config/access-rules` (`/{id}`, `/check`) | RA access scope rules (`ra.config.view`; changes `ra.config.manage`) |
+| `GET` | `/api/ra/regions` | The region directory (regions with their heads and areas), for a branch's Region and Area |
+| `GET` | `/api/ra/approvals/inbox`, `/upcoming`, `/history` | My steps waiting, the ones coming to me, my own actions (`kind`, `action` for history, paginated) |
+| `GET` | `/api/ra/approvals/board` | Every RA in sign-off (`ra.manage`; `kind`, `step`, paginated) |
+| `GET` | `/api/ra/assessments/{id}/report.xlsx`, `report.pdf` | The filled official workbook or the PDF report (see *Reports*) |
+| `GET` | `/api/ra/map` | Every active pinned building and branch with its latest RA, the open incidents, and how many locations have no pin |
+| `GET` / `POST` | `/api/ra/crises` | Incident history (`status`: pending, open, closed, rejected; `q`, paginated) / declare an incident (`ra.crisis.declare`); it is `pending` until someone else approves it |
+| `POST` | `/api/ra/crises/{id}/approve`, `/reject` | Approve (it opens) or reject with a reason an incident someone else declared (`ra.location.approve`) |
+| `GET` / `PUT` / `DELETE` | `/api/ra/crises/{id}` | The incident with instructions per affected place / update an open one / delete one declared by mistake (`ra.manage`) |
+| `POST` | `/api/ra/crises/{id}/notes`, `/close`, `/reopen` | Add an update (`ra.access`) / close / reopen (`ra.crisis.declare`) |
+| `GET` | `/api/ra/playbook` | The incident guidebook: every hazard with its steps |
+| `PUT` | `/api/ra/playbook/{code}` | Replace one hazard's steps (`ra.manage`) |
+| `GET` / `POST` | `/api/admin/ra-config/versions` | RA configuration versions of both kinds (`ra.config.view`) / start the draft of a kind (`ra.config.manage`) |
+| `GET` / `PATCH` / `DELETE` | `/api/admin/ra-config/versions/{code}` | One version (`?kind=` when both kinds have the code) with what blocks its publish and what the user can do / change the draft's code (e.g. `V.05`), name and notes / discard it |
+| `PUT` | `/api/admin/ra-config/versions/{code}/hazards`, `/guides`, `/mitigation-examples`, `/steps`, `/texts` | Edit the draft (`ra.config.manage`) |
+| `GET` / `PUT` | `/api/admin/ra-config/signers?kind=`, `/signers/{step_code}?kind=` | The default and fixed steps of the kind's active and draft versions with their live signer (`ra.config.view`) / pick or clear one (`ra.config.manage`; logged as `ra.signer_default_changed`) |
+| `GET` | `/api/admin/ra-config/versions/{code}/diff` | Changes against the version it was copied from (`?against=`) |
+| `POST` | `/api/admin/ra-config/versions/{code}/request-publish`, `/withdraw-request`, `/publish` | The four-eyes publish (`ra.config.manage`, then `ra.config.publish` by someone else) |
+| `GET` / `POST` | `/api/admin/ra-config/divisions` | Every division with how many building units use it / add one |
+| `PATCH` / `DELETE` | `/api/admin/ra-config/divisions/{id}` | Change (the buildings' units follow) / delete one nobody uses |
+| `GET` / `PUT` | `/api/admin/ra-config/settings` | The reminder rules |
 
 ## Database and migrations
 
 Models use Flask-SQLAlchemy (`from app.extensions import db`). Schema changes are managed with Alembic through Flask-Migrate.
 
+### Connect with DBeaver (local)
+
+The Compose MySQL is published on the host at port `3307` (or `MYSQL_HOST_PORT`). Start it with `docker compose up -d`, then in DBeaver:
+
+1. *Database → New Database Connection → MySQL → Next*.
+2. *Main* tab:
+
+   | Field | Value |
+   |---|---|
+   | Server Host | `localhost` |
+   | Port | `3307` (or your `MYSQL_HOST_PORT`) |
+   | Database | `bcm` |
+   | Username / Password | `bcm` / `bcm` (admin: `root` / `root`) |
+
+3. *Driver properties* tab: set `allowPublicKeyRetrieval` = `true` and `useSSL` = `false` (MySQL 8.4 requires these for a non-TLS local connection).
+4. *Test Connection* (download the driver if prompted) → *Finish*.
+5. Browse *bcm → Databases → bcm → Tables*. `users` holds signed-in users (filled at sign-in); don't edit `alembic_version`.
+
+If another MySQL or MariaDB on your machine already uses the port, DBeaver connects to that server instead and fails with ``Access denied for user 'bcm'@'localhost'``. Check with:
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort 3307 | ForEach-Object { Get-Process -Id $_.OwningProcess }
+```
+
+If anything other than `com.docker.backend`/`wslrelay` is listed, pick a free port by adding `MYSQL_HOST_PORT=3308` to `.env`, run `docker compose up -d`, and use that port in DBeaver. The backend container is unaffected; it reaches MySQL on the internal Docker network.
+
+These credentials exist only in the local Compose stack. Azure MySQL is private (VNet only); connect to it from a machine inside the VNet with TLS required.
+
 ### Create a migration
 
-1. Add or change a model, e.g. in `app/models.py`, and make sure it is imported when the app starts (import it in `app/__init__.py`).
+1. Add or change a model in `app/models/` (e.g. `app/models/plan.py`) and import that module in `app/models/__init__.py` so it is loaded at startup.
 2. Generate the revision against your local database:
 
    ```powershell
@@ -353,15 +1075,17 @@ The test suite needs no external services:
 
 - Database: in-memory SQLite (`DATABASE_URL=sqlite://`).
 - Sessions: in-memory cachelib instead of Redis.
-- Graph: HTTP mocked with `respx`.
+- SMTP: the `outbox` fixture replaces `mail.transport` and collects the messages.
 
-Test a signed-in request by writing to the session directly:
+Test a signed-in request with `sign_in`, which creates the user with the given roles and puts them in the session (with the CSRF header):
 
 ```python
-def test_something(client):
-    with client.session_transaction() as session:
-        session["user"] = {"id": "u1", "name": "Test", "email": "t@example.com", "roles": ["BCM.Admin"]}
-    assert client.get("/api/me").status_code == 200
+from tests.conftest import ALAN, sign_in
+
+
+def test_viewers_cannot_create(app, client):
+    sign_in(client, ALAN, roles=["viewer"])
+    assert client.post("/api/scca/assessments", json={}).status_code == 403
 ```
 
 ## Docker images
@@ -391,101 +1115,18 @@ docker build --target prod --build-arg APP_VERSION=$(git rev-parse HEAD) -t bcm-
 
 ## CI/CD
 
-```mermaid
-flowchart LR
-    PR["Pull request"] --> CI["CI: lint, tests, prod image check"]
-    Main["Push to main"] --> CI2["CI"] --> Build["Build + push bcm-backend:SHA to ACR"]
-    Build --> Dev["Deploy dev"] --> Test["Deploy test (approval)"] --> Prod["Deploy prod (approval)"]
-```
+Pull requests, DEV and PROD deploys and rollbacks run in GitHub Actions; the backend goes to the on-premises DEV and PROD servers through a self-hosted runner on each, the frontend to Vercel. **Setup and day-to-day use: [docs/ci-cd.md](docs/ci-cd.md).** (The earlier Azure workflows were removed on 4 Nov 2026.)
 
-| Workflow | Trigger | What it does |
-|---|---|---|
-| `ci.yml` | Pull requests; called by `deploy.yml` | `ruff check`, `ruff format --check`, `pytest`; then starts the **prod** image with MySQL and Redis and checks `/api/health` and `/api/health/ready` |
-| `deploy.yml` | Push to `main`, manual | Runs CI, builds the image once, tagged with the commit SHA, pushes to ACR, then promotes the **same image** through `dev`, `test`, `prod` |
-| `deploy-env.yml` | Called per environment | Points the App Service at the new image, then polls `BACKEND_URL/api/health` until it reports the new SHA and checks readiness |
+| Workflow | When | What it does |
+| --- | --- | --- |
+| `ci.yml` | Pull requests into DEV-BCMTOOLS / PROD-BCMTOOLS; called by the deploys | `lint`, `test`, `migrations` (empty MySQL 8.4, one head, `flask db check`), `image` (prod image healthy with MySQL and Redis), `security` (pip-audit), `secrets` (gitleaks) |
+| `deploy-dev.yml` | Merge into DEV-BCMTOOLS, manual | CI, image `ghcr.io/<owner>/bcm-backend:<sha>` built once (SBOM, provenance), deployed to the DEV server, status `deploy-dev` |
+| `deploy-prod.yml` | Merge into PROD-BCMTOOLS, manual | `scripts/ci/prod-gate.sh` (approver, release window, same files green on DEV), CI, the DEV image on the PROD server, tag `vYYYY.MM.DD` + release |
+| `deploy-server.yml` | Called by the three above | `scripts/server/deploy.sh` on the server's runner (`bcm-dev` / `bcm-prod`) |
+| `rollback.yml` | Manual | The previous (or given) image on DEV or PROD, no migration |
+| `codeql.yml` | Pull requests, weekly | Code scanning |
 
-Branching is trunk-based: short-lived feature branches, pull requests into `main`, protected `main`.
-
-### GitHub configuration
-
-Authentication to Azure uses OpenID Connect (federated credentials) — no Azure secrets are stored in GitHub.
-
-**Repository variables** (*Settings → Secrets and variables → Actions → Variables*):
-
-| Variable | Example | Purpose |
-|---|---|---|
-| `AZURE_TENANT_ID` | | Tenant of the deployment identity |
-| `AZURE_SUBSCRIPTION_ID` | | Subscription containing the resources |
-| `AZURE_CLIENT_ID` | | Identity used by the **build** job to push to ACR |
-| `ACR_NAME` | `bcmacr` | Container registry name (without `.azurecr.io`) |
-| `DEPLOY_RUNNER` | `bcm-vnet` | Label of the self-hosted runner inside the VNet. Leave empty to use `ubuntu-latest` (only works if ACR and App Service are reachable publicly) |
-
-**Environments** `dev`, `test`, `prod` (*Settings → Environments*), each with:
-
-| Variable | Example | Purpose |
-|---|---|---|
-| `AZURE_CLIENT_ID` | | Deployment identity for this environment (overrides the repository value) |
-| `BACKEND_APP_NAME` | `bcm-api-dev` | App Service name |
-| `BACKEND_URL` | `https://bcm-api-dev.azurewebsites.net` | Backend URL reachable **from the runner**, used for the post-deploy health check. Leave empty to skip the check |
-
-Protection rules: require reviewers on `test` and `prod`; restrict `prod` to the `main` branch.
-
-### Self-hosted runner
-
-Because the backend, ACR and MySQL sit behind private endpoints, GitHub-hosted runners can't reach them. Register a self-hosted runner (preferably at the organization level, so the frontend repository can share it) on a VM inside the VNet with Docker, Azure CLI and `curl` installed, and set `DEPLOY_RUNNER` to its label.
-
-## Azure setup
-
-Per environment (`dev`, `test`, `prod`):
-
-| Resource | Notes |
-|---|---|
-| App Service (Linux, container) | e.g. `bcm-api-<env>`. VNet integration for outbound; private endpoint for inbound; public access disabled. |
-| Azure Database for MySQL Flexible Server 8.x | Private access (VNet). TLS required. |
-| Azure Cache for Redis | Private endpoint; TLS port 6380. |
-| Key Vault | Holds `SECRET_KEY`, `DB_PASSWORD`, `ENTRA_CLIENT_SECRET`, Redis key. |
-| Application Insights | Optional, for logs and metrics. |
-
-Shared: one Azure Container Registry (private endpoint) for both repositories.
-
-### App Service settings
-
-| Setting | Value |
-|---|---|
-| `WEBSITES_PORT` | `8000` |
-| `APP_ENV` | `dev` / `test` / `prod` |
-| `PUBLIC_BASE_URL` | Frontend URL for that environment |
-| `RUN_MIGRATIONS` | `true` |
-| `DB_HOST`, `DB_NAME`, `DB_USER` | |
-| `DB_SSL_CA` | `/etc/ssl/certs/ca-certificates.crt` |
-| `SECRET_KEY`, `DB_PASSWORD`, `REDIS_URL`, `ENTRA_CLIENT_SECRET` | Key Vault references: `@Microsoft.KeyVault(SecretUri=https://<vault>.vault.azure.net/secrets/<name>/)` |
-| `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` | |
-
-Also:
-
-- Give the App Service a **managed identity** with *Key Vault Secrets User* on the vault and *AcrPull* on the registry, and enable "use managed identity for ACR pull" (`acrUseManagedIdentityCreds`).
-- Set the App Service **health check path** to `/api/health`.
-- Run at least 2 instances in `prod`.
-
-### App registration (Entra ID)
-
-Create one app registration per environment (plus one for local development):
-
-1. *Authentication → Web* redirect URI: `<PUBLIC_BASE_URL>/auth/callback` (local: `http://localhost:3000/auth/callback`). Front-channel logout URL is optional.
-2. *Certificates & secrets*: create a client secret; store it in Key Vault. Track its expiry.
-3. *API permissions*: add the delegated Graph permissions listed under [Permissions](#permissions) and **grant admin consent**.
-4. *App roles*: define roles such as `BCM.Admin`, `BCM.Coordinator`, `BCM.Viewer` (allowed member types: users/groups).
-5. *Enterprise applications → <app> → Users and groups*: assign groups to roles. Optionally set *Assignment required* so only assigned users can sign in.
-
-### Deployment identity (GitHub → Azure)
-
-For each environment create a user-assigned managed identity (or app registration) with a **federated credential**:
-
-- Issuer: `https://token.actions.githubusercontent.com`
-- Subject: `repo:<org>/<backend-repo>:environment:<env>` (and `repo:<org>/<backend-repo>:ref:refs/heads/main` for the build identity)
-- Audience: `api://AzureADTokenExchange`
-
-Grant it *AcrPush* on the registry (build identity) and *Website Contributor* on the App Service (environment identities). Put its client ID in the matching `AZURE_CLIENT_ID` variable.
+`scripts/server/deploy.sh` backs up the database, migrates once, restarts `deploy/compose.server.yaml` on the new tag, waits for `/api/health` to report it and `/api/health/ready`, and starts the previous tag again when that fails. `scripts/github/apply-settings.sh` sets the branch rules, variables and secrets of both repos.
 
 ## Compatibility with the frontend
 
@@ -500,12 +1141,22 @@ The frontend and backend deploy independently, so at any moment production may r
 | Symptom | Cause and fix |
 |---|---|
 | Container exits immediately with `set: Illegal option -` | `docker-entrypoint.sh` has Windows (CRLF) line endings. `.gitattributes` keeps files LF in git; if your editor converted it, re-save it with LF line endings. |
+| `ports are not available ... 8000` (`bind: An attempt was made to access a socket in a way forbidden by its access permissions`) | Windows reserved port 8000 (WinNAT/Hyper-V excluded range; check with `netsh interface ipv4 show excludedportrange protocol=tcp`) or another program uses it. Add `BACKEND_HOST_PORT=8001` (any free port) to `backend/.env` **and** `frontend/.env`, then `docker compose up -d` in both repos. Or, as Administrator, `net stop winnat; net start winnat`. |
 | `ports are not available ... 3306` | A local MySQL already uses 3306. The stack defaults to host port 3307; override with `$env:MYSQL_HOST_PORT = "3308"`. |
-| `RuntimeError: Missing required environment variable: X` | Set `X`. In `dev`/`test`/`prod` the Entra variables are mandatory. |
-| Sign-in fails with `AADSTS50011` (redirect URI mismatch) | The app registration's redirect URI must exactly equal `PUBLIC_BASE_URL + /auth/callback`. |
-| Sign-in fails with `AADSTS65001` (consent required) | Admin consent hasn't been granted for `User.Read.All` / `GroupMember.Read.All`. |
-| Redirected to `/login?error=signin_failed` | See the backend logs (`Sign-in failed: ...`). A common cause is opening the backend on port 8000 directly instead of through the frontend on 3000, so the session cookie doesn't match. |
+| DBeaver: ``Access denied for user 'bcm'@'localhost'`` | A local MySQL/MariaDB is listening on the same port, so DBeaver reached it instead of the container. Set `MYSQL_HOST_PORT=3308` in `.env`, `docker compose up -d`, and connect on 3308. See [Connect with DBeaver](#connect-with-dbeaver-local). |
+| DBeaver: `Public Key Retrieval is not allowed` | Set driver property `allowPublicKeyRetrieval=true` (and `useSSL=false`). |
+| `RuntimeError: Missing required environment variable: X` | Set `X`. In `dev`/`test`/`prod` `SETTINGS_ENCRYPTION_KEY` is mandatory. |
+| Lost the first administrator's temporary password | `docker compose exec backend flask users set-password alanalkalifa77@gmail.com` (prompts for a new temporary password). |
+| `Invalid ID or password` for a user from the Entra ID era | They have no password yet. In **Administration > Users** use *Send invitation again*, or set a temporary password. |
+| `Account locked` | 5 wrong passwords: wait 15 minutes, or an Administrator uses *Unlock*. |
+| Every write returns `403 csrf_failed` | The page has an old session. Reload it; if it persists, check the proxy passes the `X-CSRF-Token` header. |
+| Test email fails with `535 Username and Password not accepted` | Gmail needs an **app password** (Google Account > Security > 2-Step Verification > App passwords), not the account password. |
+| Emails stay `failed` with `Email is off: no SMTP provider is active` | In **Administration > Email settings**, choose **Use this provider** on a provider, then *Send again* in the outbox. |
+| Resend test fails with `535` or `Invalid API key` | The username must be `resend` and the password the API key (`re_…`) with Sending access. |
+| Resend test fails with `450`/`550` about the domain or sender | The from address must be on a domain verified in Resend (e.g. `noreply@bemlanja.com`). |
+| Test fails with `Name or service not known` or a timeout | The server can't reach the SMTP host: allow outbound `smtp.resend.com:465` (or `smtp.gmail.com:587`) through the firewall or proxy. |
+| Times in the audit log or outbox are 7 hours off | The database connection isn't in UTC. It is set on connect; if you connect through a proxy that drops it, set the MySQL server's `time_zone` to `+00:00`. |
+| `The stored secret cannot be decrypted with this key` | `SETTINGS_ENCRYPTION_KEY` changed. Run `flask settings rotate-key` with the old key, or enter the SMTP passwords and API keys again. |
 | Every API call returns 401 after sign-in in Azure | The cookie is `Secure`; the site must be served over HTTPS. Also check Redis is reachable (sessions live there). |
 | `/api/health/ready` returns 500 in Azure | MySQL unreachable or TLS misconfigured. Check `DB_SSL_CA`, the private DNS zone, and the firewall/VNet rules. |
-| Graph returns 403 | Missing permission or consent for that endpoint, or the user lacks access to the resource. |
-| Roles missing in `/api/me` | The user isn't assigned an app role (directly or via group). Roles refresh at next sign-in. |
+| A user sees only Home | They have no role. Give them one in **Administration > Users**; it applies on their next click. |

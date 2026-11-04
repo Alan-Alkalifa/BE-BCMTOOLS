@@ -1,0 +1,786 @@
+"""RA Monitoring and the Approval lists, for RA (head office) and RA Branch alike.
+
+Monitoring works per location: its latest **approved** RA (the one in force), when that RA is
+due for renewal, and the RA being worked on now (a draft or one in sign-off). Approval works
+per assessment in sign-off: whose step it is and how long it has waited (working days, WIB).
+
+As SCCA's: BCM and management (`ra.monitor`, `ra.manage`, or the RA Branch ones) see every RA
+of the side; everyone else sees the RAs they make, are the LIC or LICOM of or sign, and Renewals
+also shows the locations their access scope opens (`Filters.locations` / `Filters.assessments`,
+set by the API from services/ra/scope.py). The lists are read-only.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from io import BytesIO
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+
+from ...extensions import db
+from ...models import RaAssessment, RaLocation, RaSettings, RaSignoffEvent, User
+from ...models.ra import LEVELS, REASONS
+from ..common import add_years
+from ..scca.workdays import local_today, now_utc, working_days_between
+from . import signoff, texts
+from .formula import active_version
+from .texts import role_title
+
+ORG_FIELDS = ("directorate", "sub_directorate", "org_group", "division", "department")
+ORG_LABELS = {
+    "directorate": "Directorate",
+    "sub_directorate": "Sub Directorate",
+    "org_group": "Group",
+    "division": "Division",
+    "department": "Department",
+}
+RENEWAL_WINDOW_DAYS = 90
+SOON_DAYS = 30
+OPEN_STATUSES = ("draft", "in_signoff")
+
+
+@dataclass(frozen=True)
+class Filters:
+    kind: str
+    q: str | None = None
+    region: str | None = None
+    level: str | None = None  # highest residual of the RA in force, or "none" (not rated)
+    state: str | None = None  # approved | draft | in_signoff | none (never approved)
+    date_from: date | None = None  # assessment date on or after
+    date_to: date | None = None  # assessment date on or before
+    reason: str | None = None  # of the RA in force or the one being worked on
+    ids: tuple[int, ...] | None = None  # only these buildings (the List tab's ticked rows)
+    # The location's organization (the HR fields of the user master), as SCCA's org filters.
+    directorate: str | None = None
+    sub_directorate: str | None = None
+    org_group: str | None = None
+    division: str | None = None
+    department: str | None = None
+    # What this user may see; None means everything of the side (BCM and management).
+    locations: frozenset[int] | None = None
+    assessments: frozenset[int] | None = None
+
+    def org(self) -> dict[str, str]:
+        return {name: value for name in ORG_FIELDS if (value := getattr(self, name))}
+
+    def describe(self) -> str:
+        """The filters in words, for the top of an Excel export."""
+        parts = []
+        if self.date_from or self.date_to:
+            parts.append(f"Assessment date {self.date_from or '…'} to {self.date_to or '…'}")
+        if self.region:
+            parts.append(f"Region {self.region}")
+        for name, value in self.org().items():
+            parts.append(f"{ORG_LABELS[name]} {value}")
+        if self.level:
+            parts.append(f"Level {self.level}")
+        if self.state:
+            parts.append(f"Status {self.state}")
+        if self.reason:
+            parts.append(f"Reason {REASONS.get(self.reason, self.reason)}")
+        if self.q:
+            parts.append(f'Search "{self.q}"')
+        if self.ids:
+            parts.append(f"{len(self.ids)} selected")
+        return "; ".join(parts) or "No filters"
+
+
+@dataclass
+class LocationRow:
+    location: RaLocation
+    approved: RaAssessment | None
+    open: RaAssessment | None
+    count: int
+    renewal_date: date | None = None
+    days_left: int | None = None
+    bucket: str | None = None  # overdue | due_30 | due_90 | later
+
+
+@dataclass
+class SignoffRow:
+    assessment: RaAssessment
+    role: str
+    signer: User | None
+    waiting_since: datetime | None
+    working_days_waiting: int
+    working_days_in_signoff: int
+    later_roles: list[str] = field(default_factory=list)
+    # Escalation tracking
+    reminders_sent: int = 0
+    escalated_at: datetime | None = None
+    level: str = "ok"  # ok | reminder | escalated
+
+
+@dataclass
+class RaStepAverage:
+    step: str
+    step_title: str | None
+    approvals: int
+    average_working_days: float | None
+
+
+def renewal_date(assessment: RaAssessment) -> date | None:
+    if assessment.due_date:
+        return assessment.due_date
+    return add_years(assessment.assessment_date, 1) if assessment.assessment_date else None
+
+
+def _bucket(days_left: int) -> str:
+    if days_left < 0:
+        return "overdue"
+    if days_left <= SOON_DAYS:
+        return "due_30"
+    if days_left <= RENEWAL_WINDOW_DAYS:
+        return "due_90"
+    return "later"
+
+
+def _newest_first(rows):
+    return sorted(rows, key=lambda row: (row.period_year, row.id), reverse=True)
+
+
+def _matches_period(assessment: RaAssessment | None, filters: Filters) -> bool:
+    """Check if an assessment matches the period filters (date_from, date_to)."""
+    if assessment is None:
+        return True
+    assessment_date = assessment.assessment_date
+    if assessment_date is None:
+        return True
+    if filters.date_from and assessment_date < filters.date_from:
+        return False
+    if filters.date_to and assessment_date > filters.date_to:
+        return False
+    return True
+
+
+def _matches(row: LocationRow, filters: Filters) -> bool:
+    if filters.level:
+        level = row.approved.highest_residual_level if row.approved else None
+        if filters.level == "none" and level is not None:
+            return False
+        if filters.level in LEVELS and level != filters.level:
+            return False
+    if filters.state == "approved" and row.approved is None:
+        return False
+    if filters.state in OPEN_STATUSES and (row.open is None or row.open.status != filters.state):
+        return False
+    if filters.state == "none" and row.approved is not None:
+        return False
+    if filters.reason and filters.reason not in {
+        row.approved.reason if row.approved else None,
+        row.open.reason if row.open else None,
+    }:
+        return False
+    # Period matching: check both approved and open assessments
+    if not _matches_period(row.approved, filters):
+        return False
+    if not _matches_period(row.open, filters):
+        return False
+    return True
+
+
+def location_rows(filters: Filters, today: date | None = None) -> list[LocationRow]:
+    """Every active location of the kind with its RA in force and the RA being worked on."""
+    today = today or local_today()
+    query = db.select(RaLocation).where(
+        RaLocation.kind == filters.kind,
+        RaLocation.is_active.is_(True),
+        RaLocation.deleted_at.is_(None),
+    )
+    if filters.q:
+        term = f"%{filters.q}%"
+        query = query.where(
+            RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
+            | RaLocation.region.ilike(term)
+            | RaLocation.area.ilike(term)
+            | RaLocation.address.ilike(term)
+        )
+    if filters.region:
+        query = query.where(RaLocation.region == filters.region)
+    for name, value in filters.org().items():
+        query = query.where(getattr(RaLocation, name) == value)
+    if filters.ids:
+        query = query.where(RaLocation.id.in_(filters.ids))
+    if filters.locations is not None:
+        query = query.where(RaLocation.id.in_(filters.locations or [0]))
+    rows = []
+    for location in db.session.scalars(query.order_by(RaLocation.name)):
+        assessments = _newest_first(location.assessments)
+        approved = next((row for row in assessments if row.status == "approved"), None)
+        open_ = next((row for row in assessments if row.status in OPEN_STATUSES), None)
+        row = LocationRow(location, approved, open_, len(assessments))
+        if approved is not None:
+            row.renewal_date = renewal_date(approved)
+            if row.renewal_date is not None:
+                row.days_left = (row.renewal_date - today).days
+                row.bucket = _bucket(row.days_left)
+        rows.append(row)
+    return [row for row in rows if _matches(row, filters)]
+
+
+def overview(filters: Filters, today: date | None = None) -> dict:
+    today = today or local_today()
+    rows = location_rows(filters, today)
+    ids = [row.location.id for row in rows]
+    statuses = dict.fromkeys(OPEN_STATUSES, 0)
+    if ids:
+        counts = db.session.execute(
+            db.select(RaAssessment.status, db.func.count())
+            .where(RaAssessment.location_id.in_(ids), RaAssessment.status.in_(OPEN_STATUSES))
+            .group_by(RaAssessment.status)
+        )
+        statuses.update(dict(counts.all()))
+    by_level = {level: 0 for level in (*reversed(LEVELS), "none")}
+    for row in rows:
+        if row.approved is not None:
+            by_level[row.approved.highest_residual_level or "none"] += 1
+    stuck = bottlenecks(
+        filters.kind,
+        filters.q,
+        date_from=filters.date_from,
+        date_to=filters.date_to,
+        filters=filters,
+    )
+    return {
+        "cards": {
+            "locations": len(rows),
+            "assessed": sum(1 for row in rows if row.approved is not None),
+            "not_assessed": sum(1 for row in rows if row.approved is None),
+            "drafts": statuses["draft"],
+            "in_signoff": statuses["in_signoff"],
+            "overdue_renewals": sum(1 for row in rows if row.bucket == "overdue"),
+            "due_in_90_days": sum(1 for row in rows if row.bucket in ("due_30", "due_90")),
+            "high_residual": by_level["High"],
+            "stuck_approvals": sum(1 for row in stuck if row.level == "escalated"),
+        },
+        "by_level": [{"level": level, "locations": count} for level, count in by_level.items()],
+        "approved_per_month": _approved_per_month(ids, today),
+    }
+
+
+def _approved_per_month(location_ids: list[int], today: date) -> list[dict]:
+    """The last 12 months, oldest first, with the RAs approved in each."""
+    months = []
+    year, month = today.year, today.month
+    for _ in range(12):
+        months.append(f"{year:04d}-{month:02d}")
+        year, month = (year, month - 1) if month > 1 else (year - 1, 12)
+    months.reverse()
+    counts = dict.fromkeys(months, 0)
+    if location_ids:
+        start = datetime(int(months[0][:4]), int(months[0][5:]), 1) - timedelta(hours=7)
+        for (approved_at,) in db.session.execute(
+            db.select(RaAssessment.approved_at).where(
+                RaAssessment.location_id.in_(location_ids),
+                RaAssessment.status == "approved",
+                RaAssessment.approved_at >= start,
+            )
+        ):
+            key = (approved_at + timedelta(hours=7)).strftime("%Y-%m")
+            if key in counts:
+                counts[key] += 1
+    return [{"month": key, "assessments": value} for key, value in counts.items()]
+
+
+def renewals(filters: Filters, today: date | None = None) -> tuple[list[LocationRow], dict]:
+    """Locations whose RA in force is overdue or due within 90 days, soonest first."""
+    today = today or local_today()
+    rows = [
+        row
+        for row in location_rows(filters, today)
+        if row.bucket in ("overdue", "due_30", "due_90")
+    ]
+    rows.sort(key=lambda row: (row.renewal_date, row.location.name))
+    counts = {bucket: sum(1 for row in rows if row.bucket == bucket) for bucket in
+              ("overdue", "due_30", "due_90")}  # fmt: skip
+    return rows, counts
+
+
+def _signoff_row(assessment: RaAssessment, now: datetime) -> SignoffRow:
+    role = assessment.current_signoff_role
+    current = next((row for row in assessment.signoffs if row.role == role), None)
+    # The step waits since the last approval, or since its signer was changed.
+    starts = [
+        event.created_at
+        for event in assessment.signoff_events
+        if event.action in ("approved", "reassigned") and assessment.submitted_at
+        and event.created_at >= assessment.submitted_at
+    ]  # fmt: skip
+    since = max(starts) if starts else assessment.submitted_at
+    order = signoff.signing_order(assessment)
+    later = list(order[order.index(role) + 1 :]) if role in order else []
+
+    working_days_waiting = working_days_between(since, now)
+    working_days_in_signoff = working_days_between(assessment.submitted_at, now)
+
+    # Determine escalation level
+    settings = db.session.scalars(db.select(RaSettings)).first()
+    remind_after = settings.reminder_after_days if settings else 3
+    escalate_after = settings.escalate_after_days if settings else 7
+    reminders_sent = current.reminders_sent if current else 0
+    escalated_at = current.escalated_at if current else None
+
+    if working_days_waiting >= escalate_after:
+        level = "escalated"
+    elif working_days_waiting >= remind_after:
+        level = "reminder"
+    else:
+        level = "ok"
+
+    return SignoffRow(
+        assessment=assessment,
+        role=role,
+        signer=current.signer if current else None,
+        waiting_since=since,
+        working_days_waiting=working_days_waiting,
+        working_days_in_signoff=working_days_in_signoff,
+        later_roles=later,
+        reminders_sent=reminders_sent,
+        escalated_at=escalated_at,
+        level=level,
+    )
+
+
+def _in_signoff(
+    kind: str,
+    q: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    filters: Filters | None = None,
+):
+    query = (
+        db.select(RaAssessment)
+        .join(RaAssessment.location)
+        .where(RaLocation.kind == kind, RaAssessment.status == "in_signoff")
+    )
+    if filters is not None:
+        for name, value in filters.org().items():
+            query = query.where(getattr(RaLocation, name) == value)
+        if filters.region:
+            query = query.where(RaLocation.region == filters.region)
+        if filters.assessments is not None:
+            query = query.where(RaAssessment.id.in_(filters.assessments or [0]))
+    if q:
+        term = f"%{q}%"
+        query = query.where(
+            RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
+            | RaAssessment.ref_no.ilike(term)
+        )
+    if date_from:
+        query = query.where(RaAssessment.assessment_date >= date_from)
+    if date_to:
+        query = query.where(RaAssessment.assessment_date <= date_to)
+    return list(db.session.scalars(query))
+
+
+def bottlenecks(
+    kind: str,
+    q: str | None = None,
+    role: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    now: datetime | None = None,
+    filters: Filters | None = None,
+) -> list[SignoffRow]:
+    """Every RA in sign-off (with an assessment date in the period, if one is given), the
+    longest-waiting step first. `filters` adds the org filters and the user's scope."""
+    now = now or now_utc()
+    in_signoff = _in_signoff(kind, q, date_from, date_to, filters)
+    rows = [_signoff_row(assessment, now) for assessment in in_signoff]
+    if role:
+        rows = [row for row in rows if row.role == role]
+    rows.sort(key=lambda row: (-row.working_days_waiting, row.assessment.id))
+    return rows
+
+
+def step_averages(filters: Filters, now: datetime | None = None) -> list[RaStepAverage]:
+    """Average working days each sign-off step took, over the approvals in the period."""
+    now = now or now_utc()
+    start = (
+        datetime.combine(filters.date_from, datetime.min.time())
+        if filters.date_from
+        else now - timedelta(days=365)
+    )
+    end = datetime.combine(filters.date_to, datetime.max.time()) if filters.date_to else now
+
+    # Get allowed assessment IDs based on other filters
+    location_ids = [row.location.id for row in location_rows(filters, local_today(now))]
+    allowed = set()
+    if location_ids:
+        query = db.select(RaAssessment.id).where(RaAssessment.location_id.in_(location_ids))
+        if filters.date_from:
+            query = query.where(RaAssessment.assessment_date >= filters.date_from)
+        if filters.date_to:
+            query = query.where(RaAssessment.assessment_date <= filters.date_to)
+        allowed = {row for (row,) in db.session.execute(query)}
+
+    events = db.session.execute(
+        db.select(
+            RaSignoffEvent.assessment_id,
+            RaSignoffEvent.action,
+            RaSignoffEvent.role,
+            RaSignoffEvent.created_at,
+        ).order_by(RaSignoffEvent.assessment_id, RaSignoffEvent.id)
+    ).all()
+
+    durations: dict[str, list[int]] = defaultdict(list)
+    started: dict[int, datetime] = {}
+    for assessment_id, action, role, at in events:
+        if action in {"submitted", "reassigned"}:
+            started[assessment_id] = at
+        elif action in {"approved", "approved_on_behalf"} and assessment_id in started:
+            if assessment_id in allowed and start <= at <= end and role:
+                durations[role].append(working_days_between(started[assessment_id], at))
+            started[assessment_id] = at
+        elif action in {"returned", "recalled"}:
+            started.pop(assessment_id, None)
+
+    version = active_version(filters.kind)
+    # The steps of the active version, then any other step that was approved in the period.
+    order = [step.code for step in texts.steps(version)] if version else []
+    order += [role for role in durations if role not in order]
+    return [
+        RaStepAverage(
+            step=role,
+            step_title=role_title(version, role) if version else role,
+            approvals=len(durations[role]),
+            average_working_days=(
+                round(sum(durations[role]) / len(durations[role]), 1) if durations[role] else None
+            ),
+        )
+        for role in order
+    ]
+
+
+def inbox(kind: str, user: User) -> list[SignoffRow]:
+    """RAs whose current step is the user's, the longest-waiting first."""
+    return [row for row in bottlenecks(kind) if row.signer is not None and row.signer.id == user.id]
+
+
+def upcoming(kind: str, user: User) -> list[SignoffRow]:
+    """RAs in sign-off where the user signs a later step."""
+    rows = []
+    for row in bottlenecks(kind):
+        mine = {
+            item.role
+            for item in row.assessment.signoffs
+            if item.signer_id == user.id and item.role in row.later_roles
+        }
+        if mine:
+            rows.append(row)
+    return rows
+
+
+# My history filters: the user's own actions, plus approvals given on their behalf and steps
+# taken from them (signer changed).
+HISTORY_ACTIONS = ("approved", "returned", "submitted", "reassigned", "on_behalf")
+
+
+def history(
+    kind: str, user: User, action: str | None = None, q: str | None = None
+) -> list[RaSignoffEvent]:
+    """The user's own sign-off actions and those taken for them by BCM (an approval on their
+    behalf, their step given to someone else), newest first. `action`: one of HISTORY_ACTIONS;
+    "on_behalf" is an approval given for the user."""
+    mine = RaSignoffEvent.user_id == user.id
+    for_me = RaSignoffEvent.for_user_id == user.id
+    query = (
+        db.select(RaSignoffEvent)
+        .join(RaAssessment, RaAssessment.id == RaSignoffEvent.assessment_id)
+        .join(RaLocation, RaLocation.id == RaAssessment.location_id)
+        .where(RaLocation.kind == kind, db.or_(mine, for_me))
+        .order_by(RaSignoffEvent.created_at.desc(), RaSignoffEvent.id.desc())
+    )
+    if q:
+        term = f"%{q}%"
+        query = query.where(
+            RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
+            | RaAssessment.ref_no.ilike(term)
+        )
+    if action == "on_behalf":
+        query = query.where(RaSignoffEvent.action == "approved", for_me)
+    elif action == "approved":
+        query = query.where(RaSignoffEvent.action == "approved", mine)
+    elif action in HISTORY_ACTIONS:
+        query = query.where(RaSignoffEvent.action == action)
+    return list(db.session.scalars(query))
+
+
+def org_values(filters: Filters) -> dict[str, list[str]]:
+    """The organization values of the locations in scope, for the filters (as SCCA's)."""
+    from dataclasses import replace
+
+    unfiltered = replace(filters, **dict.fromkeys(ORG_FIELDS), ids=None)
+    rows = location_rows(unfiltered)
+
+    def values(name: str) -> list[str]:
+        return sorted({value for row in rows if (value := getattr(row.location, name))})
+
+    return {
+        "directorates": values("directorate"),
+        "sub_directorates": values("sub_directorate"),
+        "groups": values("org_group"),
+        "divisions": values("division"),
+        "departments": values("department"),
+    }
+
+
+def location_history(filters: Filters, location_id: int) -> list[RaAssessment]:
+    """List > RA(s): every RA of one location, newest first, within the user's scope (as SCCA's
+    Register > SCCA(s)). The latest final is *current*; the final RAs before it *replaced*."""
+    location = db.session.get(RaLocation, location_id)
+    if location is None or location.kind != filters.kind or location.deleted_at is not None:
+        return []
+    if filters.locations is not None and location.id not in filters.locations:
+        return []
+    return _newest_first(location.assessments)
+
+
+def history_mark(assessment: RaAssessment, rows: list[RaAssessment]) -> str | None:
+    current = next((row for row in rows if row.status == "approved"), None)
+    if current is not None and assessment.id == current.id:
+        return "current"
+    return "replaced" if assessment.status == "approved" else None
+
+
+def licom(assessment: RaAssessment | None) -> str | None:
+    if assessment is None:
+        return None
+    if assessment.licom_user is not None:
+        return assessment.licom_user.display_name
+    return assessment.licom_name
+
+
+def regions(kind: str) -> list[str]:
+    return list(
+        db.session.scalars(
+            db.select(RaLocation.region)
+            .where(
+                RaLocation.kind == kind,
+                RaLocation.region.is_not(None),
+                RaLocation.deleted_at.is_(None),
+            )
+            .distinct()
+            .order_by(RaLocation.region)
+        )
+    )
+
+
+# The newest RAs of a building in the List tab's RAs popover (SCCA's REGISTER_HISTORY).
+REGISTER_HISTORY = 10
+
+
+# --- Excel Export -----------------------------------------------------------------------
+
+# As SCCA says them; the RA's own page and every list use the same words.
+STATUS_LABELS = {"draft": "Draft", "in_signoff": "In approval", "approved": "Final"}
+BUCKET_LABELS = {"overdue": "Overdue", "due_30": "Due in 30 days", "due_90": "Due in 90 days",
+                 "later": "Later"}  # fmt: skip
+WAIT_LABELS = {"ok": "On time", "reminder": "Reminder sent", "escalated": "Escalated"}
+MODULE_TITLES = {"head_office": "RA HO", "branch": "RA Branch"}
+DATE_FORMAT = "d mmm yyyy"
+WIB = timedelta(hours=7)
+
+
+def _wib_date(value: datetime | None) -> date | None:
+    """A UTC timestamp as its date in WIB, for an Excel date cell."""
+    return (value + WIB).date() if value else None
+
+
+def assessor(assessment: RaAssessment | None) -> str | None:
+    """Who made the RA (its creator), as SCCA's Assessor."""
+    if assessment is None or assessment.created_by is None:
+        return None
+    return assessment.created_by.display_name
+
+
+def _register_rows(rows: list[LocationRow]) -> list[dict]:
+    """The List export: one row per RA of each building, newest first (every RA of a building
+    with several), and one row for a building without any."""
+    out = []
+    for row in rows:
+        assessments = _newest_first(row.location.assessments) or [None]
+        for assessment in assessments:
+            out.append({"location": row.location, "assessment": assessment})
+    return out
+
+
+def _step(assessment: RaAssessment | None) -> str | None:
+    if assessment is None or assessment.status != "in_signoff":
+        return None
+    role = assessment.current_signoff_role
+    return role_title(assessment.formula_version, role) if role else None
+
+
+def _register_columns(kind: str) -> list[tuple[str, object, bool]]:
+    """(header, value of a row, is a date)."""
+
+    def ra(field):
+        return lambda r: getattr(r["assessment"], field) if r["assessment"] else None
+
+    columns = [
+        ("Building ID", lambda r: r["location"].code, False),
+        ("Building", lambda r: r["location"].name, False),
+        ("Region", lambda r: r["location"].region, False),
+    ]
+    if kind == "branch":
+        columns.append(("Area", lambda r: r["location"].area, False))
+    columns += _org_columns(lambda r: r["location"])
+    columns += [
+        ("RA", ra("ref_no"), False),
+        ("Period", ra("period_year"), False),
+        ("Reason", lambda r: REASONS.get(r["assessment"].reason) if r["assessment"] else None,
+         False),
+        ("Assessment date", ra("assessment_date"), True),
+        ("Status", lambda r: STATUS_LABELS.get(r["assessment"].status)
+         if r["assessment"] else None, False),
+        ("Waiting for", lambda r: _step(r["assessment"]), False),
+        ("Highest residual", ra("highest_residual_level"), False),
+        ("Final on", lambda r: _wib_date(r["assessment"].approved_at)
+         if r["assessment"] else None, True),
+        ("Renewal date", lambda r: renewal_date(r["assessment"]) if r["assessment"] else None,
+         True),
+        ("Assessor", lambda r: assessor(r["assessment"]), False),
+        ("LICOM", lambda r: licom(r["assessment"]), False),
+    ]  # fmt: skip
+    return columns
+
+
+def _org_columns(location_of) -> list[tuple[str, object, bool]]:
+    return [
+        (ORG_LABELS[name], lambda r, name=name: getattr(location_of(r), name), False)
+        for name in ORG_FIELDS
+    ]
+
+
+def _renewal_columns() -> list[tuple[str, object, bool]]:
+    return [
+        ("Building ID", lambda r: r.location.code, False),
+        ("Building", lambda r: r.location.name, False),
+        ("Region", lambda r: r.location.region, False),
+        *_org_columns(lambda r: r.location),
+        ("Last final RA", lambda r: r.approved.ref_no, False),
+        ("Period", lambda r: r.approved.period_year, False),
+        ("Assessment date", lambda r: r.approved.assessment_date, True),
+        ("Renewal date", lambda r: r.renewal_date, True),
+        ("Days left", lambda r: r.days_left, False),
+        ("Due", lambda r: BUCKET_LABELS.get(r.bucket, r.bucket), False),
+        ("Highest residual", lambda r: r.approved.highest_residual_level, False),
+        ("Open RA", lambda r: r.open.ref_no if r.open else None, False),
+        ("Open status", lambda r: STATUS_LABELS.get(r.open.status) if r.open else None, False),
+        ("Assessor", lambda r: assessor(r.approved), False),
+        ("LICOM", lambda r: licom(r.approved), False),
+    ]
+
+
+def _history_columns() -> list[tuple[str, object, bool]]:
+    return [
+        ("RA", lambda r: r["assessment"].ref_no, False),
+        ("Period", lambda r: r["assessment"].period_year, False),
+        ("Reason", lambda r: REASONS.get(r["assessment"].reason), False),
+        ("Assessment date", lambda r: r["assessment"].assessment_date, True),
+        ("Status", lambda r: STATUS_LABELS.get(r["assessment"].status), False),
+        ("Highest residual", lambda r: r["assessment"].highest_residual_level, False),
+        ("Final on", lambda r: _wib_date(r["assessment"].approved_at), True),
+        ("Assessor", lambda r: assessor(r["assessment"]), False),
+        ("LICOM", lambda r: licom(r["assessment"]), False),
+        ("Current", lambda r: {"current": "Current", "replaced": "Replaced"}.get(r["mark"]), False),
+    ]
+
+
+def _approval_columns() -> list[tuple[str, object, bool]]:
+    return [
+        ("RA", lambda r: r.assessment.ref_no, False),
+        ("Building ID", lambda r: r.assessment.location.code, False),
+        ("Building", lambda r: r.assessment.location.name, False),
+        ("Region", lambda r: r.assessment.location.region, False),
+        ("Waiting for", lambda r: role_title(r.assessment.formula_version, r.role), False),
+        ("Signer", lambda r: r.signer.display_name if r.signer else None, False),
+        ("Waiting since", lambda r: _wib_date(r.waiting_since), True),
+        ("Working days waiting", lambda r: r.working_days_waiting, False),
+        ("Working days in approval", lambda r: r.working_days_in_signoff, False),
+        ("Reminders sent", lambda r: r.reminders_sent, False),
+        ("Escalated on", lambda r: _wib_date(r.escalated_at), True),
+        ("Level", lambda r: WAIT_LABELS.get(r.level, r.level), False),
+    ]
+
+
+EXPORT_TITLES = {
+    "register": "List",
+    "renewals": "Renewals due",
+    "bottlenecks": "Approval",
+    "location_ras": "RA history",
+}
+
+
+def export(view: str, filters: Filters, location_id: int | None = None) -> tuple[bytes, int]:
+    """One sheet: a title, the filters, then a table whose dates are Excel dates."""
+    if view == "location_ras":
+        history = location_history(filters, location_id or 0)
+        rows = [{"assessment": row, "mark": history_mark(row, history)} for row in history]
+        columns = _history_columns()
+    elif view == "register":
+        rows = _register_rows(location_rows(filters))
+        columns = _register_columns(filters.kind)
+    elif view == "renewals":
+        rows, _ = renewals(filters)
+        columns = _renewal_columns()
+    elif view == "bottlenecks":
+        rows = bottlenecks(
+            filters.kind,
+            filters.q,
+            date_from=filters.date_from,
+            date_to=filters.date_to,
+            filters=filters,
+        )
+        columns = _approval_columns()
+    else:
+        raise ValueError(f"Unknown export view: {view}")
+    title = EXPORT_TITLES[view]
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = title[:31]
+    sheet.append([f"{MODULE_TITLES.get(filters.kind, 'RA')} {title}"])
+    sheet["A1"].font = Font(bold=True, size=13)
+    sheet.append([f"Filters: {filters.describe()}"])
+    sheet.append([f"Exported {local_today().strftime('%d %b %Y')} · {len(rows)} rows"])
+    sheet.append([])
+    sheet.append([name for name, _, _ in columns])
+    header = sheet.max_row
+    for cell in sheet[header]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="790008")
+        cell.alignment = Alignment(vertical="center")
+    for row in rows:
+        sheet.append([value(row) for _, value, _ in columns])
+        for index, (_, _, is_date) in enumerate(columns, start=1):
+            if is_date:
+                sheet.cell(sheet.max_row, index).number_format = DATE_FORMAT
+    sheet.freeze_panes = sheet.cell(row=header + 1, column=1)
+    last = sheet.cell(header, len(columns)).column_letter
+    sheet.auto_filter.ref = f"A{header}:{last}{sheet.max_row}"
+    for index, (name, _, is_date) in enumerate(columns, start=1):
+        width = (
+            12
+            if is_date
+            else max(
+                [len(name)]
+                + [
+                    len(str(sheet.cell(r, index).value or ""))
+                    for r in range(header, sheet.max_row + 1)
+                ]
+            )
+        )
+        sheet.column_dimensions[sheet.cell(header, index).column_letter].width = min(
+            max(width, len(name)) + 2, 48
+        )
+    buffer = BytesIO()
+    book.save(buffer)
+    return buffer.getvalue(), len(rows)

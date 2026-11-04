@@ -1,0 +1,476 @@
+from collections import Counter
+from datetime import UTC, datetime
+
+from werkzeug.exceptions import Conflict, Forbidden
+
+from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import (
+    RaAssessment,
+    RaCallTreeEntry,
+    RaContact,
+    RaLocation,
+    RaLocationCounter,
+    RaOccupantUnit,
+    RaRecoveryTeamMember,
+    User,
+)
+from ...models.ra import LOCATION_CODE_PREFIXES
+from ...schemas.ra import (
+    CallTreeEntryIn,
+    ContactIn,
+    LocationCreate,
+    LocationUpdate,
+    OccupantIn,
+    RecoveryTeamMemberIn,
+)
+from ..common import blank
+from . import activity, approvals, divisions, regions
+from .access import APPROVE, is_manager
+
+
+class LocationInUse(Exception):
+    """The location has assessments, so it can only be deactivated."""
+
+
+def location_query(
+    kind: str | None,
+    q: str | None = None,
+    active: bool | None = None,
+    region: str | None = None,
+    approval: str | None = None,
+    province: str | None = None,
+):
+    """Locations of one kind (None: head office buildings and branches together), not deleted.
+    `approval`: pending (waiting for approval), rejected or approved."""
+    query = db.select(RaLocation).where(RaLocation.deleted_at.is_(None))
+    if kind:
+        query = query.where(RaLocation.kind == kind)
+    if q:
+        term = f"%{q}%"
+        query = query.where(
+            RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
+            | RaLocation.address.ilike(term)
+            | RaLocation.region.ilike(term)
+            | RaLocation.city.ilike(term)
+            | RaLocation.province.ilike(term)
+        )
+    if active is not None:
+        query = query.where(RaLocation.is_active == active)
+    if region:
+        query = query.where(RaLocation.region == region)
+    if approval:
+        query = query.where(RaLocation.approval_status == approval)
+    if province:
+        query = query.where(RaLocation.province == province)
+    return query
+
+
+# The Buildings register's sortable columns (`sort`), newest change first by default.
+SORTS = ("updated_at", "name", "code", "kind", "province", "assessments")
+DEFAULT_SORT = ("updated_at", "desc")
+
+
+def _ordered(query, sort: str | None, direction: str | None):
+    """`sort` one of SORTS, `direction` asc or desc; ties by name. Without a sort: by name."""
+    if sort not in SORTS:
+        return query.order_by(RaLocation.name, RaLocation.kind, RaLocation.id)
+    if sort == "assessments":
+        column = (
+            db.select(db.func.count(RaAssessment.id))
+            .where(RaAssessment.location_id == RaLocation.id)
+            .scalar_subquery()
+        )
+    else:
+        column = getattr(RaLocation, sort)
+    first = column.desc() if direction == "desc" else column.asc()
+    return query.order_by(first, RaLocation.name, RaLocation.id)
+
+
+def list_locations(
+    kind: str | None,
+    q: str | None = None,
+    active: bool | None = None,
+    region: str | None = None,
+    approval: str | None = None,
+    province: str | None = None,
+    sort: str | None = None,
+    direction: str | None = None,
+) -> list[RaLocation]:
+    query = location_query(kind, q, active, region, approval, province)
+    return list(db.session.scalars(_ordered(query, sort, direction)))
+
+
+def page_locations(
+    kind, q, active, region, approval, province, page: int, per_page: int,
+    sort: str | None = None, direction: str | None = None,
+):  # fmt: skip
+    if sort not in SORTS:
+        sort, direction = DEFAULT_SORT
+    return db.paginate(
+        _ordered(location_query(kind, q, active, region, approval, province), sort, direction),
+        page=page,
+        per_page=per_page,
+        max_per_page=100,
+        error_out=False,
+    )
+
+
+def provinces(kind: str | None) -> list[str]:
+    """The provinces of the buildings (of a kind), for the Buildings filter."""
+    query = (
+        db.select(RaLocation.province)
+        .where(RaLocation.province.is_not(None), RaLocation.deleted_at.is_(None))
+        .distinct()
+    )
+    if kind:
+        query = query.where(RaLocation.kind == kind)
+    return sorted({value for value in db.session.scalars(query) if value and value.strip()})
+
+
+def next_code(kind: str) -> str:
+    """The next building ID of `kind`: RA-HQ-0001, RA-HQ-0002, … (RA-BR-… for branches). A
+    counter per kind keeps the last number given, so a deleted building's ID is never reused."""
+    counter = db.session.scalars(
+        db.select(RaLocationCounter).filter_by(kind=kind).with_for_update()
+    ).first()
+    if counter is None:
+        counter = RaLocationCounter(kind=kind, last_number=0)
+        db.session.add(counter)
+    counter.last_number = (counter.last_number or 0) + 1
+    return f"{LOCATION_CODE_PREFIXES[kind]}-{counter.last_number:04d}"
+
+
+def create(data: LocationCreate, user: User | None) -> RaLocation:
+    _check_name(data.kind, data.name)
+    _check_pin(data.latitude, data.longitude)
+    location = RaLocation(**data.model_dump(), created_by=user, updated_by=user)
+    # A branch's region and area come from the region directory (regions.py).
+    regions.apply(location, data.model_fields_set, required=True)
+    location.code = next_code(data.kind)
+    # A new building waits for someone else's approval (four-eyes).
+    _request(location, "register", user)
+    db.session.add(location)
+    _audit(location, "ra.building_approval_requested", user)
+    db.session.commit()
+    approvals.building_requested(location)
+    return location
+
+
+def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaLocation:
+    if "name" in data.model_fields_set:
+        _check_name(location.kind, data.name, exclude_id=location.id)
+    pin = data.model_fields_set & {"latitude", "longitude"}
+    if pin:
+        if pin != {"latitude", "longitude"}:
+            raise ValidationFailed({"latitude": "Send latitude and longitude together."})
+        _check_pin(data.latitude, data.longitude)
+    fields = set(data.model_fields_set)
+    before = {field: getattr(location, field) for field in fields}
+    requested = False
+    if (
+        "is_active" in fields
+        and data.is_active is False
+        and location.is_active
+        and location.approval_status == "approved"
+    ):
+        # Making an approved building inactive waits for approval; the rest saves now.
+        fields.discard("is_active")
+        if location.approval_action != "deactivate":
+            _request(location, "deactivate", user)
+            _audit(location, "ra.building_approval_requested", user)
+            requested = True
+    elif "is_active" in fields and data.is_active and location.approval_action == "deactivate":
+        # Kept active: the deactivation request is withdrawn.
+        _clear_request(location)
+        _audit(location, "ra.building_approval_withdrawn", user, action="deactivate")
+    for field in fields:
+        setattr(location, field, getattr(data, field))
+    regions.apply(location, fields, required=False)
+    after = {field: getattr(location, field) for field in before}
+    if edited := activity.changed(before, after):
+        activity.record("building_updated", user, location, fields=edited)
+    saved = _save(location, user)
+    if requested:
+        approvals.building_requested(location)
+    return saved
+
+
+# --- Approval (four-eyes, like publishing an RA configuration version) ----------------------
+
+
+def _now() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def _request(location: RaLocation, action: str, user: User | None) -> None:
+    location.approval_status = "pending"
+    location.approval_action = action
+    location.requested_by = user
+    location.requested_at = _now()
+    location.decided_by = None
+    location.decided_at = None
+    location.decision_note = None
+    location.approval_reminders_sent = 0
+    location.approval_reminded_at = None
+    location.approval_escalated_at = None
+
+
+def _audit(location: RaLocation, event: str, user: User | None, **extra) -> None:
+    activity.record(
+        event.removeprefix("ra."), user, location, action=location.approval_action, **extra
+    )
+
+
+def _clear_request(location: RaLocation) -> None:
+    location.approval_status = "approved"
+    location.approval_action = None
+    location.requested_by = None
+    location.requested_at = None
+
+
+def is_registered(location: RaLocation) -> bool:
+    """Approved as a building (a pending deactivation still counts): its RAs can be
+    submitted for sign-off."""
+    return location.approval_status == "approved" or location.approval_action == "deactivate"
+
+
+def approval_actions(location: RaLocation, user: User | None, permissions) -> dict[str, bool]:
+    """What the user can do with the building's approval."""
+    pending = location.approval_status == "pending"
+    own = user is not None and location.requested_by_id == user.id
+    approver = APPROVE in (permissions or ())
+    decide = pending and approver and (not own or may_decide_own(permissions))
+    return {
+        "approve": decide,
+        "reject": decide,
+        "withdraw": pending and location.approval_action == "deactivate" and (own or approver),
+        "resubmit": location.approval_status == "rejected",
+        # The user asked for it and someone else must decide (four-eyes).
+        "own": pending and own and not decide,
+    }
+
+
+def may_decide_own(permissions) -> bool:
+    """The Administrator and BCM admin (ra.manage) may approve or reject what they asked for
+    themselves; anyone else needs a second person."""
+    return is_manager(permissions)
+
+
+def _check_decider(location: RaLocation, user: User | None, permissions) -> None:
+    if location.approval_status != "pending":
+        raise Conflict("This building is not waiting for approval.")
+    own = user is not None and location.requested_by_id == user.id
+    if own and not may_decide_own(permissions):
+        raise Forbidden("This request requires approval by another user with approval rights.")
+
+
+def approve(
+    location: RaLocation, note: str | None, user: User | None, permissions=None
+) -> RaLocation:
+    _check_decider(location, user, permissions)
+    _audit(location, "ra.building_approved", user, note=note)
+    if location.approval_action == "deactivate":
+        location.is_active = False
+    location.approval_status = "approved"
+    location.approval_action = None
+    location.decided_by = user
+    location.decided_at = _now()
+    location.decision_note = note
+    return _save(location, user)
+
+
+def reject(location: RaLocation, note: str, user: User | None, permissions=None) -> RaLocation:
+    _check_decider(location, user, permissions)
+    _audit(location, "ra.building_rejected", user, note=note)
+    # A rejected deactivation leaves the building approved and active; a rejected new
+    # building stays rejected until it is fixed and submitted again.
+    location.approval_status = (
+        "approved" if location.approval_action == "deactivate" else "rejected"
+    )
+    if location.approval_action == "deactivate":
+        location.approval_action = None
+    location.decided_by = user
+    location.decided_at = _now()
+    location.decision_note = note
+    return _save(location, user)
+
+
+def withdraw(location: RaLocation, user: User | None, permissions) -> RaLocation:
+    """Keep the building active: who asked for the deactivation, or an approver."""
+    if location.approval_status != "pending" or location.approval_action != "deactivate":
+        raise Conflict("There is no deactivation request to withdraw.")
+    if not approval_actions(location, user, permissions)["withdraw"]:
+        raise Forbidden("Only who asked for it, or an approver, can withdraw this request.")
+    _audit(location, "ra.building_approval_withdrawn", user)
+    _clear_request(location)
+    return _save(location, user)
+
+
+def resubmit(location: RaLocation, user: User | None) -> RaLocation:
+    if location.approval_status != "rejected":
+        raise Conflict("Only a rejected building can be submitted again.")
+    _request(location, "register", user)
+    _audit(location, "ra.building_approval_requested", user, again=True)
+    saved = _save(location, user)
+    approvals.building_requested(location)
+    return saved
+
+
+def set_contacts(location: RaLocation, items: list[ContactIn], user: User | None):
+    errors = {}
+    for index, item in enumerate(items):
+        needed = ("group_name", "floor") if item.kind == "floor_warden" else ("address",)
+        for field in needed:
+            if blank(getattr(item, field)):
+                errors[f"contacts.{index}.{field}"] = "Required."
+    if errors:
+        raise ValidationFailed(errors)
+    seq = Counter()
+    rows = []
+    for item in items:
+        seq[item.kind] += 1
+        rows.append(RaContact(seq=seq[item.kind], **item.model_dump()))
+    _profile(location, "contacts", rows, user)
+    location.contacts = rows
+    return _save(location, user)
+
+
+def set_occupants(location: RaLocation, items: list[OccupantIn], user: User | None):
+    errors = {}
+    used = {row.division_id for row in location.occupants if row.division_id}
+    rows = []
+    for index, item in enumerate(items):
+        values = item.model_dump()
+        if item.division_id is not None:
+            # The unit is a division from the list: its name and MTD follow the division.
+            field = f"occupants.{index}.division_id"
+            division = divisions.resolve(item.division_id, field)
+            if not division.is_active and division.id not in used:
+                errors[field] = "This division is no longer used. Pick another one."
+            values["unit_name"], values["mtd"] = division.name, division.mtd
+        elif blank(item.unit_name):
+            errors[f"occupants.{index}.unit_name"] = "Pick the division."
+        rows.append(RaOccupantUnit(seq=index + 1, **values))
+        for field in ("disabled_count", "pregnant_count"):
+            value = getattr(item, field)
+            if (
+                value is not None
+                and item.employee_count is not None
+                and value > item.employee_count
+            ):
+                errors[f"occupants.{index}.{field}"] = (
+                    "Cannot be more than the number of employees."
+                )
+    if errors:
+        raise ValidationFailed(errors)
+    _profile(location, "occupants", rows, user)
+    location.occupants = rows
+    return _save(location, user)
+
+
+def set_recovery_team(location: RaLocation, items: list[RecoveryTeamMemberIn], user: User | None):
+    rows = [
+        RaRecoveryTeamMember(seq=index + 1, **item.model_dump()) for index, item in enumerate(items)
+    ]
+    _profile(location, "recovery_team", rows, user)
+    location.recovery_team = rows
+    return _save(location, user)
+
+
+def set_call_tree(location: RaLocation, items: list[CallTreeEntryIn], user: User | None):
+    seq = Counter()
+    rows = []
+    for item in items:
+        seq[item.level] += 1
+        rows.append(RaCallTreeEntry(seq=seq[item.level], **item.model_dump()))
+    _profile(location, "call_tree", rows, user)
+    location.call_tree = rows
+    return _save(location, user)
+
+
+PROFILE_FIELDS = {
+    "contacts": ("kind", "name", "phone", "group_name", "floor", "address"),
+    "occupants": (
+        "division_id", "floor", "directorate", "unit_name", "company", "employee_count",
+        "disabled_count", "pregnant_count", "pregnant_due_dates", "shift_work", "shift_times",
+        "mtd", "has_bcp", "alternate_site", "remarks",
+    ),
+    "recovery_team": ("team", "role", "name", "mobile", "home_phone"),
+    "call_tree": ("level", "caller", "contact_name", "division", "mobile", "home_phone"),
+}  # fmt: skip
+
+
+def _rows(rows, part: str) -> list[tuple]:
+    return [tuple(getattr(row, field, None) for field in PROFILE_FIELDS[part]) for row in rows]
+
+
+def _profile(location: RaLocation, part: str, rows, user: User | None) -> None:
+    """RA activity for a building profile section that changed: how many rows before and
+    after (e.g. "Call tree saved: 4 → 5 contacts")."""
+    old = list(getattr(location, part))
+    if _rows(old, part) == _rows(rows, part):
+        return
+    activity.record(f"building_{part}_saved", user, location, rows=len(rows), before=len(old))
+
+
+def occupant_summary(location: RaLocation) -> dict:
+    rows = location.occupants
+
+    def total(field: str) -> int:
+        return sum(getattr(row, field) or 0 for row in rows)
+
+    return {
+        "units": len(rows),
+        "employees": total("employee_count"),
+        "disabled": total("disabled_count"),
+        "pregnant": total("pregnant_count"),
+        "with_bcp": sum(row.has_bcp is True for row in rows),
+        "with_alternate_site": sum(row.alternate_site is True for row in rows),
+    }
+
+
+def _save(location: RaLocation, user: User | None) -> RaLocation:
+    location.updated_by = user
+    db.session.commit()
+    return location
+
+
+def can_delete(location: RaLocation, user: User | None, permissions) -> bool:
+    """Its creator, or a BCM admin of its side (ra.manage or ra_branch.manage). Only while it
+    has no assessments."""
+    if user is None:
+        return False
+    return is_manager(permissions, location.kind) or location.created_by_id == user.id
+
+
+def delete(location: RaLocation, user: User | None = None) -> None:
+    """Soft delete: the building is kept (with its ID, never reused) but hidden everywhere.
+    One with assessments can only be made inactive."""
+    if location.assessments:
+        raise LocationInUse
+    location.deleted_at = datetime.now(UTC).replace(tzinfo=None)
+    location.deleted_by = user
+    location.is_active = False
+    activity.record("building_deleted", user, location, name=location.name)
+    db.session.commit()
+
+
+def _check_name(kind: str, name: str, exclude_id: int | None = None) -> None:
+    query = db.select(RaLocation.id).where(
+        RaLocation.kind == kind,
+        db.func.lower(RaLocation.name) == name.lower(),
+        RaLocation.deleted_at.is_(None),
+    )
+    if exclude_id is not None:
+        query = query.where(RaLocation.id != exclude_id)
+    if db.session.scalar(query) is not None:
+        noun = "branch" if kind == "branch" else "building"
+        raise ValidationFailed({"name": f"A {noun} with this name already exists."})
+
+
+def _check_pin(latitude: float | None, longitude: float | None) -> None:
+    if (latitude is None) != (longitude is None):
+        field = "longitude" if longitude is None else "latitude"
+        raise ValidationFailed({field: "Set both latitude and longitude, or neither."})

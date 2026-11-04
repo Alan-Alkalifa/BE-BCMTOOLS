@@ -1,0 +1,153 @@
+"""RA reference data: a configuration version (the workbook formula and texts), the building
+types and divisions, a calculation preview and map settings."""
+
+from flask import abort, current_app, jsonify, request
+
+from ...auth import current_permissions, current_user, require_permission
+from ...extensions import db
+from ...models import RaFormulaVersion
+from ...models.ra import (
+    GUIDE_SCALES,
+    KIND_INPUTS,
+    KINDS,
+    LEVELS,
+    RATING_TEXT_FIELDS,
+)
+from ...schemas.ra import DivisionIn, RatingsIn
+from ...services.ra import assessments, divisions, texts
+from ...services.ra.access import ANY_ACCESS, ANY_EDIT
+from ...services.ra.calculator import hazard_issues, hazard_warnings, rate_hazard
+from ...services.ra.formula import active_version, load_config
+from .. import api_bp
+from .common import body, issues, kind_arg, require_version, result
+
+
+def formula_payload(version) -> dict:
+    """A configuration version as the assessment pages read it."""
+    guides = {scale: [] for scale in GUIDE_SCALES}
+    for guide in sorted(version.guides, key=lambda g: -g.rating):
+        guides[guide.scale].append(
+            {"rating": guide.rating, "label": guide.label, "guidance": guide.guidance}
+        )
+    words = texts.texts(version)
+    return {
+        "code": version.code,
+        "kind": version.kind,
+        "name": version.name,
+        "status": version.status,
+        "levels": list(LEVELS),
+        "inputs": list(KIND_INPUTS[version.kind]),
+        # The sign-off steps in approval order (RA configuration > Sign-off steps).
+        "signoff_roles": [step.code for step in texts.steps(version)],
+        "signoff_steps": texts.roles(version),
+        "signoff_statement_en": words["signoff_statement_en"],
+        "risk_summary_note_en": words["risk_summary_note_en"],
+        "hazard_intro": words["hazard_intro"],
+        "type_description": words["type_description"],
+        "categories": [
+            {
+                "code": category.code,
+                "name": category.name,
+                "label": category.label,
+                "hazards": [
+                    {"code": h.code, "no": h.no, "short_name": h.short_name, "name": h.name}
+                    for h in category.hazards
+                ],
+            }
+            for category in version.categories
+        ],
+        "guides": guides,
+        "matrix": [
+            {"probability": m.probability, "impact": m.impact, "level": m.level}
+            for m in sorted(version.matrix, key=lambda m: (-m.probability, m.impact))
+        ],
+        "mitigation_examples": [
+            {"area": e.area, "example": e.example} for e in version.mitigation_examples
+        ],
+    }
+
+
+@api_bp.get("/ra/formula")
+@require_permission(*ANY_ACCESS)
+def ra_formula():
+    """The active configuration of a kind, or (`version=<code>` with its `kind`) the version an
+    assessment was created on. A draft is only shown to those who read RA configuration."""
+    code = request.args.get("version")
+    if not code:
+        return jsonify(formula_payload(require_version(kind_arg())))
+    query = db.select(RaFormulaVersion).filter_by(code=code)
+    if request.args.get("kind"):
+        # Codes are numbered per kind: RA and RA Branch can both have V.04.
+        query = query.filter_by(kind=kind_arg())
+    version = db.session.scalars(query.order_by(RaFormulaVersion.kind.desc())).first()
+    if version is None or (
+        version.status == "draft" and "ra.config.view" not in current_permissions()
+    ):
+        abort(404)
+    return jsonify(formula_payload(version))
+
+
+@api_bp.get("/ra/building-types")
+@require_permission(*ANY_ACCESS)
+def ra_building_types():
+    """The two kinds of building, with the description RA configuration gives each."""
+    items = []
+    for kind in KINDS:
+        version = active_version(kind)
+        items.append(
+            {
+                "kind": kind,
+                "label": "Branch" if kind == "branch" else "Head office building",
+                "description": texts.text(version, "type_description") if version else None,
+            }
+        )
+    return jsonify(items=items)
+
+
+@api_bp.get("/ra/divisions")
+@require_permission(*ANY_ACCESS)
+def ra_list_divisions():
+    """The divisions a building's units are picked from (active ones)."""
+    return jsonify(items=[divisions.view(row) for row in divisions.list_divisions()])
+
+
+@api_bp.post("/ra/divisions")
+@require_permission(*ANY_EDIT)
+def ra_create_division():
+    """Add a division while adding a unit to a building; its MTD and rating are set once."""
+    division = divisions.create(body(DivisionIn), current_user())
+    return jsonify(divisions.view(division)), 201
+
+
+@api_bp.post("/ra/calculate")
+@require_permission(*ANY_ACCESS)
+def ra_calculate():
+    """Preview results for hazards without saving (the same rules as saving ratings)."""
+    kind = kind_arg()
+    data = body(RatingsIn)
+    version = require_version(kind)
+    assessments.check_ratings(data.ratings, {hazard.code for hazard in version.hazards}, kind)
+    matrix = load_config(version).matrix
+    results = {}
+    for item in data.ratings:
+        inputs = {name: assessments.to_stored(getattr(item, name)) for name in KIND_INPUTS[kind]}
+        texts = {name: getattr(item, name) for name in RATING_TEXT_FIELDS}
+        rated = rate_hazard(inputs, matrix, kind)
+        results[item.code] = {
+            "result": result(rated),
+            "issues": issues(hazard_issues(inputs, texts, rated, kind)),
+            "warnings": issues(hazard_warnings(rated)),
+        }
+    return jsonify(results=results)
+
+
+@api_bp.get("/ra/map-settings")
+@require_permission(*ANY_ACCESS)
+def ra_map_settings():
+    """Where the map tiles come from (set per environment on the backend)."""
+    config = current_app.config
+    return jsonify(
+        tile_url=config["MAP_TILE_URL"],
+        attribution=config["MAP_TILE_ATTRIBUTION"],
+        max_zoom=config["MAP_MAX_ZOOM"],
+    )

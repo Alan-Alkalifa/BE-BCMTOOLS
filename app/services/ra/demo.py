@@ -1,0 +1,584 @@
+"""Ten demo buildings and branches for RA and RA Branch, one per use case
+(`flask ra seed-demo`). Never in production.
+
+Everything it makes is marked: building and branch names start with "DEMO ", users are
+demo.ra.*@example.com. `reset()` removes exactly the DEMO buildings with their RAs and incidents.
+Dates are relative to the day it runs, so the renewal buckets and waiting times stay right.
+The signer (the user who runs the demo) sees the Approval and approval-request cases.
+
+D01  Menara Sudirman     HO      Approved RA, renewal overdue; an open flood incident
+D02  Graha Thamrin       HO      Approved RA, renewal due within 30 days
+D03  Wisma Kuningan      HO      Approved RA due in 31-90 days, and the next cycle in draft
+D04  Plaza Senayan       HO      In sign-off, waiting for the signer (their Approval inbox)
+D05  Gedung Bintaro      HO      In sign-off, stuck 8 working days at Reviewed by: escalated
+D06  Tower Kemang        HO      Returned for changes by the BCM head
+D07  KCP Bogor Pajajaran Branch  Approved branch RA with a High residual; a pending incident
+D08  KC Bandung          Branch  Draft, 12 of 33 hazards rated
+D09  Menara Cikini       HO      New building waiting for approval; its RA is complete but
+                                 can't be submitted yet
+D10  KCP Depok Margonda  Branch  Approved branch RA; making the branch inactive waits for
+                                 approval
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+
+from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import AuditEvent, RaAssessment, RaCrisisEvent, RaLocation, Role, User
+from ...models.ra import KIND_INPUTS, KINDS
+from ...schemas.ra import (
+    AssessmentCreate,
+    CallTreeEntryIn,
+    ContactIn,
+    CrisisCreate,
+    LocationCreate,
+    LocationUpdate,
+    RatingIn,
+    RecoveryTeamMemberIn,
+    SignoffIn,
+)
+from ..admin import rbac
+from ..auth import users as user_service
+from ..scca.demo import _add_working, _at_nine, _sub_working
+from ..scca.workdays import local_today, now_utc
+from . import assessments, crisis, locations, regions, signoff
+from .formula import active_version
+
+PREFIX = "DEMO "
+EMAIL_DOMAIN = "example.com"
+
+# key, display name, job title, department, role, mobile
+USERS = (
+    ("lic", "Legiran LIC (demo)", "Location Incident Coordinator", "Building Management",
+     "bcm_user", "0812-1000-0001"),
+    ("licom", "Crispina LICOM (demo)", "Alternate Location Incident Commander",
+     "Building Management", "bcm_user", "0812-1000-0002"),
+    ("unit", "Utami Unit Head (demo)", "Unit Critical Business Function Head", "Operations",
+     "bcm_user", "0812-1000-0003"),
+    ("bcmhead", "Bambang BCM Head (demo)", "Business Continuity Management Head",
+     "Business Continuity", "bcm_admin", "0812-1000-0004"),
+    ("bosm", "Bonita BOSM (demo)", "Branch Operations & Service Manager", "Branch Network",
+     "bcm_user", "0812-1000-0005"),
+    ("bm", "Bagus Branch Manager (demo)", "Branch Manager", "Branch Network", "bcm_user",
+     "0812-1000-0006"),
+    ("nrsoh", "Nadia NRSOH (demo)", "Network Region Sales & Operations Head", "Branch Network",
+     "bcm_user", "0812-1000-0007"),
+    ("officer", "Rizky BCM Officer (demo)", "BCM Officer", "Business Continuity",
+     "bcm_management", "0812-1000-0008"),
+)  # fmt: skip
+
+# Ratings of a rated hazard per level, head office: gross historical, probability and the four
+# impacts; residual probability and impacts.
+HO_LEVELS = {
+    "high": dict(historical=4, probability=4, monetary=5, human=4, reputation=4,
+                 infrastructure=5, residual_probability=4, residual_monetary=4,
+                 residual_human=4, residual_reputation=3, residual_infrastructure=4),
+    "medium": dict(historical=2, probability=3, monetary=3, human=3, reputation=2,
+                   infrastructure=3, residual_probability=2, residual_monetary=3,
+                   residual_human=2, residual_reputation=2, residual_infrastructure=3),
+    "low": dict(historical=1, probability=2, monetary=2, human=1, reputation=1, infrastructure=2,
+                residual_probability=1, residual_monetary=1, residual_human=1,
+                residual_reputation=1, residual_infrastructure=1),
+}  # fmt: skip
+BRANCH_LEVELS = {
+    "high": dict(historical=4, probability=4, residual_monetary=4, residual_human=4,
+                 residual_reputation=3, residual_infrastructure=4),
+    "medium": dict(historical=2, probability=3, residual_monetary=3, residual_human=2,
+                   residual_reputation=2, residual_infrastructure=2),
+    "low": dict(historical=1, probability=1, residual_monetary=1, residual_human=1,
+                residual_reputation=1, residual_infrastructure=1),
+}  # fmt: skip
+MITIGATION = {
+    "high": "Pompa air dan genset di lantai dasar; prosedur evakuasi diuji dua kali setahun.",
+    "medium": "APAR di setiap lantai, CCTV 24 jam dan petugas keamanan berjaga.",
+    "low": "Inspeksi rutin oleh building management.",
+}
+# Which hazards a case rates, and how. Every other hazard is N/A (or left blank in a draft).
+PROFILES = {
+    "medium": {"H01": "medium", "H05": "medium", "H10": "low", "H17": "low", "H28": "medium"},
+    "high": {"H01": "high", "H05": "medium", "H10": "low", "H17": "medium", "H28": "high"},
+    "low": {"H01": "low", "H05": "low", "H10": "low", "H28": "medium"},
+}
+
+
+class DemoError(Exception):
+    pass
+
+
+@dataclass
+class Context:
+    signer: User
+    users: dict[str, User] = field(default_factory=dict)
+    places: dict[str, RaLocation] = field(default_factory=dict)
+    cases: dict[str, str] = field(default_factory=dict)
+
+
+def email(key: str) -> str:
+    return f"demo.ra.{key}@{EMAIL_DOMAIN}"
+
+
+# --- reset -------------------------------------------------------------------------------------
+
+
+def _demo_locations() -> list[RaLocation]:
+    return list(db.session.scalars(db.select(RaLocation).where(RaLocation.name.like(f"{PREFIX}%"))))
+
+
+def reset() -> dict[str, int]:
+    """Delete the DEMO buildings and branches with their RAs and incidents. The demo users stay,
+    so their passwords keep working."""
+    places = _demo_locations()
+    ids = [place.id for place in places]
+    removed = {"locations": len(places), "assessments": 0, "incidents": 0}
+    if not ids:
+        return removed
+    events = list(
+        db.session.scalars(db.select(RaCrisisEvent).where(RaCrisisEvent.location_id.in_(ids)))
+    )
+    for event in events:
+        db.session.delete(event)
+    removed["incidents"] = len(events)
+    rows = list(
+        db.session.scalars(db.select(RaAssessment).where(RaAssessment.location_id.in_(ids)))
+    )
+    assessment_ids = [row.id for row in rows]
+    for row in rows:
+        db.session.delete(row)
+    removed["assessments"] = len(rows)
+    db.session.flush()
+    for table, targets in (("ra_assessments", assessment_ids), ("ra_locations", ids)):
+        if targets:
+            db.session.execute(
+                db.delete(AuditEvent).where(
+                    AuditEvent.target_type == table, AuditEvent.target_id.in_(targets)
+                )
+            )
+    for place in places:
+        db.session.delete(place)
+    db.session.commit()
+    return removed
+
+
+# --- building blocks ---------------------------------------------------------------------------
+
+
+def _users(ctx: Context, password: str | None) -> None:
+    roles = {role.code: role for role in db.session.scalars(db.select(Role))}
+    for key, name, title, department, role_code, mobile in USERS:
+        user = user_service.get_by_username(email(key))
+        if user is None:
+            user, _sent = user_service.create(
+                {
+                    "email": email(key),
+                    "display_name": name,
+                    "job_title": title,
+                    "department": department,
+                },
+                [roles[role_code].id],
+                None,
+                password or user_service.temporary_password(),
+            )
+        elif password:
+            try:
+                user_service.set_password(user, password, temporary=False)
+            except ValidationFailed:
+                pass  # the same password as before: keep it
+        if password:
+            user.must_change_password = False
+        user.is_active = True
+        user.mobile_phone = mobile
+        ctx.users[key] = user
+    db.session.commit()
+
+
+# The demo branches' areas in the sample region directory (regions.SAMPLE).
+DEMO_AREAS = {
+    "D07": "Network - Jabar & Jateng Region - Jabar Area II",
+    "D08": "Network - Jabar & Jateng Region - Jabar Area I",
+    "D10": "Jakarta Region Area I",
+}
+
+
+def _branch_area(key: str) -> dict:
+    """A demo branch's region and area: its own in the sample directory, else the first area
+    of whatever directory was imported. An empty directory gets the sample."""
+    if not regions.units():
+        regions.replace(regions.sample_rows())
+    pairs = [(item["region"], area["area"]) for item in regions.tree() for area in item["areas"]]
+    wanted = DEMO_AREAS.get(key)
+    region, area = next((pair for pair in pairs if pair[1] == wanted), pairs[0])
+    return {"region": region, "area": area}
+
+
+def _place(ctx: Context, key: str, kind: str, name: str, address: dict, pin: tuple) -> RaLocation:
+    """Added by the BCM officer and, unless a case says otherwise, approved by the BCM head."""
+    location = locations.create(
+        LocationCreate(
+            kind=kind,
+            name=f"{PREFIX}{name}",
+            latitude=pin[0],
+            longitude=pin[1],
+            **address,
+            **(_branch_area(key) if kind == "branch" else {}),
+        ),
+        ctx.users["officer"],
+    )
+    ctx.places[key] = location
+    return location
+
+
+def _approve_place(ctx: Context, location: RaLocation) -> None:
+    locations.approve(location, "Address checked (demo).", ctx.users["bcmhead"])
+
+
+def _contacts(location: RaLocation, ctx: Context) -> None:
+    city = location.city or "Jakarta"
+    locations.set_contacts(
+        location,
+        [
+            ContactIn(kind="floor_warden", name="Satrio Pinandito", phone="0819-0505-6947",
+                      group_name="Lantai 1-5", floor="1"),
+            ContactIn(kind="floor_warden", name="Wahyu Prasetyo", phone="0813-2244-8890",
+                      group_name="Lantai 6-10", floor="6"),
+            ContactIn(kind="hospital", name=f"RS Umum {city}", phone="(021) 2762 5500",
+                      address=f"Jl. Kesehatan No. 1, {city}"),
+            ContactIn(kind="police", name=f"Polsek {location.district}", phone="110",
+                      address=f"Jl. Bhayangkara No. 7, {city}"),
+            ContactIn(kind="fire_brigade", name=f"Damkar {city}", phone="113",
+                      address=f"Jl. Pemadam No. 3, {city}"),
+        ],
+        ctx.users["officer"],
+    )  # fmt: skip
+
+
+def _team(location: RaLocation, ctx: Context) -> None:
+    locations.set_recovery_team(
+        location,
+        [
+            RecoveryTeamMemberIn(team="location_recovery_team", role="Location Incident Commander",
+                                 name="Albert Suhandinata", mobile="0811-1216-754"),
+            RecoveryTeamMemberIn(team="location_recovery_team",
+                                 role="Location Incident Coordinator (LIC)",
+                                 name="Legiran", mobile="0812-1000-0001"),
+            RecoveryTeamMemberIn(team="damage_assessment_team", role="Building engineer",
+                                 name="Dedi Kurniawan", mobile="0812-7788-1100"),
+        ],
+        ctx.users["officer"],
+    )  # fmt: skip
+    locations.set_call_tree(
+        location,
+        [
+            CallTreeEntryIn(level=1, caller="Albert Suhandinata", contact_name="Legiran (LIC)",
+                            division="Building Management", mobile="0812-1000-0001"),
+            CallTreeEntryIn(level=2, caller="Legiran (LIC)", contact_name="Utami",
+                            division="Operations", mobile="0812-1000-0003"),
+        ],
+        ctx.users["officer"],
+    )  # fmt: skip
+
+
+def _ratings(kind: str, profile: str, rated: int | None = None) -> list[RatingIn]:
+    """Every hazard of the version: the profile's hazards rated, the rest N/A. With `rated`,
+    only the first `rated` hazards are filled in (a draft in progress)."""
+    version = active_version(kind)
+    levels = BRANCH_LEVELS if kind == "branch" else HO_LEVELS
+    plan = PROFILES[profile]
+    items = []
+    for index, hazard in enumerate(sorted(version.hazards, key=lambda h: h.no)):
+        if rated is not None and index >= rated:
+            break
+        level = plan.get(hazard.code)
+        if level is None:
+            items.append(RatingIn(code=hazard.code, **dict.fromkeys(KIND_INPUTS[kind], "N/A")))
+            continue
+        extra = {}
+        if level == "high":
+            extra = {"action_plan": "Tindak lanjut melalui CIM: rencana pemulihan dan asuransi."}
+        items.append(
+            RatingIn(code=hazard.code, **levels[level], mitigation=MITIGATION[level], **extra)
+        )
+    return items
+
+
+def _assessment(
+    ctx: Context,
+    location: RaLocation,
+    *,
+    assessment_date: date,
+    due_date: date | None = None,
+    profile: str = "medium",
+    rated: int | None = None,
+    signers: dict[str, str] | None = None,
+    team: tuple[str, str] = ("lic", "licom"),
+) -> RaAssessment:
+    """An RA with its LIC/LICOM and signers. `signers` maps the other roles to user keys
+    ("signer" is the user running the demo)."""
+    kind = location.kind
+    lic, licom = (ctx.signer if key == "signer" else ctx.users[key] for key in team)
+    defaults = (
+        {"approved_by": "bm"}
+        if kind == "branch"
+        else {"acknowledged_by_unit": "unit", "acknowledged_by_bcm": "bcmhead"}
+    )
+    picked = {**defaults, **(signers or {})}
+    data = AssessmentCreate(
+        location_id=location.id,
+        period_year=assessment_date.year,
+        assessment_date=assessment_date,
+        lic_user_id=lic.id,
+        lic_phone=lic.mobile_phone or "0812-0000-0000",
+        licom_user_id=licom.id,
+        licom_phone=licom.mobile_phone or "0812-0000-0000",
+        signoffs=[
+            SignoffIn(role=role, signer_id=(ctx.signer if key == "signer" else ctx.users[key]).id)
+            for role, key in picked.items()
+        ],
+    )
+    # The LIC makes the RA (the assessor is always the LIC).
+    row = assessments.create(data, active_version(kind), lic)
+    if due_date is not None:
+        # Demo renewal dates (overdue, due soon) are set directly; the app gives one year.
+        row.due_date = due_date
+        db.session.commit()
+    assessments.set_ratings(row, _ratings(kind, profile, rated), lic)
+    return row
+
+
+def _signer(row: RaAssessment, role: str) -> User:
+    return signoff.signoff(row, role).signer
+
+
+def _sign_until(row: RaAssessment, stop_before: str | None = None) -> None:
+    """Submit, then approve each step in order until `stop_before` (None: to the end)."""
+    signoff.submit(row, assessments.evaluate(row).summary.complete, row.created_by)
+    for role in signoff.signing_order(row):
+        if role == stop_before:
+            return
+        user = _signer(row, role)
+        signoff.approve(row, "Checked (demo).", user, rbac.permission_codes(user))
+
+
+def _retime(row: RaAssessment, start: datetime, step_days: float = 1.5) -> None:
+    """Spread the sign-off from `start`: submitted, then each approval `step_days` working days
+    after the one before. The RA itself was created a week before it was submitted."""
+    moment = start
+    for event in sorted(row.signoff_events, key=lambda item: item.id):
+        if event.action == "submitted":
+            moment = start
+            row.submitted_at = moment
+        elif event.action in {"approved", "returned"}:
+            moment = _add_working(moment, step_days)
+            item = signoff.signoff(row, event.role) if event.role else None
+            if event.action == "approved" and item is not None:
+                item.approved_at = moment
+                item.signed_on = moment.date()
+            if event.action == "returned":
+                row.returned_at = moment
+        event.created_at = moment
+    if row.status == "approved":
+        row.approved_at = moment
+    row.created_at = start - timedelta(days=7)
+    row.updated_at = moment
+    db.session.commit()
+
+
+def _waiting(row: RaAssessment, working_days: float, step_days: float = 1.5) -> None:
+    """Retime an RA in sign-off so its current step has waited `working_days`."""
+    approvals = sum(1 for event in row.signoff_events if event.action == "approved")
+    start = _sub_working(now_utc(), working_days)
+    for _ in range(approvals):
+        start = _sub_working(start, step_days)
+    _retime(row, start, step_days)
+
+
+# --- the cases ---------------------------------------------------------------------------------
+
+
+def seed(signer_email: str, password: str | None = None) -> dict:
+    """Create the ten demo places. `signer_email` is the user who sees the Approval cases."""
+    if _demo_locations():
+        raise DemoError("Demo data already exists. Run with --reset to make it again.")
+    signer = user_service.get_by_username(signer_email)
+    if signer is None:
+        raise DemoError(f"No user {signer_email}. Pick a user who can sign in.")
+    if "ra.access" not in rbac.permission_codes(signer):
+        raise DemoError(f"{signer_email} has no RA access. Give them a role first.")
+    for kind in KINDS:
+        if active_version(kind) is None:
+            raise DemoError(f"No active RA configuration version for {kind}.")
+
+    ctx = Context(signer=signer)
+    today = local_today()
+    jakarta = {"province": "DKI Jakarta", "city": "Jakarta Selatan"}
+    # The RA services send no email while seeding (reminders and alerts run separately).
+    _users(ctx, password)
+
+    # D01: approved last cycle, renewal overdue; an open flood incident at the building.
+    d01 = _place(ctx, "D01", "head_office", "Menara Sudirman",
+                 {"address": "Jl. Jend. Sudirman Kav. 25", **jakarta, "district": "Setiabudi",
+                  "zip_code": "12920"}, (-6.2146, 106.8183))  # fmt: skip
+    _approve_place(ctx, d01)
+    _contacts(d01, ctx)
+    _team(d01, ctx)
+    ra = _assessment(ctx, d01, assessment_date=today - timedelta(days=400),
+                     due_date=today - timedelta(days=35),
+                     signers={"acknowledged_by_unit": "signer"})  # fmt: skip
+    _sign_until(ra)
+    _retime(ra, _at_nine(today - timedelta(days=395)))
+    flood = crisis.create(
+        CrisisCreate(
+            hazard_code="H01",
+            location_id=d01.id,
+            radius_m=3000,
+            description="Banjir setinggi 40 cm di basement; akses Jl. Sudirman ditutup.",
+            started_at=now_utc() - timedelta(hours=5),
+            note="Reported by building management (demo).",
+        ),
+        ctx.users["officer"],
+    )
+    crisis.approve(flood, "Confirmed by the BCM head (demo).", ctx.users["bcmhead"])
+    ctx.cases["D01"] = f"{ra.ref_no} approved, renewal overdue; incident {flood.ref_no} open"
+
+    # D02: approved, renewal due within 30 days.
+    d02 = _place(ctx, "D02", "head_office", "Graha Thamrin",
+                 {"address": "Jl. M.H. Thamrin No. 59", "province": "DKI Jakarta",
+                  "city": "Jakarta Pusat", "district": "Menteng", "zip_code": "10350"},
+                 (-6.1951, 106.8231))  # fmt: skip
+    _approve_place(ctx, d02)
+    _contacts(d02, ctx)
+    ra = _assessment(ctx, d02, assessment_date=today - timedelta(days=345),
+                     due_date=today + timedelta(days=20), profile="low")  # fmt: skip
+    _sign_until(ra)
+    _retime(ra, _at_nine(today - timedelta(days=340)))
+    ctx.cases["D02"] = f"{ra.ref_no} approved, renewal due in 20 days"
+
+    # D03: approved, due in 31-90 days; next cycle in draft (copied, half done).
+    d03 = _place(ctx, "D03", "head_office", "Wisma Kuningan",
+                 {"address": "Jl. H.R. Rasuna Said Kav. C-11", **jakarta,
+                  "district": "Setiabudi", "zip_code": "12940"},
+                 (-6.2224, 106.8323))  # fmt: skip
+    _approve_place(ctx, d03)
+    _contacts(d03, ctx)
+    # One RA per building per year (the period is the assessment date's year): the draft is
+    # this year's, the approved RA last year's, whatever today's date is.
+    draft_date = max(today - timedelta(days=3), date(today.year, 1, 1))
+    last_cycle = min(today - timedelta(days=300), date(draft_date.year - 1, 12, 31))
+    ra = _assessment(ctx, d03, assessment_date=last_cycle,
+                     due_date=today + timedelta(days=65))  # fmt: skip
+    _sign_until(ra)
+    _retime(ra, _at_nine(today - timedelta(days=295)))
+    draft = _assessment(ctx, d03, assessment_date=draft_date, rated=16)
+    ctx.cases["D03"] = f"{ra.ref_no} approved, due in 65 days; {draft.ref_no} draft (16/33)"
+
+    # D04: in sign-off, waiting for the signer (Acknowledged by, unit head).
+    d04 = _place(ctx, "D04", "head_office", "Plaza Senayan",
+                 {"address": "Jl. Asia Afrika No. 8", "province": "DKI Jakarta",
+                  "city": "Jakarta Pusat", "district": "Tanah Abang", "zip_code": "10270"},
+                 (-6.2253, 106.7997))  # fmt: skip
+    _approve_place(ctx, d04)
+    _contacts(d04, ctx)
+    ra = _assessment(ctx, d04, assessment_date=today - timedelta(days=10),
+                     signers={"acknowledged_by_unit": "signer"})  # fmt: skip
+    _sign_until(ra, stop_before="acknowledged_by_unit")
+    _waiting(ra, 2)
+    ctx.cases["D04"] = f"{ra.ref_no} waiting for you (Acknowledged by), 2 working days"
+
+    # D05: in sign-off, stuck at Reviewed by for 8 working days: escalated.
+    d05 = _place(ctx, "D05", "head_office", "Gedung Bintaro",
+                 {"address": "Jl. Jend. Sudirman Sektor 7", "province": "Banten",
+                  "city": "Tangerang Selatan", "district": "Pondok Aren",
+                  "zip_code": "15224"}, (-6.2716, 106.7194))  # fmt: skip
+    _approve_place(ctx, d05)
+    _contacts(d05, ctx)
+    ra = _assessment(ctx, d05, assessment_date=today - timedelta(days=25), profile="high")
+    _sign_until(ra, stop_before="reviewed_by")
+    _waiting(ra, 8)
+    ctx.cases["D05"] = f"{ra.ref_no} waiting 8 working days at Reviewed by: escalated"
+
+    # D06: returned for changes by the BCM head.
+    d06 = _place(ctx, "D06", "head_office", "Tower Kemang",
+                 {"address": "Jl. Kemang Raya No. 2", **jakarta,
+                  "district": "Mampang Prapatan", "zip_code": "12730"},
+                 (-6.2607, 106.8136))  # fmt: skip
+    _approve_place(ctx, d06)
+    _contacts(d06, ctx)
+    ra = _assessment(ctx, d06, assessment_date=today - timedelta(days=20))
+    _sign_until(ra, stop_before="acknowledged_by_bcm")
+    head = ctx.users["bcmhead"]
+    signoff.return_to_draft(
+        ra,
+        "H05 (Kebakaran): describe the sprinkler test and the APAR inspection, then submit again.",
+        head,
+        rbac.permission_codes(head),
+    )
+    _retime(ra, _at_nine(today - timedelta(days=12)))
+    ctx.cases["D06"] = f"{ra.ref_no} returned for changes by the BCM head"
+
+    # D07: branch, approved with a High residual; a pending incident (signer approves).
+    d07 = _place(ctx, "D07", "branch", "KCP Bogor Pajajaran",
+                 {"address": "Jl. Pajajaran No. 27", "province": "Jawa Barat",
+                  "city": "Bogor", "district": "Bogor Timur", "zip_code": "16143"},
+                 (-6.5944, 106.8060))  # fmt: skip
+    _approve_place(ctx, d07)
+    _contacts(d07, ctx)
+    ra = _assessment(ctx, d07, assessment_date=today - timedelta(days=150), profile="high",
+                     team=("bosm", "nrsoh"))  # fmt: skip
+    _sign_until(ra)
+    _retime(ra, _at_nine(today - timedelta(days=145)))
+    quake = crisis.create(
+        CrisisCreate(
+            hazard_code="H02",
+            location_id=d07.id,
+            radius_m=10000,
+            description="Gempa M5,1; retakan di dinding lantai 2 kantor cabang.",
+            started_at=now_utc() - timedelta(hours=1),
+            note="Declared by the BCM officer (demo). Waiting for approval.",
+        ),
+        ctx.users["officer"],
+    )
+    ctx.cases["D07"] = (
+        f"{ra.ref_no} approved with a High residual; incident {quake.ref_no} pending approval"
+    )
+
+    # D08: branch draft, 12 of 33 hazards rated.
+    d08 = _place(ctx, "D08", "branch", "KC Bandung Asia Afrika",
+                 {"address": "Jl. Asia Afrika No. 120", "province": "Jawa Barat",
+                  "city": "Bandung", "district": "Sumur Bandung", "zip_code": "40112"},
+                 (-6.9218, 107.6070))  # fmt: skip
+    _approve_place(ctx, d08)
+    _contacts(d08, ctx)
+    draft = _assessment(ctx, d08, assessment_date=today - timedelta(days=5), rated=12,
+                        team=("bosm", "nrsoh"))  # fmt: skip
+    ctx.cases["D08"] = f"{draft.ref_no} draft (12/33)"
+
+    # D09: new building waiting for approval; its RA is complete but can't be submitted.
+    d09 = _place(ctx, "D09", "head_office", "Menara Cikini",
+                 {"address": "Jl. Cikini Raya No. 60", "province": "DKI Jakarta",
+                  "city": "Jakarta Pusat", "district": "Menteng", "zip_code": "10330"},
+                 (-6.1889, 106.8394))  # fmt: skip
+    _contacts(d09, ctx)
+    draft = _assessment(ctx, d09, assessment_date=today - timedelta(days=2), profile="low")
+    ctx.cases["D09"] = f"new building waiting for approval; {draft.ref_no} complete draft"
+
+    # D10: branch approved; making it inactive waits for approval.
+    d10 = _place(ctx, "D10", "branch", "KCP Depok Margonda",
+                 {"address": "Jl. Margonda Raya No. 358", "province": "Jawa Barat",
+                  "city": "Depok", "district": "Beji", "zip_code": "16424"},
+                 (-6.3693, 106.8326))  # fmt: skip
+    _approve_place(ctx, d10)
+    _contacts(d10, ctx)
+    ra = _assessment(ctx, d10, assessment_date=today - timedelta(days=200), profile="low",
+                     team=("bosm", "nrsoh"))  # fmt: skip
+    _sign_until(ra)
+    _retime(ra, _at_nine(today - timedelta(days=195)))
+    locations.update(d10, LocationUpdate(is_active=False), ctx.users["officer"])
+    ctx.cases["D10"] = f"{ra.ref_no} approved; deactivation of the branch pending approval"
+
+    return {
+        "locations": len(ctx.places),
+        "cases": ctx.cases,
+        "users": [user.email for user in ctx.users.values()],
+    }

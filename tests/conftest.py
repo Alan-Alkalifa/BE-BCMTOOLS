@@ -14,19 +14,114 @@ os.environ.update(
 )
 
 from app import create_app  # noqa: E402
+from app.extensions import db  # noqa: E402
+from app.models import Role, User  # noqa: E402
+from app.services.admin import mail, rbac  # noqa: E402
+from app.services.auth import ratelimit, sealing  # noqa: E402
+from tests.scca.scca_seed import seed_applications, seed_formula  # noqa: E402
+
+CSRF = "test-csrf-token"
+PASSWORD = "Sample-password-2026"
+
+ALAN = {"email": "alan@example.co.id", "name": "Alan Alkalifa"}
+RINA = {"email": "rina@example.co.id", "name": "Rina"}
+
+
+def make_user(person: dict, roles=("bcm_user",), password: str | None = None, **profile) -> User:
+    """The user for `person` (email, name), created if needed, holding exactly `roles`."""
+    from app.services.auth import users
+
+    user = users.get_by_username(person["email"])
+    if user is None:
+        user = User(
+            username=person["email"].lower(),
+            email=person["email"].lower(),
+            display_name=person["name"],
+            must_change_password=False,
+        )
+        db.session.add(user)
+        db.session.flush()
+    for field, value in profile.items():
+        setattr(user, field, value)
+    if password:
+        users.set_password(user, password)
+    if roles is not None:
+        ids = list(db.session.scalars(db.select(Role.id).where(Role.code.in_(roles))))
+        rbac.set_user_roles(user, ids, None)
+    db.session.commit()
+    return user
+
+
+def sign_in(client, person: dict, roles=("bcm_user",)) -> User:
+    """Put `person` in the test client's session, as POST /api/auth/login would."""
+    user = make_user(person, roles)
+    with client.session_transaction() as session:
+        session.clear()
+        session["user"] = {"id": user.id}
+        session["csrf"] = CSRF
+        session["permissions"] = rbac.permission_codes(user)
+        session["pv"] = user.permissions_version
+    client.environ_base["HTTP_X_CSRF_TOKEN"] = CSRF
+    return user
 
 
 @pytest.fixture
 def app():
-    return create_app(
+    app = create_app(
         {
             "TESTING": True,
             "SESSION_TYPE": "cachelib",
             "SESSION_CACHELIB": SimpleCache(),
         }
     )
+    with app.app_context():
+        db.create_all()
+        rbac.sync()
+        ratelimit.reset()
+        sealing.reset()
+        yield app
+        db.session.remove()
+        db.drop_all()
 
 
 @pytest.fixture
 def client(app):
     return app.test_client()
+
+
+@pytest.fixture
+def signed_in(app, client):
+    """A client signed in as Alan (BCM User), with the SCCA V4.2 formula seeded."""
+    seed_formula()
+    seed_applications()
+    sign_in(client, ALAN)
+    return client
+
+
+@pytest.fixture
+def outbox(monkeypatch):
+    """Every email handed to SMTP, instead of sending it."""
+    sent = []
+
+    def fake_transport(settings, message):
+        sent.append(message)
+
+    monkeypatch.setattr(mail, "transport", fake_transport)
+    provider = mail.save_provider(
+        None,
+        {
+            "name": "Test SMTP",
+            "kind": "custom",
+            "host": "smtp.example.com",
+            "port": 587,
+            "security": "starttls",
+            "username": "bcm@example.com",
+            "from_address": "bcm@example.com",
+            "from_name": "BCM Tools",
+        },
+        None,
+        "app-password",
+    )
+    mail.activate(provider, None)
+    db.session.commit()
+    return sent

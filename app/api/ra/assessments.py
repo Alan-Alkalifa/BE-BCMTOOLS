@@ -1,0 +1,251 @@
+"""RA assessments: one per location per cycle, the LRP scorecard and the sign-off workflow."""
+
+from io import BytesIO
+
+from flask import abort, jsonify, request, send_file
+from werkzeug.exceptions import Conflict
+
+from ...auth import current_permissions, current_user, require_permission
+from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import RaAttachment, RaLocation
+from ...models.ra import LEVELS, REASONS, STATUSES
+from ...models.scca import ATTACHMENT_MAX_BYTES
+from ...schemas.ra import (
+    ApproveIn,
+    AssessmentCreate,
+    AssessmentUpdate,
+    ChangeSignerIn,
+    RatingsIn,
+    ReturnIn,
+)
+from ...services.ra import assessments, reminders, reports, scope, signoff
+from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE
+from .. import api_bp
+from .common import (
+    body,
+    can_delete,
+    detail,
+    get_assessment,
+    kind_arg,
+    require_kind,
+    require_version,
+    summary,
+)
+
+
+@api_bp.get("/ra/assessments")
+@require_permission(*ANY_ACCESS)
+def ra_list_assessments():
+    level = request.args.get("level") or None
+    status = request.args.get("status") or None
+    awaiting_me = request.args.get("awaiting", "").lower() == "me"
+    mine = request.args.get("mine", "").lower() in ("1", "true", "yes")
+    page = assessments.list_assessments(
+        status=status if status in STATUSES else None,
+        awaiting_user=current_user() if awaiting_me else None,
+        created_by=current_user() if mine else None,
+        kind=require_kind(kind_arg()),
+        q=request.args.get("q", "").strip() or None,
+        location_id=request.args.get("location_id", type=int),
+        year=request.args.get("year", type=int),
+        level=level if level in LEVELS else None,
+        reason=request.args.get("reason") if request.args.get("reason") in REASONS else None,
+        page=request.args.get("page", 1, type=int),
+        per_page=request.args.get("per_page", 20, type=int),
+    )
+    return jsonify(
+        items=[summary(a) for a in page.items],
+        page=page.page,
+        per_page=page.per_page,
+        total=page.total,
+        pages=page.pages,
+    )
+
+
+@api_bp.post("/ra/assessments")
+@require_permission(*ANY_EDIT)
+def ra_create_assessment():
+    data = body(AssessmentCreate)
+    location = db.session.get(RaLocation, data.location_id)
+    kind = require_kind(location.kind if location else "head_office", "edit")
+    version = require_version(kind)
+    if location is not None:
+        # As SCCA's: an Annual review or a Structural change picks a location the access
+        # scope opens (left out, the reason is Annual review when the location has a final RA).
+        has_final = any(row.status == "approved" for row in location.assessments)
+        reason = data.reason or ("annual_review" if has_final else None)
+        scope.check_pick(location, reason, current_user(), current_permissions())
+    assessment = assessments.create(data, version, current_user())
+    return jsonify(detail(assessment)), 201
+
+
+@api_bp.get("/ra/assessments/<int:assessment_id>")
+@require_permission(*ANY_ACCESS)
+def ra_get_assessment(assessment_id: int):
+    return jsonify(detail(get_assessment(assessment_id)))
+
+
+REPORT_FORMATS = {
+    "xlsx": (reports.build_excel, reports.excel.MIME_TYPE),
+    "pdf": (reports.build_pdf, reports.pdf.MIME_TYPE),
+}
+
+
+@api_bp.get("/ra/assessments/<int:assessment_id>/report.<fmt>")
+@require_permission(*ANY_ACCESS)
+def ra_download_report(assessment_id: int, fmt: str):
+    """The approved assessment as the filled official workbook (.xlsx) or as a PDF."""
+    if fmt not in REPORT_FORMATS:
+        abort(404)
+    assessment = get_assessment(assessment_id)
+    if assessment.status != "approved":
+        raise Conflict("Reports can be downloaded once every signer has approved the assessment.")
+    build, mimetype = REPORT_FORMATS[fmt]
+    filename = reports.report_filename(reports.build_report_data(assessment), fmt)
+    return send_file(
+        BytesIO(build(assessment)),
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=filename,
+        max_age=0,
+    )
+
+
+@api_bp.put("/ra/assessments/<int:assessment_id>")
+@require_permission(*ANY_EDIT)
+def ra_update_assessment(assessment_id: int):
+    assessment = get_assessment(assessment_id, "edit")
+    data = body(AssessmentUpdate)
+    if "reason" in data.model_fields_set and data.reason != assessment.reason:
+        scope.check_pick(assessment.location, data.reason, current_user(), current_permissions())
+    return jsonify(detail(assessments.update(assessment, data, current_user())))
+
+
+@api_bp.put("/ra/assessments/<int:assessment_id>/ratings")
+@require_permission(*ANY_EDIT)
+def ra_set_ratings(assessment_id: int):
+    assessment = get_assessment(assessment_id, "edit")
+    data = body(RatingsIn)
+    return jsonify(detail(assessments.set_ratings(assessment, data.ratings, current_user())))
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/submit")
+@require_permission(*ANY_EDIT)
+def ra_submit_assessment(assessment_id: int):
+    assessment = get_assessment(assessment_id, "edit")
+    complete = assessments.evaluate(assessment).summary.complete
+    signoff.submit(assessment, complete, current_user())
+    return jsonify(detail(assessment))
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/approve")
+@require_permission(*ANY_ACCESS)
+def ra_approve_assessment(assessment_id: int):
+    assessment = get_assessment(assessment_id)
+    data = body(ApproveIn)
+    try:
+        signoff.approve(assessment, data.comment, current_user(), current_permissions())
+    except signoff.NotAllowed:
+        abort(403)
+    return jsonify(detail(assessment))
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/return")
+@require_permission(*ANY_ACCESS)
+def ra_return_assessment(assessment_id: int):
+    assessment = get_assessment(assessment_id)
+    data = body(ReturnIn)
+    try:
+        signoff.return_to_draft(assessment, data.comment, current_user(), current_permissions())
+    except signoff.NotAllowed:
+        abort(403)
+    return jsonify(detail(assessment))
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/nudge")
+@require_permission(*ANY_MANAGE)
+def ra_nudge_assessment(assessment_id: int):
+    """BCM board: email the signer of the waiting step now. It counts as a reminder."""
+    assessment = get_assessment(assessment_id)
+    if assessment.status != "in_signoff":
+        raise Conflict("Only an assessment in sign-off can be nudged.")
+    sent = reminders.nudge(assessment, current_user())
+    return jsonify(sent=sent, assessment=detail(assessment))
+
+
+def _in_signoff(assessment_id: int):
+    assessment = get_assessment(assessment_id, "manage")
+    if assessment.status != "in_signoff":
+        raise Conflict("This assessment is no longer in sign-off.")
+    return assessment
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/change-signer")
+@require_permission(*ANY_MANAGE)
+def ra_change_signer(assessment_id: int):
+    """BCM board: hand the waiting step to another user, with a reason."""
+    assessment = _in_signoff(assessment_id)
+    data = body(ChangeSignerIn)
+    try:
+        sent = signoff.change_signer(
+            assessment, current_user(), data.user_id, data.reason, current_permissions()
+        )
+    except signoff.NotAllowed:
+        abort(403)
+    return jsonify(sent=sent, assessment=detail(assessment))
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/approve-on-behalf")
+@require_permission(*ANY_MANAGE)
+def ra_approve_on_behalf(assessment_id: int):
+    """BCM board: approve the waiting step for its signer (multipart: reason and file)."""
+    assessment = _in_signoff(assessment_id)
+    upload = request.files.get("file")
+    data = upload.read(ATTACHMENT_MAX_BYTES + 1) if upload else b""
+    if len(data) > ATTACHMENT_MAX_BYTES:
+        raise ValidationFailed({"file": "Use a file of 10 MB or less."})
+    reason = request.form.get("reason")
+    if reason and len(reason) > 2_000:
+        raise ValidationFailed({"reason": "Use 2,000 characters or fewer."})
+    try:
+        sent = signoff.approve_on_behalf(
+            assessment,
+            current_user(),
+            reason,
+            upload.filename if upload else "",
+            data,
+            current_permissions(),
+        )
+    except signoff.NotAllowed:
+        abort(403)
+    return jsonify(sent=sent, assessment=detail(assessment))
+
+
+@api_bp.get("/ra/assessments/<int:assessment_id>/attachments/<int:attachment_id>")
+@require_permission(*ANY_ACCESS)
+def ra_attachment(assessment_id: int, attachment_id: int):
+    """The evidence of an approval on the signer's behalf."""
+    assessment = get_assessment(assessment_id)
+    row = db.session.get(RaAttachment, attachment_id)
+    if row is None or row.assessment_id != assessment.id:
+        abort(404)
+    response = send_file(
+        BytesIO(row.data),
+        mimetype=row.content_type,
+        as_attachment=True,
+        download_name=row.filename,
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@api_bp.delete("/ra/assessments/<int:assessment_id>")
+@require_permission(*ANY_EDIT, *ANY_MANAGE)
+def ra_delete_assessment(assessment_id: int):
+    assessment = get_assessment(assessment_id, ("edit", "manage"))
+    if not can_delete(assessment, assessments):
+        abort(403)
+    assessments.delete(assessment, current_user())
+    return "", 204

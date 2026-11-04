@@ -1,0 +1,52 @@
+"""Task Management (services/tasks.py), one tab per module, and the Home overview.
+
+- `GET /api/tasks?module=scca|ra|ra_branch|location`: the tasks of one module the user sees
+  (`tabs`; another module falls back to the first). BCM of the module sees all of them, everyone
+  else what waits for them. Filters: `type`, `level` (stuck, overdue, due) and `q`.
+- `GET /api/tasks/summary`: each module at a glance, for the Home overview.
+
+Task Management sends no reminders.
+"""
+
+from __future__ import annotations
+
+from flask import jsonify, request
+
+from ...auth import current_permissions, current_user, login_required
+from ...services import tasks
+from .. import api_bp
+from ..ra.workflow import _page
+
+
+@api_bp.get("/tasks")
+@login_required
+def tasks_list():
+    user, permissions = current_user(), current_permissions()
+    tabs = tasks.tabs(permissions)
+    module = request.args.get("module")
+    if module not in tabs:
+        module = tabs[0] if tabs else None
+    type_ = request.args.get("type") or None
+    level = request.args.get("level") or None
+    q = request.args.get("q", "").strip() or None
+    rows = tasks.collect(user, permissions) if tabs else []
+    own = [task for task in rows if task["module"] == module]
+    shown = [row for row in own if tasks.matches(row, None, type_, level, q)]
+    return jsonify(
+        **_page(shown, lambda task: task),
+        module=module,
+        tabs=[
+            {"module": name, "total": sum(task["module"] == name for task in rows)} for name in tabs
+        ],
+        oversees=module in tasks.overseen(permissions),
+        counts={
+            "total": len(own),
+            **{kind: sum(task["type"] == kind for task in own) for kind in tasks.TYPES},
+        },
+    )
+
+
+@api_bp.get("/tasks/summary")
+@login_required
+def tasks_summary():
+    return jsonify(tasks.summary(current_user(), current_permissions()))

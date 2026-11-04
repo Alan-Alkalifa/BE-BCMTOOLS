@@ -1,0 +1,377 @@
+"""Request helpers and the response shapes shared by the RA route files."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from flask import abort, request
+from werkzeug.exceptions import Forbidden
+
+from ...auth import current_permissions, current_user
+from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import RaAssessment, RaFormulaVersion, RaLocation, User
+from ...models.ra import (
+    CALL_TREE_FIELDS,
+    KIND_INPUTS,
+    KINDS,
+    OCCUPANT_FIELDS,
+    RATING_TEXT_FIELDS,
+    RECOVERY_TEAM_FIELDS,
+)
+from ...services.ra import access, assessments, locations, monitoring, signoff
+from ...services.ra.calculator import HazardResult, Issue
+from ...services.ra.formula import active_version, load_config
+from ...services.ra.texts import role_title
+
+LOCATION_FIELDS = (
+    "id",
+    "code",
+    "kind",
+    "name",
+    "address",
+    "province",
+    "city",
+    "district",
+    "zip_code",
+    "directorate",
+    "sub_directorate",
+    "org_group",
+    "org_level",
+    "division",
+    "department",
+    "region",
+    "area",
+    "latitude",
+    "longitude",
+    "is_active",
+)
+HEADER_FIELDS = (
+    "ref_no",
+    "period_year",
+    "assessment_date",
+    "due_date",
+    "reason",
+    "lic_name",
+    "lic_phone",
+    "licom_name",
+    "licom_phone",
+)
+CONTACT_FIELDS = ("kind", "seq", "name", "phone", "group_name", "floor", "address")
+SIGNOFF_FIELDS = ("role", "name", "designation", "signed_on", "approved_at", "comment")
+
+
+def json_value(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, datetime):
+        return value.isoformat() + "Z"
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def pick(obj, fields) -> dict:
+    return {field: json_value(getattr(obj, field)) for field in fields}
+
+
+def body(schema):
+    """The JSON body validated against a Pydantic schema (invalid input becomes a 422)."""
+    return schema.model_validate(request.get_json(silent=True) or {})
+
+
+def display_name(user: User | None) -> str | None:
+    return user.name if user else None
+
+
+def user_ref(user: User | None) -> dict | None:
+    if user is None:
+        return None
+    return {"id": user.id, "name": user.name, "email": user.email, "job_title": user.job_title}
+
+
+def kind_arg() -> str:
+    kind = request.args.get("kind") or "head_office"
+    if kind not in KINDS:
+        raise ValidationFailed({"kind": f"Use one of: {', '.join(KINDS)}."})
+    return kind
+
+
+def require_kind(kind: str, level: str = "access") -> str:
+    """403 unless the user holds RA (head office) or RA Branch `level` for `kind`."""
+    if not access.can(current_permissions(), kind, level):
+        raise Forbidden(access.NO_ACCESS[kind])
+    return kind
+
+
+def visible_kind(level: str = "access") -> str | None:
+    """None when the user holds `level` on both sides (RA and RA Branch), else the one kind
+    they hold it on."""
+    allowed = access.kinds(current_permissions(), level)
+    if not allowed:
+        raise Forbidden(access.NO_ACCESS["head_office"])
+    return None if len(allowed) == len(KINDS) else allowed[0]
+
+
+def kind_scope(level: str = "access") -> str | None:
+    """For lists that may hold both kinds: `kind=all` gives the sides the user may see
+    (visible_kind); any other kind (none: head office) must be one of theirs."""
+    if request.args.get("kind") != "all":
+        return require_kind(kind_arg(), level)
+    return visible_kind(level)
+
+
+def require_version(kind: str) -> RaFormulaVersion:
+    version = active_version(kind)
+    if version is None:
+        abort(503)
+    return version
+
+
+def get_assessment(assessment_id: int, level: str | tuple[str, ...] = "access") -> RaAssessment:
+    """The assessment, if the user holds `level` (or one of the levels) on its side."""
+    assessment = db.get_or_404(RaAssessment, assessment_id)
+    _require_any(assessment.formula_version.kind, level)
+    return assessment
+
+
+def get_location(location_id: int, level: str | tuple[str, ...] = "access") -> RaLocation:
+    """The building or branch, if the user holds `level` (or one of the levels) on its side.
+    A deleted one is gone (404)."""
+    location = db.get_or_404(RaLocation, location_id)
+    if location.deleted_at is not None:
+        abort(404)
+    _require_any(location.kind, level)
+    return location
+
+
+def _require_any(kind: str, level: str | tuple[str, ...]) -> None:
+    levels = (level,) if isinstance(level, str) else level
+    if not any(access.can(current_permissions(), kind, one) for one in levels):
+        raise Forbidden(access.NO_ACCESS[kind])
+
+
+def can_delete(record, module) -> bool:
+    return module.can_delete(record, current_user(), current_permissions())
+
+
+def workflow(assessment: RaAssessment) -> dict:
+    """Status, who is up next, what the current user may do, and the sign-off history."""
+    user, permissions = current_user(), current_permissions()
+    awaiting = signoff.awaiting(assessment)
+    editable = assessment.status == "draft" and "ra.edit" in permissions
+    return {
+        "status": assessment.status,
+        "current_signoff_role": assessment.current_signoff_role,
+        "awaiting_signer": user_ref(awaiting.signer) if awaiting else None,
+        "can_edit": editable,
+        "can_submit": editable,
+        # False while the building waits for approval (or was rejected): submitting is refused.
+        "location_approved": assessment.location is None
+        or locations.is_registered(assessment.location),
+        "can_approve": signoff.can_approve(assessment, user, permissions),
+        "can_return": signoff.can_return(assessment, user, permissions),
+        # BCM (ra.manage): change the signer of the waiting step or approve it on their behalf.
+        "can_act_for_signer": signoff.can_act_for_signer(assessment, user, permissions),
+        "submitted_at": json_value(assessment.submitted_at),
+        "submitted_by": display_name(assessment.submitted_by),
+        "approved_at": json_value(assessment.approved_at),
+        "returned_at": json_value(assessment.returned_at),
+        "returned_by": display_name(assessment.returned_by),
+        "returned_comment": assessment.returned_comment,
+        "signoff_history": [signoff_event(event) for event in assessment.signoff_events],
+    }
+
+
+def attachment_ref(row) -> dict | None:
+    if row is None:
+        return None
+    return {
+        "id": row.id,
+        "filename": row.filename,
+        "size": row.size,
+        "url": f"/api/ra/assessments/{row.assessment_id}/attachments/{row.id}",
+    }
+
+
+def signoff_event(event) -> dict:
+    """One line of the sign-off history. An approval on the signer's behalf has `for_user`
+    (the signer) and the evidence; a signer change (`reassigned`) `for_user` (the old signer)
+    and `to_user` (the new one)."""
+    return {
+        "action": event.action,
+        "role": event.role,
+        "user": display_name(event.user),
+        "comment": event.comment,
+        "at": json_value(event.created_at),
+        "on_behalf": event.on_behalf,
+        "for_user": display_name(event.for_user),
+        "to_user": display_name(event.to_user),
+        "attachment": attachment_ref(event.attachment),
+    }
+
+
+def signoff_row(row) -> dict:
+    return {
+        **pick(row, SIGNOFF_FIELDS),
+        "signer": user_ref(row.signer),
+        "approved_by": display_name(row.approved_by),
+        "evidence": attachment_ref(row.evidence),
+    }
+
+
+def issues(items: list[Issue]) -> list[dict]:
+    return [{"field": item.field, "message": item.message} for item in items]
+
+
+def result(value: HazardResult) -> dict:
+    return {
+        "gross_probability": value.gross_probability,
+        "gross_impact": value.gross_impact,
+        "gross_level": value.gross_level,
+        "residual_probability": value.residual_probability,
+        "residual_impact": value.residual_impact,
+        "residual_level": value.residual_level,
+        "is_rated": value.is_rated,
+    }
+
+
+def heat_map(cells: dict, matrix: dict) -> list[dict]:
+    """All 25 cells, probability 5 to 1 and impact 1 to 5, with the hazards in each."""
+    return [
+        {
+            "probability": probability,
+            "impact": impact,
+            "level": matrix[(probability, impact)],
+            "hazards": cells.get((probability, impact), []),
+        }
+        for probability in range(5, 0, -1)
+        for impact in range(1, 6)
+    ]
+
+
+def summary(assessment: RaAssessment) -> dict:
+    return {
+        "id": assessment.id,
+        **pick(assessment, ("ref_no", "period_year", "assessment_date", "due_date", "reason")),
+        "location": pick(assessment.location, ("id", "code", "kind", "name", "region")),
+        "rated_count": assessment.rated_count,
+        "hazard_count": len(assessment.formula_version.hazards),
+        "highest_gross_level": assessment.highest_gross_level,
+        "highest_residual_level": assessment.highest_residual_level,
+        "is_complete": assessment.calculated_at is not None,
+        "status": assessment.status,
+        "current_signoff_role": assessment.current_signoff_role,
+        "current_step_title": role_title(
+            assessment.formula_version, assessment.current_signoff_role
+        ),
+        "is_returned": assessment.status == "draft" and assessment.returned_at is not None,
+        "approved_at": json_value(assessment.approved_at),
+        # When an approved RA must be renewed (its due date, or a year after it was assessed).
+        "renewal_date": json_value(monitoring.renewal_date(assessment))
+        if assessment.status == "approved"
+        else None,
+        "created_by": display_name(assessment.created_by),
+        "updated_at": json_value(assessment.updated_at),
+    }
+
+
+def detail(assessment: RaAssessment) -> dict:
+    evaluation = assessments.evaluate(assessment)
+    totals = evaluation.summary
+    version = assessment.formula_version
+    matrix = load_config(version).matrix
+    inputs = KIND_INPUTS[version.kind]
+    rows = sorted(assessment.ratings, key=lambda row: row.hazard.no)
+    return {
+        "id": assessment.id,
+        "kind": version.kind,
+        "formula_version": version.code,
+        "can_delete": can_delete(assessment, assessments),
+        **pick(assessment, HEADER_FIELDS),
+        "lic_user": user_ref(assessment.lic_user),
+        "licom_user": user_ref(assessment.licom_user),
+        "location": pick(assessment.location, LOCATION_FIELDS),
+        "ratings": [
+            {
+                "code": row.hazard.code,
+                **{name: assessments.to_api(getattr(row, name)) for name in inputs},
+                **{name: getattr(row, name) for name in RATING_TEXT_FIELDS},
+                "result": result(evaluation.results[row.hazard.code]),
+                "issues": issues(evaluation.issues[row.hazard.code]),
+                "warnings": issues(evaluation.warnings[row.hazard.code]),
+            }
+            for row in rows
+        ],
+        "summary": {
+            "total": totals.total,
+            "rated": totals.rated,
+            "complete": totals.complete,
+            "counts": totals.counts,
+            "highest_gross_level": totals.highest_gross_level,
+            "highest_residual_level": totals.highest_residual_level,
+            "heat_maps": {
+                kind: heat_map(cells, matrix) for kind, cells in totals.heat_maps.items()
+            },
+        },
+        "signoffs": [signoff_row(row) for row in assessment.signoffs],
+        **workflow(assessment),
+        "is_complete": assessment.calculated_at is not None,
+        "calculated_at": json_value(assessment.calculated_at),
+        "created_by": display_name(assessment.created_by),
+        "updated_by": display_name(assessment.updated_by),
+        "created_at": json_value(assessment.created_at),
+        "updated_at": json_value(assessment.updated_at),
+    }
+
+
+def location_approval(location: RaLocation) -> dict:
+    """Where the building's four-eyes approval stands."""
+    return {
+        "status": location.approval_status,
+        "action": location.approval_action,
+        "requested_by": display_name(location.requested_by),
+        "requested_at": json_value(location.requested_at),
+        "decided_by": display_name(location.decided_by),
+        "decided_at": json_value(location.decided_at),
+        "note": location.decision_note,
+    }
+
+
+def location_summary(location: RaLocation) -> dict:
+    latest = location.assessments[0] if location.assessments else None
+    # Its last final RA: New assessment offers Annual review only for a building that has one.
+    final = next((row for row in location.assessments if row.status == "approved"), None)
+    return {
+        **pick(location, LOCATION_FIELDS),
+        "approval": location_approval(location),
+        "approval_can": locations.approval_actions(location, current_user(), current_permissions()),
+        "assessment_count": len(location.assessments),
+        "latest_assessment": summary(latest) if latest else None,
+        "final_assessment": summary(final) if final else None,
+        "updated_at": json_value(location.updated_at),
+    }
+
+
+def location_detail(location: RaLocation) -> dict:
+    return {
+        **location_summary(location),
+        "can_delete": can_delete(location, locations),
+        "assessments": [summary(row) for row in location.assessments],
+        "contacts": [pick(row, CONTACT_FIELDS) for row in location.contacts],
+        "occupants": [
+            {
+                **pick(row, ("seq", *OCCUPANT_FIELDS)),
+                "critical_rating": row.division.critical_rating if row.division else None,
+            }
+            for row in location.occupants
+        ],
+        "occupant_summary": locations.occupant_summary(location),
+        "recovery_team": [
+            pick(row, ("seq", *RECOVERY_TEAM_FIELDS)) for row in location.recovery_team
+        ],
+        "call_tree": [pick(row, ("seq", *CALL_TREE_FIELDS)) for row in location.call_tree],
+        "created_by": display_name(location.created_by),
+        "updated_by": display_name(location.updated_by),
+    }

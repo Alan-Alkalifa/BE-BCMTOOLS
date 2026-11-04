@@ -1,126 +1,94 @@
+"""Session-based sign-in guard, CSRF check and permission checks.
+
+The session (Redis) holds the user id, a CSRF token and the user's permission codes with the
+`permissions_version` they were read at. Each request reloads the user, so a deactivated user
+is signed out and a role change takes effect on the next request.
+"""
+
+from __future__ import annotations
+
+import secrets
 from functools import wraps
-from urllib.parse import urlencode
 
-import msal
-from flask import Blueprint, abort, current_app, jsonify, redirect, request, session
+from flask import g, jsonify, request, session
 
-auth_bp = Blueprint("auth", __name__)
+from .models import User
+from .services.admin import rbac
+from .services.auth import users
 
-
-def _authority() -> str:
-    return f"https://login.microsoftonline.com/{current_app.config['ENTRA_TENANT_ID']}"
-
-
-def _redirect_uri() -> str:
-    return f"{current_app.config['PUBLIC_BASE_URL']}/auth/callback"
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+CSRF_HEADER = "X-CSRF-Token"
+# What a user who must change their password may still call.
+PASSWORD_CHANGE_ENDPOINTS = {"api.me", "api.my_menu", "api.auth_change_password", "api.auth_logout"}
 
 
-def _safe_next(value: str | None) -> str:
-    if value and value.startswith("/") and not value.startswith("//"):
-        return value
-    return "/"
+def start_session(user: User, regenerate) -> None:
+    regenerate(session)
+    session["user"] = {"id": user.id}
+    session["csrf"] = secrets.token_urlsafe(32)
+    _refresh_permissions(user)
 
 
-def _load_cache() -> msal.SerializableTokenCache:
-    cache = msal.SerializableTokenCache()
-    if serialized := session.get("token_cache"):
-        cache.deserialize(serialized)
-    return cache
+def _refresh_permissions(user: User) -> None:
+    session["permissions"] = rbac.permission_codes(user)
+    session["pv"] = user.permissions_version
 
 
-def _save_cache(cache: msal.SerializableTokenCache) -> None:
-    if cache.has_state_changed:
-        session["token_cache"] = cache.serialize()
+def current_user() -> User | None:
+    return g.get("user")
 
 
-def _msal_app(cache: msal.SerializableTokenCache | None = None):
-    config = current_app.config
-    return msal.ConfidentialClientApplication(
-        config["ENTRA_CLIENT_ID"],
-        authority=_authority(),
-        client_credential=config["ENTRA_CLIENT_SECRET"],
-        token_cache=cache,
-    )
+def current_permissions() -> list[str]:
+    return g.get("permissions", [])
 
 
-@auth_bp.get("/login")
-def login():
-    flow = _msal_app().initiate_auth_code_flow(
-        current_app.config["GRAPH_SCOPES"], redirect_uri=_redirect_uri()
-    )
-    session["auth_flow"] = flow
-    session["auth_next"] = _safe_next(request.args.get("next"))
-    return redirect(flow["auth_uri"])
+def _unauthenticated():
+    return jsonify(error="unauthenticated"), 401
 
 
-@auth_bp.get("/callback")
-def callback():
-    flow = session.pop("auth_flow", None)
-    next_url = session.pop("auth_next", "/")
-    if not flow:
-        return redirect("/login")
-
-    cache = _load_cache()
-    try:
-        result = _msal_app(cache).acquire_token_by_auth_code_flow(flow, request.args)
-    except ValueError:
-        current_app.logger.warning("Sign-in callback did not match the pending auth flow")
-        return redirect("/login?error=signin_failed")
-    if "error" in result:
-        current_app.logger.warning("Sign-in failed: %s", result.get("error_description"))
-        return redirect("/login?error=signin_failed")
-
-    claims = result["id_token_claims"]
-    current_app.session_interface.regenerate(session)
-    session["user"] = {
-        "id": claims["oid"],
-        "name": claims.get("name"),
-        "email": claims.get("preferred_username"),
-        "roles": claims.get("roles", []),
-    }
-    _save_cache(cache)
-    return redirect(next_url)
-
-
-@auth_bp.get("/logout")
-def logout():
-    session.clear()
-    query = urlencode(
-        {"post_logout_redirect_uri": f"{current_app.config['PUBLIC_BASE_URL']}/login"}
-    )
-    return redirect(f"{_authority()}/oauth2/v2.0/logout?{query}")
-
-
-def get_graph_token() -> str:
-    cache = _load_cache()
-    app = _msal_app(cache)
-    accounts = app.get_accounts()
-    result = None
-    if accounts:
-        result = app.acquire_token_silent(current_app.config["GRAPH_SCOPES"], account=accounts[0])
-    _save_cache(cache)
-    if not result or "access_token" not in result:
-        abort(401)
-    return result["access_token"]
+def _load_user():
+    """Put the signed-in user in `g`, or return the error response."""
+    data = session.get("user")
+    if not data:
+        return _unauthenticated()
+    user = users.get(data.get("id"))
+    if user is None or not user.is_active:
+        session.clear()
+        return _unauthenticated()
+    if session.get("pv") != user.permissions_version:
+        _refresh_permissions(user)
+    g.user = user
+    g.permissions = session.get("permissions", [])
+    if request.method not in SAFE_METHODS:
+        token = request.headers.get(CSRF_HEADER, "")
+        if not token or not secrets.compare_digest(token, session.get("csrf", "")):
+            return jsonify(error="csrf_failed", message="Refresh the page and try again."), 403
+    if user.must_change_password and request.endpoint not in PASSWORD_CHANGE_ENDPOINTS:
+        return jsonify(
+            error="password_change_required", message="Set a new password to continue."
+        ), 403
+    return None
 
 
 def login_required(view):
     @wraps(view)
     def wrapper(*args, **kwargs):
-        if "user" not in session:
-            return jsonify(error="unauthenticated"), 401
+        if (error := _load_user()) is not None:
+            return error
         return view(*args, **kwargs)
 
     return wrapper
 
 
-def require_role(*roles: str):
+def require_permission(*codes: str):
+    """Signed in and holding any of `codes`."""
+
     def decorator(view):
         @wraps(view)
         @login_required
         def wrapper(*args, **kwargs):
-            if not set(roles) & set(session["user"]["roles"]):
-                return jsonify(error="forbidden"), 403
+            if not rbac.has(current_permissions(), *codes):
+                return jsonify(error="forbidden", message="You don't have access to this."), 403
             return view(*args, **kwargs)
 
         return wrapper

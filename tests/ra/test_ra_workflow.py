@@ -1,0 +1,282 @@
+"""RA Monitoring (overview, renewals, register, bottlenecks) and the Approval lists."""
+
+import io
+from datetime import date, datetime, timedelta
+
+import openpyxl
+import pytest
+
+from app.extensions import db
+from app.models import RaAssessment
+from tests.conftest import ALAN, RINA, sign_in
+from tests.ra.ra_seed import seed_ra_formula
+from tests.ra.test_ra_api import ASSESSMENTS, create, create_location
+from tests.ra.test_ra_signoff import (
+    BUDI,
+    DEWI,
+    act,
+    as_user,
+    assign,
+    complete_assessment,
+    ho_signers,
+)
+
+MONITORING = "/api/ra/monitoring"
+APPROVALS = "/api/ra/approvals"
+
+
+@pytest.fixture
+def ra(signed_in):
+    seed_ra_formula()
+    seed_ra_formula("branch")
+    return signed_in
+
+
+def watching(client):
+    """Alan as BCM management too (ra.monitor): Monitoring shows every RA of the side."""
+    sign_in(client, ALAN, roles=("bcm_user", "bcm_management"))
+    return client
+
+
+def approve_all(client, assessment):
+    for person in (ALAN, RINA, BUDI, DEWI):
+        assert act(as_user(client, person), assessment, "approve").status_code == 200
+    as_user(client, ALAN)
+
+
+def set_due(assessment_id: int, due: date) -> None:
+    db.session.get(RaAssessment, assessment_id).due_date = due
+    db.session.commit()
+
+
+@pytest.fixture
+def portfolio(ra):
+    """Griya: approved (due in 20 days) with a draft renewal; Graha: in sign-off at its first
+    step; Menara: a draft only; Sentraya: nothing yet."""
+    griya = create_location(ra, name="Griya")
+    approved = complete_assessment(ra, location_id=griya["id"])
+    assign(ra, approved, ho_signers())
+    act(ra, approved, "submit")
+    approve_all(ra, approved)
+    set_due(approved["id"], date.today() + timedelta(days=20))
+    renewal = create(ra, location_id=griya["id"], period_year=2026, assessment_date="2026-03-01")
+
+    graha = create_location(ra, name="Graha")
+    pending = complete_assessment(ra, location_id=graha["id"])
+    assign(ra, pending, ho_signers())
+    act(ra, pending, "submit")
+
+    menara = create_location(ra, name="Menara")
+    draft = create(ra, location_id=menara["id"])
+    create_location(ra, name="Sentraya")
+    return {"approved": approved, "renewal": renewal, "pending": pending, "draft": draft}
+
+
+def test_overview(ra, portfolio):
+    data = watching(ra).get(f"{MONITORING}/overview").json
+    assert data["cards"] == {
+        "locations": 4,
+        "assessed": 1,
+        "not_assessed": 3,
+        "drafts": 2,
+        "in_signoff": 1,
+        "overdue_renewals": 0,
+        "due_in_90_days": 1,
+        "high_residual": data["cards"]["high_residual"],
+        "stuck_approvals": 0,
+    }
+    assert sum(row["locations"] for row in data["by_level"]) == 1
+    assert len(data["approved_per_month"]) == 12
+    assert data["approved_per_month"][-1]["assessments"] == 1
+    # Branches are their own module.
+    assert ra.get(f"{MONITORING}/overview?kind=branch").json["cards"]["locations"] == 0
+
+
+def test_renewals(ra, portfolio):
+    data = ra.get(f"{MONITORING}/renewals").json
+    assert data["counts"] == {"overdue": 0, "due_30": 1, "due_90": 0}
+    row = data["items"][0]
+    assert row["location"]["name"] == "Griya"
+    assert row["approved"]["id"] == portfolio["approved"]["id"]
+    assert row["open"]["id"] == portfolio["renewal"]["id"]
+    assert (row["bucket"], row["days_left"]) == ("due_30", 20)
+
+    set_due(portfolio["approved"]["id"], date.today() - timedelta(days=3))
+    overdue = ra.get(f"{MONITORING}/renewals").json
+    assert overdue["counts"]["overdue"] == 1
+    assert ra.get(f"{MONITORING}/overview").json["cards"]["overdue_renewals"] == 1
+
+
+def test_register_and_filters(ra, portfolio):
+    rows = watching(ra).get(f"{MONITORING}/register").json
+    assert rows["total"] == 4
+    assert [row["location"]["name"] for row in rows["items"]] == [
+        "Graha",
+        "Griya",
+        "Menara",
+        "Sentraya",
+    ]
+    states = {
+        "approved": ["Griya"],
+        "draft": ["Griya", "Menara"],
+        "in_signoff": ["Graha"],
+        "none": ["Graha", "Menara", "Sentraya"],
+    }
+    for state, names in states.items():
+        found = ra.get(f"{MONITORING}/register?state={state}").json["items"]
+        assert [row["location"]["name"] for row in found] == names, state
+    assert ra.get(f"{MONITORING}/register?q=gri").json["total"] == 1
+    # The Assessor column: who made the RA shown (as SCCA's), not its LIC.
+    assessors = {row["location"]["name"]: row["assessor"] for row in rows["items"]}
+    assert assessors == {"Graha": ALAN["name"], "Griya": ALAN["name"], "Menara": ALAN["name"],
+                         "Sentraya": None}  # fmt: skip
+    # The RAs popover lists each building's RAs, newest first (like SCCA's register).
+    for row in rows["items"]:
+        assert len(row["history"]) == row["assessment_count"]
+        assert all(
+            {"id", "ref_no", "status", "is_returned"} <= set(item) for item in row["history"]
+        )
+    paged = ra.get(f"{MONITORING}/register?per_page=3&page=2").json
+    assert (paged["total"], paged["pages"], len(paged["items"])) == (4, 2, 1)
+
+
+def test_bottlenecks_inbox_upcoming_and_board(ra, portfolio):
+    rows = ra.get(f"{MONITORING}/bottlenecks").json["items"]
+    assert [row["id"] for row in rows] == [portfolio["pending"]["id"]]
+    assert rows[0]["step"] == "prepared_by"
+    assert rows[0]["signer"]["name"] == ALAN["name"]
+    assert rows[0]["working_days_waiting"] >= 0
+
+    # Alan signs the first step; Rina the next one.
+    assert [row["id"] for row in ra.get(f"{APPROVALS}/inbox").json["items"]] == [
+        portfolio["pending"]["id"]
+    ]
+    rina = as_user(ra, RINA)
+    assert rina.get(f"{APPROVALS}/inbox").json["total"] == 0
+    assert [row["id"] for row in rina.get(f"{APPROVALS}/upcoming").json["items"]] == [
+        portfolio["pending"]["id"]
+    ]
+    # The board is for ra.manage.
+    assert rina.get(f"{APPROVALS}/board").status_code == 403
+    sign_in(ra, RINA, roles=("bcm_admin",))
+    board = ra.get(f"{APPROVALS}/board?step=prepared_by").json
+    assert board["total"] == 1
+    assert ra.get(f"{APPROVALS}/board?step=reviewed_by").json["total"] == 0
+
+
+def test_history(ra, portfolio):
+    history = ra.get(f"{APPROVALS}/history").json["items"]
+    # Alan submitted both and approved the first step of the approved one.
+    actions = [(row["action"], row["assessment"]["id"]) for row in history]
+    assert ("approved", portfolio["approved"]["id"]) in actions
+    assert ("submitted", portfolio["pending"]["id"]) in actions
+    only = ra.get(f"{APPROVALS}/history?action=approved").json["items"]
+    assert {row["action"] for row in only} == {"approved"}
+
+
+def test_manage_lists_drafts_and_mine(ra, portfolio):
+    drafts = ra.get(f"{ASSESSMENTS}?status=draft").json
+    assert drafts["total"] == 2
+    rina = as_user(ra, RINA)
+    assert rina.get(f"{ASSESSMENTS}?status=draft&mine=1").json["total"] == 0
+    assert rina.get(f"{ASSESSMENTS}?status=draft").json["total"] == 2
+
+
+def test_escalation_level_and_assessment_period(ra, portfolio):
+    # Graha has waited three weeks at its first step: past the escalation threshold (7 days).
+    pending = db.session.get(RaAssessment, portfolio["pending"]["id"])
+    pending.submitted_at -= timedelta(days=21)
+    db.session.commit()
+    row = ra.get(f"{MONITORING}/bottlenecks").json["items"][0]
+    assert (row["level"], row["reminders_sent"], row["escalated_at"]) == ("escalated", 0, None)
+    assert ra.get(f"{MONITORING}/overview").json["cards"]["stuck_approvals"] == 1
+    # The inbox still lists it: the period filter only applies when one is given.
+    assert ra.get(f"{APPROVALS}/inbox").json["total"] == 1
+
+    # Graha's RA is dated 10 March 2025.
+    in_2025 = ra.get(f"{MONITORING}/bottlenecks?from=2025-01-01&to=2025-12-31").json
+    assert in_2025["total"] == 1
+    assert ra.get(f"{MONITORING}/bottlenecks?date_from=2026-01-01").json["total"] == 0
+    assert ra.get(f"{MONITORING}/overview?from=2026-01-01").json["cards"]["stuck_approvals"] == 0
+
+
+def test_step_averages(ra, portfolio):
+    items = ra.get(f"{MONITORING}/bottlenecks/step-averages").json["items"]
+    # Griya's RA went through the four head office steps.
+    assert [item["step"] for item in items] == [
+        "prepared_by",
+        "acknowledged_by_unit",
+        "reviewed_by",
+        "acknowledged_by_bcm",
+    ]
+    assert all(item["approvals"] == 1 for item in items)
+    assert all(item["average_working_days"] is not None for item in items)
+    branch = ra.get(f"{MONITORING}/bottlenecks/step-averages?kind=branch").json["items"]
+    assert [item["approvals"] for item in branch] == [0, 0, 0]
+
+
+def test_excel_exports(ra, portfolio):
+    response = watching(ra).get(f"{MONITORING}/register.xlsx?state=none")
+    assert response.status_code == 200
+    assert response.mimetype.endswith("spreadsheetml.sheet")
+    assert "ra_register_head_office_all_all.xlsx" in response.headers["Content-Disposition"]
+    sheet = openpyxl.load_workbook(io.BytesIO(response.data)).active
+    assert sheet["A1"].value == "RA HO List"
+    assert sheet["A2"].value == "Filters: Status none"
+    headers = [cell.value for cell in sheet[5]]
+    assert headers == [
+        "Building ID", "Building", "Region", "Directorate", "Sub Directorate", "Group",
+        "Division", "Department", "RA", "Period", "Reason", "Assessment date", "Status",
+        "Waiting for", "Highest residual", "Final on", "Renewal date", "Assessor", "LICOM",
+    ]  # fmt: skip
+    assert "RAs" not in headers
+    assert [sheet.cell(row, 2).value for row in range(6, sheet.max_row + 1)] == [
+        "Graha",
+        "Menara",
+        "Sentraya",
+    ]
+    assert all(sheet.cell(row, 1).value.startswith("RA-HQ-") for row in range(6, sheet.max_row + 1))
+    # Statuses in SCCA's words; a building without an RA is one row with the RA left empty.
+    assert [sheet.cell(row, 13).value for row in range(6, 9)] == ["In approval", "Draft", None]
+    assert sheet.cell(6, 4).value == "OPS"  # the Directorate column
+
+    # The ticked buildings only, with every RA of each: Griya's final RA and its renewal draft.
+    griya = portfolio["approved"]["location"]["id"]
+    picked = ra.get(f"{MONITORING}/register.xlsx?ids={griya}")
+    sheet = openpyxl.load_workbook(io.BytesIO(picked.data)).active
+    assert sheet["A2"].value == "Filters: 1 selected"
+    rows = [[cell.value for cell in row] for row in sheet.iter_rows(min_row=6)]
+    assert [(row[1], row[8], row[12]) for row in rows] == [
+        ("Griya", portfolio["renewal"]["ref_no"], "Draft"),
+        ("Griya", portfolio["approved"]["ref_no"], "Final"),
+    ]
+    # Dates are Excel dates, not text.
+    final = rows[1]
+    assert isinstance(final[11], datetime) and isinstance(final[15], datetime)
+    assert isinstance(final[16], datetime)
+    assert sheet.cell(7, 12).number_format == "d mmm yyyy"
+    stuck = openpyxl.load_workbook(io.BytesIO(ra.get(f"{MONITORING}/bottlenecks.xlsx").data))
+    assert stuck.active["A6"].value == portfolio["pending"]["ref_no"]
+    renewals = ra.get(f"{MONITORING}/renewals.xlsx")
+    assert openpyxl.load_workbook(io.BytesIO(renewals.data)).active["B6"].value == "Griya"
+    assert ra.get(f"{MONITORING}/crises.xlsx").status_code == 400
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"{MONITORING}/overview",
+        f"{MONITORING}/bottlenecks/step-averages",
+        f"{MONITORING}/register.xlsx",
+        f"{MONITORING}/renewals",
+        f"{MONITORING}/register",
+        f"{MONITORING}/bottlenecks",
+        f"{MONITORING}/regions",
+        f"{APPROVALS}/inbox",
+        f"{APPROVALS}/upcoming",
+        f"{APPROVALS}/history",
+        f"{APPROVALS}/board",
+    ],
+)
+def test_requires_sign_in(client, path):
+    assert client.get(path).status_code == 401
