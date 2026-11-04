@@ -283,9 +283,9 @@ def test_bcm_approves_on_behalf_only_for_someone_else(ra):
     assert act(admin, assessment, "approve").status_code == 200
 
 
-def test_the_assessor_cannot_act_for_the_signer_of_their_own_ra(ra, mails):
-    """As SCCA's: BCM may not change the signer of, or approve on behalf on, an RA they made.
-    Reminders stay open to them."""
+def test_bcm_acts_for_the_signer_also_on_their_own_ra(ra, mails):
+    """Unlike SCCA's: a BCM admin may approve on behalf on, or change the signer of, an RA they
+    made themselves."""
     admin = as_user(ra, ADMIN, roles=("bcm_admin",))
     assessment = complete_assessment(admin)
     assert assessment["created_by"] == ADMIN["name"]
@@ -294,24 +294,21 @@ def test_the_assessor_cannot_act_for_the_signer_of_their_own_ra(ra, mails):
     assert act(admin, assessment, "submit").status_code == 200
     assert act(admin, assessment, "approve").status_code == 200
     waiting = admin.get(f"{ASSESSMENTS}/{assessment['id']}").json
-    assert (waiting["can_act_for_signer"], waiting["can_return"]) == (False, False)
-    refused = on_behalf(admin, assessment)
-    assert refused.status_code == 403
-    assert "assessor of this RA" in refused.json["message"]
-    stand_in = make_user({"email": "stand.in@example.co.id", "name": "Stand In"})
-    url = f"{ASSESSMENTS}/{assessment['id']}/change-signer"
-    assert admin.post(url, json={"user_id": stand_in.id, "reason": "x"}).status_code == 403
+    assert (waiting["can_act_for_signer"], waiting["can_return"]) == (True, True)
     board = admin.get("/api/ra/approvals/board?kind=head_office").json["items"]
     row = next(row for row in board if row["id"] == assessment["id"])
-    assert (row["assessor"], row["can_act"]) == (ADMIN["name"], False)
-    assert admin.post(f"{ASSESSMENTS}/{assessment['id']}/nudge").status_code == 200
+    assert (row["assessor"], row["can_act"]) == (ADMIN["name"], True)
+    stand_in = make_user({"email": "stand.in@example.co.id", "name": "Stand In"})
+    url = f"{ASSESSMENTS}/{assessment['id']}/change-signer"
+    assert admin.post(url, json={"user_id": stand_in.id, "reason": "On leave."}).status_code == 200
+    before = admin.get(f"{ASSESSMENTS}/{assessment['id']}").json["current_signoff_role"]
+    assert on_behalf(admin, assessment).status_code == 200
+    after = admin.get(f"{ASSESSMENTS}/{assessment['id']}").json["current_signoff_role"]
+    assert after != before  # the step was approved and the next one waits
 
-    # Another BCM admin acts for the signer.
-    other = as_user(ra, DEWI, roles=("bcm_admin",))
-    assert other.get(f"{ASSESSMENTS}/{assessment['id']}").json["can_act_for_signer"] is True
-    board = other.get("/api/ra/approvals/board?kind=head_office").json["items"]
-    assert next(row for row in board if row["id"] == assessment["id"])["can_act"] is True
-    assert on_behalf(other, assessment).status_code == 200
+    # Outside BCM nobody acts for a signer.
+    viewer = as_user(ra, RINA)
+    assert viewer.get(f"{ASSESSMENTS}/{assessment['id']}").json["can_act_for_signer"] is False
 
 
 def test_bcm_changes_the_signer_of_the_waiting_step(ra, mails):

@@ -5425,7 +5425,7 @@ paths:
     get:
       tags: [RA monitoring and approval]
       summary: "The BCM board: every RA in sign-off"
-      description: "Needs `ra.manage`, who can change the signer of any waiting step or approve it on the signer's behalf, except on an RA they made (`can_act`: false, reminders only, as SCCA's)."
+      description: "Needs `ra.manage`, who can change the signer of any waiting step or approve it on the signer's behalf, also on an RA they made (`can_act`)."
       security:
         - sessionCookie: []
       parameters:
@@ -7361,7 +7361,7 @@ components:
             can_submit: { type: boolean }
             can_approve: { type: boolean, description: The current user may approve the current step. }
             can_return: { type: boolean }
-            can_act_for_signer: { type: boolean, description: "BCM (`ra.manage`) may change the signer of the waiting step or approve it on the signer's behalf. False for the RA's assessor (its creator), as SCCA's." }
+            can_act_for_signer: { type: boolean, description: "BCM (`ra.manage` / `ra_branch.manage`) may change the signer of the waiting step or approve it on the signer's behalf, also on an RA they made." }
             submitted_at: { type: string, format: date-time, nullable: true }
             submitted_by: { type: string, nullable: true }
             approved_at: { type: string, format: date-time, nullable: true }
@@ -7426,7 +7426,7 @@ components:
             submitted_at: { type: string, format: date-time, nullable: true }
             submitted_by: { type: string, nullable: true }
             assessor: { type: string, nullable: true, description: "Who made the RA (its creator), as SCCA's Assessor." }
-            can_act: { type: boolean, description: "BCM board: false on an RA the caller made. They can still send a reminder." }
+            can_act: { type: boolean, description: "BCM board: whether the caller may change the signer or approve on behalf (true for BCM, also on an RA they made)." }
             reminders_sent: { type: integer }
             escalated_at: { type: string, format: date-time, nullable: true }
             level: { type: string, enum: [ok, reminder, escalated], description: "Against the `ra_settings` thresholds (default: reminder after 3 working days, escalated after 7)." }
