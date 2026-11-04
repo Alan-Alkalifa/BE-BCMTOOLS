@@ -31,6 +31,8 @@ class LocationCreate(Schema):
     # A branch's region (Sub Directorate) and area (Group) from the region directory.
     region: Name | None = None
     area: Name | None = None
+    # A branch's own description of its region (free text).
+    region_description: Name | None = None
     # The organization it belongs to (the user master's HR fields). A branch's directorate
     # and Sub Directorate come from its region.
     directorate: Name | None = None
@@ -56,6 +58,8 @@ class LocationUpdate(Schema):
     zip_code: ZipCode = None
     region: Name | None = None
     area: Name | None = None
+    # A branch's own description of its region (free text).
+    region_description: Name | None = None
     directorate: Name | None = None
     sub_directorate: Name | None = None
     org_group: Name | None = None

@@ -357,3 +357,71 @@ def test_report_access(app, griya):
     text = "\n".join(page.extract_text() for page in PdfReader(io.BytesIO(response.data)).pages)
     assert "not yet approved" not in text
     assert app.test_client().get(f"{url}.pdf").status_code == 401
+
+
+def test_approved_ra_keeps_the_profile_of_its_final_approval(griya):
+    """The PDF and Excel of an approved RA show the contacts, occupants, recovery team and call
+    tree as they were at the final approval, even after the building's profile is edited.
+    Back in draft, the RA shows the building's current profile again."""
+    from tests.ra.test_ra_signoff import ADMIN
+
+    ra, assessment, occupants = griya
+    for person in (BUDI, DEWI):
+        assert act(as_user(ra, person), assessment, "approve").status_code == 200
+    as_user(ra, ALAN)
+    record = db.session.get(RaAssessment, assessment["id"])
+    assert record.status == "approved"
+    kept = record.profile_snapshot
+    assert sorted(row["name"] for row in kept["contacts"]) == sorted(c["name"] for c in CONTACTS)
+    assert len(kept["occupants"]) == len(occupants)
+    assert len(kept["call_tree"]) == len(SAMPLE["call_tree"])
+
+    # The building's profile changes after the approval.
+    url = f"{LOCATIONS}/{assessment['location']['id']}"
+    new_contacts = [
+        {
+            "kind": "floor_warden",
+            "name": "Warden Baru",
+            "phone": "0813",
+            "group_name": "G",
+            "floor": "1",
+        }
+    ]
+    new_tree = [
+        {
+            "level": 1,
+            "caller": "BCM",
+            "contact_name": "Kontak Baru",
+            "division": "BCM",
+            "mobile": "0814",
+        }
+    ]
+    assert ra.put(f"{url}/contacts", json={"contacts": new_contacts}).status_code == 200
+    assert ra.put(f"{url}/call-tree", json={"entries": new_tree}).status_code == 200
+
+    data = reports.build_report_data(db.session.get(RaAssessment, assessment["id"]))
+    assert sorted(c.name for c in data.contacts) == sorted(row["name"] for row in CONTACTS)
+    assert [e.contact_name for e in data.call_tree] == [
+        row["contact_name"] for row in SAMPLE["call_tree"]
+    ]
+    assert len(data.occupants) == len(occupants)
+    assert data.profile_as_of is not None
+    text = "\n".join(
+        page.extract_text()
+        for page in PdfReader(io.BytesIO(render(assessment["id"], "pdf").data)).pages
+    )
+    assert "As at the final approval on" in text
+    assert "Warden 1" in text and "Warden Baru" not in text
+    tree = load(render(assessment["id"], "xlsx").data)["LCP-Call Tree"]
+    names = [row[2] for row in tree.iter_rows(min_row=26, values_only=True) if row[2]]
+    assert "Kontak Baru" not in names
+    assert SAMPLE["call_tree"][0]["contact_name"] in names
+
+    # Reopened: the snapshot goes; the RA shows the building's profile as it is now.
+    admin = as_user(ra, ADMIN, roles=("bcm_admin",))
+    assert act(admin, assessment, "return", comment="Building renovated.").status_code == 200
+    record = db.session.get(RaAssessment, assessment["id"])
+    assert record.profile_snapshot is None
+    data = reports.build_report_data(record)
+    assert [c.name for c in data.contacts] == ["Warden Baru"]
+    assert data.profile_as_of is None

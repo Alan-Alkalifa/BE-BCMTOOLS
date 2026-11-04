@@ -22,7 +22,7 @@ from .common import _iso, _page
 
 # RA activity by group (Administration > Audit log > RA activity).
 RA_GROUPS = {
-    "buildings": ("ra.building_%",),
+    "buildings": ("ra.building_%", "ra.workbook_imported"),
     "assessments": ("ra.assessment_created", "ra.assessment_updated", "ra.assessment_deleted",
                     "ra.ratings_saved"),
     "signoff": ("ra.assessment_submitted", "ra.step_approved", "ra.assessment_returned",

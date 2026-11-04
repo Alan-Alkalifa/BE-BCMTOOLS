@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 
 from app.extensions import db
@@ -48,6 +50,19 @@ def create(client, location_id=None, **fields):
     response = client.post(ASSESSMENTS, json={**body, **fields})
     assert response.status_code == 201, response.json
     return response.json
+
+
+def final_ra(client, location_id: int, period_year=2024, due="2027-01-01") -> dict:
+    """A final RA of the location from an earlier period, still in force (renewal not due):
+    what an Annual review or a Structural change follows, as in SCCA."""
+    made = create(
+        client, location_id=location_id, period_year=period_year,
+        assessment_date=f"{period_year}-03-10",
+    )  # fmt: skip
+    row = db.session.get(RaAssessment, made["id"])
+    row.status, row.due_date = "approved", date.fromisoformat(due)
+    db.session.commit()
+    return made
 
 
 def heat_map_cells(cells):
@@ -186,7 +201,7 @@ def test_create_validation(ra):
     )
     assert "location_id" in unknown.json["details"]
 
-    create(ra, location_id=location["id"])
+    first = create(ra, location_id=location["id"])
     again = ra.post(
         ASSESSMENTS,
         json={
@@ -199,6 +214,10 @@ def test_create_validation(ra):
     assert again.status_code == 422
     assert "period_year" in again.json["details"]
 
+    # A Structural change follows a final RA in force (as SCCA's System change).
+    row = db.session.get(RaAssessment, first["id"])
+    row.status, row.due_date = "approved", date(2027, 1, 1)
+    db.session.commit()
     early = ra.post(
         ASSESSMENTS,
         json={
@@ -297,7 +316,9 @@ def user_id(person) -> int:
 
 
 def test_update_header_and_signers(ra):
-    url = f"{ASSESSMENTS}/{create(ra)['id']}"
+    location = create_location(ra)
+    final_ra(ra, location["id"])  # a Structural change follows a final RA
+    url = f"{ASSESSMENTS}/{create(ra, location_id=location['id'])['id']}"
     rina = user_id(RINA)
     crispina = make_user(
         {"email": "crispina@example.co.id", "name": "Crispina Arumardi"},

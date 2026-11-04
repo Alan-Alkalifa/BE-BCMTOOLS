@@ -1,6 +1,6 @@
 """Administration > RA configuration: versions per kind (hazards and guides, sign-off steps,
-statements and notes), the live default and fixed signers, the division list and the reminder
-and escalation rules."""
+statements and notes), the live default and fixed signers, the division list, the reminder
+and escalation rules and the team charts."""
 
 from __future__ import annotations
 
@@ -25,9 +25,9 @@ from ...schemas.ra import (
     TextsIn,
     VersionUpdate,
 )
-from ...services.ra import access_rules, admin_config, divisions, scope, texts
+from ...services.ra import access_rules, admin_config, diagrams, divisions, scope, texts
 from .. import api_bp
-from .common import body
+from .common import body, kind_arg
 from .config import formula_payload
 
 BASE = "/admin/ra-config"
@@ -244,6 +244,30 @@ def ra_config_settings():
 def ra_config_set_settings():
     row = admin_config.set_settings(body(SettingsIn), current_user())
     return jsonify(admin_config.settings_view(row))
+
+
+# --- team charts (recovery team structure and call tree) -----------------------------------
+
+
+@api_bp.get(f"{BASE}/diagrams")
+@require_permission(VIEW)
+def ra_config_diagrams():
+    """Both charts of `?kind=`: uploaded or the workbook's (the image is /api/ra/diagrams/…)."""
+    return jsonify(items=diagrams.views(kind_arg()))
+
+
+@api_bp.put(f"{BASE}/diagrams/<diagram>")
+@require_permission(MANAGE)
+def ra_config_upload_diagram(diagram: str):
+    """Replace a chart of `?kind=` with a PNG or JPEG (multipart field `file`, 5 MB or less)."""
+    return jsonify(diagrams.upload(kind_arg(), diagram, request.files.get("file"), current_user()))
+
+
+@api_bp.delete(f"{BASE}/diagrams/<diagram>")
+@require_permission(MANAGE)
+def ra_config_reset_diagram(diagram: str):
+    """Go back to the workbook's picture."""
+    return jsonify(diagrams.reset(kind_arg(), diagram, current_user()))
 
 
 # --- Access scope ---------------------------------------------------------------------------
