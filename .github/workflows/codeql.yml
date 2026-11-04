@@ -20,7 +20,7 @@ jobs:
     if: ${{ !github.event.repository.private || vars.CODE_SECURITY == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: github/codeql-action/init@v3
         with:
           languages: python
