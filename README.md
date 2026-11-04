@@ -23,7 +23,6 @@ The companion frontend lives in a separate repository (`bcm-frontend`). In every
 - [Testing and linting](#testing-and-linting)
 - [Docker images](#docker-images)
 - [CI/CD](#cicd)
-- [Azure setup](#azure-setup)
 - [Compatibility with the frontend](#compatibility-with-the-frontend)
 - [Troubleshooting](#troubleshooting)
 
@@ -122,7 +121,7 @@ backend/
 │   ├── auth/              # test_auth.py
 │   ├── admin/             # test_admin.py
 │   └── scca/              # scca_seed.py (V4.2 seed loader, the workbook's sample), test_scca_<area>.py
-├── .github/workflows/     # ci.yml, deploy.yml, deploy-env.yml
+├── .github/workflows/     # ci.yml, deploy-dev.yml, deploy-prod.yml, deploy-server.yml, rollback.yml, codeql.yml
 ├── compose.yaml           # Local dev stack: MySQL, Redis, backend (hot reload)
 ├── compose.ci.yaml        # Override: run the prod image instead of dev
 ├── Dockerfile             # Targets: dev, prod
@@ -1116,91 +1115,18 @@ docker build --target prod --build-arg APP_VERSION=$(git rev-parse HEAD) -t bcm-
 
 ## CI/CD
 
-```mermaid
-flowchart LR
-    PR["Pull request"] --> CI["CI: lint, tests, prod image check"]
-    Main["Push to main"] --> CI2["CI"] --> Build["Build + push bcm-backend:SHA to ACR"]
-    Build --> Dev["Deploy dev"] --> Test["Deploy test (approval)"] --> Prod["Deploy prod (approval)"]
-```
+Pull requests, DEV and PROD deploys and rollbacks run in GitHub Actions; the backend goes to the on-premises DEV and PROD servers through a self-hosted runner on each, the frontend to Vercel. **Setup and day-to-day use: [docs/ci-cd.md](docs/ci-cd.md).** (The earlier Azure workflows were removed on 4 Nov 2026.)
 
-| Workflow | Trigger | What it does |
-|---|---|---|
-| `ci.yml` | Pull requests; called by `deploy.yml` | `ruff check`, `ruff format --check`, `pytest`; then starts the **prod** image with MySQL and Redis and checks `/api/health` and `/api/health/ready` |
-| `deploy.yml` | Push to `main`, manual | Runs CI, builds the image once, tagged with the commit SHA, pushes to ACR, then promotes the **same image** through `dev`, `test`, `prod` |
-| `deploy-env.yml` | Called per environment | Points the App Service at the new image, then polls `BACKEND_URL/api/health` until it reports the new SHA and checks readiness |
+| Workflow | When | What it does |
+| --- | --- | --- |
+| `ci.yml` | Pull requests into DEV-BCMTOOLS / PROD-BCMTOOLS; called by the deploys | `lint`, `test`, `migrations` (empty MySQL 8.4, one head, `flask db check`), `image` (prod image healthy with MySQL and Redis), `security` (pip-audit), `secrets` (gitleaks) |
+| `deploy-dev.yml` | Merge into DEV-BCMTOOLS, manual | CI, image `ghcr.io/<owner>/bcm-backend:<sha>` built once (SBOM, provenance), deployed to the DEV server, status `deploy-dev` |
+| `deploy-prod.yml` | Merge into PROD-BCMTOOLS, manual | `scripts/ci/prod-gate.sh` (approver, release window, same files green on DEV), CI, the DEV image on the PROD server, tag `vYYYY.MM.DD` + release |
+| `deploy-server.yml` | Called by the three above | `scripts/server/deploy.sh` on the server's runner (`bcm-dev` / `bcm-prod`) |
+| `rollback.yml` | Manual | The previous (or given) image on DEV or PROD, no migration |
+| `codeql.yml` | Pull requests, weekly | Code scanning |
 
-Branching is trunk-based: short-lived feature branches, pull requests into `main`, protected `main`.
-
-### GitHub configuration
-
-Authentication to Azure uses OpenID Connect (federated credentials) — no Azure secrets are stored in GitHub.
-
-**Repository variables** (*Settings → Secrets and variables → Actions → Variables*):
-
-| Variable | Example | Purpose |
-|---|---|---|
-| `AZURE_TENANT_ID` | | Tenant of the deployment identity |
-| `AZURE_SUBSCRIPTION_ID` | | Subscription containing the resources |
-| `AZURE_CLIENT_ID` | | Identity used by the **build** job to push to ACR |
-| `ACR_NAME` | `bcmacr` | Container registry name (without `.azurecr.io`) |
-| `DEPLOY_RUNNER` | `bcm-vnet` | Label of the self-hosted runner inside the VNet. Leave empty to use `ubuntu-latest` (only works if ACR and App Service are reachable publicly) |
-
-**Environments** `dev`, `test`, `prod` (*Settings → Environments*), each with:
-
-| Variable | Example | Purpose |
-|---|---|---|
-| `AZURE_CLIENT_ID` | | Deployment identity for this environment (overrides the repository value) |
-| `BACKEND_APP_NAME` | `bcm-api-dev` | App Service name |
-| `BACKEND_URL` | `https://bcm-api-dev.azurewebsites.net` | Backend URL reachable **from the runner**, used for the post-deploy health check. Leave empty to skip the check |
-
-Protection rules: require reviewers on `test` and `prod`; restrict `prod` to the `main` branch.
-
-### Self-hosted runner
-
-Because the backend, ACR and MySQL sit behind private endpoints, GitHub-hosted runners can't reach them. Register a self-hosted runner (preferably at the organization level, so the frontend repository can share it) on a VM inside the VNet with Docker, Azure CLI and `curl` installed, and set `DEPLOY_RUNNER` to its label.
-
-## Azure setup
-
-Per environment (`dev`, `test`, `prod`):
-
-| Resource | Notes |
-|---|---|
-| App Service (Linux, container) | e.g. `bcm-api-<env>`. VNet integration for outbound; private endpoint for inbound; public access disabled. |
-| Azure Database for MySQL Flexible Server 8.x | Private access (VNet). TLS required. |
-| Azure Cache for Redis | Private endpoint; TLS port 6380. |
-| Key Vault | Holds `SECRET_KEY`, `SETTINGS_ENCRYPTION_KEY`, `DB_PASSWORD`, Redis key. |
-| Application Insights | Optional, for logs and metrics. |
-
-Shared: one Azure Container Registry (private endpoint) for both repositories.
-
-### App Service settings
-
-| Setting | Value |
-|---|---|
-| `WEBSITES_PORT` | `8000` |
-| `APP_ENV` | `dev` / `test` / `prod` |
-| `PUBLIC_BASE_URL` | Frontend URL for that environment |
-| `RUN_MIGRATIONS` | `true` |
-| `DB_HOST`, `DB_NAME`, `DB_USER` | |
-| `DB_SSL_CA` | `/etc/ssl/certs/ca-certificates.crt` |
-| `SECRET_KEY`, `SETTINGS_ENCRYPTION_KEY`, `DB_PASSWORD`, `REDIS_URL` | Key Vault references: `@Microsoft.KeyVault(SecretUri=https://<vault>.vault.azure.net/secrets/<name>/)` |
-| `BOOTSTRAP_ADMIN_EMAIL` | The first Administrator, for a new environment |
-
-Also:
-
-- Give the App Service a **managed identity** with *Key Vault Secrets User* on the vault and *AcrPull* on the registry, and enable "use managed identity for ACR pull" (`acrUseManagedIdentityCreds`).
-- Set the App Service **health check path** to `/api/health`.
-- Run at least 2 instances in `prod`.
-
-### Deployment identity (GitHub → Azure)
-
-For each environment create a user-assigned managed identity (or app registration) with a **federated credential**:
-
-- Issuer: `https://token.actions.githubusercontent.com`
-- Subject: `repo:<org>/<backend-repo>:environment:<env>` (and `repo:<org>/<backend-repo>:ref:refs/heads/main` for the build identity)
-- Audience: `api://AzureADTokenExchange`
-
-Grant it *AcrPush* on the registry (build identity) and *Website Contributor* on the App Service (environment identities). Put its client ID in the matching `AZURE_CLIENT_ID` variable.
+`scripts/server/deploy.sh` backs up the database, migrates once, restarts `deploy/compose.server.yaml` on the new tag, waits for `/api/health` to report it and `/api/health/ready`, and starts the previous tag again when that fails. `scripts/github/apply-settings.sh` sets the branch rules, variables and secrets of both repos.
 
 ## Compatibility with the frontend
 
