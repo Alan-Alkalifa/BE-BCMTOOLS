@@ -402,6 +402,32 @@ PROFILE_FIELDS = {
 }  # fmt: skip
 
 
+PROFILE_PARTS = ("contacts", "occupants", "recovery_team", "call_tree")
+
+
+def profile_snapshot(location: RaLocation, when: datetime | None = None) -> dict:
+    """The building's profile as plain data, kept on an RA at its final approval."""
+    snapshot: dict = {"taken_at": (when or _now()).isoformat(timespec="seconds")}
+    for part in PROFILE_PARTS:
+        snapshot[part] = [
+            {"seq": row.seq, **{field: getattr(row, field, None) for field in PROFILE_FIELDS[part]}}
+            for row in getattr(location, part)
+        ]
+    return snapshot
+
+
+def snapshot_rows(snapshot: dict | None, part: str) -> list | None:
+    """A part of a kept profile as objects with the rows' attributes (None: nothing kept)."""
+    if not snapshot or part not in snapshot:
+        return None
+    from types import SimpleNamespace
+
+    fields = ("seq", *PROFILE_FIELDS[part])
+    return [
+        SimpleNamespace(**{field: row.get(field) for field in fields}) for row in snapshot[part]
+    ]
+
+
 def _rows(rows, part: str) -> list[tuple]:
     return [tuple(getattr(row, field, None) for field in PROFILE_FIELDS[part]) for row in rows]
 

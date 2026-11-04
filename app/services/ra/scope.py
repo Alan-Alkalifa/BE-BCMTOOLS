@@ -169,13 +169,56 @@ def scoped_location_ids(
     }
 
 
-def check_pick(location: RaLocation, reason: str | None, user: User | None, permissions) -> None:
-    """A new Annual review or Structural change must pick a location the access scope opens
-    to the user (422 on location_id). New building is not scoped."""
+def reason_problem(
+    reason: str | None, state: LocationState, own_id: int | None = None
+) -> str | None:
+    """Why the location can't be picked for the reason, or None (as SCCA's reason_problem).
+    An Annual review or a Structural change follows the location's final RA while no other RA
+    of it is open; a Structural change can't replace an overdue renewal."""
+    if reason not in SCOPED_REASONS:
+        return None
+    name = state.location.name
+    if state.final is None:
+        return f"{name} has no final RA yet."
+    if state.open is not None and state.open.id != own_id:
+        return f"{state.open.ref_no or 'An RA'} is already open for {name}."
+    if reason == "structural_change" and state.status == "overdue":
+        return (
+            f"{name}'s renewal is overdue: start an Annual review instead of a Structural change."
+        )
+    return None
+
+
+def reason_problems(kind: str, reason: str | None, own_id: int | None = None) -> dict[int, str]:
+    """New assessment's building picker: why each location of the side can't be picked."""
+    if reason not in SCOPED_REASONS:
+        return {}
+    return {
+        location_id: problem
+        for location_id, state in location_states(kind=kind).items()
+        if (problem := reason_problem(reason, state, own_id))
+    }
+
+
+def check_pick(
+    location: RaLocation,
+    reason: str | None,
+    user: User | None,
+    permissions,
+    own_id: int | None = None,
+) -> None:
+    """A new (or changed) Annual review or Structural change must pick a location the reason
+    allows (reason_problem) and the access scope opens to the user (422 on location_id).
+    New building is not scoped. `own_id`: the RA whose reason changes."""
     if reason not in SCOPED_REASONS or location is None:
         return
     state = location_states([location.id]).get(location.id)
-    if state is not None and not allowed(user, permissions, state, reason):
+    if state is None:
+        return
+    problem = reason_problem(reason, state, own_id)
+    if problem:
+        raise ValidationFailed({"location_id": problem})
+    if not allowed(user, permissions, state, reason):
         raise ValidationFailed({"location_id": OUT_OF_SCOPE.format(name=location.name)})
 
 

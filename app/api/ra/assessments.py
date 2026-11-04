@@ -71,8 +71,10 @@ def ra_create_assessment():
     kind = require_kind(location.kind if location else "head_office", "edit")
     version = require_version(kind)
     if location is not None:
-        # As SCCA's: an Annual review or a Structural change picks a location the access
-        # scope opens (left out, the reason is Annual review when the location has a final RA).
+        # As SCCA's: an Annual review or a Structural change follows the location's final RA
+        # while no other RA of it is open (a Structural change not when the renewal is overdue),
+        # on a location the access scope opens. Left out, the reason is Annual review when the
+        # location has a final RA.
         has_final = any(row.status == "approved" for row in location.assessments)
         reason = data.reason or ("annual_review" if has_final else None)
         scope.check_pick(location, reason, current_user(), current_permissions())
@@ -118,7 +120,13 @@ def ra_update_assessment(assessment_id: int):
     assessment = get_assessment(assessment_id, "edit")
     data = body(AssessmentUpdate)
     if "reason" in data.model_fields_set and data.reason != assessment.reason:
-        scope.check_pick(assessment.location, data.reason, current_user(), current_permissions())
+        scope.check_pick(
+            assessment.location,
+            data.reason,
+            current_user(),
+            current_permissions(),
+            own_id=assessment.id,
+        )
     return jsonify(detail(assessments.update(assessment, data, current_user())))
 
 

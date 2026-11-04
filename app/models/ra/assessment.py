@@ -57,6 +57,10 @@ class RaAssessment(db.Model):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
     submitted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # The building's profile (contacts, occupants, recovery team, call tree) as it was at the
+    # final approval: an approved RA's PDF and Excel show it, not today's profile. Cleared when
+    # the RA goes back to draft. JSON without DEFAULT (MySQL).
+    profile_snapshot: Mapped[dict | None] = mapped_column(JSON)
     # The latest return to draft, shown until the assessment is submitted again.
     returned_at: Mapped[datetime | None] = mapped_column(DateTime)
     returned_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
@@ -247,6 +251,34 @@ class RaSettings(db.Model):
     # BCM is told after M hours, at any hour (buildings follow the sign-off rules above).
     incident_reminder_hours: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     incident_escalate_hours: Mapped[int] = mapped_column(Integer, default=4, server_default="4")
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    updated_by = relationship("User")
+
+
+class RaDiagram(db.Model):
+    """A chart shown beside the location profile: the recovery team structure or the location
+    call tree, per kind. Without a row the picture of the HO workbook's LCP sheet is shown;
+    BCM replaces it in Administration > RA configuration > Team diagrams."""
+
+    __tablename__ = "ra_diagrams"
+    __table_args__ = (UniqueConstraint("kind", "diagram", name="uq_ra_diagrams_kind_diagram"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    diagram: Mapped[str] = mapped_column(String(32))
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = deferred(
+        mapped_column(LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql"), nullable=False)
+    )
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()

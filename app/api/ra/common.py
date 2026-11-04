@@ -43,6 +43,7 @@ LOCATION_FIELDS = (
     "department",
     "region",
     "area",
+    "region_description",
     "latitude",
     "longitude",
     "is_active",
@@ -100,7 +101,7 @@ def kind_arg() -> str:
 
 def require_kind(kind: str, level: str = "access") -> str:
     """403 unless the user holds RA (head office) or RA Branch `level` for `kind`."""
-    if not access.can(current_permissions(), kind, level):
+    if not access.allows(current_permissions(), kind, level):
         raise Forbidden(access.NO_ACCESS[kind])
     return kind
 
@@ -148,7 +149,7 @@ def get_location(location_id: int, level: str | tuple[str, ...] = "access") -> R
 
 def _require_any(kind: str, level: str | tuple[str, ...]) -> None:
     levels = (level,) if isinstance(level, str) else level
-    if not any(access.can(current_permissions(), kind, one) for one in levels):
+    if not any(access.allows(current_permissions(), kind, one) for one in levels):
         raise Forbidden(access.NO_ACCESS[kind])
 
 

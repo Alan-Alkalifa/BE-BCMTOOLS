@@ -19,7 +19,7 @@ from ...schemas.ra import (
     RejectIn,
 )
 from ...services.ra import locations, regions, scope
-from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE, APPROVE
+from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE, APPROVE, LOCATION_READ
 from .. import api_bp
 from .common import (
     body,
@@ -35,7 +35,7 @@ from .common import (
 
 
 @api_bp.get("/ra/locations")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_list_locations():
     """Locations of a kind (`kind=all`: buildings and branches together). With `page`, one
     page of them; without it, all of them (for the pickers). `approval=pending` lists the
@@ -47,7 +47,7 @@ def ra_list_locations():
         raise ValidationFailed({"approval": f"Use one of: {allowed}."})
     filters = {
         # kind=all: buildings and branches, of the sides the user may see.
-        "kind": kind_scope(),
+        "kind": kind_scope("location"),
         "q": request.args.get("q", "").strip() or None,
         "active": None if active in (None, "") else active.lower() in ("1", "true", "yes"),
         "region": request.args.get("region", "").strip() or None,
@@ -77,7 +77,7 @@ def ra_list_locations():
 
 
 @api_bp.get("/ra/org-values")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_org_values():
     """Directorates, sub directorates, groups, divisions and departments for a building's
     organization: the user master's HR values and those already on locations."""
@@ -104,17 +104,26 @@ def ra_org_values():
 @require_permission(*ANY_ACCESS)
 def ra_location_scope():
     """New assessment: the locations of the side the access scope opens to the user for an
-    Annual review or a Structural change (`all`: every one, for BCM; New building: all)."""
+    Annual review or a Structural change (`all`: every one, for BCM; New building: all), and
+    why a location can't be picked for the reason (`problems`, by id, as SCCA's application
+    lookup: no final RA, another RA open, or an overdue renewal for a Structural change).
+    `assessment_id`: the RA whose reason changes (its own draft doesn't count as open)."""
     kind = require_kind(kind_arg())
     reason = request.args.get("reason")
     if reason not in SCOPED_REASONS:
-        return jsonify(all=True, ids=[])
+        return jsonify(all=True, ids=[], problems={})
     ids = scope.scoped_location_ids(current_user(), current_permissions(), kind, reason)
-    return jsonify(all=ids is None, ids=sorted(ids or []))
+    own_id = request.args.get("assessment_id", type=int)
+    problems = scope.reason_problems(kind, reason, own_id)
+    return jsonify(
+        all=ids is None,
+        ids=sorted(ids or []),
+        problems={str(location_id): text for location_id, text in sorted(problems.items())},
+    )
 
 
 @api_bp.get("/ra/regions")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_regions():
     """The region directory for a branch's Region and Area: each region (Sub Directorate) with
     its head and its areas (Groups). Empty until it is imported or LDAP is connected."""
@@ -122,13 +131,13 @@ def ra_regions():
 
 
 @api_bp.get("/ra/locations/provinces")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_location_provinces():
     """The provinces of the buildings (`kind=all`: buildings and branches), for the filter."""
     if request.args.get("kind") in (None, "", "all"):
-        kind = visible_kind()
+        kind = visible_kind("location")
     else:
-        kind = require_kind(kind_arg())
+        kind = require_kind(kind_arg(), "location")
     return jsonify(items=locations.provinces(kind))
 
 
@@ -142,9 +151,9 @@ def ra_create_location():
 
 
 @api_bp.get("/ra/locations/<int:location_id>")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_get_location(location_id: int):
-    return jsonify(location_detail(get_location(location_id)))
+    return jsonify(location_detail(get_location(location_id, "location")))
 
 
 @api_bp.put("/ra/locations/<int:location_id>")

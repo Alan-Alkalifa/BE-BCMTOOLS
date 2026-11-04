@@ -1,7 +1,7 @@
 """RA reference data: a configuration version (the workbook formula and texts), the building
-types and divisions, a calculation preview and map settings."""
+types and divisions, a calculation preview, map settings and the team charts."""
 
-from flask import abort, current_app, jsonify, request
+from flask import abort, current_app, jsonify, make_response, request
 
 from ...auth import current_permissions, current_user, require_permission
 from ...extensions import db
@@ -14,8 +14,8 @@ from ...models.ra import (
     RATING_TEXT_FIELDS,
 )
 from ...schemas.ra import DivisionIn, RatingsIn
-from ...services.ra import assessments, divisions, texts
-from ...services.ra.access import ANY_ACCESS, ANY_EDIT
+from ...services.ra import assessments, diagrams, divisions, texts
+from ...services.ra.access import ANY_ACCESS, ANY_EDIT, LOCATION_READ
 from ...services.ra.calculator import hazard_issues, hazard_warnings, rate_hazard
 from ...services.ra.formula import active_version, load_config
 from .. import api_bp
@@ -68,7 +68,7 @@ def formula_payload(version) -> dict:
 
 
 @api_bp.get("/ra/formula")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_formula():
     """The active configuration of a kind, or (`version=<code>` with its `kind`) the version an
     assessment was created on. A draft is only shown to those who read RA configuration."""
@@ -88,7 +88,7 @@ def ra_formula():
 
 
 @api_bp.get("/ra/building-types")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_building_types():
     """The two kinds of building, with the description RA configuration gives each."""
     items = []
@@ -105,7 +105,7 @@ def ra_building_types():
 
 
 @api_bp.get("/ra/divisions")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_list_divisions():
     """The divisions a building's units are picked from (active ones)."""
     return jsonify(items=[divisions.view(row) for row in divisions.list_divisions()])
@@ -142,7 +142,7 @@ def ra_calculate():
 
 
 @api_bp.get("/ra/map-settings")
-@require_permission(*ANY_ACCESS)
+@require_permission(*LOCATION_READ)
 def ra_map_settings():
     """Where the map tiles come from (set per environment on the backend)."""
     config = current_app.config
@@ -151,3 +151,19 @@ def ra_map_settings():
         attribution=config["MAP_TILE_ATTRIBUTION"],
         max_zoom=config["MAP_MAX_ZOOM"],
     )
+
+
+@api_bp.get("/ra/diagrams/<diagram>")
+@require_permission(*LOCATION_READ)
+def ra_diagram(diagram: str):
+    """The recovery team structure (`recovery_team`) or the location call tree (`call_tree`)
+    chart of a kind, as an image: the one RA configuration uploaded, else the workbook's."""
+    picture = diagrams.picture(kind_arg(), diagram)
+    response = make_response(picture.data)
+    response.content_type = picture.content_type
+    response.headers["Content-Disposition"] = f'inline; filename="{diagram}.{picture.extension}"'
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.cache_control.private = True
+    response.cache_control.no_cache = True
+    response.set_etag(picture.sha256)
+    return response.make_conditional(request)
