@@ -351,3 +351,48 @@ def test_the_empty_cabang_template_reads_as_empty():
     assert workbook.contacts == [] and workbook.warnings == []
     assert [signer.name for signer in workbook.signers] == [None, None, None]
     assert len(workbook.ratings) == 33
+
+
+def test_the_postal_code_comes_from_the_end_of_the_address(ra):
+    from app.services.ra.imports import postal_code
+
+    assert postal_code("Jl. Wahid Hasyim Blok B4 No.3 Bintaro Jaya Sektor 7 Tangerang 15224") == (
+        "15224"
+    )
+    assert postal_code("Jl. Asia Afrika 12, Bandung 40111.") == "40111"
+    assert postal_code("Jl. Sudirman Kav. 58") is None and postal_code(None) is None
+    assert upload(ra, GRIYA.read_bytes()).json["location"]["zip_code"] == "15224"
+
+
+def test_a_branch_import_takes_its_region_from_the_directory(ra):
+    """The Cabang workbook's "Nama Region Cabang" is free text: it is kept as the region
+    description, and the region (with its area) is the directory's."""
+    from app.services.ra import regions
+    from tests.ra.test_ra_regions import JABAR, JABAR_I
+
+    branch = create_branch(ra, region="Region Jabar")
+    assessment = create(ra, location_id=branch["id"])
+    data = export(assessment["id"])
+    new_branch = {**NEW_BUILDING, "name": "KCP Bogor Baru"}
+
+    # Without a directory the workbook's region is the region too.
+    first = upload(ra, data, IMPORT, options={"location": new_branch})
+    assert first.status_code == 201, first.json
+    made = ra.get(f"/api/ra/locations/{first.json['location']['id']}").json
+    assert (made["region"], made["region_description"]) == ("Region Jabar", "Region Jabar")
+
+    # With one, "Region Jabar" isn't a directory region: the review asks for it.
+    regions.replace(regions.sample_rows())
+    preview = upload(ra, data).json
+    assert preview["location"]["region_match"] is None
+    assert "region" in [item["field"] for item in preview["missing"]]
+    refused = upload(ra, data, IMPORT, options={"location": {**new_branch, "name": "KCP B"}})
+    assert refused.json["details"] == {"location.region": "Choose a region from the list."}
+    picked = upload(ra, data, IMPORT, options={
+        "location": {**new_branch, "name": "KCP B", "region": JABAR, "area": JABAR_I},
+    })  # fmt: skip
+    assert picked.status_code == 201, picked.json
+    made = ra.get(f"/api/ra/locations/{picked.json['location']['id']}").json
+    assert (made["region"], made["area"], made["region_description"]) == (
+        JABAR, JABAR_I, "Region Jabar",
+    )  # fmt: skip

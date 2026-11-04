@@ -45,7 +45,7 @@ from ...schemas.ra import (
     RecoveryTeamMemberIn,
 )
 from ..auth import users as user_directory
-from . import activity, assessments, divisions, locations
+from . import activity, assessments, divisions, locations, regions
 from .access import signer_problem
 from .calculator import rate_hazard
 from .formula import active_version, load_config
@@ -709,6 +709,26 @@ def match_location(kind: str, name: str | None) -> RaLocation | None:
     ).first()
 
 
+POSTAL_CODE = re.compile(r"\b(\d{5})\s*$")
+
+
+def postal_code(address: str | None) -> str | None:
+    """The postal code an Indonesian address usually ends with ("… Tangerang 15224")."""
+    found = POSTAL_CODE.search((address or "").strip().rstrip("."))
+    return found.group(1) if found else None
+
+
+def match_region(text: str | None) -> str | None:
+    """The directory region the workbook's region text names, ignoring case and spacing."""
+    if not text:
+        return None
+    wanted = " ".join(text.lower().split())
+    for item in regions.tree():
+        if " ".join(item["region"].lower().split()) == wanted:
+            return item["region"]
+    return None
+
+
 def _hazard_codes(kind: str) -> dict[int, object]:
     version = active_version(kind)
     if version is None:
@@ -769,6 +789,16 @@ def _missing(result: Workbook) -> list[dict]:
                 "field": "assessment_date",
                 "label": "Assessment date",
                 "why": "No date in the sign-off boxes.",
+            },
+        )
+    if result.kind == "branch" and regions.tree() and not match_region(result.region):
+        items.insert(
+            1,
+            {
+                "field": "region",
+                "label": "Region and area from the region directory",
+                "why": "The workbook's region isn't one of the directory's regions. It is kept as "
+                "the region description.",
             },
         )
     if result.kind == "branch":
@@ -852,7 +882,15 @@ def preview(data: bytes, filename: str | None, user: User | None) -> dict:
         "kind": result.kind,
         "kind_label": KIND_LABELS[result.kind],
         "template": TEMPLATES[result.kind],
-        "location": {"name": result.name, "address": result.address, "region": result.region},
+        "location": {
+            "name": result.name,
+            "address": result.address,
+            "region": result.region,
+            # Suggestions for the review page: the postal code at the end of the address, and
+            # the directory region the branch's region text names.
+            "zip_code": postal_code(result.address),
+            "region_match": match_region(result.region) if result.kind == "branch" else None,
+        },
         "existing": _existing_view(existing, year),
         "lic": {**asdict(result.lic), **lic_match, "is_me": lic_is_me} if result.lic else None,
         "licom": {**asdict(result.licom), **match_user(result.licom.name)}
@@ -1024,9 +1062,19 @@ def run_import(
             "kind": kind,
             "name": details.pop("name", None) or result.name,
             "address": details.pop("address", None) or result.address,
-            "region": details.pop("region", None) or result.region,
             **details,
         }
+        if kind == "branch":
+            # The region and area are the directory's (picked on the review page, or the region
+            # the workbook names); the workbook's own text is kept as the region description.
+            has_directory = bool(regions.tree())
+            body["region"] = details.get("region") or (
+                match_region(result.region) if has_directory else result.region
+            )
+            body["region_description"] = details.get("region_description") or result.region
+        else:
+            body.pop("region", None)
+            body.pop("area", None)
         try:
             create = LocationCreate.model_validate(
                 {key: value for key, value in body.items() if value is not None}
@@ -1038,7 +1086,14 @@ def run_import(
                     for item in error.errors()
                 }
             ) from error
-        location = locations.create(create, user)
+        try:
+            location = locations.create(create, user)
+        except ValidationFailed as error:
+            # The building's own checks (name taken, region not in the directory) answer for
+            # the review page's building fields.
+            raise ValidationFailed(
+                {f"location.{key}": message for key, message in error.details.items()}
+            ) from error
 
     saved = {}
     if created or options.replace_profile:

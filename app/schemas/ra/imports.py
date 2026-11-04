@@ -12,7 +12,7 @@ from .types import Latitude, Longitude, Name, Required, Schema, text
 
 class ImportLocation(Schema):
     """A new building: what the workbook lacks (its single address cell is split into the
-    parts BCM Tools keeps). The name, address and region default to the workbook's."""
+    parts BCM Tools keeps). The name and address default to the workbook's."""
 
     name: Required | None = None
     address: Address | None = None
@@ -20,8 +20,11 @@ class ImportLocation(Schema):
     city: Required
     district: Required
     zip_code: ZipCode
+    # A branch: its region and area from the region directory, and its own description of
+    # the region (defaults to the workbook's "Nama Region Cabang").
     region: Name | None = None
     area: Name | None = None
+    region_description: Name | None = None
     directorate: Name | None = None
     sub_directorate: Name | None = None
     org_group: Name | None = None

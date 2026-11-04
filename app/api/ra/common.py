@@ -43,6 +43,7 @@ LOCATION_FIELDS = (
     "department",
     "region",
     "area",
+    "region_description",
     "latitude",
     "longitude",
     "is_active",

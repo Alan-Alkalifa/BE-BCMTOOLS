@@ -6877,6 +6877,7 @@ components:
         division: { type: string, nullable: true }
         department: { type: string, nullable: true }
         area: { type: string, nullable: true, description: "A branch's area (Group) of that region; required when the region has areas." }
+        region_description: { type: string, nullable: true, maxLength: 255, description: "A branch's own description of its region (free text, below its name on the form)." }
         latitude: { type: number, nullable: true, minimum: -90, maximum: 90, description: "Map pin (WGS 84), stored to six decimals. Set with longitude, or clear both." }
         longitude: { type: number, nullable: true, minimum: -180, maximum: 180 }
         is_active: { type: boolean, default: true }
@@ -6918,6 +6919,7 @@ components:
         department: { type: string, nullable: true }
         region: { type: string, nullable: true }
         area: { type: string, nullable: true }
+        region_description: { type: string, nullable: true, description: "A branch's own description of its region (free text)." }
         latitude: { type: number, nullable: true }
         longitude: { type: number, nullable: true }
         is_active: { type: boolean }
