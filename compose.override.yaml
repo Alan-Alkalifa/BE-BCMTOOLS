@@ -13,6 +13,9 @@ x-prod-env: &prod-env
   SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
   SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?set SETTINGS_ENCRYPTION_KEY in .env}
   PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL in .env}
+  # Inside Docker the database is always mysql:3306, whatever DB_HOST/DB_PORT say in .env.
+  DB_HOST: mysql
+  DB_PORT: "3306"
   DB_NAME: ${DB_NAME:-bcm}
   DB_USER: ${DB_USER:?set DB_USER in .env}
   DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
