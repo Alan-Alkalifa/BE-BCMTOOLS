@@ -186,7 +186,7 @@ def create(
         applications.link(assessment, data.application_id, cfg, user)
         _check_and_link_previous(assessment, cfg, user, permissions, own_id=None)
     _apply_due_date(assessment, required=True, cfg=cfg)
-    assessment.ref_no = _next_ref_no(assessment.assessment_date or date.today())
+    assessment.ref_no = _next_ref_no(assessment.assessment_date or local_today())
     _upsert_answers(assessment, data.answers, config)
     validate_interdependencies(data.interdependencies, cfg)
     _link_interdependencies(assessment, data.interdependencies)

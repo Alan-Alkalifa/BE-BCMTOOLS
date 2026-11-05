@@ -3,13 +3,14 @@ may pick a location for an Annual review, what Monitoring shows outside BCM, the
 filters, List > RA(s) and Renewals > Generate annual review."""
 
 import io
-from datetime import date, timedelta
+from datetime import timedelta
 
 import openpyxl
 import pytest
 
 from app.extensions import db
 from app.models import AuditEvent, RaAccessRule, RaAssessment, User
+from app.services.scca.workdays import local_today
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import ADDRESS, open_ra_scope, seed_ra_formula
 from tests.ra.test_ra_api import ASSESSMENTS, create_location
@@ -44,7 +45,7 @@ def final_ra(client, name="Griya", due_in=20, **location):
     assign(client, assessment, ho_signers())
     act(client, assessment, "submit")
     approve_all(client, assessment)
-    set_due(assessment["id"], date.today() + timedelta(days=due_in))
+    set_due(assessment["id"], local_today() + timedelta(days=due_in))
     return building, assessment
 
 
@@ -96,6 +97,58 @@ def test_access_rules_are_managed_like_sccas(ra):
     assert ra.get(RULES).status_code == 403
 
 
+def test_the_reason_rules_follow_sccas(ra):
+    """As SCCA's update: an Annual review renews any final RA (not only one near its renewal)
+    while no other RA of the building is open; a Structural change too, but not when the
+    renewal is overdue. New assessment's picker gets the reasons (scope `problems`)."""
+    watching(ra)  # BCM: every building is in scope, so only the reason rules decide
+    later, _ = final_ra(ra, name="Griya", due_in=300)  # renewal far off
+    late, _ = final_ra(ra, name="Graha", due_in=-5)  # renewal overdue
+    body = {"period_year": 2026, "assessment_date": "2026-03-02", "licom_user_id": alan_id(),
+            "lic_phone": "0812", "licom_phone": "0813"}  # fmt: skip
+
+    def scope(reason):
+        found = ra.get("/api/ra/locations/scope", query_string={"reason": reason}).json
+        return found["problems"]
+
+    assert scope("annual_review") == {}
+    assert scope("structural_change") == {
+        str(late["id"]): "Graha's renewal is overdue: start an Annual review instead of a"
+        " Structural change."
+    }
+    overdue = ra.post(
+        ASSESSMENTS,
+        json={**body, "location_id": late["id"], "reason": "structural_change",
+              "due_date": "2026-09-01"},
+    )  # fmt: skip
+    assert overdue.json["details"] == {"location_id": scope("structural_change")[str(late["id"])]}
+
+    # An Annual review of a final RA whose renewal is far off is fine; it is then open.
+    review = ra.post(
+        ASSESSMENTS, json={**body, "location_id": later["id"], "reason": "annual_review"}
+    )
+    assert review.status_code == 201, review.json
+    busy = f"{review.json['ref_no']} is already open for Griya."
+    assert scope("annual_review")[str(later["id"])] == busy
+    assert scope("structural_change")[str(later["id"])] == busy
+    for reason in ("annual_review", "structural_change"):
+        again = ra.post(
+            ASSESSMENTS,
+            json={**body, "period_year": 2027, "assessment_date": "2027-01-04",
+                  "location_id": later["id"], "reason": reason, "due_date": "2027-06-01"},
+        )  # fmt: skip
+        assert again.json["details"] == {"location_id": busy}, reason
+    # The open RA itself may change its reason: it doesn't count against itself.
+    url = f"{ASSESSMENTS}/{review.json['id']}"
+    changed = ra.put(url, json={"reason": "structural_change", "due_date": "2026-12-01"})
+    assert changed.json["reason"] == "structural_change", changed.json
+    mine = ra.get(
+        "/api/ra/locations/scope",
+        query_string={"reason": "annual_review", "assessment_id": review.json["id"]},
+    ).json["problems"]
+    assert str(later["id"]) not in mine
+
+
 def test_an_annual_review_picks_a_location_the_scope_opens(ra):
     building, final = final_ra(ra)
     rina_id = make_user(RINA, roles=("bcm_user",)).id
@@ -113,7 +166,7 @@ def test_an_annual_review_picks_a_location_the_scope_opens(ra):
     refused = ra.post(ASSESSMENTS, json=body)
     assert refused.json["details"] == {"location_id": f"Griya {OUT_OF_SCOPE}"}
     scoped = ra.get("/api/ra/locations/scope", query_string={"reason": "annual_review"}).json
-    assert scoped == {"all": False, "ids": []}
+    assert scoped == {"all": False, "ids": [], "problems": {}}
     # New building is not scoped.
     assert (
         ra.get("/api/ra/locations/scope", query_string={"reason": "new_building"}).json["all"]

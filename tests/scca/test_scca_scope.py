@@ -9,6 +9,7 @@ import openpyxl
 from app.extensions import db
 from app.models import AuditEvent, SccaAccessRule, SccaAssessment, User
 from app.services.scca import scope
+from app.services.scca.workdays import local_today
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.scca.scca_seed import SAMPLE_APPLICATION, add_application, give_final, open_scope
 from tests.scca.test_scca_approval import mails, url  # noqa: F401
@@ -42,9 +43,9 @@ def apps():
     overdue = add_application("OVR", "Overdue app", directorate=OTAAI)
     active = add_application("ACT", "Active app", directorate=OTAAI)
     other = add_application("CEB", "CEBB app", directorate=CEBB)
-    give_final(overdue, due_date=date.today() - timedelta(days=5))
+    give_final(overdue, due_date=local_today() - timedelta(days=5))
     give_final(active)
-    give_final(other, due_date=date.today() + timedelta(days=20))
+    give_final(other, due_date=local_today() + timedelta(days=20))
     return overdue, active, other
 
 
@@ -277,7 +278,7 @@ def test_access_rules_keep_one_active_and_named_users_need_an_end_date(signed_in
 
     named = {"name": "Dina only", "reasons": ["annual_review"], "user_ids": [dina.id]}
     assert "valid_until" in signed_in.post(RULES, json=named).json["details"]
-    until = (date.today() + timedelta(days=30)).isoformat()
+    until = (local_today() + timedelta(days=30)).isoformat()
     created = signed_in.post(RULES, json={**named, "valid_until": until})
     assert created.status_code == 201, created.json
     assert created.json["users"] == [{"id": dina.id, "name": DINA["name"]}]
