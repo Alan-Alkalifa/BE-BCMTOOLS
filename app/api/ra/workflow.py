@@ -167,9 +167,8 @@ def _signoff(row: monitoring.SignoffRow) -> dict:
         "submitted_at": json_value(assessment.submitted_at),
         "submitted_by": display_name(assessment.submitted_by),
         "assessor": monitoring.assessor(assessment),
-        # BCM board: whether the caller may change the signer or approve on behalf (BCM may,
-        # also on an RA they made).
-        "can_act": signoff.can_act_for_signer(assessment, current_user(), current_permissions()),
+        # BCM board: False on an RA the caller made (as SCCA's): reminders only.
+        "can_act": not signoff.is_assessor(assessment, current_user()),
         "reminders_sent": row.reminders_sent,
         "escalated_at": json_value(row.escalated_at),
         "level": row.level,
