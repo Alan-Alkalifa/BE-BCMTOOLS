@@ -404,6 +404,36 @@ def ra_reset_demo():
 
 
 @ra_group.command(
+    "seed-buildings",
+    help="Create five dummy head office buildings (DUMMY ...) with every tab filled in: details, "
+    "map pin, emergency contacts, occupants, recovery team and call tree. Approved, with no RA "
+    "yet. Not in production.",
+)
+@click.option("--reset", is_flag=True, help="Delete the dummy buildings first, then create them.")
+def ra_seed_buildings(reset: bool):
+    from .services.ra import sample_buildings
+
+    _refuse_in_production("Dummy buildings are never created in production.")
+    if reset:
+        click.echo(f"Removed {sample_buildings.reset()} dummy buildings.")
+    try:
+        made = sample_buildings.seed()
+    except sample_buildings.SampleError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"{len(made)} dummy buildings:")
+    for location in made:
+        click.echo(f"  {location.code}  {location.name}")
+
+
+@ra_group.command("reset-buildings", help="Delete the DUMMY buildings and their RAs and incidents.")
+def ra_reset_buildings():
+    from .services.ra import sample_buildings
+
+    _refuse_in_production("There are no dummy buildings in production.")
+    click.echo(f"Removed {sample_buildings.reset()} dummy buildings.")
+
+
+@ra_group.command(
     "import-regions",
     help="Fill the region directory from the DataRegion workbook (until LDAP is connected).",
 )
