@@ -81,6 +81,24 @@ def test_map_lists_pinned_buildings_and_branches(ra, places):
     assert griya["latest"]["ref_no"] == assessment["ref_no"]
 
 
+def test_map_says_where_each_places_approval_stands(ra, places):
+    """A new building waiting for approval is on the map too, marked as such; so are a
+    deactivation waiting and a rejected building."""
+    from tests.ra.ra_seed import ADDRESS
+
+    body = {**ADDRESS, "name": "Menara Baru", "latitude": MID[0], "longitude": MID[1]}
+    waiting = ra.post("/api/ra/locations", json=body)
+    assert waiting.status_code == 201
+    on_map = {p["name"]: p["approval"] for p in ra.get("/api/ra/map").json["places"]}
+    assert on_map["Menara Baru"] == {"status": "pending", "action": "register"}
+    assert on_map["Griya CIMB Niaga 2"] == {"status": "approved", "action": None}
+
+    deactivate = ra.put(f"/api/ra/locations/{places['near']['id']}", json={"is_active": False})
+    assert deactivate.status_code == 200
+    on_map = {p["name"]: p["approval"] for p in ra.get("/api/ra/map").json["places"]}
+    assert on_map["KCP Bintaro"] == {"status": "pending", "action": "deactivate"}
+
+
 def test_declare_at_a_location_with_instructions(ra, places):
     assessment = create(ra, location_id=places["griya"]["id"])
     saved = ra.put(

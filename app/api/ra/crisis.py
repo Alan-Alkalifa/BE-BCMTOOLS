@@ -43,6 +43,12 @@ def _place(location: RaLocation) -> dict:
     return pick(location, PLACE_FIELDS)
 
 
+def _approval(location: RaLocation) -> dict:
+    """Where the place's four-eyes approval stands, for the map: a new building waiting
+    (pending, register), a deactivation waiting (pending, deactivate), rejected or approved."""
+    return {"status": location.approval_status, "action": location.approval_action}
+
+
 def _latest(assessment) -> dict | None:
     if assessment is None:
         return None
@@ -177,8 +183,9 @@ def _event(event_id: int) -> RaCrisisEvent:
 @api_bp.get("/ra/map")
 @require_permission(*LOCATION_READ)
 def ra_map():
-    """Every active, pinned head office building and branch with its latest RA, the open
-    crises, and how many active locations have no pin yet."""
+    """Every active, pinned head office building and branch with its latest RA and where its
+    approval stands (a new building waiting for approval is on the map too), the open crises,
+    and how many active locations have no pin yet."""
     places = crisis.pinned_locations()
     latest = crisis.latest_levels(places)
     known = crisis.hazards()
@@ -195,7 +202,10 @@ def ra_map():
     for kind, count in rows:
         unpinned[kind] = count
     return jsonify(
-        places=[{**_place(row), "latest": _latest(latest.get(row.id))} for row in places],
+        places=[
+            {**_place(row), "latest": _latest(latest.get(row.id)), "approval": _approval(row)}
+            for row in places
+        ],
         unpinned=unpinned,
         crises=[_summary(event, known, places) for event in crisis.open_events()],
         can_declare=DECLARE in current_permissions(),

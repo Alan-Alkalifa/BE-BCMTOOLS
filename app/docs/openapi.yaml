@@ -5484,7 +5484,8 @@ paths:
       tags: [RA location map]
       summary: Every pinned building and branch, and the open incidents
       description: |
-        Active head office buildings and branches with a map pin, each with its latest RA, the
+        Active head office buildings and branches with a map pin, each with its latest RA and
+        where its approval stands (a new building waiting for approval is listed too), the
         open incidents (with how many places each affects), and how many active locations
         still have no pin. Needs `ra.access`.
       security:
@@ -5514,6 +5515,12 @@ paths:
                                 period_year: { type: integer }
                                 status: { $ref: "#/components/schemas/RaStatus" }
                                 highest_residual_level: { type: string, nullable: true }
+                            approval:
+                              type: object
+                              description: "Where the place's four-eyes approval stands: `pending` with `register` is a new building waiting for approval, `pending` with `deactivate` a deactivation waiting, `rejected` a new building that was turned down."
+                              properties:
+                                status: { type: string, enum: [pending, approved, rejected] }
+                                action: { type: string, nullable: true, enum: [register, deactivate, null] }
                   unpinned:
                     type: object
                     properties:

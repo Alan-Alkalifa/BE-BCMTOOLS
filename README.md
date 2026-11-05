@@ -1126,7 +1126,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET` | `/api/ra/approvals/inbox`, `/upcoming`, `/history` | My steps waiting, the ones coming to me, my own actions (`kind`, `action` for history, paginated) |
 | `GET` | `/api/ra/approvals/board` | Every RA in sign-off (`ra.manage`; `kind`, `step`, paginated) |
 | `GET` | `/api/ra/assessments/{id}/report.xlsx`, `report.pdf` | The filled official workbook or the PDF report (see *Reports*) |
-| `GET` | `/api/ra/map` | Every active pinned building and branch with its latest RA, the open incidents, and how many locations have no pin |
+| `GET` | `/api/ra/map` | Every active pinned building and branch with its latest RA and where its approval stands (`approval`: `{status, action}`; a new building waiting for approval is listed too), the open incidents, and how many locations have no pin |
 | `GET` / `POST` | `/api/ra/crises` | Incident history (`status`: pending, open, closed, rejected; `q`, paginated) / declare an incident (`ra.crisis.declare`); it is `pending` until someone else approves it |
 | `POST` | `/api/ra/crises/{id}/approve`, `/reject` | Approve (it opens) or reject with a reason an incident someone else declared (`ra.location.approve`) |
 | `GET` / `PUT` / `DELETE` | `/api/ra/crises/{id}` | The incident with instructions per affected place / update an open one / delete one declared by mistake (`ra.manage`) |
