@@ -45,6 +45,7 @@ from ...schemas.ra import (
     RecoveryTeamMemberIn,
 )
 from ..auth import users as user_directory
+from ..scca.workdays import local_today
 from . import activity, assessments, divisions, locations, regions
 from .access import signer_problem
 from .calculator import rate_hazard
@@ -876,7 +877,7 @@ def preview(data: bytes, filename: str | None, user: User | None) -> dict:
                 f"{unit['unit_name']}: the workbook's MTD {unit['mtd']} becomes the division "
                 f"list's {division.mtd}.",
             )
-    year = (result.assessment_date or date.today()).year
+    year = (result.assessment_date or local_today()).year
     return {
         "filename": filename,
         "kind": result.kind,

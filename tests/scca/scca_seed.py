@@ -14,6 +14,7 @@ from app.models import (
 )
 from app.services.scca import defaults
 from app.services.scca.calculator import FormulaConfig
+from app.services.scca.workdays import local_today
 
 SEED_FILE = Path(__file__).resolve().parents[2] / "migrations" / "data" / "scca_formula_v4_2.json"
 SEED = json.loads(SEED_FILE.read_text(encoding="utf-8"))
@@ -267,7 +268,7 @@ def give_final(
 ):
     """A minimal final SCCA of `application` (the reason rules need one before an Annual review
     or a System change); renewal date in two years unless given."""
-    from datetime import date, datetime, timedelta
+    from datetime import datetime, timedelta
 
     from app.extensions import db
     from app.models import SccaAssessment
@@ -297,8 +298,8 @@ def give_final(
         application_code=application.application_code,
         application_name=application.application_name,
         assessment_reason="new_application",
-        assessment_date=assessment_date or date.today() - timedelta(days=30),
-        due_date=due_date or date.today() + timedelta(days=700),
+        assessment_date=assessment_date or local_today() - timedelta(days=30),
+        due_date=due_date or local_today() + timedelta(days=700),
         computed_category=category,
         final_category=category,
         status="final",

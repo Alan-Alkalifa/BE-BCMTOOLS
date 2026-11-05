@@ -63,6 +63,9 @@ jobs:
     env:
       APP_ENV: local
       SECRET_KEY: ci-only-secret
+      PUBLIC_BASE_URL: http://localhost:3000
+      # Sessions are not used here; a valid URL is enough (no Redis service).
+      REDIS_URL: redis://127.0.0.1:6379/0
       DB_HOST: 127.0.0.1
       DB_PORT: "3306"
       DB_NAME: bcm
