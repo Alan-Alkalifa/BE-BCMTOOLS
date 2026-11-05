@@ -357,7 +357,10 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
     "seed-demo",
     help="Create ten demo buildings and branches (DEMO ...), one per RA use case: renewals, "
     "sign-off waiting and escalated, returned, drafts, approvals of buildings and incidents. "
-    "SIGNER is the user who sees the Approval cases. Not in production.",
+    "Each has its Organization (two head office directorates, OTAAI and CEBB, and the "
+    "branches' Network directorate); the demo users get HR profiles with directorate heads, "
+    "and an example D-3 access rule is added. SIGNER is the user who sees the Approval cases "
+    "(made OTAAI's D-2 when their HR fields are empty). Not in production.",
 )
 @click.option("--signer", required=True, help="Email of the user who signs the demo steps.")
 @click.option("--reset", is_flag=True, help="Delete the demo data first, then create it again.")
@@ -377,8 +380,8 @@ def ra_seed_demo(signer: str, reset: bool, password: str):
     if reset:
         removed = demo.reset()
         click.echo(
-            f"Removed {removed['locations']} demo places, {removed['assessments']} RAs and "
-            f"{removed['incidents']} incidents."
+            f"Removed {removed['locations']} demo places, {removed['assessments']} RAs, "
+            f"{removed['incidents']} incidents and {removed['rules']} demo access rule(s)."
         )
     try:
         result = demo.seed(signer.strip().lower(), password or None)
@@ -390,7 +393,11 @@ def ra_seed_demo(signer: str, reset: bool, password: str):
     click.echo("Demo users: " + ", ".join(result["users"]))
 
 
-@ra_group.command("reset-demo", help="Delete the DEMO buildings and branches, RAs and incidents.")
+@ra_group.command(
+    "reset-demo",
+    help="Delete the DEMO buildings and branches, their RAs and incidents, and the demo "
+    "access rule.",
+)
 def ra_reset_demo():
 
     from .services.ra import demo
@@ -398,8 +405,8 @@ def ra_reset_demo():
     _refuse_in_production("There is no demo data in production.")
     removed = demo.reset()
     click.echo(
-        f"Removed {removed['locations']} demo places, {removed['assessments']} RAs and "
-        f"{removed['incidents']} incidents."
+        f"Removed {removed['locations']} demo places, {removed['assessments']} RAs, "
+        f"{removed['incidents']} incidents and {removed['rules']} demo access rule(s)."
     )
 
 
