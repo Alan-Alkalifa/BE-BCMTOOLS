@@ -9,7 +9,7 @@ from app.models import AuditEvent
 from app.services.ra import notifications as ra_notifications
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import ADDRESS, approve_location, sample_ratings_body, seed_ra_formula
-from tests.ra.test_ra_api import ASSESSMENTS, create, create_location, team, user_id
+from tests.ra.test_ra_api import ASSESSMENTS, create, create_location, final_ra, team, user_id
 
 BUDI = {"email": "budi@example.co.id", "name": "Budi"}
 DEWI = {"email": "dewi@example.co.id", "name": "Dewi"}
@@ -283,9 +283,9 @@ def test_bcm_approves_on_behalf_only_for_someone_else(ra):
     assert act(admin, assessment, "approve").status_code == 200
 
 
-def test_the_assessor_cannot_act_for_the_signer_of_their_own_ra(ra, mails):
-    """As SCCA's: BCM may not change the signer of, or approve on behalf on, an RA they made.
-    Reminders stay open to them."""
+def test_bcm_acts_for_the_signer_also_on_their_own_ra(ra, mails):
+    """Unlike SCCA's: a BCM admin may approve on behalf on, or change the signer of, an RA they
+    made themselves."""
     admin = as_user(ra, ADMIN, roles=("bcm_admin",))
     assessment = complete_assessment(admin)
     assert assessment["created_by"] == ADMIN["name"]
@@ -294,24 +294,21 @@ def test_the_assessor_cannot_act_for_the_signer_of_their_own_ra(ra, mails):
     assert act(admin, assessment, "submit").status_code == 200
     assert act(admin, assessment, "approve").status_code == 200
     waiting = admin.get(f"{ASSESSMENTS}/{assessment['id']}").json
-    assert (waiting["can_act_for_signer"], waiting["can_return"]) == (False, False)
-    refused = on_behalf(admin, assessment)
-    assert refused.status_code == 403
-    assert "assessor of this RA" in refused.json["message"]
-    stand_in = make_user({"email": "stand.in@example.co.id", "name": "Stand In"})
-    url = f"{ASSESSMENTS}/{assessment['id']}/change-signer"
-    assert admin.post(url, json={"user_id": stand_in.id, "reason": "x"}).status_code == 403
+    assert (waiting["can_act_for_signer"], waiting["can_return"]) == (True, True)
     board = admin.get("/api/ra/approvals/board?kind=head_office").json["items"]
     row = next(row for row in board if row["id"] == assessment["id"])
-    assert (row["assessor"], row["can_act"]) == (ADMIN["name"], False)
-    assert admin.post(f"{ASSESSMENTS}/{assessment['id']}/nudge").status_code == 200
+    assert (row["assessor"], row["can_act"]) == (ADMIN["name"], True)
+    stand_in = make_user({"email": "stand.in@example.co.id", "name": "Stand In"})
+    url = f"{ASSESSMENTS}/{assessment['id']}/change-signer"
+    assert admin.post(url, json={"user_id": stand_in.id, "reason": "On leave."}).status_code == 200
+    before = admin.get(f"{ASSESSMENTS}/{assessment['id']}").json["current_signoff_role"]
+    assert on_behalf(admin, assessment).status_code == 200
+    after = admin.get(f"{ASSESSMENTS}/{assessment['id']}").json["current_signoff_role"]
+    assert after != before  # the step was approved and the next one waits
 
-    # Another BCM admin acts for the signer.
-    other = as_user(ra, DEWI, roles=("bcm_admin",))
-    assert other.get(f"{ASSESSMENTS}/{assessment['id']}").json["can_act_for_signer"] is True
-    board = other.get("/api/ra/approvals/board?kind=head_office").json["items"]
-    assert next(row for row in board if row["id"] == assessment["id"])["can_act"] is True
-    assert on_behalf(other, assessment).status_code == 200
+    # Outside BCM nobody acts for a signer.
+    viewer = as_user(ra, RINA)
+    assert viewer.get(f"{ASSESSMENTS}/{assessment['id']}").json["can_act_for_signer"] is False
 
 
 def test_bcm_changes_the_signer_of_the_waiting_step(ra, mails):
@@ -449,13 +446,12 @@ def test_reason_for_assessment(ra):
     first = complete_assessment(ra)
     assert first["reason"] == "new_building"  # left out: the building has no RA yet
     location_id = first["location"]["id"]
-    # Annual review needs a final RA to renew.
+    # Annual review and Structural change follow a final RA (as SCCA's).
     url = f"{ASSESSMENTS}/{first['id']}"
-    refused = ra.put(url, json={"reason": "annual_review"})
-    assert refused.json["details"] == {
-        "reason": "Annual review renews the last final RA; this building has none yet."
-    }
-    assert ra.put(url, json={"reason": "structural_change"}).json["reason"] == "structural_change"
+    name = first["location"]["name"]
+    for reason in ("annual_review", "structural_change"):
+        refused = ra.put(url, json={"reason": reason})
+        assert refused.json["details"] == {"location_id": f"{name} has no final RA yet."}
     assert ra.put(url, json={"reason": "new_building"}).json["reason"] == "new_building"
 
     assign(ra, first, ho_signers())
@@ -491,7 +487,9 @@ def test_reason_for_assessment(ra):
 def test_structural_change_picks_its_renewal_date(ra):
     """Like SCCA's System change: the renewal date is required and at most a year after the
     assessment; every other reason renews a year after it."""
-    assessment = complete_assessment(ra)  # assessed 2025-03-10, New building
+    building = create_location(ra)
+    final_ra(ra, building["id"])  # a Structural change follows a final RA in force
+    assessment = complete_assessment(ra, location_id=building["id"])  # assessed 2025-03-10
     url = f"{ASSESSMENTS}/{assessment['id']}"
     assert assessment["due_date"] == "2026-03-10"
     # Another reason can't move the date.
@@ -505,7 +503,7 @@ def test_structural_change_picks_its_renewal_date(ra):
     sooner = ra.put(url, json={"reason": "structural_change", "due_date": "2025-09-01"}).json
     assert (sooner["reason"], sooner["due_date"]) == ("structural_change", "2025-09-01")
     # Back to another reason: the standard date again.
-    assert ra.put(url, json={"reason": "new_building"}).json["due_date"] == "2026-03-10"
+    assert ra.put(url, json={"reason": "annual_review"}).json["due_date"] == "2026-03-10"
     # "After an incident" is no longer a reason.
     assert ra.put(url, json={"reason": "after_incident"}).status_code == 422
 

@@ -17,7 +17,7 @@ from __future__ import annotations
 from functools import cache
 from pathlib import Path
 
-from ....models import RaAssessment
+from ....models import RaAssessment, RaFormulaVersion
 from ....models.ra import LEVELS
 from ...reports.xlsx_editor import Copy, Formula, Row, SheetEditor, XlsxPackage
 from ...reports.xlsx_template import XlsxTemplate
@@ -26,6 +26,7 @@ from .context import (
     RECOVERY_TEAM_LABELS,
     Contact,
     ReportData,
+    blank_report_data,
     build_report_data,
     day_text,
 )
@@ -133,6 +134,17 @@ def build_excel(assessment: RaAssessment) -> bytes:
     return render_excel(build_report_data(assessment))
 
 
+def build_template(version: RaFormulaVersion) -> bytes:
+    """The official workbook with nothing filled in, for Import from Excel: the same sheets,
+    formulas and layout as an exported RA, on the version's hazards and sign-off steps."""
+    return render_excel(blank_report_data(version))
+
+
+def template_filename(version: RaFormulaVersion) -> str:
+    prefix, name = ("RA", "HO") if version.kind == "head_office" else ("RAB", "Cabang")
+    return f"{prefix}_Import-template_{name}_{version.code}.xlsx".replace(" ", "-")
+
+
 def render_excel(data: ReportData) -> bytes:
     package = XlsxPackage(_clean_template(data.kind))
     layout = LAYOUTS[data.kind]
@@ -145,12 +157,32 @@ def render_excel(data: ReportData) -> bytes:
         package.set_print_area("Strategi Keberlanjutan Bisnis", f"$A$1:$I${last}")
         _recovery_team(package.sheet("LCP-Recovery Team Structure"), data)
         _call_tree(package.sheet("LCP-Call Tree"), data)
+        _diagrams(package, data)
+    title = f"Risk Assessment {data.ref_no} – {data.location_name}"
+    if data.template:
+        title = f"Risk Assessment import template – {data.formula_code}"
     package.set_properties(
-        title=f"Risk Assessment {data.ref_no} – {data.location_name}",
+        title=title,
         author="BCM Tools",
         when=data.generated_at,
     )
     return XlsxTemplate(package.to_bytes()).fill({})
+
+
+DIAGRAM_SHEETS = {
+    "recovery_team": "LCP-Recovery Team Structure",
+    "call_tree": "LCP-Call Tree",
+}
+
+
+def _diagrams(package: XlsxPackage, data: ReportData) -> None:
+    """A chart BCM uploaded in RA configuration replaces the workbook's picture."""
+    for name, sheet in DIAGRAM_SHEETS.items():
+        picture = data.diagrams.get(name)
+        if picture is not None and picture.custom:
+            package.replace_picture(
+                sheet, picture.data, picture.extension, picture.width, picture.height
+            )
 
 
 # --- LRP (front) -----------------------------------------------------------------------------
@@ -201,7 +233,7 @@ def _numbered(values: list[str | None]) -> str | None:
 
 
 def _front(sheet: SheetEditor, data: ReportData, layout: dict) -> None:
-    sheet.set(layout["name"], data.location_name)
+    sheet.set(layout["name"], data.location_name or None)
     sheet.set(layout["address"], data.location_address)
     if layout["region"]:
         sheet.set(layout["region"], data.region)
@@ -302,7 +334,9 @@ def _rating(sheet: SheetEditor, data: ReportData, layout: dict) -> None:
         sheet.set(f"{layout['mitigation']}{row}", hazard.mitigation)
         sheet.set(f"{layout['action']}{row}", hazard.action_text)
         sheet.fit_row(row, minimum=24)
-    sheet.set(layout["summary"], layout["summary_prefix"] + data.risk_summary())
+    # The template leaves the summary to the workbook's reader (BCM Tools computes it).
+    summary = None if data.template else layout["summary_prefix"] + data.risk_summary()
+    sheet.set(layout["summary"], summary)
 
 
 # --- RA Report (head office) -----------------------------------------------------------------

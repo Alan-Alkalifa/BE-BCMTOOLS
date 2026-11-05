@@ -1,0 +1,484 @@
+"""Import from Excel: a building and its RA from the official workbook, filled in by hand.
+
+The Griya CIMB Niaga 2 workbook BCM sent (tests/data/ra_ho_griya_niaga_2.xlsx) is the real case:
+the ratings must match the sample taken from it (tests/data/ra_sample_griya_niaga_2.json).
+Workbooks BCM Tools exports read back too (round trips for both kinds)."""
+
+import io
+import json
+from pathlib import Path
+
+import openpyxl
+import pytest
+
+from app.extensions import db
+from app.models import AuditEvent, RaAssessment, RaLocation
+from app.services.ra import reports
+from app.services.ra.imports import read_workbook
+from app.services.ra.reports.excel import MIME_TYPE as MIME
+from tests.conftest import ALAN, RINA, make_user, sign_in
+from tests.ra.ra_seed import SAMPLE, sample_ratings_body, seed_ra_formula
+from tests.ra.test_ra_api import (
+    ASSESSMENTS,
+    LICOM,
+    PHONES,
+    create,
+    create_location,
+    final_ra,
+    user_id,
+)
+from tests.ra.test_ra_branch import BRANCH, branch_inputs, create_branch
+from tests.ra.test_ra_signoff import as_user
+
+DATA = Path(__file__).parent.parent / "data"
+GRIYA = DATA / "ra_ho_griya_niaga_2.xlsx"
+PREVIEW = "/api/ra/imports/preview"
+IMPORT = "/api/ra/imports"
+NEW_BUILDING = {"province": "Banten", "city": "Tangerang Selatan", "district": "Pondok Aren",
+                "zip_code": "15224"}  # fmt: skip
+
+
+@pytest.fixture
+def ra(signed_in):
+    seed_ra_formula()
+    seed_ra_formula("branch")
+    return signed_in
+
+
+def upload(client, data: bytes, url=PREVIEW, filename="workbook.xlsx", options=None):
+    form = {"file": (io.BytesIO(data), filename)}
+    if options is not None:
+        form["options"] = json.dumps(options)
+    return client.post(url, data=form, content_type="multipart/form-data")
+
+
+def plan(**changes):
+    return {
+        "period_year": 2025,
+        "assessment_date": "2025-03-10",
+        "licom_user_id": user_id(LICOM),
+        **PHONES,
+        **changes,
+    }
+
+
+def export(assessment_id: int) -> bytes:
+    return reports.build_excel(db.session.get(RaAssessment, assessment_id))
+
+
+# --- reading the workbook --------------------------------------------------------------------
+
+
+def test_the_griya_workbook_reads_like_the_sample():
+    workbook = read_workbook(GRIYA.read_bytes())
+    assert workbook.kind == "head_office"
+    assert (workbook.name, workbook.address) == (
+        SAMPLE["location"]["name"],
+        SAMPLE["location"]["address"],
+    )
+    assert (workbook.lic.name, workbook.lic.phone) == ("Legiran", "081312262739")
+    assert (workbook.licom.name, workbook.licom.phone) == ("Crispina Arumardi", "081802331872")
+    assert [signer.name for signer in workbook.signers] == [
+        "Legiran", "Unit Critical Business Function", "Crispina Arumardi", "Bernard Budidharma",
+    ]  # fmt: skip
+    # Every hazard: ratings, mitigation and action plan as in the sample.
+    for number, expected in enumerate(SAMPLE["ratings"], start=1):
+        got = workbook.ratings[number]
+        for key, value in expected.items():
+            if key not in ("code", "expected"):
+                assert (got.get(key) or None) == (value or None), (number, key)
+    # Profile: five wardens and the hospital, police and fire brigade.
+    kinds = [contact["kind"] for contact in workbook.contacts]
+    assert kinds == ["floor_warden"] * 5 + ["hospital", "police", "fire_brigade"]
+    assert workbook.contacts[0] == {
+        "kind": "floor_warden", "name": "Satrio Pinandito", "phone": "081905056947",
+        "group_name": "SCRG", "floor": "1",
+    }  # fmt: skip
+    assert len(workbook.occupants) == len(SAMPLE["occupants"]) == 39
+    assert sum(unit["employee_count"] or 0 for unit in workbook.occupants) == 1725
+    first = workbook.occupants[0]
+    assert (first["unit_name"], first["mtd"], first["has_bcp"], first["alternate_site"]) == (
+        "Application Access Management", "4 hours", True, True,
+    )  # fmt: skip
+    # The recovery team and call tree as in the sample: what the workbook leaves blank (a
+    # mobile, a caller) is "-", which the app accepts, with a warning to fill it in.
+    team = ("team", "role", "name", "mobile")
+    assert [tuple(m[k] for k in team) for m in workbook.recovery_team] == [
+        tuple(m[k] for k in team) for m in SAMPLE["recovery_team"]
+    ]
+    tree = ("level", "caller", "contact_name", "division", "mobile")
+    assert [tuple(e[k] for k in tree) for e in workbook.call_tree] == [
+        tuple(e[k] for k in tree) for e in SAMPLE["call_tree"]
+    ]
+    # A caller written over two rows is one caller for the whole block.
+    callers = {entry["caller"] for entry in workbook.call_tree if entry["level"] == 1}
+    assert callers == {"Albert Suhandinata / Crispina Arumardi (Alt.)"}
+    messages = [w.message for w in workbook.warnings]
+    assert any('"Floor Warden 6 dst" says "Detail Lengkap Sesuai Lampiran"' in m for m in messages)
+    assert any("DAMKAR has no name" in m for m in messages)
+    assert (
+        'Level 1: D-1 Level MAGDALENA has no mobile: imported with "-". '
+        "Fill it in on the Call tree tab." in messages
+    )
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (b"not a workbook", "Use the .xlsx workbook (an .xls file can't be read)."),
+        (None, "This isn't an RA workbook"),
+    ],
+)
+def test_other_files_are_refused(ra, data, message):
+    if data is None:
+        import openpyxl
+
+        book = openpyxl.Workbook()
+        out = io.BytesIO()
+        book.save(out)
+        data = out.getvalue()
+    response = upload(ra, data)
+    assert response.status_code == 422
+    assert response.json["details"]["file"].startswith(message)
+    assert upload(ra, b"").status_code == 422
+    missing = ra.post(PREVIEW, data={}, content_type="multipart/form-data")
+    assert missing.json["details"]["file"] == "Choose the workbook (.xlsx)."
+
+
+# --- preview ---------------------------------------------------------------------------------
+
+
+def test_preview_says_what_the_workbook_holds_and_lacks(ra):
+    make_user({"email": "crispina@example.co.id", "name": "Crispina Arumardi"}, ("bcm_user",))
+    response = upload(ra, GRIYA.read_bytes(), filename="Griya.xlsx")
+    assert response.status_code == 200, response.json
+    body = response.json
+    assert (body["kind"], body["filename"], body["existing"]) == ("head_office", "Griya.xlsx", None)
+    assert body["location"]["name"] == "Griya CIMB Niaga 2"
+    assert body["licom"]["user"]["display_name"] == "Crispina Arumardi"
+    assert body["lic"]["is_me"] is False  # Legiran is not a user here; Alan imports
+    assert body["ratings"]["total"] == body["ratings"]["found"] == body["ratings"]["rated"] == 33
+    assert body["ratings"]["counts"]["residual"] == {"Low": 10, "Medium": 5}
+    assert (len(body["contacts"]), len(body["occupants"])) == (8, 39)
+    assert body["period_year"] == 2026 or body["period_year"] >= 2025
+    fields = [item["field"] for item in body["missing"]]
+    assert fields[:2] == ["province", "period_year"] and "assessment_date" in fields
+    assert "licom_user_id" in fields and "signers" in fields
+    assert any(w["cell"] == "F41" for w in body["warnings"])
+    assert any("The workbook's LIC is Legiran" in w["message"] for w in body["warnings"])
+    # Nothing was saved.
+    assert db.session.query(RaLocation).count() == 0
+
+    # With the building already registered, the preview names it.
+    location = create_location(ra)
+    again = upload(ra, GRIYA.read_bytes()).json["existing"]
+    assert again["id"] == location["id"] and again["occupants"] == 0
+
+
+def test_only_editors_of_the_workbooks_kind_import(ra):
+    as_user(ra, RINA, ("ra_branch_user",))
+    assert upload(ra, GRIYA.read_bytes()).status_code == 403
+    as_user(ra, RINA, ("viewer",))
+    assert upload(ra, GRIYA.read_bytes()).status_code == 403
+    as_user(ra, RINA, ("ra_hq_user",))
+    assert upload(ra, GRIYA.read_bytes()).status_code == 200
+
+
+# --- import ----------------------------------------------------------------------------------
+
+
+def test_import_creates_the_building_its_profile_and_a_draft_ra(ra):
+    response = upload(
+        ra, GRIYA.read_bytes(), IMPORT, "Griya.xlsx",
+        {"location": NEW_BUILDING, "assessment": plan()},
+    )  # fmt: skip
+    assert response.status_code == 201, response.json
+    body = response.json
+    assert body["location"]["created"] is True and body["location"]["code"] == "RA-HQ-0001"
+    assert body["saved"] == {"contacts": 8, "occupants": 39, "recovery_team": 25, "call_tree": 39}
+    assert body["ratings"] == 33 and body["warnings"]
+
+    location = ra.get(f"/api/ra/locations/{body['location']['id']}").json
+    assert (location["name"], location["province"], location["zip_code"]) == (
+        "Griya CIMB Niaga 2", "Banten", "15224",
+    )  # fmt: skip
+    assert location["approval"]["status"] == "pending"  # a new building waits for approval
+    assert len(location["contacts"]) == 8 and len(location["call_tree"]) == 39
+
+    assessment = ra.get(f"{ASSESSMENTS}/{body['assessment']['id']}").json
+    assert assessment["status"] == "draft" and assessment["ref_no"] == "RA-2025-0001"
+    assert assessment["reason"] == "new_building"
+    assert assessment["lic_name"] == ALAN["name"]  # the importer is the LIC
+    assert assessment["licom_name"] == LICOM["name"]
+    saved = {row["code"]: row for row in assessment["ratings"]}
+    expected = {row["code"]: row for row in sample_ratings_body()}
+    for code, row in expected.items():
+        for key, value in row.items():
+            assert (saved[code].get(key) or None) == (value or None), (code, key)
+    assert assessment["summary"]["highest_residual_level"] == "Medium"
+
+    event = db.session.query(AuditEvent).filter_by(event="ra.workbook_imported").one()
+    assert event.detail["filename"] == "Griya.xlsx" and event.detail["new_building"] is True
+    assert event.detail["ref_no"] == "RA-2025-0001"
+
+
+def test_import_into_an_existing_building_keeps_its_profile_unless_asked(ra):
+    location = create_location(ra)
+    url = f"/api/ra/locations/{location['id']}"
+    ra.put(f"{url}/call-tree", json={"entries": [
+        {"level": 1, "caller": "LICOM", "contact_name": "Budi", "division": "LIC",
+         "mobile": "0812"},
+    ]})  # fmt: skip
+    first = upload(ra, GRIYA.read_bytes(), IMPORT, options={
+        "location_id": location["id"], "assessment": plan(),
+    })  # fmt: skip
+    assert first.status_code == 201, first.json
+    assert first.json["saved"] == {} and first.json["location"]["created"] is False
+    assert len(ra.get(url).json["call_tree"]) == 1
+
+    # The same period again: refused before anything is saved.
+    clash = upload(ra, GRIYA.read_bytes(), IMPORT, options={
+        "location_id": location["id"], "assessment": plan(),
+    })  # fmt: skip
+    assert clash.status_code == 422
+    assert clash.json["details"]["assessment.period_year"] == (
+        "This location already has an assessment for 2025."
+    )
+
+    # Only the profile, replaced with the workbook's.
+    profile = upload(ra, GRIYA.read_bytes(), IMPORT, options={
+        "location_id": location["id"], "replace_profile": True,
+    })  # fmt: skip
+    assert profile.status_code == 201 and profile.json["assessment"] is None
+    assert len(ra.get(url).json["call_tree"]) == 39
+    assert db.session.query(RaAssessment).count() == 1
+
+
+def test_import_follows_the_reason_rules_like_sccas(ra):
+    """An imported Annual review or Structural change follows the building's final RA while
+    no other RA of it is open, as on New assessment (and SCCA)."""
+    location = create_location(ra)
+    final_ra(ra, location["id"])
+    draft = create(ra, location_id=location["id"])  # 2025, open
+    options = {"location_id": location["id"]}
+    busy = upload(ra, GRIYA.read_bytes(), IMPORT, options={**options, "assessment": plan(
+        period_year=2026, assessment_date="2026-03-10", reason="annual_review",
+    )})  # fmt: skip
+    assert busy.status_code == 422
+    assert busy.json["details"] == {
+        "location_id": f"{draft['ref_no']} is already open for {location['name']}."
+    }
+    db.session.delete(db.session.get(RaAssessment, draft["id"]))
+    db.session.commit()
+    made = upload(ra, GRIYA.read_bytes(), IMPORT, options={**options, "assessment": plan(
+        period_year=2026, assessment_date="2026-03-10", reason="annual_review",
+    )})  # fmt: skip
+    assert made.status_code == 201, made.json
+
+
+def test_import_checks_before_saving(ra):
+    data = GRIYA.read_bytes()
+    nothing = upload(ra, data, IMPORT, options={"assessment": plan()})
+    assert nothing.json["details"] == {
+        "location": "Complete the building's details, or choose an existing one."
+    }
+    incomplete = upload(ra, data, IMPORT, options={"location": {"province": "Banten"}})
+    assert incomplete.status_code == 422
+    assert set(incomplete.json["details"]) >= {
+        "location.city",
+        "location.district",
+        "location.zip_code",
+    }
+    stranger = upload(ra, data, IMPORT, options={
+        "location": NEW_BUILDING, "assessment": plan(licom_user_id=9999),
+    })  # fmt: skip
+    assert stranger.json["details"] == {"assessment.licom_user_id": "Choose a BCM Tools user."}
+    branch = create_branch(ra)
+    wrong_kind = upload(ra, data, IMPORT, options={"location_id": branch["id"]})
+    assert wrong_kind.json["details"]["location_id"].startswith(
+        "This workbook is for a head office"
+    )
+    bad_json = upload(ra, data, IMPORT, options=None)
+    assert bad_json.status_code == 422
+    assert db.session.query(RaLocation).count() == 1  # only the branch made above
+
+
+# --- round trips -----------------------------------------------------------------------------
+
+
+def test_a_branch_workbook_exported_by_bcm_tools_reads_back(ra):
+    branch = create_branch(ra)
+    url = f"/api/ra/locations/{branch['id']}"
+    contacts = [
+        {"kind": "floor_warden", "name": f"Warden {n}", "phone": f"0812-{n}", "group_name": "OPS",
+         "floor": str(n)} for n in range(1, 8)
+    ] + [
+        {"kind": "police", "name": "Polsek Bogor", "phone": "110", "address": "Jl. Pajajaran"}
+    ]  # fmt: skip
+    assert ra.put(f"{url}/contacts", json={"contacts": contacts}).status_code == 200
+    assessment = create(ra, location_id=branch["id"])
+    ratings = [{"code": "H01", **branch_inputs(3, 2, 2, 3, 1, 2), "mitigation": "Pompa air.",
+                "action_plan": "Tanggul."}]  # fmt: skip
+    ra.put(f"{ASSESSMENTS}/{assessment['id']}/ratings", json={"ratings": ratings})
+    data = export(assessment["id"])
+
+    workbook = read_workbook(data)
+    assert workbook.kind == "branch"
+    assert (workbook.name, workbook.region) == (BRANCH["name"], "Region Jabar")
+    assert workbook.ratings[1] | {"_row": 0} == {**branch_inputs(3, 2, 2, 3, 1, 2),
+        "mitigation": "Pompa air.", "action_plan": "Tanggul.", "_row": 0}  # fmt: skip
+    # Wardens 6 and 7 come back from the "Floor Warden 6 dst" list.
+    assert [c["name"] for c in workbook.contacts if c["kind"] == "floor_warden"] == [
+        f"Warden {n}" for n in range(1, 8)
+    ]
+    assert workbook.contacts[-1] == contacts[-1]
+
+    imported = upload(ra, data, IMPORT, options={
+        "location": {**NEW_BUILDING, "name": "KCP Bogor Baru"},
+        "assessment": plan(),
+    })  # fmt: skip
+    assert imported.status_code == 201, imported.json
+    assert imported.json["saved"] == {"contacts": 8}
+    copy = ra.get(f"{ASSESSMENTS}/{imported.json['assessment']['id']}").json
+    assert copy["ref_no"].startswith("RAB-2025-")
+    h01 = next(row for row in copy["ratings"] if row["code"] == "H01")
+    assert (h01["historical"], h01["residual_monetary"], h01["action_plan"]) == (3, 2, "Tanggul.")
+
+
+def test_an_exported_head_office_workbook_reads_back(ra):
+    location = create_location(ra, name="Menara Sentraya")
+    url = f"/api/ra/locations/{location['id']}"
+    for part, key, rows in (
+        ("occupants", "occupants", SAMPLE["occupants"]),
+        ("recovery-team", "members", [r for r in SAMPLE["recovery_team"] if r["mobile"]]),
+        ("call-tree", "entries", [r for r in SAMPLE["call_tree"] if r["mobile"]]),
+    ):
+        assert ra.put(f"{url}/{part}", json={key: rows}).status_code == 200, part
+    assessment = create(ra, location_id=location["id"])
+    ra.put(f"{ASSESSMENTS}/{assessment['id']}/ratings", json={"ratings": sample_ratings_body()})
+    workbook = read_workbook(export(assessment["id"]))
+    stored = ra.get(url).json
+    assert len(workbook.occupants) == len(stored["occupants"])
+    assert [(m["team"], m["role"], m["name"]) for m in workbook.recovery_team] == [
+        (m["team"], m["role"], m["name"]) for m in stored["recovery_team"]
+    ]
+    assert [(e["level"], e["caller"], e["contact_name"]) for e in workbook.call_tree] == [
+        (e["level"], e["caller"], e["contact_name"]) for e in stored["call_tree"]
+    ]
+    assert workbook.lic.name == ALAN["name"] and workbook.licom.phone == PHONES["licom_phone"]
+    # Only the "-" the sample has for missing numbers is reported.
+    other = [
+        w for w in workbook.warnings if w.sheet != "LRP (front)" and 'with "-"' not in w.message
+    ]
+    assert not other
+
+
+def test_the_empty_cabang_template_reads_as_empty():
+    """The master as BCM sends it: its prompts ("[Isikan Nama]", "[Nama BOSM]") are not data."""
+    from app.services.ra.reports.excel import TEMPLATE_FILES, TEMPLATES
+
+    workbook = read_workbook((TEMPLATES / TEMPLATE_FILES["branch"]).read_bytes())
+    assert workbook.kind == "branch"
+    assert (workbook.name, workbook.address, workbook.region, workbook.lic) == (None,) * 4
+    assert workbook.contacts == [] and workbook.warnings == []
+    assert [signer.name for signer in workbook.signers] == [None, None, None]
+    assert len(workbook.ratings) == 33
+
+
+def test_the_postal_code_comes_from_the_end_of_the_address(ra):
+    from app.services.ra.imports import postal_code
+
+    assert postal_code("Jl. Wahid Hasyim Blok B4 No.3 Bintaro Jaya Sektor 7 Tangerang 15224") == (
+        "15224"
+    )
+    assert postal_code("Jl. Asia Afrika 12, Bandung 40111.") == "40111"
+    assert postal_code("Jl. Sudirman Kav. 58") is None and postal_code(None) is None
+    assert upload(ra, GRIYA.read_bytes()).json["location"]["zip_code"] == "15224"
+
+
+def test_a_branch_import_takes_its_region_from_the_directory(ra):
+    """The Cabang workbook's "Nama Region Cabang" is free text: it is kept as the region
+    description, and the region (with its area) is the directory's."""
+    from app.services.ra import regions
+    from tests.ra.test_ra_regions import JABAR, JABAR_I
+
+    branch = create_branch(ra, region="Region Jabar")
+    assessment = create(ra, location_id=branch["id"])
+    data = export(assessment["id"])
+    new_branch = {**NEW_BUILDING, "name": "KCP Bogor Baru"}
+
+    # Without a directory the workbook's region is the region too.
+    first = upload(ra, data, IMPORT, options={"location": new_branch})
+    assert first.status_code == 201, first.json
+    made = ra.get(f"/api/ra/locations/{first.json['location']['id']}").json
+    assert (made["region"], made["region_description"]) == ("Region Jabar", "Region Jabar")
+
+    # With one, "Region Jabar" isn't a directory region: the review asks for it.
+    regions.replace(regions.sample_rows())
+    preview = upload(ra, data).json
+    assert preview["location"]["region_match"] is None
+    assert "region" in [item["field"] for item in preview["missing"]]
+    refused = upload(ra, data, IMPORT, options={"location": {**new_branch, "name": "KCP B"}})
+    assert refused.json["details"] == {"location.region": "Choose a region from the list."}
+    picked = upload(ra, data, IMPORT, options={
+        "location": {**new_branch, "name": "KCP B", "region": JABAR, "area": JABAR_I},
+    })  # fmt: skip
+    assert picked.status_code == 201, picked.json
+    made = ra.get(f"/api/ra/locations/{picked.json['location']['id']}").json
+    assert (made["region"], made["area"], made["region_description"]) == (
+        JABAR, JABAR_I, "Region Jabar",
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("kind", "filename"),
+    [("head_office", "RA_Import-template_HO_"), ("branch", "RAB_Import-template_Cabang_")],
+)
+def test_the_template_to_download_is_the_official_workbook_with_nothing_filled_in(
+    ra, kind, filename
+):
+    """Built like an export of an empty RA: the HO sample's building, people and ratings are
+    gone, the sheets and hazards stay, and the import reads it back as empty."""
+    response = ra.get(f"/api/ra/imports/template?kind={kind}")
+    assert response.status_code == 200
+    assert response.mimetype == MIME
+    disposition = response.headers["Content-Disposition"]
+    assert filename in disposition and ".xlsx" in disposition
+
+    workbook = read_workbook(response.data)
+    assert workbook.kind == kind
+    assert (workbook.name, workbook.address, workbook.lic, workbook.licom) == (None,) * 4
+    assert workbook.contacts == workbook.occupants == workbook.recovery_team == []
+    assert workbook.call_tree == []
+    assert all(signer.name is None for signer in workbook.signers)
+    assert len(workbook.ratings) == 33
+    assert all(
+        value in (None, "")
+        for rating in workbook.ratings.values()
+        for name, value in rating.items()
+        if name != "_row"
+    )
+    # Not a name or number of the Griya sample anywhere in the file.
+    book = openpyxl.load_workbook(io.BytesIO(response.data))
+    text = " ".join(
+        str(cell.value)
+        for sheet in book.worksheets
+        for row in sheet.iter_rows()
+        for cell in row
+        if cell.value is not None
+    )
+    for sample in ("Griya", "Legiran", "Crispina", "Satrio", "081312262739", "Bernard"):
+        assert sample not in text, sample
+    # The preview of the empty template says what is missing, as for any workbook.
+    preview = ra.post(
+        "/api/ra/imports/preview",
+        data={"file": (io.BytesIO(response.data), "template.xlsx")},
+        content_type="multipart/form-data",
+    )
+    assert preview.status_code == 200
+
+
+def test_the_template_needs_edit_rights_on_its_kind(ra):
+    assert ra.get("/api/ra/imports/template?kind=shop").status_code == 422
+    sign_in(ra, ALAN, roles=("bcm_management",))
+    assert ra.get("/api/ra/imports/template?kind=head_office").status_code == 403

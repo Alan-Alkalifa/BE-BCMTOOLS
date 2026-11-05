@@ -46,10 +46,15 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "scca",
         "Add, edit and deactivate applications in Administration > Applications",
     ),
+    "location.access": (
+        "location",
+        "See the Location menu: every building and branch, the building map, incidents and the"
+        " incident guidebook (read only; adding and editing need RA edit rights)",
+    ),
     "ra.access": (
         "ra",
-        "RA (head office): see its menus, the building map and incidents; open its assessments"
-        " and buildings; sign off when assigned",
+        "RA (head office): see its menus; open its assessments and its buildings; sign off when"
+        " assigned",
     ),
     "ra.edit": (
         "ra",
@@ -62,8 +67,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "ra_branch.access": (
         "ra",
-        "RA Branch: see its menus, the building map and incidents; open its assessments and"
-        " branches; sign off when assigned",
+        "RA Branch: see its menus; open its assessments and its branches; sign off when assigned",
     ),
     "ra_branch.edit": (
         "ra",
@@ -112,11 +116,13 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
 
 ADMINISTRATOR = "administrator"
 # RA permissions of the default roles (the Administrator holds every permission). The
-# migration that adds RA to an existing database grants the same.
+# migration that adds RA to an existing database grants the same. Every default role also sees
+# the Location module (location.access).
 # RA (head office) and RA Branch are granted separately (ra.* and ra_branch.*); these roles
 # hold both sides.
 RA_GRANTS: dict[str, tuple[str, ...]] = {
     "bcm_admin": (
+        "location.access",
         "ra.access",
         "ra.edit",
         "ra.manage",
@@ -132,6 +138,7 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
         "ra.config.publish",
     ),
     "bcm_management": (
+        "location.access",
         "ra.access",
         "ra_branch.access",
         "ra.monitor",
@@ -140,11 +147,17 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
         "ra.location.approve",
         "ra.config.view",
     ),
-    "bcm_user": ("ra.access", "ra.edit", "ra_branch.access", "ra_branch.edit"),
-    "viewer": ("ra.access", "ra_branch.access"),
+    "bcm_user": (
+        "location.access",
+        "ra.access",
+        "ra.edit",
+        "ra_branch.access",
+        "ra_branch.edit",
+    ),
+    "viewer": ("location.access", "ra.access", "ra_branch.access"),
     # One side only.
-    "ra_hq_user": ("ra.access", "ra.edit"),
-    "ra_branch_user": ("ra_branch.access", "ra_branch.edit"),
+    "ra_hq_user": ("location.access", "ra.access", "ra.edit"),
+    "ra_branch_user": ("location.access", "ra_branch.access", "ra_branch.edit"),
 }
 
 DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
@@ -280,7 +293,8 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "ra_branch.access",
     ),
     # Places shared by RA and RA Branch: one register of buildings (head office buildings and
-    # branches), the map, crises and the crisis guidebook.
+    # branches), the map, crises and the crisis guidebook. Its own permission (location.access)
+    # opens them, whoever holds it.
     ("locations", "Location", "i-lucide-map-pinned", None, None, 50, None),
     (
         "locations.register",
@@ -289,7 +303,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/locations",
         "locations",
         10,
-        "ra.access",
+        "location.access",
     ),
     (
         "locations.map",
@@ -298,9 +312,17 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/locations/map",
         "locations",
         20,
-        "ra.access",
+        "location.access",
     ),
-    ("locations.crises", "Incidents", "i-lucide-siren", "/crises", "locations", 30, "ra.access"),
+    (
+        "locations.crises",
+        "Incidents",
+        "i-lucide-siren",
+        "/crises",
+        "locations",
+        30,
+        "location.access",
+    ),
     (
         "locations.guidebook",
         "Incident guidebook",
@@ -308,7 +330,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/crises/guidebook",
         "locations",
         40,
-        "ra.access",
+        "location.access",
     ),
     # What waits for someone, across every module (services/tasks.py): everyone's own tasks,
     # and for BCM everything waiting, stuck or overdue. Shown with SCCA, RA or RA Branch access
@@ -447,11 +469,9 @@ class MenuNode:
         }
 
 
-# The Location menus (buildings and branches, the map, incidents, the guidebook) are shared by
-# RA and RA Branch: under these top-level groups a menu's RA permission also opens with the
-# matching RA Branch one.
+# Under these top-level groups a menu's permission also opens with the ones listed. (The
+# Location menus have their own permission, location.access.)
 SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
-    "locations": {"ra.access": ("ra_branch.access",), "ra.edit": ("ra_branch.edit",)},
     # Task Management spans every module: any module's access opens it.
     "tasks": {"scca.access": ("ra.access", "ra_branch.access")},
 }

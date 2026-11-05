@@ -52,6 +52,7 @@ MIME_TYPE = "application/pdf"
 PAGE = landscape(A4)
 MARGIN = 10 * mm
 WIDTH = PAGE[0] - 2 * MARGIN
+DIAGRAM_HEIGHT = 290
 
 RED = colors.HexColor("#C00000")
 PINK = colors.HexColor("#F2DCDB")
@@ -299,6 +300,7 @@ def _front(data: ReportData) -> list:
         Spacer(0, 8),
         _band("Section B : Nomor Telepon Penting"),
         Spacer(0, 3),
+        *_profile_note(data),
         _contacts_table(data),
         Spacer(0, 2),
         _p("Note: *Data Floor Warden dapat mengalami perubahan sewaktu-waktu", SMALL),
@@ -711,8 +713,20 @@ def _yes_no(value: bool | None, yes: str = "Ya", no: str = "Tidak") -> str:
     return "" if value is None else yes if value else no
 
 
+def _profile_note(data: ReportData) -> list:
+    """An approved RA shows the building profile kept at its final approval: say so."""
+    if data.profile_as_of is None:
+        return []
+    when = day_text(wib(data.profile_as_of))
+    return [_p(f"As at the final approval on {when}.", TINY), Spacer(0, 2)]
+
+
 def _continuity(data: ReportData) -> list:
-    story: list = [_band("Section C: Profil Unit Kerja Pengguna Gedung"), Spacer(0, 3)]
+    story: list = [
+        _band("Section C: Profil Unit Kerja Pengguna Gedung"),
+        Spacer(0, 3),
+        *_profile_note(data),
+    ]
     head = [
         "Lantai",
         "Nama Direktorat",
@@ -775,7 +789,16 @@ def _continuity(data: ReportData) -> list:
     rows.append([_p("TOTAL", SMALL_BOLD), "", "", _p(total, CENTER_BOLD)] + [""] * 4)
     story.append(_table(head, rows, [40, 120, 200, 50, 60, 50, 70], total_row=True))
 
-    story += [PageBreak(), _band("Section D: Recovery Team Structure"), Spacer(0, 3)]
+    story += [
+        PageBreak(),
+        KeepTogether(
+            [
+                _band("Section D: Recovery Team Structure"),
+                Spacer(0, 3),
+                *_diagram(data, "recovery_team"),
+            ]
+        ),
+    ]
     head = ["Level", "Team", "Role", "Name", "Nomor HP/ Ext", "Nomor Telp. Rumah"]
     rows = []
     for member in data.recovery_team:
@@ -792,7 +815,11 @@ def _continuity(data: ReportData) -> list:
         )
     story.append(_table(head, rows, [34, 150, 200, 170, 110]))
 
-    story += [Spacer(0, 8), CondPageBreak(120), _band("Section E: Call Tree"), Spacer(0, 3)]
+    story += [
+        Spacer(0, 8),
+        CondPageBreak(120),
+        KeepTogether([_band("Section E: Call Tree"), Spacer(0, 3), *_diagram(data, "call_tree")]),
+    ]
     head = ["Level", "Nama", "Nama yang dapat dihubungi", "Divisi/ Departemen", "HP", "Rumah"]
     rows = []
     for entry in data.call_tree:
@@ -810,6 +837,19 @@ def _continuity(data: ReportData) -> list:
     story.append(Spacer(0, 2))
     story.append(_p(" · ".join(CALL_TREE_LABELS.values()), TINY))
     return story
+
+
+def _diagram(data: ReportData, name: str) -> list:
+    """The chart of RA configuration > Team diagrams, as on the workbook's LCP sheet."""
+    picture = data.diagrams.get(name)
+    if picture is None:
+        return []
+    scale = min(WIDTH * 0.7 / picture.width, DIAGRAM_HEIGHT / picture.height)
+    image = Image(
+        io.BytesIO(picture.data), width=picture.width * scale, height=picture.height * scale
+    )
+    image.hAlign = "LEFT"
+    return [image, Spacer(0, 4)]
 
 
 def _table(head: list[str], rows: list, widths: list[float], total_row: bool = False) -> Table:

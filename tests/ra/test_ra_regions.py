@@ -121,3 +121,15 @@ def test_a_branch_takes_its_region_and_area_from_the_directory(ra):  # noqa: F81
 @pytest.mark.parametrize("path", ["/api/ra/regions"])
 def test_regions_need_sign_in(client, path):
     assert client.get(path).status_code == 401
+
+
+def test_a_branch_keeps_its_own_region_description(ra):  # noqa: F811
+    made = ra.post(LOCATIONS, json={**BRANCH, "region_description": "Region Jabar (Bandung Raya)"})
+    assert made.status_code == 201
+    assert made.json["region_description"] == "Region Jabar (Bandung Raya)"
+    url = f"{LOCATIONS}/{made.json['id']}"
+    changed = ra.put(url, json={"region_description": "Bandung Raya"})
+    assert changed.json["region_description"] == "Bandung Raya"
+    assert ra.put(url, json={"region_description": None}).json["region_description"] is None
+    too_long = ra.put(url, json={"region_description": "x" * 256})
+    assert too_long.status_code == 422

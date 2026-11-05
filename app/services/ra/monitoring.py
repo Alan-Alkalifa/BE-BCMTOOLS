@@ -174,11 +174,13 @@ def _matches(row: LocationRow, filters: Filters) -> bool:
         row.open.reason if row.open else None,
     }:
         return False
-    # Period matching: check both approved and open assessments
-    if not _matches_period(row.approved, filters):
-        return False
-    if not _matches_period(row.open, filters):
-        return False
+    # The period keeps a location when either of its RAs falls in it: the approved one (the
+    # period it is registered for) or the one being worked on. A location without an RA
+    # stays listed.
+    if filters.date_from or filters.date_to:
+        dated = [ra for ra in (row.approved, row.open) if ra is not None and ra.assessment_date]
+        if dated and not any(_matches_period(assessment, filters) for assessment in dated):
+            return False
     return True
 
 
