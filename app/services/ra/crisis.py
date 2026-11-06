@@ -23,6 +23,7 @@ from ...models import (
     RaAssessment,
     RaCrisisEvent,
     RaCrisisUpdate,
+    RaEarthquake,
     RaHazard,
     RaLocation,
     RaRating,
@@ -37,7 +38,9 @@ from .formula import active_version
 
 EARTH_RADIUS_M = 6_371_008.8
 LOCKED = "This incident is closed. Reopen it to change it."
-PENDING = "This incident is waiting for approval. It can be changed once it is approved."
+PENDING = "This incident is waiting for approval. It can be closed once it is approved."
+REJECTED = "This incident was rejected, so it can't be updated."
+NOTE_REQUIRED = "Write the update: what is happening now, or why it changed."
 
 
 def now() -> datetime:
@@ -158,7 +161,9 @@ def _log(event: RaCrisisEvent, action: str, note: str | None, user: User | None)
 
 def create(data: CrisisCreate, user: User | None) -> RaCrisisEvent:
     _check_hazard(data.hazard_code)
-    fields = data.model_fields_set | {"location_id"}
+    if data.earthquake_id is not None and db.session.get(RaEarthquake, data.earthquake_id) is None:
+        raise ValidationFailed({"earthquake_id": "This earthquake is not in BCM Tools."})
+    fields = (data.model_fields_set - {"earthquake_id"}) | {"location_id"}
     event = RaCrisisEvent(
         hazard_code=data.hazard_code,
         radius_m=data.radius_m,
@@ -168,6 +173,7 @@ def create(data: CrisisCreate, user: User | None) -> RaCrisisEvent:
         status="pending",
         declared_by=user,
         updated_by=user,
+        earthquake_id=data.earthquake_id,
     )
     with db.session.no_autoflush:
         _resolve_point(event, data, fields)
@@ -175,7 +181,13 @@ def create(data: CrisisCreate, user: User | None) -> RaCrisisEvent:
     event.ref_no = next_ref_no(RaCrisisEvent.ref_no, f"CR-{started.year}-")
     _log(event, "declared", data.note, user)
     db.session.add(event)
-    activity.record("incident_declared", user, event, radius_m=event.radius_m)
+    activity.record(
+        "incident_declared",
+        user,
+        event,
+        radius_m=event.radius_m,
+        earthquake_id=data.earthquake_id,
+    )
     db.session.commit()
     from . import approvals
 
@@ -244,10 +256,16 @@ def reject(event: RaCrisisEvent, note: str, user: User | None, permissions=None)
 
 
 def update(event: RaCrisisEvent, data: CrisisUpdate, user: User | None) -> RaCrisisEvent:
-    if event.status == "pending":
-        raise ValidationFailed({"status": PENDING})
-    if event.status != "open":
+    """An update of an open incident, or of one still waiting for approval (its approver then
+    approves it as it stands): the hazard, place, radius, start or description, with the update
+    itself (`note`, required: what is happening now, or why it changed), kept in the history
+    with what changed. A closed incident is reopened first; a rejected one stays as it was."""
+    if event.status == "rejected":
+        raise ValidationFailed({"status": REJECTED})
+    if event.status not in {"open", "pending"}:
         raise ValidationFailed({"status": LOCKED})
+    if not (data.note or "").strip():
+        raise ValidationFailed({"note": NOTE_REQUIRED})
     fields = data.model_fields_set
     known = hazards()
     changes = []
@@ -272,14 +290,12 @@ def update(event: RaCrisisEvent, data: CrisisUpdate, user: User | None) -> RaCri
     if "description" in fields and data.description != event.description:
         event.description = data.description
         changes.append("Description changed")
-    if not changes and not data.note:
-        return event
-    note = ". ".join(changes)
-    if data.note:
-        note = f"{note}. {data.note}" if note else data.note
+    note = ". ".join([*changes, data.note.strip()])
     event.updated_by = user
     _log(event, "updated", note, user)
-    activity.record("incident_updated", user, event, changes=changes or None, note=data.note)
+    activity.record(
+        "incident_updated", user, event, changes=changes or None, note=data.note.strip()
+    )
     db.session.commit()
     return event
 

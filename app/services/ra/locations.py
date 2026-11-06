@@ -142,7 +142,8 @@ def next_code(kind: str) -> str:
     return f"{LOCATION_CODE_PREFIXES[kind]}-{counter.last_number:04d}"
 
 
-def create(data: LocationCreate, user: User | None) -> RaLocation:
+def create(data: LocationCreate, user: User | None, notify: bool = True) -> RaLocation:
+    """`notify=False`: no email to the approvers (seeded dummy data, approved right away)."""
     _check_name(data.kind, data.name)
     _check_pin(data.latitude, data.longitude)
     location = RaLocation(**data.model_dump(), created_by=user, updated_by=user)
@@ -154,7 +155,8 @@ def create(data: LocationCreate, user: User | None) -> RaLocation:
     db.session.add(location)
     _audit(location, "ra.building_approval_requested", user)
     db.session.commit()
-    approvals.building_requested(location)
+    if notify:
+        approvals.building_requested(location)
     return location
 
 

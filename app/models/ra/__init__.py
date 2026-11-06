@@ -73,6 +73,7 @@ from .constants import (
 from .crisis import (
     RaCrisisEvent,
     RaCrisisUpdate,
+    RaEarthquake,
     RaPlaybook,
     RaPlaybookStep,
 )
@@ -132,6 +133,7 @@ __all__ = [
     "RaContact",
     "RaCrisisEvent",
     "RaCrisisUpdate",
+    "RaEarthquake",
     "RaDivision",
     "RaFormulaVersion",
     "RaHazard",

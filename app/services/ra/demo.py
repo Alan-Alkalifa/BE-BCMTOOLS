@@ -18,6 +18,17 @@ D09  Menara Cikini       HO      New building waiting for approval; its RA is co
                                  can't be submitted yet
 D10  KCP Depok Margonda  Branch  Approved branch RA; making the branch inactive waits for
                                  approval
+
+Organization and access scope, as SCCA's demo: every place has its Organization (directorate,
+Sub Directorate, Group, level, division, department). The head office buildings belong to two
+directorates, OTAAI (D01, D03, D05) and CEBB (D02, D04, D06, D09), the names SCCA's demo uses;
+the branches to the region directory's directorate (Network & Digital Banking) with their
+region and area. The demo users get HR profiles (NIP, directorate, Sub Directorate, Group,
+division, level, supervisor), with a D-1 and a D-2 head for OTAAI, a D-2 head for CEBB and a
+D-3 in OTAAI. The default rule (Directorate heads: D-1 and D-2, their own directorate) is added
+when there is none, and the example D-3 rule opens OTAAI's overdue and due-in-30 head office
+renewals (D01) to its D-3 for an Annual review. The signer becomes OTAAI's D-2 only when their
+HR fields are empty (as SCCA's demo).
 """
 
 from __future__ import annotations
@@ -27,7 +38,15 @@ from datetime import date, datetime, timedelta
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import AuditEvent, RaAssessment, RaCrisisEvent, RaLocation, Role, User
+from ...models import (
+    AuditEvent,
+    RaAccessRule,
+    RaAssessment,
+    RaCrisisEvent,
+    RaLocation,
+    Role,
+    User,
+)
 from ...models.ra import KIND_INPUTS, KINDS
 from ...schemas.ra import (
     AssessmentCreate,
@@ -49,6 +68,13 @@ from .formula import active_version
 
 PREFIX = "DEMO "
 EMAIL_DOMAIN = "example.com"
+# The directorates of the head office buildings (the names SCCA's demo uses) and the branches'
+# (the region directory's, regions.DIRECTORATE).
+OTAAI = "Operations, Technology, Analytics & AI"
+CEBB = "Consumer & Emerging Business Banking"
+RISK = "Risk Management"
+NETWORK = regions.DIRECTORATE
+D3_RULE = "D-3 overdue annual reviews (demo)"
 
 # key, display name, job title, department, role, mobile
 USERS = (
@@ -68,7 +94,66 @@ USERS = (
      "bcm_user", "0812-1000-0007"),
     ("officer", "Rizky BCM Officer (demo)", "BCM Officer", "Business Continuity",
      "bcm_management", "0812-1000-0008"),
+    ("d1_ot", "Darma Director OTAAI (demo)",
+     "Director of Operations, Technology, Analytics & AI", "Directorate Office", "bcm_user",
+     "0812-1000-0009"),
+    ("d2_ot", "Dewi Head OTAAI (demo)", "Head of Operations Support", "Operations Support",
+     "bcm_user", "0812-1000-0010"),
+    ("d3_ot", "Dodi Group Head OTAAI (demo)", "Head of Facility Management",
+     "Facility Management", "bcm_user", "0812-1000-0011"),
+    ("d2_ce", "Candra Head CEBB (demo)", "Head of Retail Banking", "Retail Banking", "bcm_user",
+     "0812-1000-0012"),
 )  # fmt: skip
+
+# The users' HR profile (Administration > Users > Import from HR file fills the same):
+# directorate, Sub Directorate, Group, division, level, NIP, supervisor (a key above).
+USER_ORG = {
+    "d1_ot": (OTAAI, "Operations", "OTAAI Office", "Directorate Office", "D-1", None),
+    "d2_ot": (OTAAI, "Operations", "Operations Support", "Operations Support", "D-2", "d1_ot"),
+    "d3_ot": (OTAAI, "Operations", "Operations Support", "Facility Management", "D-3", "d2_ot"),
+    "lic": (OTAAI, "Operations", "Operations Support", "Facility Management", "D-4", "d3_ot"),
+    "licom": (OTAAI, "Operations", "Operations Support", "Facility Management", "D-4", "d3_ot"),
+    "d2_ce": (CEBB, "Consumer Banking", "Retail Banking", "Retail Banking", "D-2", None),
+    "unit": (CEBB, "Consumer Banking", "Retail Banking", "Retail Banking Operations", "D-3",
+             "d2_ce"),
+    "bcmhead": (RISK, "Operational Risk", "Business Continuity Management",
+                "Business Continuity", "D-2", None),
+    "officer": (RISK, "Operational Risk", "Business Continuity Management",
+                "Business Continuity", "D-4", "bcmhead"),
+    "nrsoh": (NETWORK, "Network - Jabar & Jateng Region",
+              "Network Region Service & Operations - Jabar & Jateng Region", "Branch Network",
+              "D-2", None),
+    "bm": (NETWORK, "Network - Jabar & Jateng Region",
+           "Network - Jabar & Jateng Region - Jabar Area II", "Branch Network", "D-3", "nrsoh"),
+    "bosm": (NETWORK, "Network - Jabar & Jateng Region",
+             "Network - Jabar & Jateng Region - Jabar Area II", "Branch Network", "D-4", "bm"),
+}  # fmt: skip
+
+# Each head office building's Organization: directorate, Sub Directorate, Group, level,
+# division, department.
+PLACE_ORG = {
+    "D01": (OTAAI, "Operations", "Operations Support", "D-2", "Facility Management",
+            "Building Services Sudirman"),
+    "D02": (CEBB, "Consumer Banking", "Retail Banking", "D-2", "Retail Banking Operations",
+            "Retail Back Office"),
+    "D03": (OTAAI, "Information Technology", "IT Infrastructure", "D-3",
+            "IT Infrastructure", "Data Center Operations"),
+    "D04": (CEBB, "Consumer Banking", "Retail Operations", "D-3", "Customer Care",
+            "Contact Center"),
+    "D05": (OTAAI, "Information Technology", "IT Application", "D-2", "IT Application",
+            "Core Banking Application"),
+    "D06": (CEBB, "Emerging Business", "SME Banking", "D-3", "SME Operations",
+            "SME Back Office"),
+    "D09": (CEBB, "Consumer Banking", "Retail Banking", "D-3", "Retail Banking Operations",
+            "Retail Back Office Cikini"),
+}  # fmt: skip
+# A branch's own words for its region (the Cabang workbook's), its level and division; its
+# directorate, Sub Directorate (region) and Group (area) come from the region directory.
+BRANCH_ORG = {
+    "D07": "Jabar Area II (Bogor)",
+    "D08": "Jabar Area I (Bandung)",
+    "D10": "Jakarta Area I (Depok)",
+}
 
 # Ratings of a rated hazard per level, head office: gross historical, probability and the four
 # impacts; residual probability and impacts.
@@ -128,11 +213,11 @@ def _demo_locations() -> list[RaLocation]:
 
 
 def reset() -> dict[str, int]:
-    """Delete the DEMO buildings and branches with their RAs and incidents. The demo users stay,
-    so their passwords keep working."""
+    """Delete the DEMO buildings and branches with their RAs and incidents, and the example
+    access rule. The demo users stay, so their passwords keep working."""
     places = _demo_locations()
     ids = [place.id for place in places]
-    removed = {"locations": len(places), "assessments": 0, "incidents": 0}
+    removed = {"locations": len(places), "assessments": 0, "incidents": 0, "rules": _reset_rules()}
     if not ids:
         return removed
     events = list(
@@ -160,6 +245,17 @@ def reset() -> dict[str, int]:
         db.session.delete(place)
     db.session.commit()
     return removed
+
+
+def _reset_rules() -> int:
+    """The example access rules the demo added (named "… (demo)"); the default rule stays."""
+    rules = list(
+        db.session.scalars(db.select(RaAccessRule).where(RaAccessRule.name.like("%(demo)")))
+    )
+    for rule in rules:
+        db.session.delete(rule)
+    db.session.commit()
+    return len(rules)
 
 
 # --- building blocks ---------------------------------------------------------------------------
@@ -191,6 +287,74 @@ def _users(ctx: Context, password: str | None) -> None:
         user.is_active = True
         user.mobile_phone = mobile
         ctx.users[key] = user
+    db.session.flush()
+    for number, (key, *_rest) in enumerate(USERS, start=1):
+        directorate, sub_directorate, group, division, level, _boss = USER_ORG[key]
+        _profile(ctx.users[key], directorate, sub_directorate, group, division, level,
+                 f"DEMO-RA-{number:03d}")  # fmt: skip
+    for key, (*_org, boss) in USER_ORG.items():
+        _supervise(ctx.users[key], ctx.users[boss] if boss else None)
+    db.session.commit()
+
+
+def _profile(user: User, directorate, sub_directorate, group, division, level, nip) -> None:
+    """The HR fields Monitoring and the access scope read (as SCCA's demo)."""
+    user.directorate, user.sub_directorate, user.org_group = directorate, sub_directorate, group
+    user.division, user.org_level, user.employee_id = division, level, nip
+    user.city, user.province, user.office_location = "Jakarta", "DKI Jakarta", "Graha Niaga"
+
+
+def _supervise(user: User, boss: User | None) -> None:
+    user.supervisor = boss
+    user.supervisor_nip = boss.employee_id if boss else None
+    user.supervisor_name = boss.display_name if boss else None
+    user.supervisor_email = boss.email if boss else None
+
+
+def _signer_profile(signer: User) -> str:
+    """The signer becomes OTAAI's D-2 only when their HR fields are empty (as SCCA's demo), so
+    the Directorate heads rule opens OTAAI's renewals to them outside BCM."""
+    if any((signer.directorate, signer.sub_directorate, signer.division, signer.org_level)):
+        return f"kept ({signer.directorate or 'no directorate'}, {signer.org_level or 'no level'})"
+    _profile(signer, *USER_ORG["d2_ot"][:5], signer.employee_id)
+    db.session.commit()
+    return f"set to {OTAAI} D-2"
+
+
+def _rules() -> None:
+    """The default rule (as the migration seeds it) when there is none, and the example D-3
+    rule: OTAAI's D-3 may start an Annual review of an overdue or due-in-30 head office
+    building of their directorate."""
+    if db.session.scalar(db.select(db.func.count(RaAccessRule.id))) == 0:
+        db.session.add(
+            RaAccessRule(
+                name="Directorate heads",
+                levels=["D-1", "D-2"],
+                directorates=[],
+                kinds=[],
+                reasons=["annual_review", "structural_change"],
+                renewal_statuses=[],
+                can_generate=True,
+                user_ids=[],
+                is_active=True,
+                sort_order=0,
+            )
+        )
+    if not db.session.scalars(db.select(RaAccessRule).filter_by(name=D3_RULE)).first():
+        db.session.add(
+            RaAccessRule(
+                name=D3_RULE,
+                levels=["D-3"],
+                directorates=[],
+                kinds=["head_office"],
+                reasons=["annual_review"],
+                renewal_statuses=["overdue", "due_30"],
+                can_generate=False,
+                user_ids=[],
+                is_active=True,
+                sort_order=10,
+            )
+        )
     db.session.commit()
 
 
@@ -213,6 +377,28 @@ def _branch_area(key: str) -> dict:
     return {"region": region, "area": area}
 
 
+def _organization(key: str, kind: str) -> dict:
+    """A place's Organization: a building's from PLACE_ORG; a branch's region and area from the
+    region directory (which sets its directorate), its own words for the region, its level and
+    division."""
+    if kind == "branch":
+        return {
+            **_branch_area(key),
+            "region_description": BRANCH_ORG[key],
+            "org_level": "D-3",
+            "division": "Branch Network",
+        }
+    directorate, sub_directorate, group, level, division, department = PLACE_ORG[key]
+    return {
+        "directorate": directorate,
+        "sub_directorate": sub_directorate,
+        "org_group": group,
+        "org_level": level,
+        "division": division,
+        "department": department,
+    }
+
+
 def _place(ctx: Context, key: str, kind: str, name: str, address: dict, pin: tuple) -> RaLocation:
     """Added by the BCM officer and, unless a case says otherwise, approved by the BCM head."""
     location = locations.create(
@@ -222,7 +408,7 @@ def _place(ctx: Context, key: str, kind: str, name: str, address: dict, pin: tup
             latitude=pin[0],
             longitude=pin[1],
             **address,
-            **(_branch_area(key) if kind == "branch" else {}),
+            **_organization(key, kind),
         ),
         ctx.users["officer"],
     )
@@ -415,6 +601,8 @@ def seed(signer_email: str, password: str | None = None) -> dict:
     jakarta = {"province": "DKI Jakarta", "city": "Jakarta Selatan"}
     # The RA services send no email while seeding (reminders and alerts run separately).
     _users(ctx, password)
+    ctx.cases["signer"] = f"HR profile {_signer_profile(signer)}"
+    _rules()
 
     # D01: approved last cycle, renewal overdue; an open flood incident at the building.
     d01 = _place(ctx, "D01", "head_office", "Menara Sudirman",
@@ -577,6 +765,11 @@ def seed(signer_email: str, password: str | None = None) -> dict:
     locations.update(d10, LocationUpdate(is_active=False), ctx.users["officer"])
     ctx.cases["D10"] = f"{ra.ref_no} approved; deactivation of the branch pending approval"
 
+    ctx.cases["scope"] = (
+        f"{OTAAI}: D01, D03, D05; {CEBB}: D02, D04, D06, D09; {NETWORK}: D07, D08, D10."
+        f" Directorate heads (D-1, D-2) see their directorate's renewals; the D-3 rule opens"
+        f" D01 (overdue) to {ctx.users['d3_ot'].display_name}"
+    )
     return {
         "locations": len(ctx.places),
         "cases": ctx.cases,

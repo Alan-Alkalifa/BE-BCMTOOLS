@@ -3187,6 +3187,50 @@ paths:
         "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/ra-config/bmkg:
+    get:
+      tags: [Administration]
+      summary: Earthquakes from BMKG
+      description: "On or off, the minimum magnitude kept (or felt by people), the alert radius, and the last poll (`flask ra poll-bmkg`). Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaBmkgStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the BMKG earthquake settings
+      description: "Logged as `ra.bmkg_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                min_magnitude: { type: number, minimum: 3.0, maximum: 9.0, default: 5.0, description: "Kept from this magnitude; felt earthquakes are kept whatever their magnitude." }
+                alert_radius_km: { type: integer, minimum: 10, maximum: 1000, default: 100, description: "BCM is emailed when an active building or branch with a pin is this near." }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaBmkgStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/ra-config/diagrams:
     get:
       tags: [Administration]
@@ -5454,7 +5498,7 @@ paths:
     get:
       tags: [RA monitoring and approval]
       summary: "The BCM board: every RA in sign-off"
-      description: "Needs `ra.manage`, who can change the signer of any waiting step or approve it on the signer's behalf, also on an RA they made (`can_act`)."
+      description: "Needs `ra.manage`, who can change the signer of any waiting step or approve it on the signer's behalf, except on an RA they made (`can_act`: false, reminders only, as SCCA's)."
       security:
         - sessionCookie: []
       parameters:
@@ -5484,7 +5528,8 @@ paths:
       tags: [RA location map]
       summary: Every pinned building and branch, and the open incidents
       description: |
-        Active head office buildings and branches with a map pin, each with its latest RA, the
+        Active head office buildings and branches with a map pin, each with its latest RA and
+        where its approval stands (a new building waiting for approval is listed too), the
         open incidents (with how many places each affects), and how many active locations
         still have no pin. Needs `ra.access`.
       security:
@@ -5514,6 +5559,12 @@ paths:
                                 period_year: { type: integer }
                                 status: { $ref: "#/components/schemas/RaStatus" }
                                 highest_residual_level: { type: string, nullable: true }
+                            approval:
+                              type: object
+                              description: "Where the place's four-eyes approval stands: `pending` with `register` is a new building waiting for approval, `pending` with `deactivate` a deactivation waiting, `rejected` a new building that was turned down."
+                              properties:
+                                status: { type: string, enum: [pending, approved, rejected] }
+                                action: { type: string, nullable: true, enum: [register, deactivate, null] }
                   unpinned:
                     type: object
                     properties:
@@ -5523,6 +5574,44 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/RaCrisisSummary" }
                   can_declare: { type: boolean, description: "Holds `ra.crisis.declare`." }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/earthquakes:
+    get:
+      tags: [RA location map]
+      summary: Recent earthquakes from BMKG
+      description: |
+        BMKG's earthquakes of the last `days` (7 by default, 1 to 30) that are relevant: of the
+        minimum magnitude or more (5.0) or felt by people, newest first. Each lists the active
+        buildings and branches with a pin within the alert radius and the incidents declared
+        from it. `source` must be shown with the data (BMKG's terms). `stale` when the last good
+        poll is older than 30 minutes. Needs `location.access`, `ra.access` or
+        `ra_branch.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 30, default: 7 } }
+      responses:
+        "200":
+          description: The earthquakes and the poll status.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/RaBmkgStatus"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/RaEarthquake" }
+                      days: { type: integer }
+                      source: { type: string, example: "BMKG (Badan Meteorologi, Klimatologi, dan Geofisika)" }
+                      source_url: { type: string, example: "https://data.bmkg.go.id/gempabumi/" }
+                      hazard_code: { type: string, example: H03, description: "The RA hazard for an earthquake, to declare an incident with." }
+                      can_declare: { type: boolean, description: "Holds `ra.crisis.declare`." }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -5626,10 +5715,13 @@ paths:
           $ref: "#/components/responses/NotFound"
     put:
       tags: [RA location map]
-      summary: Update an open incident
+      summary: Update an open or pending incident
       description: |
-        Needs `ra.crisis.declare`. Fields left out are unchanged. What changed (and `note`) is
-        added to the history. A closed incident must be reopened first.
+        Needs `ra.crisis.declare`. Fields left out are unchanged. `note`, the update itself (what
+        is happening now, or why it changed), is required (422 on `note` without it); it is added
+        to the history after what changed. An incident waiting for approval can be updated too
+        (its approver approves it as it stands); a closed incident must be reopened first, and a
+        rejected one can't be updated (422 on `status`).
       security:
         - sessionCookie: []
       parameters:
@@ -7392,7 +7484,7 @@ components:
             can_submit: { type: boolean }
             can_approve: { type: boolean, description: The current user may approve the current step. }
             can_return: { type: boolean }
-            can_act_for_signer: { type: boolean, description: "BCM (`ra.manage` / `ra_branch.manage`) may change the signer of the waiting step or approve it on the signer's behalf, also on an RA they made." }
+            can_act_for_signer: { type: boolean, description: "BCM (`ra.manage`) may change the signer of the waiting step or approve it on the signer's behalf. False for the RA's assessor (its creator), as SCCA's." }
             submitted_at: { type: string, format: date-time, nullable: true }
             submitted_by: { type: string, nullable: true }
             approved_at: { type: string, format: date-time, nullable: true }
@@ -7457,7 +7549,7 @@ components:
             submitted_at: { type: string, format: date-time, nullable: true }
             submitted_by: { type: string, nullable: true }
             assessor: { type: string, nullable: true, description: "Who made the RA (its creator), as SCCA's Assessor." }
-            can_act: { type: boolean, description: "BCM board: whether the caller may change the signer or approve on behalf (true for BCM, also on an RA they made)." }
+            can_act: { type: boolean, description: "BCM board: false on an RA the caller made. They can still send a reminder." }
             reminders_sent: { type: integer }
             escalated_at: { type: string, format: date-time, nullable: true }
             level: { type: string, enum: [ok, reminder, escalated], description: "Against the `ra_settings` thresholds (default: reminder after 3 working days, escalated after 7)." }
@@ -7517,6 +7609,47 @@ components:
         started_at: { type: string, format: date-time }
         description: { type: string, nullable: true }
         note: { type: string, nullable: true, description: Kept in the history. }
+        earthquake_id: { type: integer, nullable: true, description: "Declaring only: the BMKG earthquake it is declared from (`GET /api/ra/earthquakes`)." }
+    RaBmkgStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        min_magnitude: { type: number, example: 5.0 }
+        alert_radius_km: { type: integer, example: 100 }
+        polled_at: { type: string, format: date-time, nullable: true, description: The last poll where at least one feed answered. }
+        poll_error: { type: string, nullable: true, description: The feeds the last poll couldn't read. }
+        stale: { type: boolean, description: No good poll in the last 30 minutes. }
+    RaEarthquake:
+      type: object
+      properties:
+        id: { type: integer }
+        occurred_at: { type: string, format: date-time }
+        magnitude: { type: number, example: 5.6 }
+        depth_km: { type: integer, nullable: true }
+        latitude: { type: number }
+        longitude: { type: number }
+        region: { type: string, nullable: true, description: "BMKG's Wilayah: where the epicentre is." }
+        tsunami: { type: string, nullable: true, description: "BMKG's Potensi." }
+        felt: { type: string, nullable: true, description: "BMKG's Dirasakan, e.g. IV Bogor, III Jakarta." }
+        is_felt: { type: boolean }
+        shakemap_url: { type: string, nullable: true }
+        feeds: { type: array, items: { type: string, enum: [autogempa, gempaterkini, gempadirasakan] } }
+        alerted_at: { type: string, format: date-time, nullable: true, description: When BCM was emailed about it. }
+        nearby:
+          type: array
+          items:
+            type: object
+            properties:
+              location: { $ref: "#/components/schemas/RaPlace" }
+              distance_m: { type: integer }
+        incidents:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              ref_no: { type: string }
+              status: { type: string }
     RaCrisisNote:
       type: object
       additionalProperties: false
@@ -7551,6 +7684,16 @@ components:
         decided_by: { type: string, nullable: true }
         decided_at: { type: string, format: date-time, nullable: true }
         decision_note: { type: string, nullable: true }
+        earthquake:
+          type: object
+          nullable: true
+          description: The BMKG earthquake it was declared from.
+          properties:
+            id: { type: integer }
+            magnitude: { type: number }
+            occurred_at: { type: string, format: date-time }
+            region: { type: string, nullable: true }
+            source: { type: string }
     RaCrisis:
       allOf:
         - $ref: "#/components/schemas/RaCrisisSummary"
