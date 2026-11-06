@@ -23,7 +23,8 @@ class CrisisUpdate(Schema):
     radius_m: Radius = None
     started_at: datetime = None
     description: Long | None = None
-    # Why it changed, kept in the history.
+    # The update (required on PUT, checked when saving): what is happening now, or why it
+    # changed, kept in the history. On declaring: an optional note.
     note: Long | None = None
 
     @model_validator(mode="after")

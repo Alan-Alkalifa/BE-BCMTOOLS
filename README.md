@@ -1004,7 +1004,7 @@ An **incident** (`ra_crisis_events`) is one of the 33 hazards happening at a poi
 3. Its **emergency contacts**, **call tree** and **recovery team**.
 4. The **nearest alternate places** outside the affected area, measured from it (three, any kind).
 
-Updating an incident records what changed (hazard, place, radius, start time, description) in `ra_crisis_updates`, with notes anyone with `ra.access` can add; closing and reopening are kept too. Distances are great-circle (haversine), not road distances; the frontend links to Google Maps for directions.
+Updating an incident (`PUT /api/ra/crises/{id}`, `ra.crisis.declare`) needs the update itself (`note`: what is happening now, or why it changed; 422 on `note` without it) and records it after what changed (hazard, place, radius, start time, description) in `ra_crisis_updates`. An open incident and one still waiting for approval can be updated (the approver approves it as it stands); a closed one is reopened first and a rejected one can't be. Anyone with `ra.access` can add a note (`POST …/notes`); closing and reopening are kept too. Distances are great-circle (haversine), not road distances; the frontend links to Google Maps for directions.
 
 ### Reports (Excel and PDF)
 

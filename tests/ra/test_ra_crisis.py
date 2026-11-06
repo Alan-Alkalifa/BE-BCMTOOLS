@@ -206,6 +206,42 @@ def test_update_close_reopen_and_history(ra, places):
     assert ra.get(f"{CRISES}?q=nothing").json["total"] == 0
 
 
+def test_an_update_needs_its_message_and_works_while_pending(ra, places):
+    """The update modal: the radius (or anything else) with the update itself, required. A
+    pending incident can be updated too (its approver approves it as it stands); a rejected
+    one can't."""
+    sign_in(ra, ALAN, roles=("bcm_management",))
+    crisis = declare(ra, approved=False, location_id=places["griya"]["id"])
+    url = f"{CRISES}/{crisis['id']}"
+    missing = ra.put(url, json={"radius_m": 10000})
+    assert missing.status_code == 422
+    assert missing.json["details"] == {
+        "note": "Write the update: what is happening now, or why it changed."
+    }
+    assert ra.put(url, json={"radius_m": 10000, "note": "  "}).status_code == 422
+
+    updated = ra.put(url, json={"radius_m": 10000, "note": "Aftershock felt in Bintaro."})
+    assert updated.status_code == 200, updated.json
+    assert updated.json["status"] == "pending" and updated.json["radius_m"] == 10000
+    assert (
+        updated.json["history"][-1]["note"] == "Radius: 1 km → 10 km. Aftershock felt in Bintaro."
+    )
+    # A message alone, nothing else changed, is an update too.
+    same = ra.put(url, json={"radius_m": 10000, "note": "Still shaking."}).json
+    assert same["history"][-1] == {
+        **same["history"][-1],
+        "action": "updated",
+        "note": "Still shaking.",
+    }
+
+    sign_in(ra, RINA, roles=("bcm_management",))
+    assert ra.post(f"{url}/reject", json={"note": "A drill."}).status_code == 200
+    refused = ra.put(url, json={"radius_m": 2000, "note": "Bigger."})
+    assert refused.json["details"] == {
+        "status": "This incident was rejected, so it can't be updated."
+    }
+
+
 def test_permissions(ra, places):
     crisis = declare(ra, location_id=places["griya"]["id"])
     url = f"{CRISES}/{crisis['id']}"
@@ -239,14 +275,10 @@ def test_a_declared_incident_waits_for_someone_elses_approval(ra, places):
     sign_in(ra, ALAN, roles=("bcm_management",))
     crisis = declare(ra, approved=False, location_id=places["griya"]["id"])
     url = f"{CRISES}/{crisis['id']}"
-    # On the map, flagged as pending; it can't be changed or closed yet.
+    # On the map, flagged as pending; it can't be closed yet (updating it is tested above).
     assert [row["status"] for row in ra.get("/api/ra/map").json["crises"]] == ["pending"]
-    assert (
-        ra.put(url, json={"radius_m": 2000})
-        .json["details"]["status"]
-        .startswith("This incident is waiting for approval")
-    )
-    assert ra.post(f"{url}/close", json={}).status_code == 422
+    closing = ra.post(f"{url}/close", json={})
+    assert closing.json["details"]["status"].startswith("This incident is waiting for approval")
     # Alan declared it: he can't approve it himself.
     assert crisis["approval_can"] == {"approve": False, "reject": False, "own": True}
     assert ra.post(f"{url}/approve", json={}).status_code == 403

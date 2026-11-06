@@ -5633,10 +5633,13 @@ paths:
           $ref: "#/components/responses/NotFound"
     put:
       tags: [RA location map]
-      summary: Update an open incident
+      summary: Update an open or pending incident
       description: |
-        Needs `ra.crisis.declare`. Fields left out are unchanged. What changed (and `note`) is
-        added to the history. A closed incident must be reopened first.
+        Needs `ra.crisis.declare`. Fields left out are unchanged. `note`, the update itself (what
+        is happening now, or why it changed), is required (422 on `note` without it); it is added
+        to the history after what changed. An incident waiting for approval can be updated too
+        (its approver approves it as it stands); a closed incident must be reopened first, and a
+        rejected one can't be updated (422 on `status`).
       security:
         - sessionCookie: []
       parameters:
