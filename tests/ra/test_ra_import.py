@@ -482,3 +482,25 @@ def test_the_template_needs_edit_rights_on_its_kind(ra):
     assert ra.get("/api/ra/imports/template?kind=shop").status_code == 422
     sign_in(ra, ALAN, roles=("bcm_management",))
     assert ra.get("/api/ra/imports/template?kind=head_office").status_code == 403
+
+
+def test_an_imported_new_building_can_be_back_dated_not_to_an_earlier_year(ra, monkeypatch):
+    """As New assessment (and SCCA's New application): this year, yes; last year, no."""
+    from datetime import date
+
+    from app.services.ra import assessments as ra_assessments
+
+    monkeypatch.setattr(ra_assessments, "local_today", lambda: date(2026, 11, 6))
+    options = {"location": NEW_BUILDING}
+    old = upload(ra, GRIYA.read_bytes(), IMPORT, options={**options, "assessment": plan(
+        period_year=2025, assessment_date="2025-12-31",
+    )})  # fmt: skip
+    assert old.json["details"] == {
+        "assessment.assessment_date": (
+            "A new building's assessment date can be earlier this year, but not before 1 Jan 2026."
+        )
+    }
+    made = upload(ra, GRIYA.read_bytes(), IMPORT, options={**options, "assessment": plan(
+        period_year=2026, assessment_date="2026-01-05",
+    )})  # fmt: skip
+    assert made.status_code == 201, made.json

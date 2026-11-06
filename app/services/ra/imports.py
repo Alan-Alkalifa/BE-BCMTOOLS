@@ -1031,8 +1031,18 @@ def run_import(
         problem = signer_problem(licom, kind)
         if problem:
             raise ValidationFailed({"assessment.licom_user_id": problem})
+        has_final = location is not None and any(
+            row.status == "approved" for row in location.assessments
+        )
+        # A new building's first RA (or one picked as New building) can be back-dated this
+        # year, not to an earlier year (as New assessment).
+        problem = assessments.new_building_date_problem(
+            plan.reason or ("annual_review" if has_final else "new_building"),
+            plan.assessment_date,
+        )
+        if problem:
+            raise ValidationFailed({"assessment.assessment_date": problem})
         if location is not None:
-            has_final = any(row.status == "approved" for row in location.assessments)
             reason = plan.reason or ("annual_review" if has_final else None)
             scope.check_pick(location, reason, user, permissions)
             clash = next(

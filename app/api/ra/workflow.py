@@ -31,7 +31,9 @@ from .common import (
 
 PAGE_SIZE = 25  # docs/design-system.md > Tables
 # Register filter: has an approved RA, has a draft / one in sign-off, never approved.
-STATES = ("approved", "draft", "in_signoff", "none")
+# Monitoring's State filter: a final RA, a draft being worked on, a draft returned for revision
+# (Revision, as SCCA's), in approval, or no final RA yet.
+STATES = ("approved", "draft", "returned", "in_signoff", "none")
 
 
 def _parse_date(value: str | None) -> date | None:

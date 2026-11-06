@@ -79,6 +79,7 @@ def test_overview(ra, portfolio):
         "assessed": 1,
         "not_assessed": 3,
         "drafts": 2,
+        "returned": 0,
         "in_signoff": 1,
         "overdue_renewals": 0,
         "due_in_90_days": 1,
@@ -298,3 +299,29 @@ def test_excel_exports(ra, portfolio):
 )
 def test_requires_sign_in(client, path):
     assert client.get(path).status_code == 401
+
+
+def test_revision_lists_the_rs_returned_for_changes_as_sccas(ra, portfolio):
+    """A draft a signer returned is Revision (as SCCA's): its own state, card and words."""
+    assert act(ra, portfolio["pending"], "return", comment="Fix H05.").status_code == 200
+    cards = watching(ra).get(f"{MONITORING}/overview").json["cards"]
+    assert (cards["drafts"], cards["returned"], cards["in_signoff"]) == (2, 1, 0)
+    names = {
+        state: [
+            row["location"]["name"]
+            for row in ra.get(f"{MONITORING}/register?state={state}").json["items"]
+        ]
+        for state in ("returned", "draft", "in_signoff")
+    }
+    assert names == {"returned": ["Graha"], "draft": ["Griya", "Menara"], "in_signoff": []}
+    graha = ra.get(f"{MONITORING}/register?state=returned").json["items"][0]
+    assert graha["open"]["is_returned"] is True
+
+    # The List export says it in words too.
+    response = ra.get(f"{MONITORING}/register.xlsx?state=returned")
+    sheet = openpyxl.load_workbook(io.BytesIO(response.data)).active
+    status = [cell.value for cell in sheet[5]].index("Status") + 1
+    rows = range(6, sheet.max_row + 1)
+    assert [(sheet.cell(row, 2).value, sheet.cell(row, status).value) for row in rows] == [
+        ("Graha", "Revision")
+    ]

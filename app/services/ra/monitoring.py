@@ -42,6 +42,22 @@ SOON_DAYS = 30
 OPEN_STATUSES = ("draft", "in_signoff")
 
 
+def is_returned(assessment: RaAssessment | None) -> bool:
+    """A draft that a signer returned for revision (Revision, as SCCA's)."""
+    return (
+        assessment is not None
+        and assessment.status == "draft"
+        and assessment.returned_at is not None
+    )
+
+
+def status_label(assessment: RaAssessment | None) -> str | None:
+    """The status in words, as every list says it: Draft, Revision, In approval, Final."""
+    if assessment is None:
+        return None
+    return "Revision" if is_returned(assessment) else STATUS_LABELS.get(assessment.status)
+
+
 @dataclass(frozen=True)
 class Filters:
     kind: str
@@ -167,6 +183,12 @@ def _matches(row: LocationRow, filters: Filters) -> bool:
         return False
     if filters.state in OPEN_STATUSES and (row.open is None or row.open.status != filters.state):
         return False
+    # Revision (as SCCA's): the open RA is a draft returned by a signer. A Draft open is one that
+    # was never returned.
+    if filters.state == "returned" and not is_returned(row.open):
+        return False
+    if filters.state == "draft" and is_returned(row.open):
+        return False
     if filters.state == "none" and row.approved is not None:
         return False
     if filters.reason and filters.reason not in {
@@ -228,12 +250,13 @@ def overview(filters: Filters, today: date | None = None) -> dict:
     today = today or local_today()
     rows = location_rows(filters, today)
     ids = [row.location.id for row in rows]
-    statuses = dict.fromkeys(OPEN_STATUSES, 0)
+    statuses = dict.fromkeys((*OPEN_STATUSES, "returned"), 0)
     if ids:
+        returned = RaAssessment.returned_at.is_not(None) & (RaAssessment.status == "draft")
         counts = db.session.execute(
-            db.select(RaAssessment.status, db.func.count())
+            db.select(db.case((returned, "returned"), else_=RaAssessment.status), db.func.count())
             .where(RaAssessment.location_id.in_(ids), RaAssessment.status.in_(OPEN_STATUSES))
-            .group_by(RaAssessment.status)
+            .group_by(db.case((returned, "returned"), else_=RaAssessment.status))
         )
         statuses.update(dict(counts.all()))
     by_level = {level: 0 for level in (*reversed(LEVELS), "none")}
@@ -252,7 +275,9 @@ def overview(filters: Filters, today: date | None = None) -> dict:
             "locations": len(rows),
             "assessed": sum(1 for row in rows if row.approved is not None),
             "not_assessed": sum(1 for row in rows if row.approved is None),
+            # Drafts being worked on; those a signer returned are Revision (as SCCA's).
             "drafts": statuses["draft"],
+            "returned": statuses["returned"],
             "in_signoff": statuses["in_signoff"],
             "overdue_renewals": sum(1 for row in rows if row.bucket == "overdue"),
             "due_in_90_days": sum(1 for row in rows if row.bucket in ("due_30", "due_90")),
@@ -640,8 +665,7 @@ def _register_columns(kind: str) -> list[tuple[str, object, bool]]:
         ("Reason", lambda r: REASONS.get(r["assessment"].reason) if r["assessment"] else None,
          False),
         ("Assessment date", ra("assessment_date"), True),
-        ("Status", lambda r: STATUS_LABELS.get(r["assessment"].status)
-         if r["assessment"] else None, False),
+        ("Status", lambda r: status_label(r["assessment"]), False),
         ("Waiting for", lambda r: _step(r["assessment"]), False),
         ("Highest residual", ra("highest_residual_level"), False),
         ("Final on", lambda r: _wib_date(r["assessment"].approved_at)
@@ -675,7 +699,7 @@ def _renewal_columns() -> list[tuple[str, object, bool]]:
         ("Due", lambda r: BUCKET_LABELS.get(r.bucket, r.bucket), False),
         ("Highest residual", lambda r: r.approved.highest_residual_level, False),
         ("Open RA", lambda r: r.open.ref_no if r.open else None, False),
-        ("Open status", lambda r: STATUS_LABELS.get(r.open.status) if r.open else None, False),
+        ("Open status", lambda r: status_label(r.open), False),
         ("Assessor", lambda r: assessor(r.approved), False),
         ("LICOM", lambda r: licom(r.approved), False),
     ]
@@ -687,7 +711,7 @@ def _history_columns() -> list[tuple[str, object, bool]]:
         ("Period", lambda r: r["assessment"].period_year, False),
         ("Reason", lambda r: REASONS.get(r["assessment"].reason), False),
         ("Assessment date", lambda r: r["assessment"].assessment_date, True),
-        ("Status", lambda r: STATUS_LABELS.get(r["assessment"].status), False),
+        ("Status", lambda r: status_label(r["assessment"]), False),
         ("Highest residual", lambda r: r["assessment"].highest_residual_level, False),
         ("Final on", lambda r: _wib_date(r["assessment"].approved_at), True),
         ("Assessor", lambda r: assessor(r["assessment"]), False),

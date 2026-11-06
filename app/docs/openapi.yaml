@@ -4667,7 +4667,9 @@ paths:
         One assessment per location and period (a Structural change may follow in the same
         period once every RA of that period is final), on the active formula of the location's kind. The
         reference number is `RA-<period>-NNNN` (`RAB-<period>-NNNN` for branches) and the
-        renewal due date defaults to one year after the assessment date.
+        renewal due date defaults to one year after the assessment date. A New building (as
+        SCCA's New application) can be back-dated within this year, not to an earlier year
+        (422 on `assessment_date`); `PUT` checks the same when the date or the reason changes.
 
         The location incident team is required: `lic_user_id` and `licom_user_id` (BCM Tools
         users; their names are copied from the directory) and `lic_phone`, `licom_phone` (an
@@ -4743,6 +4745,39 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/ra/assessments/{assessment_id}/move-version:
+    post:
+      tags: [RA]
+      summary: Move a draft to the active configuration version
+      description: |
+        As SCCA's: a draft on an older configuration version moves to the active one of its kind,
+        taking that version's hazards and their descriptions, rating guides, risk matrix,
+        statements and sign-off steps. Ratings of a hazard the new version still has (by code)
+        stay; those of a hazard it no longer has are cleared. Sign-off steps it no longer has are
+        dropped, and a signer who may no longer sign a step is cleared. `cleared` lists what was
+        cleared, for the editor to redo. Logged as `ra.version_moved`. Needs edit rights on the
+        RA's side.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The assessment on the active version, with what was cleared.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/RaAssessment"
+                  - type: object
+                    properties:
+                      cleared: { type: array, items: { type: string }, example: ["Ratings of H33 (Large-scale Fire)"] }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "Not a draft, or already on the active version." }
+
   /api/ra/assessments/{assessment_id}:
     parameters:
       - $ref: "#/components/parameters/AssessmentId"
@@ -5062,8 +5097,8 @@ paths:
       tags: [RA monitoring and approval]
       summary: Monitoring KPIs and charts
       description: |
-        Cards (locations, assessed, not assessed, drafts, in sign-off, overdue renewals, due in
-        90 days, High residual risk, and stuck approvals: RAs whose current step has waited past
+        Cards (locations, assessed, not assessed, drafts, `returned` (Revision: drafts a signer
+        returned for changes, as SCCA's), in sign-off, overdue renewals, due in 90 days, High residual risk, and stuck approvals: RAs whose current step has waited past
         the escalation threshold in `ra_settings`), locations by the highest residual level of
         the RA in force, and RAs approved in each of the last 12 months.
       security:
@@ -5086,8 +5121,8 @@ paths:
           schema: { type: string, enum: [Low, Medium, High, none] }
         - name: state
           in: query
-          description: Has an approved RA, has a draft / one in sign-off, or never approved.
-          schema: { type: string, enum: [approved, draft, in_signoff, none] }
+          description: "Has an approved RA, has a draft never returned (`draft`), a draft a signer returned for changes (`returned`, Revision, as SCCA's), one in sign-off, or never approved."
+          schema: { type: string, enum: [approved, draft, returned, in_signoff, none] }
       responses:
         "200":
           description: The overview.
@@ -5129,8 +5164,8 @@ paths:
           schema: { type: string, enum: [Low, Medium, High, none] }
         - name: state
           in: query
-          description: Has an approved RA, has a draft / one in sign-off, or never approved.
-          schema: { type: string, enum: [approved, draft, in_signoff, none] }
+          description: "Has an approved RA, has a draft never returned (`draft`), a draft a signer returned for changes (`returned`, Revision, as SCCA's), one in sign-off, or never approved."
+          schema: { type: string, enum: [approved, draft, returned, in_signoff, none] }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -5173,8 +5208,8 @@ paths:
           schema: { type: string, enum: [Low, Medium, High, none] }
         - name: state
           in: query
-          description: Has an approved RA, has a draft / one in sign-off, or never approved.
-          schema: { type: string, enum: [approved, draft, in_signoff, none] }
+          description: "Has an approved RA, has a draft never returned (`draft`), a draft a signer returned for changes (`returned`, Revision, as SCCA's), one in sign-off, or never approved."
+          schema: { type: string, enum: [approved, draft, returned, in_signoff, none] }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -5281,7 +5316,7 @@ paths:
         - { name: q, in: query, schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - { name: level, in: query, schema: { type: string, enum: [Low, Medium, High, none] } }
-        - { name: state, in: query, schema: { type: string, enum: [approved, draft, in_signoff, none] } }
+        - { name: state, in: query, schema: { type: string, enum: [approved, draft, returned, in_signoff, none] } }
         - { name: ids, in: query, description: "Only these buildings, comma-separated IDs (the List tab's ticked rows).", schema: { type: string, example: "12,15" } }
       responses:
         "200":
@@ -7423,6 +7458,8 @@ components:
             ref_no: { type: string }
             kind: { $ref: "#/components/schemas/RaKind" }
             formula_version: { type: string, example: V.04 }
+            latest_version: { type: string, nullable: true, example: V.05, description: The active configuration version of its kind. }
+            can_move_version: { type: boolean, description: "A draft on an older version that the user may edit: it can move to `latest_version` (`POST …/move-version`), as SCCA's." }
             can_delete: { type: boolean }
             lic_name: { type: string, nullable: true, description: The LIC's name, as copied from the directory (or typed, before users were picked). }
             lic_user: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }

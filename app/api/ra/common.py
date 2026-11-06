@@ -278,6 +278,21 @@ def summary(assessment: RaAssessment) -> dict:
     }
 
 
+def version_move(assessment: RaAssessment) -> dict:
+    """A draft on an older configuration version can move to the active one of its kind
+    (POST .../move-version), as SCCA's."""
+    latest = active_version(assessment.formula_version.kind)
+    return {
+        "latest_version": latest.code if latest is not None else None,
+        "can_move_version": bool(
+            assessment.status == "draft"
+            and latest is not None
+            and latest.id != assessment.formula_version_id
+            and access.can(current_permissions(), assessment.formula_version.kind, "edit")
+        ),
+    }
+
+
 def detail(assessment: RaAssessment) -> dict:
     evaluation = assessments.evaluate(assessment)
     totals = evaluation.summary
@@ -289,6 +304,7 @@ def detail(assessment: RaAssessment) -> dict:
         "id": assessment.id,
         "kind": version.kind,
         "formula_version": version.code,
+        **version_move(assessment),
         "can_delete": can_delete(assessment, assessments),
         **pick(assessment, HEADER_FIELDS),
         "lic_user": user_ref(assessment.lic_user),
