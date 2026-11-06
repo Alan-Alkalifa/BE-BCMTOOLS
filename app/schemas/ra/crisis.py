@@ -1,6 +1,7 @@
 """Crisis events on the location map and the crisis playbook."""
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
@@ -38,6 +39,17 @@ class CrisisCreate(CrisisUpdate):
     hazard_code: HazardCode
     radius_m: Radius = 1000
     started_at: datetime | None = None
+    # Declared from a BMKG earthquake on the building map (services/ra/bmkg.py).
+    earthquake_id: int | None = None
+
+
+class BmkgSettingsIn(Schema):
+    """RA configuration > Earthquakes: BMKG's feed on or off, the minimum magnitude kept (or felt
+    by people), and how near a building or branch must be for BCM to be emailed."""
+
+    enabled: bool = True
+    min_magnitude: Decimal = Field(default=Decimal("5.0"), max_digits=3, decimal_places=1)
+    alert_radius_km: int = Field(default=100, ge=10, le=1000)
 
 
 class CrisisNoteIn(Schema):

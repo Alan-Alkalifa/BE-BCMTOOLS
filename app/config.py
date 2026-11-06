@@ -87,4 +87,9 @@ def load_config() -> dict:
         "MAP_TILE_URL": os.getenv("MAP_TILE_URL", OSM_TILES),
         "MAP_TILE_ATTRIBUTION": os.getenv("MAP_TILE_ATTRIBUTION", OSM_ATTRIBUTION),
         "MAP_MAX_ZOOM": int(os.getenv("MAP_MAX_ZOOM", "19")),
+        # BMKG's open earthquake data (flask ra poll-bmkg); attribution to BMKG is required.
+        "BMKG_BASE_URL": os.getenv("BMKG_BASE_URL", "https://data.bmkg.go.id/DataMKG/TEWS").rstrip(
+            "/"
+        ),
+        "BMKG_TIMEOUT_SECONDS": int(os.getenv("BMKG_TIMEOUT_SECONDS", "10")),
     }

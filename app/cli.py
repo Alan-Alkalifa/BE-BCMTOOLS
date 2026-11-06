@@ -441,6 +441,32 @@ def ra_reset_buildings():
 
 
 @ra_group.command(
+    "poll-bmkg",
+    help="Read BMKG's earthquake feeds (data.bmkg.go.id/gempabumi), keep the earthquakes of "
+    "magnitude 5.0 or more or felt by people, and email BCM about a new one near a building or "
+    "branch. Run it every few minutes (BMKG allows 60 requests a minute; a run makes 3).",
+)
+@click.option(
+    "--from",
+    "folder",
+    type=click.Path(exists=True, file_okay=False),
+    default=None,
+    help="Read autogempa.json, gempaterkini.json and gempadirasakan.json from this folder "
+    "instead of BMKG (tests, offline).",
+)
+def ra_poll_bmkg(folder: str | None):
+    from .services.ra import bmkg
+
+    result = bmkg.poll(bmkg.folder_feeder(folder) if folder else None)
+    click.echo(
+        f"Read {result.read} records: {result.kept} earthquakes kept ({result.new} new), "
+        f"{result.skipped} skipped, {result.alerts} emails to BCM."
+    )
+    for error in result.errors:
+        click.echo(f"Not read: {error}", err=True)
+
+
+@ra_group.command(
     "import-regions",
     help="Fill the region directory from the DataRegion workbook (until LDAP is connected).",
 )

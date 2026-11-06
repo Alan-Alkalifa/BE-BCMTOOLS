@@ -18,7 +18,7 @@ from ...schemas.ra import (
     PlaybookIn,
     RejectIn,
 )
-from ...services.ra import assessments, crisis, playbook
+from ...services.ra import admin_config, assessments, bmkg, crisis, playbook
 from ...services.ra.access import ANY_MANAGE, APPROVE, DECLARE, LOCATION_READ, is_manager
 from .. import api_bp
 from .common import CONTACT_FIELDS, body, display_name, json_value, pick
@@ -85,6 +85,45 @@ def _summary(event: RaCrisisEvent, known, places) -> dict:
         "decided_by": display_name(event.decided_by),
         "decided_at": json_value(event.decided_at),
         "decision_note": event.decision_note,
+        "earthquake": _quake_ref(event.earthquake) if event.earthquake else None,
+    }
+
+
+def _quake_ref(row) -> dict:
+    """The BMKG earthquake an incident was declared from."""
+    return {
+        "id": row.id,
+        "magnitude": float(row.magnitude),
+        "occurred_at": json_value(row.occurred_at),
+        "region": row.region,
+        "source": bmkg.SOURCE,
+    }
+
+
+def _quake(row, radius_km: int, places) -> dict:
+    return {
+        "id": row.id,
+        "occurred_at": json_value(row.occurred_at),
+        "magnitude": float(row.magnitude),
+        "depth_km": row.depth_km,
+        "latitude": float(row.latitude),
+        "longitude": float(row.longitude),
+        "region": row.region,
+        "tsunami": row.tsunami,
+        "felt": row.felt,
+        "is_felt": bool(row.is_felt),
+        "shakemap_url": bmkg.shakemap_url(row),
+        "feeds": list(row.feeds or []),
+        "alerted_at": json_value(row.alerted_at),
+        "nearby": [
+            {"location": _place(item.location), "distance_m": round(item.distance_m)}
+            for item in bmkg.nearby(row, radius_km, places)
+        ],
+        "incidents": [
+            {"id": event.id, "ref_no": event.ref_no, "status": event.status}
+            for event in row.incidents
+            if event.deleted_at is None
+        ],
     }
 
 
@@ -208,6 +247,27 @@ def ra_map():
         ],
         unpinned=unpinned,
         crises=[_summary(event, known, places) for event in crisis.open_events()],
+        can_declare=DECLARE in current_permissions(),
+    )
+
+
+@api_bp.get("/ra/earthquakes")
+@require_permission(*LOCATION_READ)
+def ra_earthquakes():
+    """BMKG's recent relevant earthquakes (magnitude 5.0 or more, or felt), newest first, each
+    with the active buildings and branches within the alert radius and the incidents declared
+    from it; the poll status, and BMKG as the source (it must be shown with the data)."""
+    days = min(max(request.args.get("days", 7, type=int), 1), 30)
+    settings = admin_config.settings()
+    radius = settings.bmkg_alert_radius_km
+    places = crisis.pinned_locations()
+    return jsonify(
+        items=[_quake(row, radius, places) for row in bmkg.recent(days)],
+        days=days,
+        source=bmkg.SOURCE,
+        source_url=bmkg.SOURCE_URL,
+        **bmkg.status_view(settings),
+        hazard_code=bmkg.earthquake_hazard_code(),
         can_declare=DECLARE in current_permissions(),
     )
 

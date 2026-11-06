@@ -77,15 +77,16 @@ services:
           cpus: "${BACKEND_CPUS:-2}"
           memory: ${BACKEND_MEMORY:-1g}
 
-  # SCCA and RA reminders, escalations and renewal notices every 30 minutes (nothing is sent
-  # twice). Each run touches /tmp/scheduler-heartbeat; the healthcheck fails after 2 hours
-  # without a run.
+  # BMKG earthquakes every 2 minutes (flask ra poll-bmkg: 3 requests; BMKG allows 60 a minute),
+  # and the SCCA and RA reminders, escalations and renewal notices every 15th run, 30 minutes
+  # (nothing is sent twice). Each run touches /tmp/scheduler-heartbeat; the healthcheck fails
+  # after 2 hours without a run. The server must reach https://data.bmkg.go.id.
   scheduler:
     <<: *backend
     command:
       - sh
       - -c
-      - while true; do flask scca run-reminders || true; flask ra run-reminders || true; touch /tmp/scheduler-heartbeat; sleep 1800; done
+      - i=0; while true; do flask ra poll-bmkg || true; if [ $$((i % 15)) -eq 0 ]; then flask scca run-reminders || true; flask ra run-reminders || true; fi; i=$$((i + 1)); touch /tmp/scheduler-heartbeat; sleep 120; done
     healthcheck:
       test: ["CMD-SHELL", "test -n \"$$(find /tmp/scheduler-heartbeat -mmin -120 2>/dev/null)\""]
       interval: 5m

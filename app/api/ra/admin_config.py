@@ -13,6 +13,7 @@ from ...models import RaAccessRule, RaLocation, User
 from ...models.ra import KINDS, RENEWAL_STATUSES, SCOPED_REASONS
 from ...schemas.ra import (
     AccessRuleIn,
+    BmkgSettingsIn,
     DivisionIn,
     DivisionUpdate,
     DraftCreate,
@@ -25,7 +26,7 @@ from ...schemas.ra import (
     TextsIn,
     VersionUpdate,
 )
-from ...services.ra import access_rules, admin_config, diagrams, divisions, scope, texts
+from ...services.ra import access_rules, admin_config, bmkg, diagrams, divisions, scope, texts
 from .. import api_bp
 from .common import body, kind_arg
 from .config import formula_payload
@@ -244,6 +245,23 @@ def ra_config_settings():
 def ra_config_set_settings():
     row = admin_config.set_settings(body(SettingsIn), current_user())
     return jsonify(admin_config.settings_view(row))
+
+
+# --- BMKG earthquakes -------------------------------------------------------------------------
+
+
+@api_bp.get(f"{BASE}/bmkg")
+@require_permission(VIEW)
+def ra_config_bmkg():
+    """Earthquakes from BMKG: on or off, the minimum magnitude, the alert radius, the last poll."""
+    return jsonify(bmkg.status_view(admin_config.settings()))
+
+
+@api_bp.put(f"{BASE}/bmkg")
+@require_permission(MANAGE)
+def ra_config_set_bmkg():
+    row = bmkg.set_settings(body(BmkgSettingsIn), current_user())
+    return jsonify(bmkg.status_view(row))
 
 
 # --- team charts (recovery team structure and call tree) -----------------------------------

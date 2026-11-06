@@ -23,6 +23,7 @@ from ...models import (
     RaAssessment,
     RaCrisisEvent,
     RaCrisisUpdate,
+    RaEarthquake,
     RaHazard,
     RaLocation,
     RaRating,
@@ -160,7 +161,9 @@ def _log(event: RaCrisisEvent, action: str, note: str | None, user: User | None)
 
 def create(data: CrisisCreate, user: User | None) -> RaCrisisEvent:
     _check_hazard(data.hazard_code)
-    fields = data.model_fields_set | {"location_id"}
+    if data.earthquake_id is not None and db.session.get(RaEarthquake, data.earthquake_id) is None:
+        raise ValidationFailed({"earthquake_id": "This earthquake is not in BCM Tools."})
+    fields = (data.model_fields_set - {"earthquake_id"}) | {"location_id"}
     event = RaCrisisEvent(
         hazard_code=data.hazard_code,
         radius_m=data.radius_m,
@@ -170,6 +173,7 @@ def create(data: CrisisCreate, user: User | None) -> RaCrisisEvent:
         status="pending",
         declared_by=user,
         updated_by=user,
+        earthquake_id=data.earthquake_id,
     )
     with db.session.no_autoflush:
         _resolve_point(event, data, fields)
@@ -177,7 +181,13 @@ def create(data: CrisisCreate, user: User | None) -> RaCrisisEvent:
     event.ref_no = next_ref_no(RaCrisisEvent.ref_no, f"CR-{started.year}-")
     _log(event, "declared", data.note, user)
     db.session.add(event)
-    activity.record("incident_declared", user, event, radius_m=event.radius_m)
+    activity.record(
+        "incident_declared",
+        user,
+        event,
+        radius_m=event.radius_m,
+        earthquake_id=data.earthquake_id,
+    )
     db.session.commit()
     from . import approvals
 
