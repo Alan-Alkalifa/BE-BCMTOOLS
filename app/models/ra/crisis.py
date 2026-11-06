@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ...extensions import db
@@ -87,8 +87,13 @@ class RaCrisisEvent(db.Model):
     # Soft delete (an incident declared by mistake): kept, but hidden everywhere.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    # The BMKG earthquake it was declared from, if any (services/ra/bmkg.py).
+    earthquake_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ra_earthquakes.id", ondelete="SET NULL"), index=True
+    )
 
     location: Mapped[RaLocation | None] = relationship()
+    earthquake: Mapped[RaEarthquake | None] = relationship(back_populates="incidents")
     declared_by = relationship("User", foreign_keys=[declared_by_id])
     deleted_by = relationship("User", foreign_keys=[deleted_by_id])
     closed_by = relationship("User", foreign_keys=[closed_by_id])
@@ -115,3 +120,40 @@ class RaCrisisUpdate(db.Model):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     user = relationship("User", foreign_keys=[user_id])
+
+
+class RaEarthquake(db.Model):
+    """An earthquake from BMKG's open data (data.bmkg.go.id/gempabumi), kept when it is relevant:
+    magnitude 5.0 or more (RaSettings.bmkg_min_magnitude), or felt by people. One row per
+    earthquake (its UTC time and epicentre), merged from the feeds that list it."""
+
+    __tablename__ = "ra_earthquakes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # BMKG's DateTime (UTC, ISO 8601) and Coordinates: the same earthquake in every feed.
+    source_key: Mapped[str] = mapped_column(String(64), unique=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    magnitude: Mapped[Decimal] = mapped_column(Numeric(3, 1))
+    depth_km: Mapped[int | None] = mapped_column(Integer)
+    latitude: Mapped[Decimal] = mapped_column(Numeric(9, 6))
+    longitude: Mapped[Decimal] = mapped_column(Numeric(9, 6))
+    # Wilayah: where the epicentre is, in BMKG's words.
+    region: Mapped[str | None] = mapped_column(String(500))
+    # Potensi: the tsunami potential, in BMKG's words.
+    tsunami: Mapped[str | None] = mapped_column(String(255))
+    # Dirasakan: where it was felt, with the MMI intensity ("III Sigi, II Palu").
+    felt: Mapped[str | None] = mapped_column(Text)
+    is_felt: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # The shakemap image's file name at static.bmkg.go.id.
+    shakemap: Mapped[str | None] = mapped_column(String(64))
+    # The feeds that listed it (autogempa, gempaterkini, gempadirasakan) and BMKG's records.
+    feeds: Mapped[list] = mapped_column(JSON, default=list)
+    raw: Mapped[dict] = mapped_column(JSON, default=dict)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime)
+    updated_at: Mapped[datetime] = mapped_column(DateTime)
+    # BCM was emailed once about it (only when a building or branch is within the alert radius).
+    alerted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    alert_sent: Mapped[bool | None] = mapped_column(Boolean)
+    alerted_location_ids: Mapped[list | None] = mapped_column(JSON)
+
+    incidents: Mapped[list[RaCrisisEvent]] = relationship(back_populates="earthquake")

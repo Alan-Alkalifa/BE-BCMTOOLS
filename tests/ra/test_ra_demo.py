@@ -25,7 +25,7 @@ def ra(signed_in):
 def test_seed_makes_every_case_and_reset_removes_it(ra):
     result = demo.seed(ALAN["email"], "Demo-Check-2026-x")
     assert result["locations"] == 10
-    assert set(result["cases"]) == {f"D{n:02d}" for n in range(1, 11)}
+    assert set(result["cases"]) == {f"D{n:02d}" for n in range(1, 11)} | {"signer", "scope"}
 
     # Monitoring (RA): renewals overdue, due in 30 and in 31-90 days.
     renewals = ra.get(f"{MONITORING}/renewals").json["counts"]
@@ -69,7 +69,7 @@ def test_seed_makes_every_case_and_reset_removes_it(ra):
     with pytest.raises(demo.DemoError):
         demo.seed(ALAN["email"])
     removed = demo.reset()
-    assert removed == {"locations": 10, "assessments": 11, "incidents": 2}
+    assert removed == {"locations": 10, "assessments": 11, "incidents": 2, "rules": 1}
     assert not db.session.scalars(
         db.select(RaLocation).where(RaLocation.name.like("DEMO %"))
     ).first()
@@ -87,3 +87,81 @@ def test_seed_works_on_any_date(ra, monkeypatch, today):
     kuningan = db.session.scalars(db.select(RaLocation).filter_by(name="DEMO Wisma Kuningan")).one()
     periods = sorted(assessment.period_year for assessment in kuningan.assessments)
     assert periods == [today.year - 1, today.year]
+
+
+def test_seed_fills_the_organization_and_the_access_scope_like_sccas(ra):
+    """Every place has its Organization, the demo users their HR profile, and the Directorate
+    heads and example D-3 rules open renewals by directorate, as in SCCA's demo."""
+    from app.models import RaAccessRule
+    from app.services.admin import rbac
+    from app.services.auth import users as user_service
+    from app.services.ra import scope
+
+    result = demo.seed(ALAN["email"])
+    places = {
+        place.name.removeprefix("DEMO "): place
+        for place in db.session.scalars(db.select(RaLocation).where(RaLocation.name.like("DEMO %")))
+    }
+    for place in places.values():
+        for field in ("directorate", "sub_directorate", "org_group", "org_level", "division"):
+            assert getattr(place, field), (place.name, field)
+    assert places["Menara Sudirman"].directorate == demo.OTAAI
+    assert places["Graha Thamrin"].department == "Retail Back Office"
+    bogor = places["KCP Bogor Pajajaran"]
+    # A branch's directorate, Sub Directorate and Group come from the region directory.
+    assert (bogor.directorate, bogor.region, bogor.area) == (
+        demo.NETWORK,
+        "Network - Jabar & Jateng Region",
+        "Network - Jabar & Jateng Region - Jabar Area II",
+    )
+    assert (bogor.sub_directorate, bogor.org_group) == (bogor.region, bogor.area)
+    assert bogor.region_description == "Jabar Area II (Bogor)"
+
+    # The demo users' HR profile, with their supervisor.
+    d3 = user_service.get_by_username(demo.email("d3_ot"))
+    assert (d3.directorate, d3.org_level, d3.supervisor.email) == (
+        demo.OTAAI,
+        "D-3",
+        demo.email("d2_ot"),
+    )
+    lic = user_service.get_by_username(demo.email("lic"))
+    assert lic.employee_id.startswith("DEMO-RA-") and lic.supervisor_id == d3.id
+    # The signer keeps their own HR fields (Alan is OPS's D-2).
+    assert result["cases"]["signer"] == "HR profile kept (OPS, D-2)"
+
+    # Directorate heads: OTAAI's D-2 picks OTAAI's buildings, CEBB's D-2 CEBB's.
+    names = {place.id: name for name, place in places.items()}
+
+    def picks(key, reason="annual_review", kind="head_office"):
+        user = user_service.get_by_username(demo.email(key))
+        ids = scope.scoped_location_ids(user, rbac.permission_codes(user), kind, reason)
+        return {names[i] for i in ids if i in names}
+
+    otaai = {"Menara Sudirman", "Wisma Kuningan", "Gedung Bintaro"}
+    cebb = {"Graha Thamrin", "Plaza Senayan", "Tower Kemang", "Menara Cikini"}
+    assert picks("d2_ot") == otaai
+    assert picks("d2_ce") == cebb
+    assert picks("nrsoh", kind="branch") == {
+        "KCP Bogor Pajajaran",
+        "KC Bandung Asia Afrika",
+        "KCP Depok Margonda",
+    }
+    # The D-3 rule: OTAAI's overdue and due-in-30 buildings, for an Annual review only.
+    assert picks("d3_ot") == {"Menara Sudirman"}
+    assert picks("d3_ot", reason="structural_change") == set()
+    assert db.session.scalars(db.select(RaAccessRule).filter_by(name=demo.D3_RULE)).one()
+
+
+def test_a_signer_without_hr_fields_becomes_otaais_d2(ra):
+    from app.services.auth import users as user_service
+
+    alan = user_service.get_by_username(ALAN["email"])
+    alan.directorate = alan.sub_directorate = alan.division = alan.org_level = None
+    db.session.commit()
+    result = demo.seed(ALAN["email"])
+    assert result["cases"]["signer"] == f"HR profile set to {demo.OTAAI} D-2"
+    assert (alan.directorate, alan.org_level, alan.org_group) == (
+        demo.OTAAI,
+        "D-2",
+        "Operations Support",
+    )

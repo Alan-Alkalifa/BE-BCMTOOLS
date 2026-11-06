@@ -27,6 +27,7 @@ from .config import (
     VersionUpdate,
 )
 from .crisis import (
+    BmkgSettingsIn,
     CrisisCloseIn,
     CrisisCreate,
     CrisisNoteIn,
@@ -65,6 +66,7 @@ __all__ = [
     "CategoryIn",
     "ContactIn",
     "ContactsIn",
+    "BmkgSettingsIn",
     "CrisisCloseIn",
     "CrisisCreate",
     "CrisisNoteIn",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     LargeBinary,
+    Numeric,
     SmallInteger,
     String,
     Text,
@@ -251,6 +253,15 @@ class RaSettings(db.Model):
     # BCM is told after M hours, at any hour (buildings follow the sign-off rules above).
     incident_reminder_hours: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     incident_escalate_hours: Mapped[int] = mapped_column(Integer, default=4, server_default="4")
+    # BMKG earthquakes (services/ra/bmkg.py, RA configuration > Earthquakes): kept from this
+    # magnitude, or when felt; BCM is emailed when a building or branch is within the radius.
+    bmkg_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    bmkg_min_magnitude: Mapped[Decimal] = mapped_column(
+        Numeric(3, 1), default=Decimal("5.0"), server_default="5.0"
+    )
+    bmkg_alert_radius_km: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
+    bmkg_polled_at: Mapped[datetime | None] = mapped_column(DateTime)
+    bmkg_poll_error: Mapped[str | None] = mapped_column(Text)
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()

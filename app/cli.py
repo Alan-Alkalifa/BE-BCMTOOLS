@@ -357,7 +357,10 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
     "seed-demo",
     help="Create ten demo buildings and branches (DEMO ...), one per RA use case: renewals, "
     "sign-off waiting and escalated, returned, drafts, approvals of buildings and incidents. "
-    "SIGNER is the user who sees the Approval cases. Not in production.",
+    "Each has its Organization (two head office directorates, OTAAI and CEBB, and the "
+    "branches' Network directorate); the demo users get HR profiles with directorate heads, "
+    "and an example D-3 access rule is added. SIGNER is the user who sees the Approval cases "
+    "(made OTAAI's D-2 when their HR fields are empty). Not in production.",
 )
 @click.option("--signer", required=True, help="Email of the user who signs the demo steps.")
 @click.option("--reset", is_flag=True, help="Delete the demo data first, then create it again.")
@@ -377,8 +380,8 @@ def ra_seed_demo(signer: str, reset: bool, password: str):
     if reset:
         removed = demo.reset()
         click.echo(
-            f"Removed {removed['locations']} demo places, {removed['assessments']} RAs and "
-            f"{removed['incidents']} incidents."
+            f"Removed {removed['locations']} demo places, {removed['assessments']} RAs, "
+            f"{removed['incidents']} incidents and {removed['rules']} demo access rule(s)."
         )
     try:
         result = demo.seed(signer.strip().lower(), password or None)
@@ -390,7 +393,11 @@ def ra_seed_demo(signer: str, reset: bool, password: str):
     click.echo("Demo users: " + ", ".join(result["users"]))
 
 
-@ra_group.command("reset-demo", help="Delete the DEMO buildings and branches, RAs and incidents.")
+@ra_group.command(
+    "reset-demo",
+    help="Delete the DEMO buildings and branches, their RAs and incidents, and the demo "
+    "access rule.",
+)
 def ra_reset_demo():
 
     from .services.ra import demo
@@ -398,9 +405,65 @@ def ra_reset_demo():
     _refuse_in_production("There is no demo data in production.")
     removed = demo.reset()
     click.echo(
-        f"Removed {removed['locations']} demo places, {removed['assessments']} RAs and "
-        f"{removed['incidents']} incidents."
+        f"Removed {removed['locations']} demo places, {removed['assessments']} RAs, "
+        f"{removed['incidents']} incidents and {removed['rules']} demo access rule(s)."
     )
+
+
+@ra_group.command(
+    "seed-buildings",
+    help="Create five dummy head office buildings (DUMMY ...) with every tab filled in: details, "
+    "map pin, emergency contacts, occupants, recovery team and call tree. Approved, with no RA "
+    "yet. Not in production.",
+)
+@click.option("--reset", is_flag=True, help="Delete the dummy buildings first, then create them.")
+def ra_seed_buildings(reset: bool):
+    from .services.ra import sample_buildings
+
+    _refuse_in_production("Dummy buildings are never created in production.")
+    if reset:
+        click.echo(f"Removed {sample_buildings.reset()} dummy buildings.")
+    try:
+        made = sample_buildings.seed()
+    except sample_buildings.SampleError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"{len(made)} dummy buildings:")
+    for location in made:
+        click.echo(f"  {location.code}  {location.name}")
+
+
+@ra_group.command("reset-buildings", help="Delete the DUMMY buildings and their RAs and incidents.")
+def ra_reset_buildings():
+    from .services.ra import sample_buildings
+
+    _refuse_in_production("There are no dummy buildings in production.")
+    click.echo(f"Removed {sample_buildings.reset()} dummy buildings.")
+
+
+@ra_group.command(
+    "poll-bmkg",
+    help="Read BMKG's earthquake feeds (data.bmkg.go.id/gempabumi), keep the earthquakes of "
+    "magnitude 5.0 or more or felt by people, and email BCM about a new one near a building or "
+    "branch. Run it every few minutes (BMKG allows 60 requests a minute; a run makes 3).",
+)
+@click.option(
+    "--from",
+    "folder",
+    type=click.Path(exists=True, file_okay=False),
+    default=None,
+    help="Read autogempa.json, gempaterkini.json and gempadirasakan.json from this folder "
+    "instead of BMKG (tests, offline).",
+)
+def ra_poll_bmkg(folder: str | None):
+    from .services.ra import bmkg
+
+    result = bmkg.poll(bmkg.folder_feeder(folder) if folder else None)
+    click.echo(
+        f"Read {result.read} records: {result.kept} earthquakes kept ({result.new} new), "
+        f"{result.skipped} skipped, {result.alerts} emails to BCM."
+    )
+    for error in result.errors:
+        click.echo(f"Not read: {error}", err=True)
 
 
 @ra_group.command(

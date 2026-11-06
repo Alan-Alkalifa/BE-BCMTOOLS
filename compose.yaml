@@ -74,8 +74,9 @@ services:
       timeout: 3s
       retries: 20
 
-  # Sends the SCCA approval reminders, escalations and renewal notices every 30 minutes
-  # (weekdays 08:00-17:00 WIB by default; SCCA settings). Safe to run often: nothing is sent twice.
+  # Reads BMKG's earthquake feeds every 2 minutes (flask ra poll-bmkg), and sends the SCCA and RA
+  # approval reminders, escalations and renewal notices every 30 minutes (weekdays 08:00-17:00
+  # WIB by default; SCCA settings). Safe to run often: nothing is sent twice.
   scheduler:
     build:
       context: .
@@ -87,7 +88,8 @@ services:
       <<: *backend-env
     volumes:
       - .:/app
-    command: ["sh", "-c", "while true; do flask scca run-reminders || true; flask ra run-reminders || true; sleep 1800; done"]
+    # BMKG earthquakes every 2 minutes; the reminders every 15th run (30 minutes).
+    command: ["sh", "-c", "i=0; while true; do flask ra poll-bmkg || true; if [ $$((i % 15)) -eq 0 ]; then flask scca run-reminders || true; flask ra run-reminders || true; fi; i=$$((i + 1)); sleep 120; done"]
     depends_on:
       backend:
         condition: service_healthy
