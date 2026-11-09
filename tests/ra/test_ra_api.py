@@ -515,6 +515,26 @@ def test_location_incident_team_is_required(ra):
     for field in ("lic_user_id", "licom_user_id"):
         assert ra.put(url, json={field: None}).status_code == 422
 
+    # The mobile numbers are phone numbers, never text (unlike the call tree's).
+    for value, message in (
+        (
+            "Sesuai dokumen BCP",
+            "Use digits only, e.g. 0813 1226 2739. Spaces, + ( ) and - are allowed.",
+        ),
+        ("-", "A phone number has 8 to 15 digits, e.g. 0813 1226 2739."),
+        ("0812", "A phone number has 8 to 15 digits, e.g. 0813 1226 2739."),
+    ):
+        refused = ra.put(url, json={"licom_phone": value})
+        assert refused.json["details"] == {"licom_phone": message}, value
+    for value in ("0813 1226 2739", "+62 813-1226-2739", "(021) 520 0110", "081312262739"):
+        assert ra.put(url, json={"lic_phone": value}).json["lic_phone"] == value
+    assert ra.put(url, json=PHONES).status_code == 200
+    # A profile mobile that isn't a number ("-") isn't taken: the LIC mobile is asked for.
+    make_user(ALAN, roles=None, mobile_phone="-")
+    asked = ra.post(ASSESSMENTS, json={**body, **no_phone, "period_year": 2023,
+                                       "assessment_date": "2025-03-10"})  # fmt: skip
+    assert asked.status_code == 422 and set(asked.json["details"]) == {"lic_phone"}
+
     # Copying from an earlier cycle brings the team along.
     copied = create(
         ra,

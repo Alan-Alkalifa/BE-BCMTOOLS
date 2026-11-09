@@ -24,6 +24,7 @@ from ...models.ra import (
     RENEWAL_REASON,
 )
 from ...schemas.ra import AssessmentCreate, AssessmentUpdate, RatingIn
+from ...schemas.ra.types import phone_problem
 from ..common import add_years, blank, next_ref_no, reject_duplicates
 from ..scca.workdays import local_today
 from . import activity, signers, signoff, texts
@@ -330,7 +331,10 @@ def _lic_is_assessor(assessment: RaAssessment, data, fields: set[str], user: Use
     assessment.lic_user = user
     assessment.lic_name = user.display_name or user.email
     if "lic_phone" not in fields and not kept:
-        assessment.lic_phone = user.mobile_phone
+        # Their profile's mobile only when it is a phone number ("-" is not): otherwise the
+        # LIC mobile is asked for.
+        mobile = user.mobile_phone
+        assessment.lic_phone = mobile if mobile and not phone_problem(mobile) else None
 
 
 def _check_team(assessment: RaAssessment) -> None:

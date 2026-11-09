@@ -152,7 +152,10 @@ def test_ra_activity_in_the_audit_log(ra, mails):
     )
     assert rated.status_code == 200
     assert (
-        ra.put(f"{ASSESSMENTS}/{assessment['id']}", json={"lic_phone": "0899"}).status_code == 200
+        ra.put(
+            f"{ASSESSMENTS}/{assessment['id']}", json={"lic_phone": "0899-1111-2222"}
+        ).status_code
+        == 200
     )
     other = add_building(ra, name="Menara Sentraya")
 

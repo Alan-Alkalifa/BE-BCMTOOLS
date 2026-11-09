@@ -105,7 +105,7 @@ def test_full_sign_off(ra):
     assert (submitted["can_edit"], submitted["can_approve"]) == (False, True)
 
     # Locked while in sign-off.
-    locked = ra.put(url, json={"lic_phone": "0800"})
+    locked = ra.put(url, json={"lic_phone": "0800-1111-2222"})
     assert locked.status_code == 422
     assert "in sign-off" in locked.json["details"]["status"]
     ratings = ra.put(f"{url}/ratings", json={"ratings": [{"code": "H01", "mitigation": "x"}]})
@@ -143,7 +143,7 @@ def test_full_sign_off(ra):
 
     # Approved: locked for good, nothing left to approve, only an admin can reopen it.
     assert (
-        dewi.put(url, json={"lic_phone": "X"})
+        dewi.put(url, json={"lic_phone": "0812-3333-4444"})
         .json["details"]["status"]
         .startswith("This assessment is approved")
     )
@@ -173,7 +173,7 @@ def test_return_with_a_comment_and_resubmit(ra):
     assert all(row["signer"] for row in returned["signoffs"])
 
     alan = as_user(ra, ALAN)
-    assert alan.put(url, json={"lic_phone": "0812"}).status_code == 200
+    assert alan.put(url, json={"lic_phone": "0812-5555-6666"}).status_code == 200
     resubmitted = act(alan, assessment, "submit").json
     assert resubmitted["status"] == "in_signoff"
     assert resubmitted["current_signoff_role"] == "prepared_by"

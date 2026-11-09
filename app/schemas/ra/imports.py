@@ -7,7 +7,7 @@ from pydantic import Field
 
 from ...models.ra import REASONS
 from .location import Address, ZipCode
-from .types import Latitude, Longitude, Name, Required, Schema, text
+from .types import Latitude, Longitude, MobilePhone, Name, Required, Schema
 
 
 class ImportLocation(Schema):
@@ -42,8 +42,8 @@ class ImportAssessment(Schema):
     assessment_date: date
     reason: Literal[tuple(REASONS)] | None = None
     licom_user_id: int
-    lic_phone: text(64, min_length=1) | None = None
-    licom_phone: text(64, min_length=1) | None = None
+    lic_phone: MobilePhone | None = None
+    licom_phone: MobilePhone | None = None
 
 
 class ImportOptions(Schema):

@@ -7270,9 +7270,9 @@ components:
         assessment_date: { type: string, format: date }
         due_date: { type: string, format: date, nullable: true, description: Defaults to one year after the assessment date. }
         lic_user_id: { type: integer, description: "Location incident coordinator (LIC); for a branch the BOSM. Always the assessor (the user who makes the RA): it may be left out, and any other user is a 422. Signs as Prepared by." }
-        lic_phone: { type: string, minLength: 1, description: "Defaults to the LIC's mobile number in the directory." }
+        lic_phone: { type: string, minLength: 1, maxLength: 64, example: "0813 1226 2739", description: "A phone number: digits with spaces, brackets, dots or dashes and an optional leading +, 8 to 15 digits (never a note, unlike the call tree's). Defaults to the LIC's mobile number in the directory when that is a phone number." }
         licom_user_id: { type: integer, description: "Location incident commander (LICOM) or alternate, a BCM Tools user; for a branch the NRSOH. Signs as Reviewed by." }
-        licom_phone: { type: string, minLength: 1 }
+        licom_phone: { type: string, minLength: 1, maxLength: 64, example: "0818 0233 1872", description: "A phone number, as `lic_phone`." }
         signoffs:
           type: array
           items: { $ref: "#/components/schemas/RaSignoff" }

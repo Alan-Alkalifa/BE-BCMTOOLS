@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints
 
 from ...models.ra import REASONS
-from .types import HazardText, Rating, Schema, text
+from .types import HazardText, MobilePhone, Rating, Schema, text
 
 # A sign-off step code (RA configuration > Sign-off steps), e.g. prepared_by.
 StepCode = Annotated[
@@ -75,9 +75,9 @@ class AssessmentUpdate(Schema):
     # RA, otherwise New building.
     reason: Literal[tuple(REASONS)] = None
     lic_user_id: int = None
-    lic_phone: text(64, min_length=1) = None
+    lic_phone: MobilePhone = None
     licom_user_id: int = None
-    licom_phone: text(64, min_length=1) = None
+    licom_phone: MobilePhone = None
     signoffs: list[SignoffIn] | None = None
 
 
