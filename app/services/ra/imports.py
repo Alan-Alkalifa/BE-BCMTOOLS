@@ -583,6 +583,7 @@ def _read_team(sheet: _Sheet, result: Workbook) -> None:
             "mobile": mobile or "-",
             "home_phone": _value(row["J"]),
         }
+        # Text counts ("Sesuai dokumen BCP masing-masing"); a blank role, name or mobile is "-".
         missing = [w for w, v in (("role", this_role), ("name", name), ("mobile", mobile)) if not v]
         if missing:
             result.warn(
@@ -628,27 +629,26 @@ def _read_call_tree(sheet: _Sheet, result: Workbook) -> None:
         for number, row in block["rows"]:
             if not row["C"]:
                 continue
-            mobile = _value(row["E"])
-            missing = (("caller", caller), ("division", row["D"]), ("mobile", mobile))
-            what = (
-                _either([word for word, value in missing if not value])
-                if any(not value for _, value in missing)
-                else ""
-            )
             contact = _one_line(row["C"])
-            if what:
+            mobile = _value(row["E"])
+            # Text counts for the mobile ("Sesuai dokumen BCP masing-masing"); the division may
+            # be blank. A blank caller or mobile is "-".
+            missing = [
+                word for word, value in (("caller", caller), ("mobile", mobile)) if not value
+            ]
+            if missing:
                 result.warn(
                     CALL_TREE,
                     f"C{number}",
-                    f'Level {block["level"]}: {contact} has no {what}: imported with "-". '
-                    "Fill it in on the Call tree tab.",
+                    f"Level {block['level']}: {contact} has no {_either(missing)}: imported with "
+                    '"-". Fill it in on the Call tree tab.',
                 )
             result.call_tree.append(
                 {
                     "level": block["level"],
                     "caller": caller or "-",
                     "contact_name": contact,
-                    "division": _one_line(row["D"]) or "-",
+                    "division": _one_line(row["D"]),
                     "mobile": mobile or "-",
                     "home_phone": _value(row["F"]),
                 }

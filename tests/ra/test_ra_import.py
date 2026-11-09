@@ -100,8 +100,8 @@ def test_the_griya_workbook_reads_like_the_sample():
     assert (first["unit_name"], first["mtd"], first["has_bcp"], first["alternate_site"]) == (
         "Application Access Management", "4 hours", True, True,
     )  # fmt: skip
-    # The recovery team and call tree as in the sample: what the workbook leaves blank (a
-    # mobile, a caller) is "-", which the app accepts, with a warning to fill it in.
+    # The recovery team and call tree as in the sample: text counts, a blank division stays
+    # blank; a blank role, name, caller or mobile is "-", with a warning to fill it in.
     team = ("team", "role", "name", "mobile")
     assert [tuple(m[k] for k in team) for m in workbook.recovery_team] == [
         tuple(m[k] for k in team) for m in SAMPLE["recovery_team"]
@@ -120,6 +120,21 @@ def test_the_griya_workbook_reads_like_the_sample():
         'Level 1: D-1 Level MAGDALENA has no mobile: imported with "-". '
         "Fill it in on the Call tree tab." in messages
     )
+    # Text the workbook writes instead of a person or a number comes in as it is.
+    imt = next(
+        e for e in workbook.call_tree if e["division"] == "Ketua Inciden Management Team (IMT)"
+    )
+    assert (imt["contact_name"], imt["mobile"]) == (
+        "Sesuai dokumen BCP masing-masing", "Sesuai dokumen BCP masing-masing",
+    )  # fmt: skip
+    internal = next(e for e in workbook.call_tree if e["contact_name"].startswith("Pihak Internal"))
+    assert (internal["division"], internal["mobile"]) == ("(Jika ada)", "-")
+    security = next(m for m in workbook.recovery_team if m["name"] == "(Sesuai Shift)")
+    assert (security["role"], security["mobile"]) == ("Security", "-")
+    wardens = [m for m in workbook.recovery_team if m["name"] == "Sesuai Tab LRP (front)"]
+    assert [m["role"] for m in wardens][:2] == [
+        "Floor Warden (lantai B1)", "Floor Warden (lantai GF)",
+    ]  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -350,8 +365,8 @@ def test_an_exported_head_office_workbook_reads_back(ra):
     url = f"/api/ra/locations/{location['id']}"
     for part, key, rows in (
         ("occupants", "occupants", SAMPLE["occupants"]),
-        ("recovery-team", "members", [r for r in SAMPLE["recovery_team"] if r["mobile"]]),
-        ("call-tree", "entries", [r for r in SAMPLE["call_tree"] if r["mobile"]]),
+        ("recovery-team", "members", SAMPLE["recovery_team"]),
+        ("call-tree", "entries", SAMPLE["call_tree"]),
     ):
         assert ra.put(f"{url}/{part}", json={key: rows}).status_code == 200, part
     assessment = create(ra, location_id=location["id"])

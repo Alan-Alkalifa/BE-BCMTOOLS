@@ -114,7 +114,10 @@ class OccupantsIn(Schema):
 
 
 class RecoveryTeamMemberIn(Schema):
-    """Everything but the home phone is required."""
+    """The role, the name and the mobile are required, as free text like the workbook's: a
+    person and a number, or a note such as "Sesuai Tab LRP (front)" for the floor wardens,
+    "(Sesuai Shift)" for security or "Sesuai dokumen BCP masing-masing" for a phone. The home
+    phone is optional. A role with several people is sent once per person, in order."""
 
     team: Literal[RECOVERY_TEAMS]
     role: Required
@@ -128,12 +131,17 @@ class RecoveryTeamIn(Schema):
 
 
 class CallTreeEntryIn(Schema):
-    """Everything but the home phone is required."""
+    """The caller, the contact and the mobile are required, as free text like the workbook's: a
+    person and a number, or a note such as "Sesuai dokumen BCP masing-masing" or "(RTF Sesuai
+    dokumen BC Plan masing-masing Critical Business Function)". The division and the home
+    phone are optional and can be text too ("(Jika ada)", "(Sesuai struktur)"). A caller who
+    calls several contacts is sent once per contact, in order (the workbook's merged caller
+    cell)."""
 
     level: Literal[CALL_TREE_LEVELS]
     caller: Required
     contact_name: Required
-    division: Required
+    division: Name | None = None
     mobile: Required
     home_phone: Name | None = None
 

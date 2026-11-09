@@ -4545,7 +4545,13 @@ paths:
     put:
       tags: [RA]
       summary: Replace the location's recovery team (LCP Section D)
-      description: Members in the order sent. The Location Recovery Team is level 1; the other teams are level 2.
+      description: >-
+       Define the members of each team by specifying their roles and listing everyone assigned to each role. 
+       Enter each role only once, then add all corresponding team members. 
+       The role, member names and mobile numbers are required (a mobile can also be text), 
+       while home phone numbers are optional. 
+       The chart will display the complete team structure and organizational hierarchy.
+            
       security:
         - sessionCookie: []
       parameters:
@@ -4574,7 +4580,12 @@ paths:
     put:
       tags: [RA]
       summary: Replace the location's call tree (LCP Section E)
-      description: Entries are numbered per level (1-3) in the order sent.
+      description: >-
+        Entries are numbered per level (1-3) in the order sent. The caller, the contact and the
+        mobile are required and take any text, as the workbook: a person and a number, or a note
+        such as "Sesuai dokumen BCP masing-masing". The division and the home phone are optional
+        ("(Jika ada)", "(Sesuai struktur)"). A caller who calls several contacts is sent once per contact, in order, and
+        the reports write it once (the workbook's merged caller cell).
       security:
         - sessionCookie: []
       parameters:
@@ -7414,12 +7425,12 @@ components:
 
     RaRecoveryTeamMember:
       type: object
-      required: [team, name]
+      required: [team, role, name, mobile]
       properties:
         team: { type: string, enum: [location_recovery_team, damage_assessment_team, emergency_response_team, core_support_team] }
-        role: { type: string, nullable: true, example: Location Incident Commander }
-        name: { type: string }
-        mobile: { type: string, nullable: true }
+        role: { type: string, maxLength: 255, example: Location Incident Commander }
+        name: { type: string, maxLength: 255, description: A person or a note, e.g. "(Sesuai Shift)". }
+        mobile: { type: string, maxLength: 255, description: Any text, a number or a note such as "Sesuai dokumen BCP masing-masing". }
         home_phone: { type: string, nullable: true }
 
     RaRecoveryTeamInput:
@@ -7432,13 +7443,13 @@ components:
 
     RaCallTreeEntry:
       type: object
-      required: [level, contact_name]
+      required: [level, caller, contact_name, mobile]
       properties:
         level: { type: integer, enum: [1, 2, 3] }
-        caller: { type: string, nullable: true, description: Who makes the call. }
-        contact_name: { type: string }
-        division: { type: string, nullable: true }
-        mobile: { type: string, nullable: true }
+        caller: { type: string, maxLength: 255, description: Who makes the call. The same caller on consecutive entries calls each of them. }
+        contact_name: { type: string, maxLength: 255, description: A person or a note, e.g. "Sesuai dokumen BCP masing-masing". }
+        division: { type: string, nullable: true, description: Optional, any text, e.g. "(Jika ada)". }
+        mobile: { type: string, maxLength: 255, description: Any text, a number or a note such as "Sesuai dokumen BCP masing-masing". }
         home_phone: { type: string, nullable: true }
 
     RaCallTreeInput:

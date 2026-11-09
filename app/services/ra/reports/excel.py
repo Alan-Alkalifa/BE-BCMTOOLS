@@ -442,9 +442,15 @@ def _recovery_team(sheet: SheetEditor, data: ReportData) -> None:
             continue
         first = len(items)
         items.append(Row(36, {"B": 2, "C": f"{label}:"}))
+        previous = None
         for member in rows:
             member_items.append(len(items))
-            items.append(Row(29, _member_values(member)))
+            values = _member_values(member)
+            # A role with several people is written once, above its people (as the workbook).
+            if member.role == previous:
+                values["C"] = None
+            previous = member.role
+            items.append(Row(29, values))
         vertical.append((first, len(items) - 1))
     starts = sheet.rebuild(29, sheet.last_row(), items)
     for first, last in vertical:

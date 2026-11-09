@@ -1061,7 +1061,7 @@ Before filling, a copy of each template is cleaned of what belongs to the sample
 
 Always asked on the review page: for a new building, the province, city and district (the postal code is filled in from the end of the address when it ends in five digits) and, for a branch once the directory has regions, its region and area; for the RA, the assessment date, the LICOM as a user and the two mobile numbers (each filled in when the workbook gives it).
 
-The template's prompts (`[Isikan …]`, `Contoh: …`) count as empty. N/A, `-` and TBA count as empty for phones and counts. A recovery team or call tree row that has a person but lacks a required field (mobile, caller, division) is kept with "-" and a warning (as the test sample does), so no named person is lost. A contact without its phone, group, floor or address is left out with a warning. Every warning names its sheet and cell.
+The template's prompts (`[Isikan …]`, `Contoh: …`) count as empty. N/A, `-` and TBA count as empty for phones and counts. A recovery team or call tree row keeps what the workbook writes, notes included ("Sesuai Tab LRP (front)", "(Sesuai Shift)", "Sesuai dokumen BCP masing-masing" as a phone, "(Jika ada)"); a blank division or home phone stays blank. A row that lacks its role, name, caller or mobile is kept with "-" and a warning (as the test sample does), so no named person is lost. A contact without its phone, group, floor or address is left out with a warning. Every warning names its sheet and cell.
 
 **What the workbook doesn't have** (asked for on the review page or filled in afterwards): province, city, district and postal code (one address cell); organization fields and the map pin; the period and the reason for assessment; the LICOM and the signers as BCM Tools users (the workbook holds names); the Cabang workbook has no LCP sheets, so a branch's occupants, recovery team and call tree are added on its profile. **What BCM Tools doesn't import:** the risk summary text (computed), the sign-off approvals (the RA starts as a draft), the RA Report pivot, the "Floor Warden 6 dst" attachment the workbook refers to, and contacts written only in the note.
 
@@ -1091,8 +1091,8 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `ra_attachments` | Files kept with an RA: the evidence of an approval on the signer's behalf (checked by content, at most 10 MB) |
 | `ra_location_contacts` | Section B: floor wardens, hospital, police, fire brigade, other |
 | `ra_location_occupants` | Section C (division from the list, floor, directorate, unit name, company, employees, disabled, pregnant and due dates, shift work) and Section F (MTD, BCP yes/no, alternate work location yes/no, remarks) for the same unit |
-| `ra_location_recovery_team` | Team (Location Recovery Team = level 1; Damage Assessment, Emergency Response and Core Support teams = level 2), role, name, mobile, home phone |
-| `ra_location_call_tree` | Level 1–3, caller, contact, division, mobile, home phone |
+| `ra_location_recovery_team` | Team (Location Recovery Team = level 1; Damage Assessment, Emergency Response and Core Support teams = level 2), role, name, mobile, home phone. A role with several people is repeated on each of their rows (in order); the workbook and the PDF write it once |
+| `ra_location_call_tree` | Level 1–3, caller, contact, division, mobile, home phone. A caller who calls several contacts is repeated on each of their rows (in order); the workbook and the PDF write it once |
 | `ra_crisis_events` | `CR-<year>-NNNN`, hazard code, location (optional), point, radius in metres, description, start, open/closed, closed by/at with a note, declared by |
 | `ra_crisis_updates` | Incident history: declared, updated (what changed), note, closed, reopened — user, note, time |
 | `ra_earthquakes` | BMKG earthquakes kept (magnitude 5.0 or more, or felt): UTC time and epicentre (`source_key`, unique), magnitude, depth, region, tsunami potential, where felt, shakemap, the feeds that listed it and BMKG's records, when BCM was emailed and about which places; `ra_crisis_events.earthquake_id` links an incident declared from one |
@@ -1118,8 +1118,8 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `POST` | `/api/ra/locations/{id}/withdraw`, `/resubmit` | Withdraw a deactivation request (who asked, or an approver) / submit a rejected new building again (`ra.edit`) |
 | `PUT` | `/api/ra/locations/{id}/contacts` | Replace the emergency contacts (every field required: name, phone, and a floor warden's group and floor or another contact's address) |
 | `PUT` | `/api/ra/locations/{id}/occupants` | Replace the occupants and their continuity strategy (Sections C and F); disabled and pregnant counts can't exceed employees |
-| `PUT` | `/api/ra/locations/{id}/recovery-team` | Replace the recovery team (all but the home phone required) |
-| `PUT` | `/api/ra/locations/{id}/call-tree` | Replace the call tree (all but the home phone required) |
+| `PUT` | `/api/ra/locations/{id}/recovery-team` | Replace the recovery team (role, name and mobile required, any text; home phone optional) |
+| `PUT` | `/api/ra/locations/{id}/call-tree` | Replace the call tree (caller, contact and mobile required, any text; division and home phone optional) |
 | `GET` | `/api/ra/assessments` | Paginated list of a kind; filters `q` (location or reference), `location_id`, `year`, `level` (highest residual), `status`, `awaiting=me`, `mine=1` (created by me) |
 | `POST` | `/api/ra/assessments` | Create, on the formula of the location's kind; one per location and period (a Structural change may follow once that period's RA is final, `f8b2d6e4a9c3` dropped the unique key); LIC/LICOM required unless `copy_from_id` copies them with the ratings, mitigation and action plans |
 | `GET` / `PUT` / `DELETE` | `/api/ra/assessments/{id}` | Full assessment with summary and heat maps / header, LIC/LICOM and signers (draft only) / delete (creator while a draft, or `ra.manage`) |
