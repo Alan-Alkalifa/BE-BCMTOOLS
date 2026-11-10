@@ -67,6 +67,13 @@ class RaAssessment(db.Model):
     returned_at: Mapped[datetime | None] = mapped_column(DateTime)
     returned_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     returned_comment: Mapped[str | None] = mapped_column(Text)
+    # A returned RA is Need revision until its assessor accepts the notice (In revision): it
+    # can't be edited before, and the assessor is reminded once each working day.
+    revision_accepted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    revision_accepted_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    revision_reminded_at: Mapped[datetime | None] = mapped_column(DateTime)
 
     rated_count: Mapped[int] = mapped_column(Integer, default=0)
     highest_gross_level: Mapped[str | None] = mapped_column(String(8))
@@ -86,6 +93,7 @@ class RaAssessment(db.Model):
     updated_by = relationship("User", foreign_keys=[updated_by_id])
     submitted_by = relationship("User", foreign_keys=[submitted_by_id])
     returned_by = relationship("User", foreign_keys=[returned_by_id])
+    revision_accepted_by = relationship("User", foreign_keys=[revision_accepted_by_id])
     lic_user = relationship("User", foreign_keys=[lic_user_id])
     licom_user = relationship("User", foreign_keys=[licom_user_id])
     ratings: Mapped[list[RaRating]] = relationship(cascade="all, delete-orphan")

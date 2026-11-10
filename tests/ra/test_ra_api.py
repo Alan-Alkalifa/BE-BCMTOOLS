@@ -54,11 +54,19 @@ def create(client, location_id=None, **fields):
 
 def final_ra(client, location_id: int, period_year=2024, due="2027-01-01") -> dict:
     """A final RA of the location from an earlier period, still in force (renewal not due):
-    what an Annual review or a Structural change follows, as in SCCA."""
-    made = create(
-        client, location_id=location_id, period_year=period_year,
-        assessment_date=f"{period_year}-03-10",
-    )  # fmt: skip
+    what an Annual review or a Structural change follows, as in SCCA. Made as it was then: a New
+    building can't be dated in an earlier year today."""
+    from app.services.ra import assessments as ra_assessments
+
+    today = ra_assessments.local_today
+    ra_assessments.local_today = lambda: date(period_year, 12, 31)
+    try:
+        made = create(
+            client, location_id=location_id, period_year=period_year,
+            assessment_date=f"{period_year}-03-10",
+        )  # fmt: skip
+    finally:
+        ra_assessments.local_today = today
     row = db.session.get(RaAssessment, made["id"])
     row.status, row.due_date = "approved", date.fromisoformat(due)
     db.session.commit()
@@ -507,6 +515,26 @@ def test_location_incident_team_is_required(ra):
     for field in ("lic_user_id", "licom_user_id"):
         assert ra.put(url, json={field: None}).status_code == 422
 
+    # The mobile numbers are phone numbers, never text (unlike the call tree's).
+    for value, message in (
+        (
+            "Sesuai dokumen BCP",
+            "Use digits only, e.g. 0813 1226 2739. Spaces, + ( ) and - are allowed.",
+        ),
+        ("-", "A phone number has 8 to 15 digits, e.g. 0813 1226 2739."),
+        ("0812", "A phone number has 8 to 15 digits, e.g. 0813 1226 2739."),
+    ):
+        refused = ra.put(url, json={"licom_phone": value})
+        assert refused.json["details"] == {"licom_phone": message}, value
+    for value in ("0813 1226 2739", "+62 813-1226-2739", "(021) 520 0110", "081312262739"):
+        assert ra.put(url, json={"lic_phone": value}).json["lic_phone"] == value
+    assert ra.put(url, json=PHONES).status_code == 200
+    # A profile mobile that isn't a number ("-") isn't taken: the LIC mobile is asked for.
+    make_user(ALAN, roles=None, mobile_phone="-")
+    asked = ra.post(ASSESSMENTS, json={**body, **no_phone, "period_year": 2023,
+                                       "assessment_date": "2025-03-10"})  # fmt: skip
+    assert asked.status_code == 422 and set(asked.json["details"]) == {"lic_phone"}
+
     # Copying from an earlier cycle brings the team along.
     copied = create(
         ra,
@@ -551,3 +579,49 @@ def test_location_pin(ra):
 
     cleared = ra.put(url, json={"latitude": None, "longitude": None}).json
     assert (cleared["latitude"], cleared["longitude"]) == (None, None)
+
+
+def test_a_new_building_can_be_back_dated_but_not_to_an_earlier_year(ra, monkeypatch):
+    """As SCCA's New application: a New building's assessment date may be earlier than today,
+    in this year; not in an earlier year. Other reasons keep their dates."""
+    from app.services.ra import assessments as ra_assessments
+
+    monkeypatch.setattr(ra_assessments, "local_today", lambda: date(2026, 11, 6))
+    location = create_location(ra, name="Menara Baru")
+    message = (
+        "A new building's assessment date can be earlier this year, but not before 1 Jan 2026."
+    )
+    body = {"location_id": location["id"], **team()}
+    old = ra.post(ASSESSMENTS, json={**body, "period_year": 2025, "assessment_date": "2025-12-31"})
+    assert old.status_code == 422 and old.json["details"] == {"assessment_date": message}
+    made = ra.post(
+        ASSESSMENTS,
+        json={
+            **body,
+            "period_year": 2026,
+            "assessment_date": "2026-01-02",
+            "reason": "new_building",
+        },
+    )
+    assert made.status_code == 201, made.json
+    assert made.json["reason"] == "new_building"
+    url = f"{ASSESSMENTS}/{made.json['id']}"
+    moved = ra.put(url, json={"assessment_date": "2025-06-01"})
+    assert moved.json["details"] == {"assessment_date": message}
+    # Saving the Details tab with the same date is fine.
+    assert ra.put(url, json={"assessment_date": "2026-01-02"}).status_code == 200
+
+    # An Annual review keeps any earlier date (it renews a final RA).
+    renewed = create_location(ra, name="Wisma Lama")
+    final_ra(ra, renewed["id"], period_year=2024)
+    annual = ra.post(
+        ASSESSMENTS,
+        json={
+            "location_id": renewed["id"],
+            **team(),
+            "period_year": 2025,
+            "assessment_date": "2025-05-01",
+            "reason": "annual_review",
+        },
+    )
+    assert annual.status_code == 201, annual.json

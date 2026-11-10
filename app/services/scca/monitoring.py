@@ -31,6 +31,7 @@ from ...models import (
     User,
 )
 from ...models.scca import CATEGORIES
+from ..sanitize import append_safe
 from . import config as scca_config
 from .roles import role_title
 from .workdays import local_today, now_utc, working_days_between, working_time
@@ -652,7 +653,8 @@ def export(view: str, filters: Filters, rows: list[dict] | None = None) -> tuple
         cell.fill = PatternFill("solid", fgColor="790008")
         cell.alignment = Alignment(vertical="center")
     for row in rows:
-        sheet.append([value(row) for _, value in columns])
+        # Text that starts like a formula stays text (formula injection).
+        append_safe(sheet, [value(row) for _, value in columns])
     sheet.freeze_panes = sheet.cell(row=header + 1, column=1)
     for index, (name, _) in enumerate(columns, start=1):
         width = max(

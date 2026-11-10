@@ -10,6 +10,8 @@ Scheduler).
   `renewal_notice_days` before its renewal date (until a new assessment is started), and an
   overdue notice every `overdue_repeat_days` once the date has passed and no renewal is
   approved.
+- A returned RA its assessor hasn't accepted yet (Need revision) reminds the assessor once each
+  working day, from the working day after the return, until they accept it.
 - Buildings and incidents waiting for approval remind their approvers (approvals.py, Task
   Management): buildings like a sign-off step, incidents every few hours at any hour.
 - Emails go out on weekdays inside the sending window (WIB), except incident reminders. Every
@@ -27,7 +29,7 @@ from ...models import EmailOutbox, RaAssessment, RaNotice, RaSignoff, User
 from ...models.ra import KINDS
 from ..admin import rbac
 from ..scca.workdays import in_window, local, local_today, now_utc, working_days_between
-from . import approvals, monitoring, notifications
+from . import approvals, monitoring, notifications, signoff
 from .admin_config import settings
 
 
@@ -37,6 +39,7 @@ class RunResult:
     escalated: int = 0
     approvals_reminded: int = 0
     approvals_escalated: int = 0
+    revision_reminders: int = 0
     renewal_notices: int = 0
     overdue_notices: int = 0
     skipped: str | None = None
@@ -72,6 +75,7 @@ def run(now: datetime | None = None, *, ignore_window: bool = False) -> RunResul
     for kind in KINDS:
         _approvals(kind, now, config, bcm, result)
         _renewals(kind, now, config, result)
+    _revisions(now, result)
     db.session.commit()
     return result
 
@@ -105,6 +109,29 @@ def _approvals(kind: str, now, config, bcm, result: RunResult) -> None:
         step.reminders_sent = (step.reminders_sent or 0) + 1
         step.last_reminded_at = now
         result.reminded += 1
+        db.session.flush()
+
+
+def _revisions(now, result: RunResult) -> None:
+    """Need revision: remind the assessor once a working day until they accept the return."""
+    today = local_today(now)
+    waiting = db.session.scalars(
+        db.select(RaAssessment).where(
+            RaAssessment.status == "draft",
+            RaAssessment.returned_at.is_not(None),
+            RaAssessment.revision_accepted_at.is_(None),
+        )
+    )
+    for assessment in waiting:
+        days = working_days_between(assessment.returned_at, now)
+        if days < 1:
+            continue  # returned today: the return email was enough
+        last = assessment.revision_reminded_at
+        if last is not None and local(last).date() >= today:
+            continue  # already reminded today
+        notifications.revision_reminder(assessment, signoff.assessor_of(assessment), days)
+        assessment.revision_reminded_at = now
+        result.revision_reminders += 1
         db.session.flush()
 
 

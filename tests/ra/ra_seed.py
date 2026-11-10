@@ -50,10 +50,12 @@ SEED = SEEDS["head_office"]
 BRANCH_SEED = SEEDS["branch"]
 # The 2025 workbook as filled in for Griya CIMB Niaga 2, with the workbook's own computed ratings.
 SAMPLE = json.loads((ROOT / "tests/data/ra_sample_griya_niaga_2.json").read_text(encoding="utf-8"))
-# The workbook leaves some of these blank; the app requires every field but the home phone.
+# The workbook leaves some of these blank; the app requires the role, name and mobile (recovery
+# team) and the caller, contact and mobile (call tree), as any text. The division and the home
+# phone may stay blank.
 for _key, _fields in (
     ("recovery_team", ("role", "name", "mobile")),
-    ("call_tree", ("caller", "contact_name", "division", "mobile")),
+    ("call_tree", ("caller", "contact_name", "mobile")),
 ):
     for _row in SAMPLE[_key]:
         for _field in _fields:

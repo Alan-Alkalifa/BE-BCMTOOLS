@@ -40,6 +40,7 @@ LOCKED = {
     "in_signoff": "This assessment is in sign-off. The current signer can return it for changes.",
     "approved": "This assessment is approved and can no longer be changed.",
 }
+NEED_REVISION = "This assessment was returned for revision. Its assessor accepts it first."
 
 
 class NotAllowed(Exception):
@@ -63,8 +64,56 @@ TEAM_NAMES = {"lic": "LIC", "licom": "LICOM"}
 
 
 def ensure_draft(assessment: RaAssessment) -> None:
+    """A draft that may be changed: not in sign-off or approved, and not waiting for its
+    assessor to accept a return (Need revision)."""
     if assessment.status != "draft":
         raise ValidationFailed({"status": LOCKED[assessment.status]})
+    if needs_acceptance(assessment):
+        raise ValidationFailed({"status": NEED_REVISION})
+
+
+def needs_acceptance(assessment: RaAssessment) -> bool:
+    """Need revision: a signer returned the RA and its assessor hasn't accepted it yet."""
+    return (
+        assessment.status == "draft"
+        and assessment.returned_at is not None
+        and assessment.revision_accepted_at is None
+    )
+
+
+def revision_state(assessment: RaAssessment | None) -> str | None:
+    """need_revision (returned, not accepted yet), in_revision (accepted, being worked on), or
+    None for an RA that isn't a returned draft."""
+    if assessment is None or assessment.status != "draft" or assessment.returned_at is None:
+        return None
+    return "in_revision" if assessment.revision_accepted_at is not None else "need_revision"
+
+
+def assessor_of(assessment: RaAssessment) -> User | None:
+    """Who made the RA (also its LIC)."""
+    return assessment.created_by or assessment.lic_user
+
+
+def can_accept_revision(assessment: RaAssessment, user: User | None) -> bool:
+    """Only the assessor accepts the return of their own RA."""
+    return bool(
+        user is not None
+        and needs_acceptance(assessment)
+        and user.id in {assessment.created_by_id, assessment.lic_user_id} - {None}
+    )
+
+
+def accept_revision(assessment: RaAssessment, user: User | None) -> None:
+    """The assessor accepts the return: In revision, editable, no more reminders."""
+    if not needs_acceptance(assessment):
+        raise ValidationFailed({"status": "There is no revision to accept."})
+    if not can_accept_revision(assessment, user):
+        raise NotAllowed
+    assessment.revision_accepted_at = _now()
+    assessment.revision_accepted_by = user
+    _event(assessment, "accepted", None, user, None)
+    activity.record("revision_accepted", user, assessment)
+    db.session.commit()
 
 
 def signoff(assessment: RaAssessment, role: str) -> RaSignoff | None:
@@ -192,6 +241,8 @@ def submit(assessment: RaAssessment, complete: bool, user: User | None) -> None:
     assessment.submitted_by = user
     assessment.approved_at = None
     assessment.returned_at = assessment.returned_by = assessment.returned_comment = None
+    assessment.revision_accepted_at = assessment.revision_accepted_by = None
+    assessment.revision_reminded_at = None
     _event(assessment, "submitted", None, user, None)
     activity.record("assessment_submitted", user, assessment, next_step=order[0])
     db.session.commit()
@@ -396,9 +447,13 @@ def return_to_draft(assessment, comment: str, user: User | None, permissions) ->
     assessment.returned_at = _now()
     assessment.returned_by = user
     assessment.returned_comment = comment
+    # Need revision: the assessor accepts it first (reminded each working day until then).
+    assessment.revision_accepted_at = assessment.revision_accepted_by = None
+    assessment.revision_reminded_at = None
     _event(assessment, "returned", role, user, comment)
     activity.record("assessment_returned", user, assessment, step=role, comment=comment)
     db.session.commit()
+    notifications.revision_requested(assessment, assessor_of(assessment), user, comment)
 
 
 def awaiting(assessment: RaAssessment) -> RaSignoff | None:

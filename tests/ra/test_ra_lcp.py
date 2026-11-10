@@ -146,9 +146,24 @@ def test_recovery_team(ra, location_url):
     bad = ra.put(url, json={"members": [{"team": "fire_team", "name": "x"}]})
     assert bad.status_code == 422
     assert ra.put(url, json={"members": [{"team": "core_support_team"}]}).status_code == 422
-    # Everything but the home phone is required.
-    no_mobile = {"team": "core_support_team", "role": "Logistics", "name": "Sari"}
-    assert "members.0.mobile" in ra.put(url, json={"members": [no_mobile]}).json["details"]
+    # The role, the name and the mobile are required, as any text (the workbook's notes).
+    no_name = {"team": "core_support_team", "role": "Logistics"}
+    details = ra.put(url, json={"members": [no_name]}).json["details"]
+    assert set(details) == {"members.0.name", "members.0.mobile"}
+    security = {
+        "team": "emergency_response_team", "role": "Security", "name": "(Sesuai Shift)",
+        "mobile": "(Sesuai Shift)",
+    }  # fmt: skip
+    wardens = [
+        {"team": "emergency_response_team", "role": "Floor Warden", "name": name, "mobile": phone}
+        for name, phone in (("Sesuai Tab LRP (front)", "Sesuai Tab LRP (front)"), ("Budi", "0812"))
+    ]
+    saved = ra.put(url, json={"members": [*wardens, security]}).json["recovery_team"]
+    assert [(m["role"], m["name"], m["mobile"]) for m in saved] == [
+        ("Floor Warden", "Sesuai Tab LRP (front)", "Sesuai Tab LRP (front)"),
+        ("Floor Warden", "Budi", "0812"),
+        ("Security", "(Sesuai Shift)", "(Sesuai Shift)"),
+    ]
 
 
 def test_call_tree_numbers_each_level(ra, location_url):
@@ -161,7 +176,25 @@ def test_call_tree_numbers_each_level(ra, location_url):
     assert level_two[0]["caller"] == "LIC – LEGIRAN"
     assert ra.put(url, json={"entries": [{"level": 4, "contact_name": "x"}]}).status_code == 422
     missing = ra.put(url, json={"entries": [{"level": 1, "contact_name": "Sari"}]}).json["details"]
-    assert set(missing) == {"entries.0.caller", "entries.0.division", "entries.0.mobile"}
+    assert set(missing) == {"entries.0.caller", "entries.0.mobile"}
+    # One caller calls several contacts; a contact and its mobile can be notes, the division
+    # can be left out.
+    notes = [
+        ("Floor Warden", "(Lihat Lampiran 2)", "(Lihat Lampiran 2)"),
+        ("Security", "(mengikuti jadwal shift)", "Sesuai shift"),
+        ("(RTF Sesuai dokumen BC Plan masing-masing Critical Business Function)", None, "-"),
+    ]
+    entries = [
+        {"level": 3, "caller": "Legiran · ERT", "contact_name": contact, "division": division,
+         "mobile": mobile}
+        for contact, division, mobile in notes
+    ]  # fmt: skip
+    saved = ra.put(url, json={"entries": entries}).json["call_tree"]
+    assert [(e["seq"], e["caller"], e["division"], e["mobile"]) for e in saved] == [
+        (1, "Legiran · ERT", "(Lihat Lampiran 2)", "(Lihat Lampiran 2)"),
+        (2, "Legiran · ERT", "(mengikuti jadwal shift)", "Sesuai shift"),
+        (3, "Legiran · ERT", None, "-"),
+    ]
 
 
 def test_profile_is_shared_by_every_assessment_of_the_location(ra, location_url):

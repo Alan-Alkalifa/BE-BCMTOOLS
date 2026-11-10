@@ -80,6 +80,9 @@ def test_overview(ra, portfolio):
         "assessed": 1,
         "not_assessed": 3,
         "drafts": 2,
+        "need_revision": 0,
+        "in_revision": 0,
+        "returned": 0,
         "in_signoff": 1,
         "overdue_renewals": 0,
         "due_in_90_days": 1,
@@ -234,6 +237,17 @@ def test_step_averages(ra, portfolio):
     assert [item["approvals"] for item in branch] == [0, 0, 0]
 
 
+def test_a_name_that_starts_like_a_formula_is_exported_as_text(ra):
+    """OWASP formula injection: a building named like a formula (typed or imported) is a text
+    cell in the Monitoring export, never a formula Excel would run."""
+    name = '=HYPERLINK("http://evil.example","Klik")'
+    create_location(ra, name=name)
+    response = watching(ra).get(f"{MONITORING}/register.xlsx?state=none")
+    sheet = openpyxl.load_workbook(io.BytesIO(response.data)).active
+    cell = next(row[1] for row in sheet.iter_rows(min_row=6) if row[1].value == name)
+    assert cell.data_type == "s"
+
+
 def test_excel_exports(ra, portfolio):
     response = watching(ra).get(f"{MONITORING}/register.xlsx?state=none")
     assert response.status_code == 200
@@ -299,3 +313,49 @@ def test_excel_exports(ra, portfolio):
 )
 def test_requires_sign_in(client, path):
     assert client.get(path).status_code == 401
+
+
+def test_revision_lists_the_rs_returned_for_changes_as_sccas(ra, portfolio):
+    """A draft a signer returned is Need revision until its assessor accepts the return, then
+    In revision: each its own state, card and words (SCCA's Revisi, in two steps)."""
+    assert act(ra, portfolio["pending"], "return", comment="Fix H05.").status_code == 200
+
+    def states():
+        cards = watching(ra).get(f"{MONITORING}/overview").json["cards"]
+        names = {
+            state: [
+                row["location"]["name"]
+                for row in ra.get(f"{MONITORING}/register?state={state}").json["items"]
+            ]
+            for state in ("need_revision", "in_revision", "returned", "draft", "in_signoff")
+        }
+        return cards, names
+
+    def exported(state):
+        response = ra.get(f"{MONITORING}/register.xlsx?state={state}")
+        sheet = openpyxl.load_workbook(io.BytesIO(response.data)).active
+        status = [cell.value for cell in sheet[5]].index("Status") + 1
+        return [(sheet.cell(row, 2).value, sheet.cell(row, status).value)
+                for row in range(6, sheet.max_row + 1)]  # fmt: skip
+
+    cards, names = states()
+    assert (cards["drafts"], cards["need_revision"], cards["in_revision"]) == (2, 1, 0)
+    assert (cards["returned"], cards["in_signoff"]) == (1, 0)
+    assert names == {
+        "need_revision": ["Graha"], "in_revision": [], "returned": ["Graha"],
+        "draft": ["Griya", "Menara"], "in_signoff": [],
+    }  # fmt: skip
+    graha = ra.get(f"{MONITORING}/register?state=need_revision").json["items"][0]
+    assert (graha["open"]["is_returned"], graha["open"]["revision_state"]) == (
+        True,
+        "need_revision",
+    )
+    assert exported("need_revision") == [("Graha", "Need revision")]
+
+    # The assessor accepts it: In revision.
+    url = f"/api/ra/assessments/{portfolio['pending']['id']}/accept-revision"
+    assert as_user(ra, ALAN).post(url).status_code == 200
+    cards, names = states()
+    assert (cards["need_revision"], cards["in_revision"], cards["returned"]) == (0, 1, 1)
+    assert (names["need_revision"], names["in_revision"]) == ([], ["Graha"])
+    assert exported("in_revision") == [("Graha", "In revision")]

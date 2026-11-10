@@ -214,9 +214,16 @@ def test_head_office_workbook(griya):
     assert team[0][1:3] == (1, "Location Incident Commander")
     assert any(row[2] == "Damage Assessment Team (DAT):" for row in team)
     assert sum(1 for row in team if row[5]) == len(SAMPLE["recovery_team"])
+    # A role with several people is written once, above them, as the workbook does.
+    spapm = [row for row in team if row[5] in ("Hare Kharisna", "Amanalia")][:2]
+    assert [row[2] for row in spapm] == ["SPAPM", None]
+    security = next(row for row in team if row[5] == "(Sesuai Shift)")
+    assert (security[2], security[8]) == ("Security", "-")
     tree = book["LCP-Call Tree"]
     assert tree["B23"].value.startswith("Level 1")
     assert tree["B26"].value == SAMPLE["call_tree"][0]["caller"]
+    assert tree["B27"].value is None  # the same caller: one merged cell
+    assert "B26:B" in " ".join(str(merged) for merged in tree.merged_cells.ranges)
     assert tree["C26"].value == SAMPLE["call_tree"][0]["contact_name"]
     contacts = [row[2] for row in tree.iter_rows(min_row=26, values_only=True) if row[2]]
     assert all(entry["contact_name"] in contacts for entry in SAMPLE["call_tree"])
