@@ -24,6 +24,7 @@ from ...extensions import db
 from ...models import RaAssessment, RaLocation, RaSettings, RaSignoffEvent, User
 from ...models.ra import LEVELS, REASONS
 from ..common import add_years
+from ..sanitize import append_safe
 from ..scca.workdays import local_today, now_utc, working_days_between
 from . import signoff, texts
 from .formula import active_version
@@ -43,7 +44,7 @@ OPEN_STATUSES = ("draft", "in_signoff")
 
 
 def is_returned(assessment: RaAssessment | None) -> bool:
-    """A draft that a signer returned for revision (Revision, as SCCA's)."""
+    """A draft that a signer returned for revision: Need revision or In revision."""
     return (
         assessment is not None
         and assessment.status == "draft"
@@ -51,11 +52,16 @@ def is_returned(assessment: RaAssessment | None) -> bool:
     )
 
 
+REVISION_LABELS = {"need_revision": "Need revision", "in_revision": "In revision"}
+
+
 def status_label(assessment: RaAssessment | None) -> str | None:
-    """The status in words, as every list says it: Draft, Revision, In approval, Final."""
+    """The status in words, as every list says it: Draft, Need revision (returned, not accepted
+    by the assessor yet), In revision (accepted), In approval, Final."""
     if assessment is None:
         return None
-    return "Revision" if is_returned(assessment) else STATUS_LABELS.get(assessment.status)
+    state = signoff.revision_state(assessment)
+    return REVISION_LABELS[state] if state else STATUS_LABELS.get(assessment.status)
 
 
 @dataclass(frozen=True)
@@ -183,9 +189,12 @@ def _matches(row: LocationRow, filters: Filters) -> bool:
         return False
     if filters.state in OPEN_STATUSES and (row.open is None or row.open.status != filters.state):
         return False
-    # Revision (as SCCA's): the open RA is a draft returned by a signer. A Draft open is one that
-    # was never returned.
+    # Need revision / In revision: the open RA is a draft a signer returned, not accepted by its
+    # assessor yet / accepted. "returned" (older links) is either. A Draft open was never
+    # returned.
     if filters.state == "returned" and not is_returned(row.open):
+        return False
+    if filters.state in REVISION_LABELS and signoff.revision_state(row.open) != filters.state:
         return False
     if filters.state == "draft" and is_returned(row.open):
         return False
@@ -250,13 +259,18 @@ def overview(filters: Filters, today: date | None = None) -> dict:
     today = today or local_today()
     rows = location_rows(filters, today)
     ids = [row.location.id for row in rows]
-    statuses = dict.fromkeys((*OPEN_STATUSES, "returned"), 0)
+    statuses = dict.fromkeys((*OPEN_STATUSES, *REVISION_LABELS), 0)
     if ids:
         returned = RaAssessment.returned_at.is_not(None) & (RaAssessment.status == "draft")
+        state = db.case(
+            (returned & RaAssessment.revision_accepted_at.is_(None), "need_revision"),
+            (returned, "in_revision"),
+            else_=RaAssessment.status,
+        )
         counts = db.session.execute(
-            db.select(db.case((returned, "returned"), else_=RaAssessment.status), db.func.count())
+            db.select(state, db.func.count())
             .where(RaAssessment.location_id.in_(ids), RaAssessment.status.in_(OPEN_STATUSES))
-            .group_by(db.case((returned, "returned"), else_=RaAssessment.status))
+            .group_by(state)
         )
         statuses.update(dict(counts.all()))
     by_level = {level: 0 for level in (*reversed(LEVELS), "none")}
@@ -275,9 +289,12 @@ def overview(filters: Filters, today: date | None = None) -> dict:
             "locations": len(rows),
             "assessed": sum(1 for row in rows if row.approved is not None),
             "not_assessed": sum(1 for row in rows if row.approved is None),
-            # Drafts being worked on; those a signer returned are Revision (as SCCA's).
+            # Drafts being worked on; those a signer returned are Need revision until their
+            # assessor accepts the return, then In revision. "returned" is both.
             "drafts": statuses["draft"],
-            "returned": statuses["returned"],
+            "need_revision": statuses["need_revision"],
+            "in_revision": statuses["in_revision"],
+            "returned": statuses["need_revision"] + statuses["in_revision"],
             "in_signoff": statuses["in_signoff"],
             "overdue_renewals": sum(1 for row in rows if row.bucket == "overdue"),
             "due_in_90_days": sum(1 for row in rows if row.bucket in ("due_30", "due_90")),
@@ -785,7 +802,8 @@ def export(view: str, filters: Filters, location_id: int | None = None) -> tuple
         cell.fill = PatternFill("solid", fgColor="790008")
         cell.alignment = Alignment(vertical="center")
     for row in rows:
-        sheet.append([value(row) for _, value, _ in columns])
+        # Text that starts like a formula stays text (formula injection).
+        append_safe(sheet, [value(row) for _, value, _ in columns])
         for index, (_, _, is_date) in enumerate(columns, start=1):
             if is_date:
                 sheet.cell(sheet.max_row, index).number_format = DATE_FORMAT

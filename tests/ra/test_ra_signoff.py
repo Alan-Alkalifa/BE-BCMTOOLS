@@ -165,14 +165,29 @@ def test_return_with_a_comment_and_resubmit(ra):
     assert returned["status"] == "draft"
     assert returned["returned_comment"] == "Floor wardens are out of date."
     assert returned["returned_by"] == RINA["name"]
-    assert returned["can_edit"] is True
+    # Need revision: locked until the assessor accepts the return.
+    assert (returned["revision_state"], returned["can_edit"]) == ("need_revision", False)
+    assert returned["can_accept_revision"] is False  # Rina returned it; she isn't the assessor
     listed = rina.get(ASSESSMENTS).json["items"][0]
     assert (listed["status"], listed["is_returned"]) == ("draft", True)
+    assert listed["revision_state"] == "need_revision"
     assert all(row["approved_at"] is None for row in returned["signoffs"])
     # Signers stay assigned.
     assert all(row["signer"] for row in returned["signoffs"])
 
+    assert rina.post(f"{url}/accept-revision").status_code == 403  # only the assessor accepts
     alan = as_user(ra, ALAN)
+    locked = alan.put(url, json={"lic_phone": "0812-5555-6666"})
+    assert locked.json["details"] == {
+        "status": "This assessment was returned for revision. Its assessor accepts it first."
+    }
+    assert act(alan, assessment, "submit").status_code == 422
+    mine = alan.get(url).json
+    assert (mine["can_accept_revision"], mine["can_edit"]) == (True, False)
+    accepted = alan.post(f"{url}/accept-revision").json
+    assert (accepted["revision_state"], accepted["can_edit"]) == ("in_revision", True)
+    assert accepted["revision_accepted_by"] == ALAN["name"]
+    assert alan.post(f"{url}/accept-revision").status_code == 422  # nothing left to accept
     assert alan.put(url, json={"lic_phone": "0812-5555-6666"}).status_code == 200
     resubmitted = act(alan, assessment, "submit").json
     assert resubmitted["status"] == "in_signoff"
@@ -183,8 +198,10 @@ def test_return_with_a_comment_and_resubmit(ra):
         ("submitted", None, None),
         ("approved", "prepared_by", None),
         ("returned", "acknowledged_by_unit", "Floor wardens are out of date."),
+        ("accepted", None, None),
         ("submitted", None, None),
     ]
+    assert resubmitted["revision_state"] is None
 
 
 @pytest.fixture

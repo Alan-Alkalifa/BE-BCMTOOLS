@@ -44,6 +44,9 @@ class ImportAssessment(Schema):
     licom_user_id: int
     lic_phone: MobilePhone | None = None
     licom_phone: MobilePhone | None = None
+    # A Structural change picks its renewal date (at most a year after the assessment date), as
+    # on New assessment; every other reason renews one year after it.
+    due_date: date | None = None
 
 
 class ImportOptions(Schema):

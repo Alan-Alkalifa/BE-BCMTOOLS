@@ -375,10 +375,45 @@ def test_reminders_then_escalation_once(ra, mails):
     admin = as_user(ra, RINA, BCM_ADMIN)
     assert act(admin, assessment, "return", comment="Fix it").status_code == 200
     as_user(ra, ALAN)
+    assert ra.post(f"/api/ra/assessments/{assessment['id']}/accept-revision").status_code == 200
     assert act(ra, assessment, "submit").status_code == 200
     step = next(s for s in db.session.get(RaAssessment, assessment["id"]).signoffs
                 if s.role == "prepared_by")  # fmt: skip
     assert (step.reminders_sent, step.escalated_at) == (0, None)
+
+
+def test_need_revision_reminds_the_assessor_each_working_day_until_accepted(ra, mails):
+    """A return emails the assessor at once; until they accept it they are reminded once each
+    working day (from the next one, inside the sending window), then never again."""
+    assessment = complete_assessment(ra)
+    assign(ra, assessment, ho_signers())
+    assert act(ra, assessment, "submit").status_code == 200
+    admin = as_user(ra, RINA, BCM_ADMIN)
+    assert act(admin, assessment, "return", comment="Fix H05.").status_code == 200
+    returned = mails[-1]
+    assert returned["subject"].startswith("Returned for revision:")
+    assert returned["to"] == [ALAN["email"]]  # the assessor
+    row = db.session.get(RaAssessment, assessment["id"])
+    row.returned_at = MONDAY
+    db.session.commit()
+
+    def revision_reminders(when):
+        return reminders.run(when).revision_reminders
+
+    assert revision_reminders(MONDAY + timedelta(hours=3)) == 0  # the day of the return
+    tuesday = MONDAY + timedelta(days=1, hours=1)
+    assert revision_reminders(tuesday) == 1
+    assert mails[-1]["subject"].startswith("Reminder: accept the revision of")
+    assert mails[-1]["to"] == [ALAN["email"]]
+    assert revision_reminders(tuesday + timedelta(hours=4)) == 0  # once a day
+    assert reminders.run(MONDAY + timedelta(days=5, hours=1)).skipped  # Saturday: none
+    assert revision_reminders(MONDAY + timedelta(days=2, hours=1)) == 1  # Wednesday
+
+    as_user(ra, ALAN)
+    assert ra.post(f"/api/ra/assessments/{assessment['id']}/accept-revision").status_code == 200
+    assert revision_reminders(MONDAY + timedelta(days=3, hours=1)) == 0  # accepted: no more
+    event = db.session.query(AuditEvent).filter_by(event="ra.revision_accepted").one()
+    assert event.detail["ref_no"] == assessment["ref_no"]
 
 
 def test_renewal_notices_go_once_and_stop_with_a_renewal(ra, mails):

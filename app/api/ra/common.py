@@ -161,7 +161,13 @@ def workflow(assessment: RaAssessment) -> dict:
     """Status, who is up next, what the current user may do, and the sign-off history."""
     user, permissions = current_user(), current_permissions()
     awaiting = signoff.awaiting(assessment)
-    editable = assessment.status == "draft" and "ra.edit" in permissions
+    # Need revision: nothing can change until the assessor accepts the return.
+    editable = (
+        assessment.status == "draft"
+        and "ra.edit" in permissions
+        and not signoff.needs_acceptance(assessment)
+    )
+    accepted_by = assessment.revision_accepted_by
     return {
         "status": assessment.status,
         "current_signoff_role": assessment.current_signoff_role,
@@ -181,6 +187,11 @@ def workflow(assessment: RaAssessment) -> dict:
         "returned_at": json_value(assessment.returned_at),
         "returned_by": display_name(assessment.returned_by),
         "returned_comment": assessment.returned_comment,
+        # need_revision (waiting for the assessor to accept the return), in_revision, or None.
+        "revision_state": signoff.revision_state(assessment),
+        "revision_accepted_at": json_value(assessment.revision_accepted_at),
+        "revision_accepted_by": display_name(accepted_by) if accepted_by else None,
+        "can_accept_revision": signoff.can_accept_revision(assessment, user),
         "signoff_history": [signoff_event(event) for event in assessment.signoff_events],
     }
 
@@ -268,6 +279,7 @@ def summary(assessment: RaAssessment) -> dict:
             assessment.formula_version, assessment.current_signoff_role
         ),
         "is_returned": assessment.status == "draft" and assessment.returned_at is not None,
+        "revision_state": signoff.revision_state(assessment),
         "approved_at": json_value(assessment.approved_at),
         # When an approved RA must be renewed (its due date, or a year after it was assessed).
         "renewal_date": json_value(monitoring.renewal_date(assessment))

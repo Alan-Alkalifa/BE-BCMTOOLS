@@ -26,7 +26,7 @@ RA_GROUPS = {
     "assessments": ("ra.assessment_created", "ra.assessment_updated", "ra.assessment_deleted",
                     "ra.ratings_saved"),
     "signoff": ("ra.assessment_submitted", "ra.step_approved", "ra.assessment_returned",
-                "ra.signer_changed", "ra.approved_on_behalf"),
+                "ra.revision_accepted", "ra.signer_changed", "ra.approved_on_behalf"),
     "incidents": ("ra.incident_%",),
     "approvals": ("ra.approval_%",),
     "configuration": ("ra.config_%", "ra.division_%", "ra.settings_updated",

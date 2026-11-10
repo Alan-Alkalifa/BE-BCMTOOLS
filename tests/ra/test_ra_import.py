@@ -291,6 +291,30 @@ def test_import_follows_the_reason_rules_like_sccas(ra):
     assert made.status_code == 201, made.json
 
 
+def test_an_imported_structural_change_picks_its_renewal_date(ra):
+    """As on New assessment: a Structural change needs its renewal date, at most a year after
+    the assessment date; every other reason renews one year after it."""
+    location = create_location(ra)
+    final_ra(ra, location["id"])
+    options = {"location_id": location["id"]}
+
+    def structural(**changes):
+        return upload(ra, GRIYA.read_bytes(), IMPORT, options={**options, "assessment": plan(
+            period_year=2026, assessment_date="2026-03-10", reason="structural_change", **changes,
+        )})  # fmt: skip
+
+    assert structural().json["details"] == {
+        "due_date": "Required for a structural change. It can be sooner than one year."
+    }
+    assert structural(due_date="2027-04-01").json["details"] == {
+        "due_date": "Cannot be later than one year after the assessment date."
+    }
+    made = structural(due_date="2026-09-30")
+    assert made.status_code == 201, made.json
+    stored = db.session.get(RaAssessment, made.json["assessment"]["id"])
+    assert (stored.reason, stored.due_date.isoformat()) == ("structural_change", "2026-09-30")
+
+
 def test_import_checks_before_saving(ra):
     data = GRIYA.read_bytes()
     nothing = upload(ra, data, IMPORT, options={"assessment": plan()})
@@ -358,6 +382,28 @@ def test_a_branch_workbook_exported_by_bcm_tools_reads_back(ra):
     assert copy["ref_no"].startswith("RAB-2025-")
     h01 = next(row for row in copy["ratings"] if row["code"] == "H01")
     assert (h01["historical"], h01["residual_monetary"], h01["action_plan"]) == (3, 2, "Tanggul.")
+
+
+def test_imported_values_are_sanitised():
+    """Every cell is cleaned before use: control and invisible characters (zero-width,
+    bidirectional overrides) go, odd spaces and line breaks are made plain. What was written
+    stays, notes and text that starts like a formula included (exports keep it as text)."""
+    book = openpyxl.load_workbook(GRIYA)
+    book["LRP (front)"]["F10"] = "\ufeffGriya\u200b CIMB\u00a0Niaga 2\u202e"
+    book["LRP (front)"]["M10"] = "Jl. Wahid Hasyim\r\nBlok B4\tNo.3"
+    tree = book["LCP-Call Tree"]
+    tree["C26"] = '=HYPERLINK("http://evil.example","Klik")'
+    tree["C26"].data_type = "s"  # typed as text in Excel ('=...)
+    tree["E26"] = "0813\u00a01226\u200b2739"
+    buffer = io.BytesIO()
+    book.save(buffer)
+
+    workbook = read_workbook(buffer.getvalue())
+    assert workbook.name == "Griya CIMB Niaga 2"
+    assert workbook.address == "Jl. Wahid Hasyim\nBlok B4 No.3"
+    first = workbook.call_tree[0]
+    assert first["contact_name"] == '=HYPERLINK("http://evil.example","Klik")'
+    assert first["mobile"] == "0813 12262739"
 
 
 def test_an_exported_head_office_workbook_reads_back(ra):

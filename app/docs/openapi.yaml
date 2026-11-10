@@ -3997,8 +3997,12 @@ paths:
         are required; name, address and region default to the workbook's) — a new building waits
         for approval as usual. Its profile is saved from the workbook (an existing one only with
         `replace_profile`; only the parts the workbook has). With `assessment` (period, date,
-        reason, LICOM user, phones) a draft RA is created with every hazard's ratings, the
-        importer as its LIC. Everything is checked before anything is saved. Logged as
+        reason, LICOM user, phones, and `due_date` for a Structural change: required, at most a
+        year after the assessment date) a draft RA is created with every hazard's ratings, the
+        importer as its LIC, under New assessment's rules (the reason, one RA per period, a
+        Structural change in the same period once that period's RA is final). The preview's
+        `existing` carries the registered building's details (address, province, city, district,
+        zip code, region, area, region description) for the review page to show. Everything is checked before anything is saved. Logged as
         `ra.workbook_imported`.
       security:
         - sessionCookie: []
@@ -5103,13 +5107,45 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationFailed"
 
+  /api/ra/assessments/{assessment_id}/accept-revision:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [RA]
+      summary: Accept a return for revision (Need revision becomes In revision)
+      description: |
+        A returned RA is Need revision until its assessor (who made it, its LIC) accepts the return.
+        Before that it can't be edited, moved to another version or submitted (422 `status`), and the
+        assessor is reminded once each working day. Accepting makes it In revision and editable again
+        and stops the reminders; it is in the sign-off history (`accepted`) and RA activity
+        (`ra.revision_accepted`). Anyone else is a 403; an RA with nothing to accept is a 422.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The assessment, now In revision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
   /api/ra/monitoring/overview:
     get:
       tags: [RA monitoring and approval]
       summary: Monitoring KPIs and charts
       description: |
-        Cards (locations, assessed, not assessed, drafts, `returned` (Revision: drafts a signer
-        returned for changes, as SCCA's), in sign-off, overdue renewals, due in 90 days, High residual risk, and stuck approvals: RAs whose current step has waited past
+        Cards (locations, assessed, not assessed, drafts, `need_revision` (drafts a signer returned
+        that their assessor hasn't accepted yet), `in_revision` (accepted, being changed), `returned`
+        (both), in sign-off, overdue renewals, due in 90 days, High residual risk, and stuck approvals: RAs whose current step has waited past
         the escalation threshold in `ra_settings`), locations by the highest residual level of
         the RA in force, and RAs approved in each of the last 12 months.
       security:
@@ -5133,7 +5169,7 @@ paths:
         - name: state
           in: query
           description: "Has an approved RA, has a draft never returned (`draft`), a draft a signer returned for changes (`returned`, Revision, as SCCA's), one in sign-off, or never approved."
-          schema: { type: string, enum: [approved, draft, returned, in_signoff, none] }
+          schema: { type: string, enum: [approved, draft, need_revision, in_revision, returned, in_signoff, none] }
       responses:
         "200":
           description: The overview.
@@ -5176,7 +5212,7 @@ paths:
         - name: state
           in: query
           description: "Has an approved RA, has a draft never returned (`draft`), a draft a signer returned for changes (`returned`, Revision, as SCCA's), one in sign-off, or never approved."
-          schema: { type: string, enum: [approved, draft, returned, in_signoff, none] }
+          schema: { type: string, enum: [approved, draft, need_revision, in_revision, returned, in_signoff, none] }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -5220,7 +5256,7 @@ paths:
         - name: state
           in: query
           description: "Has an approved RA, has a draft never returned (`draft`), a draft a signer returned for changes (`returned`, Revision, as SCCA's), one in sign-off, or never approved."
-          schema: { type: string, enum: [approved, draft, returned, in_signoff, none] }
+          schema: { type: string, enum: [approved, draft, need_revision, in_revision, returned, in_signoff, none] }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -5327,7 +5363,7 @@ paths:
         - { name: q, in: query, schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - { name: level, in: query, schema: { type: string, enum: [Low, Medium, High, none] } }
-        - { name: state, in: query, schema: { type: string, enum: [approved, draft, returned, in_signoff, none] } }
+        - { name: state, in: query, schema: { type: string, enum: [approved, draft, need_revision, in_revision, returned, in_signoff, none] } }
         - { name: ids, in: query, description: "Only these buildings, comma-separated IDs (the List tab's ticked rows).", schema: { type: string, example: "12,15" } }
       responses:
         "200":
@@ -7300,6 +7336,7 @@ components:
         status: { $ref: "#/components/schemas/RaStatus" }
         current_signoff_role: { allOf: [{ $ref: "#/components/schemas/RaSignoffRole" }], nullable: true }
         is_returned: { type: boolean, description: A draft that a signer returned with a comment. }
+        revision_state: { type: string, nullable: true, enum: [need_revision, in_revision] }
         created_by: { type: string, nullable: true }
         updated_at: { type: string, format: date-time }
 
@@ -7539,6 +7576,10 @@ components:
             returned_at: { type: string, format: date-time, nullable: true }
             returned_by: { type: string, nullable: true }
             returned_comment: { type: string, nullable: true, description: The latest return, until the next submission. }
+            revision_state: { type: string, nullable: true, enum: [need_revision, in_revision], description: "A returned draft: need_revision until its assessor accepts the return (it can't be edited before), then in_revision." }
+            revision_accepted_at: { type: string, format: date-time, nullable: true }
+            revision_accepted_by: { type: string, nullable: true }
+            can_accept_revision: { type: boolean, description: "The signed-in user is the assessor of a Need revision RA: POST …/accept-revision." }
             signoff_history:
               type: array
               items:
@@ -7568,6 +7609,7 @@ components:
         highest_residual_level: { type: string, nullable: true }
         approved_at: { type: string, format: date-time, nullable: true }
         is_returned: { type: boolean }
+        revision_state: { type: string, nullable: true, enum: [need_revision, in_revision] }
         location: { type: object, additionalProperties: true }
     RaMonitorLocation:
       type: object

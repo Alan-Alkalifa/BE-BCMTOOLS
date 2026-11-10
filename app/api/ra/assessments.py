@@ -203,6 +203,19 @@ def ra_return_assessment(assessment_id: int):
     return jsonify(detail(assessment))
 
 
+@api_bp.post("/ra/assessments/<int:assessment_id>/accept-revision")
+@require_permission(*ANY_ACCESS)
+def ra_accept_revision(assessment_id: int):
+    """The assessor accepts a return for revision: Need revision becomes In revision, the RA
+    can be changed again and the daily reminders stop."""
+    assessment = get_assessment(assessment_id)
+    try:
+        signoff.accept_revision(assessment, current_user())
+    except signoff.NotAllowed:
+        abort(403)
+    return jsonify(detail(assessment))
+
+
 @api_bp.post("/ra/assessments/<int:assessment_id>/nudge")
 @require_permission(*ANY_MANAGE)
 def ra_nudge_assessment(assessment_id: int):

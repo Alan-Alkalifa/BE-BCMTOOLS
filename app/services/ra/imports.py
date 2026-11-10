@@ -45,6 +45,7 @@ from ...schemas.ra import (
     RecoveryTeamMemberIn,
 )
 from ..auth import users as user_directory
+from ..sanitize import clean_filename, clean_text
 from . import activity, assessments, divisions, locations, regions
 from .access import signer_problem
 from .calculator import rate_hazard
@@ -139,15 +140,17 @@ class Workbook:
 
 
 def _text(value) -> str | None:
-    """A cell as clean text: numbers without a trailing .0, the template's prompts as None."""
+    """A cell as clean text: numbers without a trailing .0, the template's prompts as None.
+    Every value is sanitised first (`sanitize.clean_text`): what was written is kept, but control
+    and invisible characters (zero-width, bidirectional overrides) are dropped, line breaks,
+    tabs and look-alike spaces are made plain, and lines are trimmed."""
     if value is None:
         return None
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     if isinstance(value, datetime):
         value = value.date().isoformat()
-    text = "\n".join(line.rstrip() for line in str(value).replace("\r\n", "\n").split("\n"))
-    text = text.strip()
+    text = clean_text(str(value))
     if not text or PLACEHOLDER.match(text):
         return None
     return text
@@ -878,7 +881,7 @@ def preview(data: bytes, filename: str | None, user: User | None) -> dict:
             )
     year = (result.assessment_date or date.today()).year
     return {
-        "filename": filename,
+        "filename": clean_filename(filename),
         "kind": result.kind,
         "kind_label": KIND_LABELS[result.kind],
         "template": TEMPLATES[result.kind],
@@ -933,6 +936,15 @@ def _existing_view(location: RaLocation | None, year: int) -> dict | None:
         "id": location.id,
         "code": location.code,
         "name": location.name,
+        # Its registered details, shown read-only on the review page.
+        "address": location.address,
+        "province": location.province,
+        "city": location.city,
+        "district": location.district,
+        "zip_code": location.zip_code,
+        "region": location.region,
+        "area": location.area,
+        "region_description": location.region_description,
         "is_active": location.is_active,
         "approval_status": location.approval_status,
         "contacts": len(location.contacts),
@@ -1132,7 +1144,7 @@ def run_import(
             licom_user_id=plan.licom_user_id,
             **{
                 key: getattr(plan, key)
-                for key in ("reason", "lic_phone", "licom_phone")
+                for key in ("reason", "lic_phone", "licom_phone", "due_date")
                 if getattr(plan, key)
             },
         )
@@ -1143,7 +1155,7 @@ def run_import(
         "workbook_imported",
         user,
         location,
-        filename=(filename or "")[:255] or None,
+        filename=clean_filename(filename),
         new_building=created,
         parts=saved,
         ratings=len(ratings) if assessment else 0,

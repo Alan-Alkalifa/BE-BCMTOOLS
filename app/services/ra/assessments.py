@@ -467,6 +467,7 @@ def move_version(
     cleared, for the editor to redo."""
     if assessment.status != "draft":
         raise Conflict("Only a draft can move to another configuration version.")
+    signoff.ensure_draft(assessment)  # not while it waits for its assessor (Need revision)
     if version.kind != assessment.formula_version.kind:
         raise Conflict("That version is for the other kind of RA.")
     if assessment.formula_version_id == version.id:
