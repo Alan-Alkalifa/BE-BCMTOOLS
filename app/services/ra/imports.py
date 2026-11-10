@@ -33,7 +33,7 @@ from pydantic import ValidationError
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaDivision, RaLocation, User
-from ...models.ra import KIND_INPUTS, LEVELS
+from ...models.ra import KIND_INPUTS, LEVELS, RATING_TEXT_FIELDS
 from ...schemas.ra import (
     AssessmentCreate,
     CallTreeEntryIn,
@@ -47,9 +47,9 @@ from ...schemas.ra import (
 from ..auth import users as user_directory
 from ..sanitize import clean_filename, clean_text
 from ..scca.workdays import local_today
-from . import activity, assessments, divisions, locations, regions
+from . import activity, assessments, divisions, locations, regions, signoff
 from .access import signer_problem
-from .calculator import rate_hazard
+from .calculator import hazard_issues, rate_hazard
 from .formula import active_version, load_config
 from .reports.excel import CONTACT_SLOTS, LAYOUTS
 
@@ -830,7 +830,10 @@ def preview(data: bytes, filename: str | None, user: User | None) -> dict:
             continue
         stored = {name: assessments.to_stored(values.get(name)) for name in inputs}
         outcome = rate_hazard(stored, matrix, result.kind)
-        complete = all(values.get(name) is not None for name in inputs)
+        # Rated as on the RA itself: every rating given and no open issue (e.g. no existing
+        # mitigation where the workbook asks for one).
+        texts = {name: values.get(name) for name in RATING_TEXT_FIELDS}
+        complete = outcome.is_rated and not hazard_issues(stored, texts, outcome, result.kind)
         rated += complete
         for side in ("gross", "residual"):
             level = getattr(outcome, f"{side}_level", None)
@@ -928,6 +931,25 @@ def _public(row: dict) -> dict:
     return {key: value for key, value in row.items() if not key.startswith("_")}
 
 
+OPEN_STATUSES = ("draft", "in_signoff")
+
+
+def _open_view(location: RaLocation) -> dict | None:
+    """The building's RA still in progress (draft or in approval): no other RA can be made for
+    it until that one is final, so the card doesn't offer one."""
+    row = next((a for a in location.assessments if a.status in OPEN_STATUSES), None)
+    if row is None:
+        return None
+    return {
+        "id": row.id,
+        "kind": location.kind,
+        "ref_no": row.ref_no,
+        "period_year": row.period_year,
+        "status": row.status,
+        "revision_state": signoff.revision_state(row),
+    }
+
+
 def _existing_view(location: RaLocation | None, year: int) -> dict | None:
     if location is None:
         return None
@@ -952,6 +974,7 @@ def _existing_view(location: RaLocation | None, year: int) -> dict | None:
         "call_tree": len(location.call_tree),
         "has_period": any(row.period_year == year for row in location.assessments),
         "has_final": any(row.status == "approved" for row in location.assessments),
+        "open_assessment": _open_view(location),
     }
 
 

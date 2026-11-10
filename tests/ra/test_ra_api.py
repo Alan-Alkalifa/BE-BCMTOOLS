@@ -286,6 +286,26 @@ def test_partial_save_and_issues(ra):
     assert saved["is_complete"] is False
 
 
+def test_a_hazard_without_its_existing_mitigation_is_not_rated_yet(ra):
+    """Every rating given but no existing mitigation (where the workbook asks for one): the
+    hazard isn't counted as rated, on the RA nor in Manage, until the mitigation is written."""
+    assessment = create(ra)
+    url = f"{ASSESSMENTS}/{assessment['id']}/ratings"
+    body = sample_ratings_body()
+    flood = next(row for row in body if row["code"] == "H01")
+    flood["mitigation"] = "  "
+    saved = ra.put(url, json={"ratings": body}).json
+    row = next(r for r in saved["ratings"] if r["code"] == "H01")
+    assert row["result"]["is_rated"] is True  # the numbers are all there
+    assert [issue["field"] for issue in row["issues"]] == ["mitigation"]
+    assert saved["summary"]["rated"] == 32 and saved["summary"]["complete"] is False
+    assert ra.get(ASSESSMENTS).json["items"][0]["rated_count"] == 32
+
+    saved = ra.put(url, json={"ratings": [{"code": "H01", "mitigation": "Pompa air"}]}).json
+    assert saved["summary"]["rated"] == 33 and saved["summary"]["complete"] is True
+    assert ra.get(ASSESSMENTS).json["items"][0]["rated_count"] == 33
+
+
 def test_action_plan_is_optional_even_for_a_high_residual_risk(ra):
     assessment = create(ra)
     url = f"{ASSESSMENTS}/{assessment['id']}/ratings"

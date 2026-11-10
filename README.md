@@ -896,7 +896,7 @@ Each hazard has eleven ratings: Historical occurrence, Probability of occurrence
    | 1 | Low | Low | Medium | Medium | Medium |
 
    The workbook's heat map colours Probability 2 × Impact 5 red, but its RA Summary table (used here, as agreed with BCM) says Medium.
-4. Issues: an empty rating; a probability without an impact (or the reverse); and missing existing mitigation, unless the gross risk is 1 × 1 or not applicable (the workbook's note under the questionnaire). The action plan is optional, also for a High residual risk; the summary still points High residual risks to CIM follow-up (the workbook's Risk Summary note). Issues never block saving. An assessment is **complete** when all 33 hazards are rated without issues.
+4. Issues: an empty rating; a probability without an impact (or the reverse); and missing existing mitigation, unless the gross risk is 1 × 1 or not applicable (the workbook's note under the questionnaire). The action plan is optional, also for a High residual risk; the summary still points High residual risks to CIM follow-up (the workbook's Risk Summary note). Issues never block saving. **A hazard counts as rated only when every rating is given and it has no open issue** (so a hazard with all its numbers but no existing mitigation, where the workbook asks for one, is not rated yet): the summary's `rated`, the stored `rated_count` in Manage and Import from Excel's preview count it this way (migration `d7f3b9a2c5e8` recounted the drafts). The result's `is_rated` still only says the numbers are all there. An assessment is **complete** when all 33 hazards are rated.
 5. Warnings (informational): an after-mitigation rating higher than the gross one.
 
 **RA Branch** rates one risk per hazard (the Cabang workbook's LRP(rating) sheet): probability = the higher of Historical and Probability (column J), impact = the highest of the four impacts after mitigation (column O), and the level from the branch matrix (Rating Code sheet). The same `N/A` and empty rules apply. Existing mitigation is needed for every applicable hazard (the branch workbook has no 1 × 1 exception); the action plan is optional. There are no warnings. Branch ratings are stored in the same columns: `historical`, `probability` and `residual_monetary` … `residual_infrastructure`; the gross impact and after-mitigation probability columns stay empty.
@@ -1059,6 +1059,8 @@ Before filling, a copy of each template is cleaned of what belongs to the sample
 | Sign-off dates | The sign-off boxes | The assessment date is today, editable |
 | Emergency contacts | Section B slots | Not imported (a slot without its phone, group, floor or address is left out) |
 | Occupants, recovery team, call tree | HO LCP sheets | Not imported (branches never have them) |
+
+**A registered building with an RA in progress** (draft or in approval) gets no new RA: the preview's `existing.open_assessment` names it (id, ref. no., period, status and revision state), and the card turns off *Create a draft RA* and says why; only the building's profile can be updated. The API would refuse it anyway (the reason rule above).
 
 Always asked on the review page: for a new building, the province, city and district (the postal code is filled in from the end of the address when it ends in five digits) and, for a branch once the directory has regions, its region and area; for the RA, the assessment date, the LICOM as a user and the two mobile numbers (each filled in when the workbook gives it).
 

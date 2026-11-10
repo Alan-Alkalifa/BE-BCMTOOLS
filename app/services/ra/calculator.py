@@ -205,12 +205,16 @@ def summarise(
     issues: Mapping[str, list[Issue]],
 ) -> Summary:
     """Counts, highest levels and the heat maps (gross and residual, or only residual for
-    branches). Hazards without a result count as unrated."""
+    branches). Hazards without a result count as unrated, and so does a hazard with an open
+    issue (e.g. no existing mitigation): it is rated once it could be submitted."""
     filled = {code: results[code] for code in config.hazards if code in results}
     blank = rate_hazard({}, config.matrix, config.kind)
     all_results = [filled.get(code) or blank for code in config.hazards]
-    rated = sum(result.is_rated for result in all_results)
-    complete = rated == len(config.hazards) and not any(issues.get(c) for c in config.hazards)
+    rated = sum(
+        result.is_rated and not issues.get(code)
+        for code, result in zip(config.hazards, all_results, strict=True)
+    )
+    complete = rated == len(config.hazards)
     prefixes = ("residual",) if config.single_risk else ("gross", "residual")
     return Summary(
         total=len(config.hazards),

@@ -3943,7 +3943,8 @@ paths:
       description: |
         Reads the official HO or Cabang workbook (`.xlsx`, 10 MB or less, multipart field
         `file`) without saving anything: the building or branch (and the registered one of the
-        same name, `existing`), the LIC and LICOM with the BCM Tools users they may be, the
+        same name, `existing`, with its RA still in progress, `existing.open_assessment`: while
+        there is one, no new RA can be made for the building), the LIC and LICOM with the BCM Tools users they may be, the
         sign-off box names, the emergency contacts, the LCP sheets (HO only), every hazard's
         ratings matched to the RA configuration by number with their gross and residual level,
         what BCM Tools needs that the workbook lacks (`missing`) and every row left out or
