@@ -3,13 +3,14 @@ may pick a location for an Annual review, what Monitoring shows outside BCM, the
 filters, List > RA(s) and Renewals > Generate annual review."""
 
 import io
-from datetime import date, timedelta
+from datetime import timedelta
 
 import openpyxl
 import pytest
 
 from app.extensions import db
 from app.models import AuditEvent, RaAccessRule, RaAssessment, User
+from app.services.scca.workdays import local_today
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import ADDRESS, open_ra_scope, seed_ra_formula
 from tests.ra.test_ra_api import ASSESSMENTS, create_location
@@ -44,7 +45,7 @@ def final_ra(client, name="Griya", due_in=20, **location):
     assign(client, assessment, ho_signers())
     act(client, assessment, "submit")
     approve_all(client, assessment)
-    set_due(assessment["id"], date.today() + timedelta(days=due_in))
+    set_due(assessment["id"], local_today() + timedelta(days=due_in))
     return building, assessment
 
 

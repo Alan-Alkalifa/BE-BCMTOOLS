@@ -1,0 +1,91 @@
+# PROD: runs when DEV-BCMTOOLS is merged into PROD-BCMTOOLS (the person merging must be on
+# PROD_APPROVERS) or by hand (Actions > Deploy PROD > Run workflow, on PROD-BCMTOOLS).
+# With self-hosted runners (BACKEND_RUNNERS=true) it deploys the image that was built and tested
+# for DEV, never a new build. Without them it checks and tags the release, and you deploy PROD by
+# hand (the run's summary lists the commands). Either way the release is tagged vYYYY.MM.DD.
+name: Deploy PROD
+
+on:
+  push:
+    branches: [PROD-BCMTOOLS]
+  workflow_dispatch:
+    inputs:
+      hotfix_reason:
+        description: "Only for a hotfix outside weekdays 09:00-16:00 WIB: why it cannot wait"
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      dev_sha: ${{ steps.gate.outputs.dev_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROD_APPROVERS: ${{ vars.PROD_APPROVERS }}
+          ACTOR: ${{ github.actor }}
+          REF: ${{ github.ref }}
+          HOTFIX_REASON: ${{ inputs.hotfix_reason }}
+        run: bash scripts/ci/prod-gate.sh
+
+  ci:
+    needs: gate
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: [gate, ci]
+    if: vars.BACKEND_RUNNERS == 'true'
+    uses: ./.github/workflows/deploy-server.yml
+    with:
+      server: prod
+      tag: ${{ needs.gate.outputs.dev_sha }}
+
+  release:
+    needs: [gate, ci, deploy]
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.ci.result == 'success' && (vars.BACKEND_RUNNERS != 'true' || needs.deploy.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/release-tag.sh
+      - name: Deploy PROD by hand (no self-hosted runner)
+        if: vars.BACKEND_RUNNERS != 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          {
+            echo "## Released $TAG. Now deploy PROD by hand"
+            echo ""
+            echo "On the PROD PC, in the backend-prod folder (PowerShell):"
+            echo ""
+            echo '```powershell'
+            echo "git fetch origin --tags"
+            echo "git switch PROD-BCMTOOLS"
+            echo "git pull --ff-only origin PROD-BCMTOOLS"
+            echo "docker compose up -d --build"
+            echo "curl.exe http://localhost:8002/api/health"
+            echo '```'
+            echo ""
+            echo "Roll back: git switch --detach <previous tag>, then docker compose up -d --build."
+          } >> "$GITHUB_STEP_SUMMARY"
