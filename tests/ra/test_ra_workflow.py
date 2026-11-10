@@ -8,6 +8,7 @@ import pytest
 
 from app.extensions import db
 from app.models import RaAssessment
+from app.services.scca.workdays import local_today
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import seed_ra_formula
 from tests.ra.test_ra_api import ASSESSMENTS, create, create_location
@@ -58,7 +59,7 @@ def portfolio(ra):
     assign(ra, approved, ho_signers())
     act(ra, approved, "submit")
     approve_all(ra, approved)
-    set_due(approved["id"], date.today() + timedelta(days=20))
+    set_due(approved["id"], local_today() + timedelta(days=20))
     renewal = create(ra, location_id=griya["id"], period_year=2026, assessment_date="2026-03-01")
 
     graha = create_location(ra, name="Graha")
@@ -104,7 +105,7 @@ def test_renewals(ra, portfolio):
     assert row["open"]["id"] == portfolio["renewal"]["id"]
     assert (row["bucket"], row["days_left"]) == ("due_30", 20)
 
-    set_due(portfolio["approved"]["id"], date.today() - timedelta(days=3))
+    set_due(portfolio["approved"]["id"], local_today() - timedelta(days=3))
     overdue = ra.get(f"{MONITORING}/renewals").json
     assert overdue["counts"]["overdue"] == 1
     assert ra.get(f"{MONITORING}/overview").json["cards"]["overdue_renewals"] == 1

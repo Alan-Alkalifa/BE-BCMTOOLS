@@ -1,29 +1,98 @@
+# Checks every pull request into DEV-BCMTOOLS and PROD-BCMTOOLS. Branch rules require each job
+# below by name (lint, test, migrations, image, security, secrets). The deploy workflows call
+# this file first, so nothing is deployed without the same checks.
 name: CI
 
 on:
   pull_request:
+    branches: [DEV-BCMTOOLS, PROD-BCMTOOLS]
   workflow_call:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.12"
+
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-dev.txt
-      - run: ruff check .
-      - run: ruff format --check .
-      - run: pytest
+      - run: pytest -q
 
+  # Every migration runs from an empty MySQL 8.4 database, there is one head, and the models match
+  # the migrations (no change is left without a migration).
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: bcm
+          MYSQL_USER: bcm
+          MYSQL_PASSWORD: bcm
+          MYSQL_ROOT_PASSWORD: root
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ubcm -pbcm"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      APP_ENV: local
+      SECRET_KEY: ci-only-secret
+      PUBLIC_BASE_URL: http://localhost:3000
+      # Sessions are not used here; a valid URL is enough (no Redis service).
+      REDIS_URL: redis://127.0.0.1:6379/0
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_NAME: bcm
+      DB_USER: bcm
+      DB_PASSWORD: bcm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: One migration head
+        run: |
+          heads=$(flask db heads | grep -c '(head)')
+          if [ "$heads" -ne 1 ]; then
+            flask db heads
+            echo "::error::There are $heads migration heads; add a merge migration (flask db merge heads)."
+            exit 1
+          fi
+      - run: flask db upgrade
+      - run: flask db check
+
+  # The production image starts against real MySQL and Redis and reports healthy.
   image:
-    needs: test
+    needs: [lint, test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,3 +106,29 @@ jobs:
         run: docker compose -f compose.yaml -f compose.ci.yaml logs
       - if: always()
         run: docker compose -f compose.yaml -f compose.ci.yaml down -v
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install pip-audit
+      # Known vulnerabilities in the runtime dependencies (requirements.txt).
+      - run: pip-audit -r requirements.txt --strict --desc on
+
+  # No key, password or token in the change (.env files included).
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        env:
+          GITLEAKS_VERSION: "8.21.2"
+          RANGE: ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || format('{0}~1..{0}', github.sha) }}
+        run: |
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz gitleaks
+          ./gitleaks git --redact --verbose --log-opts="$RANGE" .

@@ -2,7 +2,7 @@
 board: nudge, reassign, approve on behalf), reminders/escalation/renewal notices, settings."""
 
 import io
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 import openpyxl
 import pytest
@@ -12,7 +12,7 @@ from app.extensions import db
 from app.models import Application, AuditEvent, SccaAssessment, SccaNotice, SccaSignoff
 from app.models.scca import SIGNOFF_ROLES
 from app.services.scca import reminders
-from app.services.scca.workdays import working_days_between
+from app.services.scca.workdays import local_today, working_days_between
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.scca.scca_seed import SAMPLE_APPLICATION, open_scope, signer_claims
 from tests.scca.test_scca_approval import (  # noqa: F401
@@ -142,7 +142,7 @@ def test_monitoring_counts_applications_and_agrees_with_its_views(signed_in, mai
     in_approval = ready(signed_in, application_code="PAY", application_name="Pay")
     signed_in.post(url(in_approval, "submit"))
     row = db.session.get(SccaAssessment, final["id"])
-    row.due_date = date.today() - timedelta(days=3)
+    row.due_date = local_today() - timedelta(days=3)
     db.session.commit()
 
     # Without scca.monitor, Monitoring shows only the SCCAs you assess, contribute to or sign.
@@ -359,9 +359,9 @@ def test_reminders_then_escalation_once(signed_in, mails):  # noqa: F811
 def test_renewal_notices_go_once_and_stop_with_a_renewal(signed_in, mails):  # noqa: F811
     final = final_scca(signed_in)
     row = db.session.get(SccaAssessment, final["id"])
-    row.due_date = date.today() + timedelta(days=25)
+    row.due_date = local_today() + timedelta(days=25)
     db.session.commit()
-    noon = datetime.combine(date.today(), datetime.min.time()) + timedelta(hours=5)
+    noon = datetime.combine(local_today(), datetime.min.time()) + timedelta(hours=5)
     while noon.weekday() >= 5:
         noon += timedelta(days=1)
 
@@ -371,14 +371,14 @@ def test_renewal_notices_go_once_and_stop_with_a_renewal(signed_in, mails):  # n
     kinds = db.session.scalars(db.select(SccaNotice.kind)).all()
     assert kinds == ["renewal_30"]
 
-    row.due_date = date.today() - timedelta(days=2)
+    row.due_date = local_today() - timedelta(days=2)
     db.session.commit()
     assert reminders.run(noon).overdue_notices == 1
     assert reminders.run(noon).overdue_notices == 0
     # Five weeks on: past the 30-day repeat and still a weekday (+31 days can be a weekend).
     assert reminders.run(noon + timedelta(days=35)).overdue_notices == 1
 
-    row.due_date = date.today() + timedelta(days=5)
+    row.due_date = local_today() + timedelta(days=5)
     db.session.commit()
     signed_in.post(url(final, "renew"))
     assert reminders.run(noon).renewal_notices == 0  # a renewal exists

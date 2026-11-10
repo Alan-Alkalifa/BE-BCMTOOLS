@@ -1,0 +1,19 @@
+# Weekly dependency updates, one grouped pull request per ecosystem, into DEV-BCMTOOLS.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    target-branch: DEV-BCMTOOLS
+    schedule: {interval: weekly, day: monday, time: "08:00", timezone: Asia/Jakarta}
+    groups:
+      python: {patterns: ["*"]}
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: DEV-BCMTOOLS
+    schedule: {interval: weekly, day: monday, time: "08:00", timezone: Asia/Jakarta}
+    groups:
+      actions: {patterns: ["*"]}
+  - package-ecosystem: docker
+    directory: /
+    target-branch: DEV-BCMTOOLS
+    schedule: {interval: weekly, day: monday, time: "08:00", timezone: Asia/Jakarta}

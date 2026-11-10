@@ -1,7 +1,7 @@
 """RA configuration: versions per kind with a four-eyes publish, the texts and sign-off titles
 the assessment pages show, the division list, building address fields and the reminders."""
 
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -9,6 +9,7 @@ from app.extensions import db
 from app.models import AuditEvent, RaAssessment, RaFormulaVersion, RaNotice
 from app.services.ra import notifications as ra_notifications
 from app.services.ra import reminders
+from app.services.scca.workdays import local_today
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import seed_ra_formula
 from tests.ra.test_ra_api import create, create_location
@@ -424,9 +425,9 @@ def test_renewal_notices_go_once_and_stop_with_a_renewal(ra, mails):
         assert act(as_user(ra, person), assessment, "approve").status_code == 200
     as_user(ra, ALAN)
     row = db.session.get(RaAssessment, assessment["id"])
-    row.due_date = date.today() + timedelta(days=25)
+    row.due_date = local_today() + timedelta(days=25)
     db.session.commit()
-    noon = datetime.combine(date.today(), datetime.min.time()) + timedelta(hours=5)
+    noon = datetime.combine(local_today(), datetime.min.time()) + timedelta(hours=5)
     while noon.weekday() >= 5:
         noon += timedelta(days=1)
 
@@ -435,14 +436,14 @@ def test_renewal_notices_go_once_and_stop_with_a_renewal(ra, mails):
     assert reminders.run(noon).renewal_notices == 0
     assert db.session.scalars(db.select(RaNotice.kind)).all() == ["renewal_30"]
 
-    row.due_date = date.today() - timedelta(days=2)
+    row.due_date = local_today() - timedelta(days=2)
     db.session.commit()
     assert reminders.run(noon).overdue_notices == 1
     assert mails[-1]["subject"].startswith("RA renewal overdue")
     assert reminders.run(noon).overdue_notices == 0
     assert reminders.run(noon + timedelta(days=35)).overdue_notices == 1
 
-    row.due_date = date.today() + timedelta(days=5)
+    row.due_date = local_today() + timedelta(days=5)
     db.session.commit()
     create(ra, location_id=assessment["location"]["id"], period_year=2026)
     assert reminders.run(noon).renewal_notices == 0  # a renewal is being worked on

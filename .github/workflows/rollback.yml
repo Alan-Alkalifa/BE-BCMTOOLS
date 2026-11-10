@@ -1,0 +1,48 @@
+# Starts an earlier backend image again on DEV or PROD, without migrating. Empty tag = the tag
+# that ran before the current one. PROD rollbacks need the person running it on PROD_APPROVERS.
+name: Roll back backend
+
+on:
+  workflow_dispatch:
+    inputs:
+      server:
+        description: Which server
+        required: true
+        type: choice
+        options: [dev, prod]
+      tag:
+        description: Image tag (commit SHA); empty = the previous one
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Needs the self-hosted runners
+        if: vars.BACKEND_RUNNERS != 'true'
+        run: |
+          echo "::error::Automatic rollback needs the self-hosted runners (repository variable BACKEND_RUNNERS=true). On the PC: in backend-prod (or backend for DEV) run git switch --detach <previous tag>, then docker compose up -d --build."
+          exit 1
+      - name: Only approvers roll back PROD
+        if: inputs.server == 'prod'
+        env:
+          PROD_APPROVERS: ${{ vars.PROD_APPROVERS }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          approvers=",$(echo "$PROD_APPROVERS" | tr '[:upper:]' '[:lower:]' | tr -d ' '),"
+          case "$approvers" in
+            *",$(echo "$ACTOR" | tr '[:upper:]' '[:lower:]'),"*) echo "Approver: $ACTOR" ;;
+            *) echo "::error::$ACTOR is not on PROD_APPROVERS."; exit 1 ;;
+          esac
+
+  rollback:
+    needs: check
+    uses: ./.github/workflows/deploy-server.yml
+    with:
+      server: ${{ inputs.server }}
+      tag: ${{ inputs.tag }}
+      rollback: true
