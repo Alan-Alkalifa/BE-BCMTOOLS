@@ -3997,8 +3997,12 @@ paths:
         are required; name, address and region default to the workbook's) — a new building waits
         for approval as usual. Its profile is saved from the workbook (an existing one only with
         `replace_profile`; only the parts the workbook has). With `assessment` (period, date,
-        reason, LICOM user, phones) a draft RA is created with every hazard's ratings, the
-        importer as its LIC. Everything is checked before anything is saved. Logged as
+        reason, LICOM user, phones, and `due_date` for a Structural change: required, at most a
+        year after the assessment date) a draft RA is created with every hazard's ratings, the
+        importer as its LIC, under New assessment's rules (the reason, one RA per period, a
+        Structural change in the same period once that period's RA is final). The preview's
+        `existing` carries the registered building's details (address, province, city, district,
+        zip code, region, area, region description) for the review page to show. Everything is checked before anything is saved. Logged as
         `ra.workbook_imported`.
       security:
         - sessionCookie: []
@@ -4545,7 +4549,13 @@ paths:
     put:
       tags: [RA]
       summary: Replace the location's recovery team (LCP Section D)
-      description: Members in the order sent. The Location Recovery Team is level 1; the other teams are level 2.
+      description: >-
+       Define the members of each team by specifying their roles and listing everyone assigned to each role. 
+       Enter each role only once, then add all corresponding team members. 
+       The role, member names and mobile numbers are required (a mobile can also be text), 
+       while home phone numbers are optional. 
+       The chart will display the complete team structure and organizational hierarchy.
+            
       security:
         - sessionCookie: []
       parameters:
@@ -4574,7 +4584,12 @@ paths:
     put:
       tags: [RA]
       summary: Replace the location's call tree (LCP Section E)
-      description: Entries are numbered per level (1-3) in the order sent.
+      description: >-
+        Entries are numbered per level (1-3) in the order sent. The caller, the contact and the
+        mobile are required and take any text, as the workbook: a person and a number, or a note
+        such as "Sesuai dokumen BCP masing-masing". The division and the home phone are optional
+        ("(Jika ada)", "(Sesuai struktur)"). A caller who calls several contacts is sent once per contact, in order, and
+        the reports write it once (the workbook's merged caller cell).
       security:
         - sessionCookie: []
       parameters:
@@ -4667,7 +4682,9 @@ paths:
         One assessment per location and period (a Structural change may follow in the same
         period once every RA of that period is final), on the active formula of the location's kind. The
         reference number is `RA-<period>-NNNN` (`RAB-<period>-NNNN` for branches) and the
-        renewal due date defaults to one year after the assessment date.
+        renewal due date defaults to one year after the assessment date. A New building (as
+        SCCA's New application) can be back-dated within this year, not to an earlier year
+        (422 on `assessment_date`); `PUT` checks the same when the date or the reason changes.
 
         The location incident team is required: `lic_user_id` and `licom_user_id` (BCM Tools
         users; their names are copied from the directory) and `lic_phone`, `licom_phone` (an
@@ -4743,6 +4760,39 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/ra/assessments/{assessment_id}/move-version:
+    post:
+      tags: [RA]
+      summary: Move a draft to the active configuration version
+      description: |
+        As SCCA's: a draft on an older configuration version moves to the active one of its kind,
+        taking that version's hazards and their descriptions, rating guides, risk matrix,
+        statements and sign-off steps. Ratings of a hazard the new version still has (by code)
+        stay; those of a hazard it no longer has are cleared. Sign-off steps it no longer has are
+        dropped, and a signer who may no longer sign a step is cleared. `cleared` lists what was
+        cleared, for the editor to redo. Logged as `ra.version_moved`. Needs edit rights on the
+        RA's side.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The assessment on the active version, with what was cleared.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/RaAssessment"
+                  - type: object
+                    properties:
+                      cleared: { type: array, items: { type: string }, example: ["Ratings of H33 (Large-scale Fire)"] }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "Not a draft, or already on the active version." }
+
   /api/ra/assessments/{assessment_id}:
     parameters:
       - $ref: "#/components/parameters/AssessmentId"
@@ -5057,13 +5107,45 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationFailed"
 
+  /api/ra/assessments/{assessment_id}/accept-revision:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [RA]
+      summary: Accept a return for revision (Need revision becomes In revision)
+      description: |
+        A returned RA is Need revision until its assessor (who made it, its LIC) accepts the return.
+        Before that it can't be edited, moved to another version or submitted (422 `status`), and the
+        assessor is reminded once each working day. Accepting makes it In revision and editable again
+        and stops the reminders; it is in the sign-off history (`accepted`) and RA activity
+        (`ra.revision_accepted`). Anyone else is a 403; an RA with nothing to accept is a 422.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The assessment, now In revision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
   /api/ra/monitoring/overview:
     get:
       tags: [RA monitoring and approval]
       summary: Monitoring KPIs and charts
       description: |
-        Cards (locations, assessed, not assessed, drafts, in sign-off, overdue renewals, due in
-        90 days, High residual risk, and stuck approvals: RAs whose current step has waited past
+        Cards (locations, assessed, not assessed, drafts, `need_revision` (drafts a signer returned
+        that their assessor hasn't accepted yet), `in_revision` (accepted, being changed), `returned`
+        (both), in sign-off, overdue renewals, due in 90 days, High residual risk, and stuck approvals: RAs whose current step has waited past
         the escalation threshold in `ra_settings`), locations by the highest residual level of
         the RA in force, and RAs approved in each of the last 12 months.
       security:
@@ -5086,8 +5168,8 @@ paths:
           schema: { type: string, enum: [Low, Medium, High, none] }
         - name: state
           in: query
-          description: Has an approved RA, has a draft / one in sign-off, or never approved.
-          schema: { type: string, enum: [approved, draft, in_signoff, none] }
+          description: "Has an approved RA, has a draft never returned (`draft`), a draft a signer returned for changes (`returned`, Revision, as SCCA's), one in sign-off, or never approved."
+          schema: { type: string, enum: [approved, draft, need_revision, in_revision, returned, in_signoff, none] }
       responses:
         "200":
           description: The overview.
@@ -5129,8 +5211,8 @@ paths:
           schema: { type: string, enum: [Low, Medium, High, none] }
         - name: state
           in: query
-          description: Has an approved RA, has a draft / one in sign-off, or never approved.
-          schema: { type: string, enum: [approved, draft, in_signoff, none] }
+          description: "Has an approved RA, has a draft never returned (`draft`), a draft a signer returned for changes (`returned`, Revision, as SCCA's), one in sign-off, or never approved."
+          schema: { type: string, enum: [approved, draft, need_revision, in_revision, returned, in_signoff, none] }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -5173,8 +5255,8 @@ paths:
           schema: { type: string, enum: [Low, Medium, High, none] }
         - name: state
           in: query
-          description: Has an approved RA, has a draft / one in sign-off, or never approved.
-          schema: { type: string, enum: [approved, draft, in_signoff, none] }
+          description: "Has an approved RA, has a draft never returned (`draft`), a draft a signer returned for changes (`returned`, Revision, as SCCA's), one in sign-off, or never approved."
+          schema: { type: string, enum: [approved, draft, need_revision, in_revision, returned, in_signoff, none] }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -5281,7 +5363,7 @@ paths:
         - { name: q, in: query, schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - { name: level, in: query, schema: { type: string, enum: [Low, Medium, High, none] } }
-        - { name: state, in: query, schema: { type: string, enum: [approved, draft, in_signoff, none] } }
+        - { name: state, in: query, schema: { type: string, enum: [approved, draft, need_revision, in_revision, returned, in_signoff, none] } }
         - { name: ids, in: query, description: "Only these buildings, comma-separated IDs (the List tab's ticked rows).", schema: { type: string, example: "12,15" } }
       responses:
         "200":
@@ -7224,9 +7306,9 @@ components:
         assessment_date: { type: string, format: date }
         due_date: { type: string, format: date, nullable: true, description: Defaults to one year after the assessment date. }
         lic_user_id: { type: integer, description: "Location incident coordinator (LIC); for a branch the BOSM. Always the assessor (the user who makes the RA): it may be left out, and any other user is a 422. Signs as Prepared by." }
-        lic_phone: { type: string, minLength: 1, description: "Defaults to the LIC's mobile number in the directory." }
+        lic_phone: { type: string, minLength: 1, maxLength: 64, example: "0813 1226 2739", description: "A phone number: digits with spaces, brackets, dots or dashes and an optional leading +, 8 to 15 digits (never a note, unlike the call tree's). Defaults to the LIC's mobile number in the directory when that is a phone number." }
         licom_user_id: { type: integer, description: "Location incident commander (LICOM) or alternate, a BCM Tools user; for a branch the NRSOH. Signs as Reviewed by." }
-        licom_phone: { type: string, minLength: 1 }
+        licom_phone: { type: string, minLength: 1, maxLength: 64, example: "0818 0233 1872", description: "A phone number, as `lic_phone`." }
         signoffs:
           type: array
           items: { $ref: "#/components/schemas/RaSignoff" }
@@ -7254,6 +7336,7 @@ components:
         status: { $ref: "#/components/schemas/RaStatus" }
         current_signoff_role: { allOf: [{ $ref: "#/components/schemas/RaSignoffRole" }], nullable: true }
         is_returned: { type: boolean, description: A draft that a signer returned with a comment. }
+        revision_state: { type: string, nullable: true, enum: [need_revision, in_revision] }
         created_by: { type: string, nullable: true }
         updated_at: { type: string, format: date-time }
 
@@ -7379,12 +7462,12 @@ components:
 
     RaRecoveryTeamMember:
       type: object
-      required: [team, name]
+      required: [team, role, name, mobile]
       properties:
         team: { type: string, enum: [location_recovery_team, damage_assessment_team, emergency_response_team, core_support_team] }
-        role: { type: string, nullable: true, example: Location Incident Commander }
-        name: { type: string }
-        mobile: { type: string, nullable: true }
+        role: { type: string, maxLength: 255, example: Location Incident Commander }
+        name: { type: string, maxLength: 255, description: A person or a note, e.g. "(Sesuai Shift)". }
+        mobile: { type: string, maxLength: 255, description: Any text, a number or a note such as "Sesuai dokumen BCP masing-masing". }
         home_phone: { type: string, nullable: true }
 
     RaRecoveryTeamInput:
@@ -7397,13 +7480,13 @@ components:
 
     RaCallTreeEntry:
       type: object
-      required: [level, contact_name]
+      required: [level, caller, contact_name, mobile]
       properties:
         level: { type: integer, enum: [1, 2, 3] }
-        caller: { type: string, nullable: true, description: Who makes the call. }
-        contact_name: { type: string }
-        division: { type: string, nullable: true }
-        mobile: { type: string, nullable: true }
+        caller: { type: string, maxLength: 255, description: Who makes the call. The same caller on consecutive entries calls each of them. }
+        contact_name: { type: string, maxLength: 255, description: A person or a note, e.g. "Sesuai dokumen BCP masing-masing". }
+        division: { type: string, nullable: true, description: Optional, any text, e.g. "(Jika ada)". }
+        mobile: { type: string, maxLength: 255, description: Any text, a number or a note such as "Sesuai dokumen BCP masing-masing". }
         home_phone: { type: string, nullable: true }
 
     RaCallTreeInput:
@@ -7423,6 +7506,8 @@ components:
             ref_no: { type: string }
             kind: { $ref: "#/components/schemas/RaKind" }
             formula_version: { type: string, example: V.04 }
+            latest_version: { type: string, nullable: true, example: V.05, description: The active configuration version of its kind. }
+            can_move_version: { type: boolean, description: "A draft on an older version that the user may edit: it can move to `latest_version` (`POST …/move-version`), as SCCA's." }
             can_delete: { type: boolean }
             lic_name: { type: string, nullable: true, description: The LIC's name, as copied from the directory (or typed, before users were picked). }
             lic_user: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
@@ -7491,6 +7576,10 @@ components:
             returned_at: { type: string, format: date-time, nullable: true }
             returned_by: { type: string, nullable: true }
             returned_comment: { type: string, nullable: true, description: The latest return, until the next submission. }
+            revision_state: { type: string, nullable: true, enum: [need_revision, in_revision], description: "A returned draft: need_revision until its assessor accepts the return (it can't be edited before), then in_revision." }
+            revision_accepted_at: { type: string, format: date-time, nullable: true }
+            revision_accepted_by: { type: string, nullable: true }
+            can_accept_revision: { type: boolean, description: "The signed-in user is the assessor of a Need revision RA: POST …/accept-revision." }
             signoff_history:
               type: array
               items:
@@ -7520,6 +7609,7 @@ components:
         highest_residual_level: { type: string, nullable: true }
         approved_at: { type: string, format: date-time, nullable: true }
         is_returned: { type: boolean }
+        revision_state: { type: string, nullable: true, enum: [need_revision, in_revision] }
         location: { type: object, additionalProperties: true }
     RaMonitorLocation:
       type: object

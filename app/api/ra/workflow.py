@@ -31,7 +31,11 @@ from .common import (
 
 PAGE_SIZE = 25  # docs/design-system.md > Tables
 # Register filter: has an approved RA, has a draft / one in sign-off, never approved.
-STATES = ("approved", "draft", "in_signoff", "none")
+# Monitoring's State filter: a final RA, a draft being worked on, a draft returned for revision
+# (Revision, as SCCA's), in approval, or no final RA yet.
+STATES = (
+    "approved", "draft", "need_revision", "in_revision", "returned", "in_signoff", "none",
+)  # fmt: skip
 
 
 def _parse_date(value: str | None) -> date | None:
@@ -124,6 +128,7 @@ def _ref(assessment) -> dict | None:
             ),
         ),
         "is_returned": assessment.status == "draft" and assessment.returned_at is not None,
+        "revision_state": signoff.revision_state(assessment),
         "current_step_title": role_title(
             assessment.formula_version, assessment.current_signoff_role
         ),

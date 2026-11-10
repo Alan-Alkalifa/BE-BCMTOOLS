@@ -105,7 +105,7 @@ def test_the_reason_rules_follow_sccas(ra):
     later, _ = final_ra(ra, name="Griya", due_in=300)  # renewal far off
     late, _ = final_ra(ra, name="Graha", due_in=-5)  # renewal overdue
     body = {"period_year": 2026, "assessment_date": "2026-03-02", "licom_user_id": alan_id(),
-            "lic_phone": "0812", "licom_phone": "0813"}  # fmt: skip
+            "lic_phone": "0812-1111-2222", "licom_phone": "0813-3333-4444"}  # fmt: skip
 
     def scope(reason):
         found = ra.get("/api/ra/locations/scope", query_string={"reason": reason}).json
@@ -158,8 +158,8 @@ def test_an_annual_review_picks_a_location_the_scope_opens(ra):
         "assessment_date": "2026-03-02",
         "reason": "annual_review",
         "licom_user_id": rina_id,
-        "lic_phone": "0812",
-        "licom_phone": "0813",
+        "lic_phone": "0812-1111-2222",
+        "licom_phone": "0813-3333-4444",
     }
     # Rina has no organization level: no rule opens the building to her.
     sign_in(ra, RINA, roles=("bcm_user",))

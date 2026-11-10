@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
+from werkzeug.exceptions import Conflict
+
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import (
@@ -22,8 +24,10 @@ from ...models.ra import (
     RENEWAL_REASON,
 )
 from ...schemas.ra import AssessmentCreate, AssessmentUpdate, RatingIn
+from ...schemas.ra.types import phone_problem
 from ..common import add_years, blank, next_ref_no, reject_duplicates
-from . import activity, signoff
+from ..scca.workdays import local_today
+from . import activity, signers, signoff, texts
 from .access import is_manager, signer_problem
 from .calculator import (
     HazardResult,
@@ -327,7 +331,10 @@ def _lic_is_assessor(assessment: RaAssessment, data, fields: set[str], user: Use
     assessment.lic_user = user
     assessment.lic_name = user.display_name or user.email
     if "lic_phone" not in fields and not kept:
-        assessment.lic_phone = user.mobile_phone
+        # Their profile's mobile only when it is a phone number ("-" is not): otherwise the
+        # LIC mobile is asked for.
+        mobile = user.mobile_phone
+        assessment.lic_phone = mobile if mobile and not phone_problem(mobile) else None
 
 
 def _check_team(assessment: RaAssessment) -> None:
@@ -358,6 +365,23 @@ def _check_reason(assessment: RaAssessment, location: RaLocation, sent: bool) ->
         raise ValidationFailed(
             {"reason": "This building already has an RA: choose another reason."}
         )
+
+
+def new_building_date_problem(
+    reason: str | None, assessment_date: date | None, today: date | None = None
+) -> str | None:
+    """As SCCA's New application: a New building's assessment date can be earlier than today
+    (back date), but not in an earlier year (no back year). Checked where a person picks the
+    date (New assessment, the Details tab, Import from Excel), not for seeded or copied RAs."""
+    if reason != FIRST_REASON or assessment_date is None:
+        return None
+    year = (today or local_today()).year
+    if assessment_date.year < year:
+        return (
+            f"A new building's assessment date can be earlier this year, "
+            f"but not before 1 Jan {year}."
+        )
+    return None
 
 
 def _check_period(assessment: RaAssessment, location_id: int) -> None:
@@ -430,3 +454,58 @@ def _copy_children(assessment: RaAssessment, source: RaAssessment) -> None:
         inputs = KIND_INPUTS[assessment.formula_version.kind]
         values = {name: getattr(row, name) for name in (*inputs, *RATING_TEXT_FIELDS)}
         assessment.ratings.append(RaRating(hazard=hazard, **values))
+
+
+def move_version(
+    assessment: RaAssessment, version: RaFormulaVersion, user: User | None
+) -> list[str]:
+    """Move a draft to `version` (the active one of its kind), as SCCA's: its hazards, rating
+    guides, risk matrix, statements and sign-off steps become that version's. A hazard rated on
+    the old version keeps its ratings when the new version still has its code; ratings of a
+    hazard the new version no longer has are cleared. Sign-off steps the new version no longer
+    has are dropped, and a signer who may no longer sign a step is cleared. Returns what was
+    cleared, for the editor to redo."""
+    if assessment.status != "draft":
+        raise Conflict("Only a draft can move to another configuration version.")
+    signoff.ensure_draft(assessment)  # not while it waits for its assessor (Need revision)
+    if version.kind != assessment.formula_version.kind:
+        raise Conflict("That version is for the other kind of RA.")
+    if assessment.formula_version_id == version.id:
+        raise Conflict(f"This RA already uses {version.code}.")
+    old_code = assessment.formula_version.code
+    hazards = {hazard.code: hazard for hazard in version.hazards}
+    cleared: list[str] = []
+    for row in list(assessment.ratings):
+        target = hazards.get(row.hazard.code)
+        if target is None:
+            cleared.append(f"Ratings of {row.hazard.code} ({row.hazard.short_name})")
+            assessment.ratings.remove(row)
+        else:
+            row.hazard = target
+
+    assessment.formula_version = version
+    steps = {step.code: step for step in texts.steps(version)}
+    for row in list(assessment.signoffs):
+        step = steps.get(row.role)
+        if step is None:
+            if row.signer is not None:
+                cleared.append(f"Sign-off {row.role.replace('_', ' ')}")
+            assessment.signoffs.remove(row)
+        elif row.signer is not None and step.signer_mode in ("chosen", "default"):
+            if signers.step_problem(step, row.signer, version.kind) is not None:
+                cleared.append(f"Sign-off {step.title}")
+                row.signer = None
+                row.name = row.designation = None
+    signoff.prefill(assessment)
+    signoff.follow_team(assessment)
+    recompute(assessment)
+    activity.record(
+        "version_moved",
+        user,
+        assessment,
+        from_version=old_code,
+        to_version=version.code,
+        cleared=cleared or None,
+    )
+    _save(assessment, user)
+    return cleared

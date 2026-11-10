@@ -372,9 +372,18 @@ def set_occupants(location: RaLocation, items: list[OccupantIn], user: User | No
     return _save(location, user)
 
 
+def _filled(values: dict) -> dict:
+    """Blank optional texts are stored as NULL."""
+    return {
+        key: (None if isinstance(value, str) and not value else value)
+        for key, value in values.items()
+    }
+
+
 def set_recovery_team(location: RaLocation, items: list[RecoveryTeamMemberIn], user: User | None):
     rows = [
-        RaRecoveryTeamMember(seq=index + 1, **item.model_dump()) for index, item in enumerate(items)
+        RaRecoveryTeamMember(seq=index + 1, **_filled(item.model_dump()))
+        for index, item in enumerate(items)
     ]
     _profile(location, "recovery_team", rows, user)
     location.recovery_team = rows
@@ -386,7 +395,7 @@ def set_call_tree(location: RaLocation, items: list[CallTreeEntryIn], user: User
     rows = []
     for item in items:
         seq[item.level] += 1
-        rows.append(RaCallTreeEntry(seq=seq[item.level], **item.model_dump()))
+        rows.append(RaCallTreeEntry(seq=seq[item.level], **_filled(item.model_dump())))
     _profile(location, "call_tree", rows, user)
     location.call_tree = rows
     return _save(location, user)

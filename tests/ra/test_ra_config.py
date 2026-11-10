@@ -6,11 +6,11 @@ from datetime import datetime, timedelta
 import pytest
 
 from app.extensions import db
-from app.models import RaAssessment, RaFormulaVersion, RaNotice
+from app.models import AuditEvent, RaAssessment, RaFormulaVersion, RaNotice
 from app.services.ra import notifications as ra_notifications
 from app.services.ra import reminders
 from app.services.scca.workdays import local_today
-from tests.conftest import ALAN, RINA, make_user
+from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import seed_ra_formula
 from tests.ra.test_ra_api import create, create_location
 from tests.ra.test_ra_signoff import (
@@ -376,10 +376,45 @@ def test_reminders_then_escalation_once(ra, mails):
     admin = as_user(ra, RINA, BCM_ADMIN)
     assert act(admin, assessment, "return", comment="Fix it").status_code == 200
     as_user(ra, ALAN)
+    assert ra.post(f"/api/ra/assessments/{assessment['id']}/accept-revision").status_code == 200
     assert act(ra, assessment, "submit").status_code == 200
     step = next(s for s in db.session.get(RaAssessment, assessment["id"]).signoffs
                 if s.role == "prepared_by")  # fmt: skip
     assert (step.reminders_sent, step.escalated_at) == (0, None)
+
+
+def test_need_revision_reminds_the_assessor_each_working_day_until_accepted(ra, mails):
+    """A return emails the assessor at once; until they accept it they are reminded once each
+    working day (from the next one, inside the sending window), then never again."""
+    assessment = complete_assessment(ra)
+    assign(ra, assessment, ho_signers())
+    assert act(ra, assessment, "submit").status_code == 200
+    admin = as_user(ra, RINA, BCM_ADMIN)
+    assert act(admin, assessment, "return", comment="Fix H05.").status_code == 200
+    returned = mails[-1]
+    assert returned["subject"].startswith("Returned for revision:")
+    assert returned["to"] == [ALAN["email"]]  # the assessor
+    row = db.session.get(RaAssessment, assessment["id"])
+    row.returned_at = MONDAY
+    db.session.commit()
+
+    def revision_reminders(when):
+        return reminders.run(when).revision_reminders
+
+    assert revision_reminders(MONDAY + timedelta(hours=3)) == 0  # the day of the return
+    tuesday = MONDAY + timedelta(days=1, hours=1)
+    assert revision_reminders(tuesday) == 1
+    assert mails[-1]["subject"].startswith("Reminder: accept the revision of")
+    assert mails[-1]["to"] == [ALAN["email"]]
+    assert revision_reminders(tuesday + timedelta(hours=4)) == 0  # once a day
+    assert reminders.run(MONDAY + timedelta(days=5, hours=1)).skipped  # Saturday: none
+    assert revision_reminders(MONDAY + timedelta(days=2, hours=1)) == 1  # Wednesday
+
+    as_user(ra, ALAN)
+    assert ra.post(f"/api/ra/assessments/{assessment['id']}/accept-revision").status_code == 200
+    assert revision_reminders(MONDAY + timedelta(days=3, hours=1)) == 0  # accepted: no more
+    event = db.session.query(AuditEvent).filter_by(event="ra.revision_accepted").one()
+    assert event.detail["ref_no"] == assessment["ref_no"]
 
 
 def test_renewal_notices_go_once_and_stop_with_a_renewal(ra, mails):
@@ -435,3 +470,52 @@ def test_version_codes_are_numbered_per_kind(admin):
     renamed = admin.patch(url, json={"code": "V.06", "name": "RA V.06"}).json
     assert (renamed["code"], renamed["name"]) == ("V.06", "RA V.06")
     assert draft(admin, kind="branch")["code"] == "V.05"
+
+
+def test_a_draft_moves_to_the_active_version_like_sccas(admin):
+    """A draft on an older version moves to the active one: ratings of hazards the new version
+    still has stay, those of a hazard it dropped are cleared and listed."""
+    before = create(admin)
+    url = f"/api/ra/assessments/{before['id']}"
+    rated = admin.put(
+        f"{url}/ratings",
+        json={
+            "ratings": [
+                {"code": "H01", "historical": 2, "probability": 3, "mitigation": "Pompa"},
+                {"code": "H33", "historical": 1, "probability": 1, "mitigation": "CCTV"},
+            ]
+        },
+    )
+    assert rated.status_code == 200, rated.json
+    assert admin.get(url).json["can_move_version"] is False  # already on the active one
+
+    version = draft(admin)
+    body = hazards_body(version)
+    body["categories"][0]["hazards"][0]["name"] = "Heavy rainfall or overflowing water."
+    for category in body["categories"]:
+        category["hazards"] = [h for h in category["hazards"] if h["code"] != "H33"]
+    body["categories"] = [c for c in body["categories"] if c["hazards"]]
+    edited = admin.put(f"{VERSIONS}/{version['code']}/hazards", json=body)
+    assert edited.status_code == 200, edited.json
+    publish(admin, edited.json)
+
+    waiting = admin.get(url).json
+    assert (waiting["formula_version"], waiting["latest_version"]) == ("2025-r4", "2025-r5")
+    assert waiting["can_move_version"] is True
+    moved = admin.post(f"{url}/move-version")
+    assert moved.status_code == 200, moved.json
+    assert moved.json["formula_version"] == "2025-r5"
+    assert moved.json["can_move_version"] is False
+    assert [row["code"] for row in moved.json["ratings"]] == ["H01"]
+    assert moved.json["ratings"][0]["mitigation"] == "Pompa"
+    assert len(moved.json["cleared"]) == 1 and moved.json["cleared"][0].startswith("Ratings of H33")
+    # Its hazard pages now read the new version (the description of H01).
+    formula = admin.get("/api/ra/formula?version=2025-r5").json
+    assert formula["categories"][0]["hazards"][0]["name"] == "Heavy rainfall or overflowing water."
+    assert admin.post(f"{url}/move-version").status_code == 409
+    event = db.session.scalars(db.select(AuditEvent).filter_by(event="ra.version_moved")).one()
+    assert event.detail["to_version"] == "2025-r5"
+
+    # Only a draft moves; and only who may edit it.
+    sign_in(admin, RINA, roles=("bcm_user",))
+    assert admin.get(url).json["can_move_version"] is False

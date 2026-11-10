@@ -78,8 +78,26 @@ def ra_create_assessment():
         has_final = any(row.status == "approved" for row in location.assessments)
         reason = data.reason or ("annual_review" if has_final else None)
         scope.check_pick(location, reason, current_user(), current_permissions())
+        # As SCCA's New application: a New building can be back-dated, not to an earlier year.
+        problem = assessments.new_building_date_problem(
+            reason or "new_building", data.assessment_date
+        )
+        if problem:
+            raise ValidationFailed({"assessment_date": problem})
     assessment = assessments.create(data, version, current_user())
     return jsonify(detail(assessment)), 201
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/move-version")
+@require_permission(*ANY_EDIT)
+def ra_move_version(assessment_id: int):
+    """Move a draft to the active configuration version of its kind, as SCCA's. Ratings of a
+    hazard the new version no longer has, and signers who may no longer sign a step, are cleared
+    and listed in `cleared`."""
+    assessment = get_assessment(assessment_id, "edit")
+    version = require_version(assessment.formula_version.kind)
+    cleared = assessments.move_version(assessment, version, current_user())
+    return jsonify({**detail(assessment), "cleared": cleared})
 
 
 @api_bp.get("/ra/assessments/<int:assessment_id>")
@@ -127,6 +145,20 @@ def ra_update_assessment(assessment_id: int):
             current_permissions(),
             own_id=assessment.id,
         )
+    # A New building's date, when it or the reason changes: back-dated this year, not earlier
+    # (a draft kept from an earlier year can still be saved as it is).
+    fields = data.model_fields_set
+    date_changed = (
+        "assessment_date" in fields and data.assessment_date != assessment.assessment_date
+    )
+    reason_changed = "reason" in fields and data.reason != assessment.reason
+    if date_changed or reason_changed:
+        problem = assessments.new_building_date_problem(
+            data.reason if "reason" in fields else assessment.reason,
+            data.assessment_date if "assessment_date" in fields else assessment.assessment_date,
+        )
+        if problem:
+            raise ValidationFailed({"assessment_date": problem})
     return jsonify(detail(assessments.update(assessment, data, current_user())))
 
 
@@ -166,6 +198,19 @@ def ra_return_assessment(assessment_id: int):
     data = body(ReturnIn)
     try:
         signoff.return_to_draft(assessment, data.comment, current_user(), current_permissions())
+    except signoff.NotAllowed:
+        abort(403)
+    return jsonify(detail(assessment))
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/accept-revision")
+@require_permission(*ANY_ACCESS)
+def ra_accept_revision(assessment_id: int):
+    """The assessor accepts a return for revision: Need revision becomes In revision, the RA
+    can be changed again and the daily reminders stop."""
+    assessment = get_assessment(assessment_id)
+    try:
+        signoff.accept_revision(assessment, current_user())
     except signoff.NotAllowed:
         abort(403)
     return jsonify(detail(assessment))

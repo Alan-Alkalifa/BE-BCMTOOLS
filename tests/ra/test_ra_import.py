@@ -100,8 +100,8 @@ def test_the_griya_workbook_reads_like_the_sample():
     assert (first["unit_name"], first["mtd"], first["has_bcp"], first["alternate_site"]) == (
         "Application Access Management", "4 hours", True, True,
     )  # fmt: skip
-    # The recovery team and call tree as in the sample: what the workbook leaves blank (a
-    # mobile, a caller) is "-", which the app accepts, with a warning to fill it in.
+    # The recovery team and call tree as in the sample: text counts, a blank division stays
+    # blank; a blank role, name, caller or mobile is "-", with a warning to fill it in.
     team = ("team", "role", "name", "mobile")
     assert [tuple(m[k] for k in team) for m in workbook.recovery_team] == [
         tuple(m[k] for k in team) for m in SAMPLE["recovery_team"]
@@ -120,6 +120,21 @@ def test_the_griya_workbook_reads_like_the_sample():
         'Level 1: D-1 Level MAGDALENA has no mobile: imported with "-". '
         "Fill it in on the Call tree tab." in messages
     )
+    # Text the workbook writes instead of a person or a number comes in as it is.
+    imt = next(
+        e for e in workbook.call_tree if e["division"] == "Ketua Inciden Management Team (IMT)"
+    )
+    assert (imt["contact_name"], imt["mobile"]) == (
+        "Sesuai dokumen BCP masing-masing", "Sesuai dokumen BCP masing-masing",
+    )  # fmt: skip
+    internal = next(e for e in workbook.call_tree if e["contact_name"].startswith("Pihak Internal"))
+    assert (internal["division"], internal["mobile"]) == ("(Jika ada)", "-")
+    security = next(m for m in workbook.recovery_team if m["name"] == "(Sesuai Shift)")
+    assert (security["role"], security["mobile"]) == ("Security", "-")
+    wardens = [m for m in workbook.recovery_team if m["name"] == "Sesuai Tab LRP (front)"]
+    assert [m["role"] for m in wardens][:2] == [
+        "Floor Warden (lantai B1)", "Floor Warden (lantai GF)",
+    ]  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -276,6 +291,30 @@ def test_import_follows_the_reason_rules_like_sccas(ra):
     assert made.status_code == 201, made.json
 
 
+def test_an_imported_structural_change_picks_its_renewal_date(ra):
+    """As on New assessment: a Structural change needs its renewal date, at most a year after
+    the assessment date; every other reason renews one year after it."""
+    location = create_location(ra)
+    final_ra(ra, location["id"])
+    options = {"location_id": location["id"]}
+
+    def structural(**changes):
+        return upload(ra, GRIYA.read_bytes(), IMPORT, options={**options, "assessment": plan(
+            period_year=2026, assessment_date="2026-03-10", reason="structural_change", **changes,
+        )})  # fmt: skip
+
+    assert structural().json["details"] == {
+        "due_date": "Required for a structural change. It can be sooner than one year."
+    }
+    assert structural(due_date="2027-04-01").json["details"] == {
+        "due_date": "Cannot be later than one year after the assessment date."
+    }
+    made = structural(due_date="2026-09-30")
+    assert made.status_code == 201, made.json
+    stored = db.session.get(RaAssessment, made.json["assessment"]["id"])
+    assert (stored.reason, stored.due_date.isoformat()) == ("structural_change", "2026-09-30")
+
+
 def test_import_checks_before_saving(ra):
     data = GRIYA.read_bytes()
     nothing = upload(ra, data, IMPORT, options={"assessment": plan()})
@@ -345,13 +384,35 @@ def test_a_branch_workbook_exported_by_bcm_tools_reads_back(ra):
     assert (h01["historical"], h01["residual_monetary"], h01["action_plan"]) == (3, 2, "Tanggul.")
 
 
+def test_imported_values_are_sanitised():
+    """Every cell is cleaned before use: control and invisible characters (zero-width,
+    bidirectional overrides) go, odd spaces and line breaks are made plain. What was written
+    stays, notes and text that starts like a formula included (exports keep it as text)."""
+    book = openpyxl.load_workbook(GRIYA)
+    book["LRP (front)"]["F10"] = "\ufeffGriya\u200b CIMB\u00a0Niaga 2\u202e"
+    book["LRP (front)"]["M10"] = "Jl. Wahid Hasyim\r\nBlok B4\tNo.3"
+    tree = book["LCP-Call Tree"]
+    tree["C26"] = '=HYPERLINK("http://evil.example","Klik")'
+    tree["C26"].data_type = "s"  # typed as text in Excel ('=...)
+    tree["E26"] = "0813\u00a01226\u200b2739"
+    buffer = io.BytesIO()
+    book.save(buffer)
+
+    workbook = read_workbook(buffer.getvalue())
+    assert workbook.name == "Griya CIMB Niaga 2"
+    assert workbook.address == "Jl. Wahid Hasyim\nBlok B4 No.3"
+    first = workbook.call_tree[0]
+    assert first["contact_name"] == '=HYPERLINK("http://evil.example","Klik")'
+    assert first["mobile"] == "0813 12262739"
+
+
 def test_an_exported_head_office_workbook_reads_back(ra):
     location = create_location(ra, name="Menara Sentraya")
     url = f"/api/ra/locations/{location['id']}"
     for part, key, rows in (
         ("occupants", "occupants", SAMPLE["occupants"]),
-        ("recovery-team", "members", [r for r in SAMPLE["recovery_team"] if r["mobile"]]),
-        ("call-tree", "entries", [r for r in SAMPLE["call_tree"] if r["mobile"]]),
+        ("recovery-team", "members", SAMPLE["recovery_team"]),
+        ("call-tree", "entries", SAMPLE["call_tree"]),
     ):
         assert ra.put(f"{url}/{part}", json={key: rows}).status_code == 200, part
     assessment = create(ra, location_id=location["id"])
@@ -482,3 +543,25 @@ def test_the_template_needs_edit_rights_on_its_kind(ra):
     assert ra.get("/api/ra/imports/template?kind=shop").status_code == 422
     sign_in(ra, ALAN, roles=("bcm_management",))
     assert ra.get("/api/ra/imports/template?kind=head_office").status_code == 403
+
+
+def test_an_imported_new_building_can_be_back_dated_not_to_an_earlier_year(ra, monkeypatch):
+    """As New assessment (and SCCA's New application): this year, yes; last year, no."""
+    from datetime import date
+
+    from app.services.ra import assessments as ra_assessments
+
+    monkeypatch.setattr(ra_assessments, "local_today", lambda: date(2026, 11, 6))
+    options = {"location": NEW_BUILDING}
+    old = upload(ra, GRIYA.read_bytes(), IMPORT, options={**options, "assessment": plan(
+        period_year=2025, assessment_date="2025-12-31",
+    )})  # fmt: skip
+    assert old.json["details"] == {
+        "assessment.assessment_date": (
+            "A new building's assessment date can be earlier this year, but not before 1 Jan 2026."
+        )
+    }
+    made = upload(ra, GRIYA.read_bytes(), IMPORT, options={**options, "assessment": plan(
+        period_year=2026, assessment_date="2026-01-05",
+    )})  # fmt: skip
+    assert made.status_code == 201, made.json

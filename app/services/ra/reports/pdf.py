@@ -801,13 +801,17 @@ def _continuity(data: ReportData) -> list:
     ]
     head = ["Level", "Team", "Role", "Name", "Nomor HP/ Ext", "Nomor Telp. Rumah"]
     rows = []
+    previous = None
     for member in data.recovery_team:
         label, level = RECOVERY_TEAM_LABELS.get(member.team, (member.team, ""))
+        # A role with several people is written once, above its people (as the workbook).
+        same = (member.team, member.role) == previous
+        previous = (member.team, member.role)
         rows.append(
             [
                 _p(level, CENTER),
                 _p(label, SMALL),
-                _p(member.role, SMALL),
+                _p(None if same else member.role, SMALL),
                 _p(member.name, SMALL),
                 _p(member.mobile, SMALL),
                 _p(member.home_phone, SMALL),
@@ -822,11 +826,15 @@ def _continuity(data: ReportData) -> list:
     ]
     head = ["Level", "Nama", "Nama yang dapat dihubungi", "Divisi/ Departemen", "HP", "Rumah"]
     rows = []
+    previous = None
     for entry in data.call_tree:
+        # A caller who calls several contacts is written once, above them (as the workbook).
+        same = (entry.level, entry.caller) == previous
+        previous = (entry.level, entry.caller)
         rows.append(
             [
                 _p(f"Level {entry.level}", CENTER),
-                _p(entry.caller, SMALL),
+                _p(None if same else entry.caller, SMALL),
                 _p(entry.contact_name, SMALL),
                 _p(entry.division, SMALL),
                 _p(entry.mobile, SMALL),

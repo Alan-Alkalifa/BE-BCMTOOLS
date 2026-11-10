@@ -45,6 +45,7 @@ from ...schemas.ra import (
     RecoveryTeamMemberIn,
 )
 from ..auth import users as user_directory
+from ..sanitize import clean_filename, clean_text
 from ..scca.workdays import local_today
 from . import activity, assessments, divisions, locations, regions
 from .access import signer_problem
@@ -140,15 +141,17 @@ class Workbook:
 
 
 def _text(value) -> str | None:
-    """A cell as clean text: numbers without a trailing .0, the template's prompts as None."""
+    """A cell as clean text: numbers without a trailing .0, the template's prompts as None.
+    Every value is sanitised first (`sanitize.clean_text`): what was written is kept, but control
+    and invisible characters (zero-width, bidirectional overrides) are dropped, line breaks,
+    tabs and look-alike spaces are made plain, and lines are trimmed."""
     if value is None:
         return None
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     if isinstance(value, datetime):
         value = value.date().isoformat()
-    text = "\n".join(line.rstrip() for line in str(value).replace("\r\n", "\n").split("\n"))
-    text = text.strip()
+    text = clean_text(str(value))
     if not text or PLACEHOLDER.match(text):
         return None
     return text
@@ -584,6 +587,7 @@ def _read_team(sheet: _Sheet, result: Workbook) -> None:
             "mobile": mobile or "-",
             "home_phone": _value(row["J"]),
         }
+        # Text counts ("Sesuai dokumen BCP masing-masing"); a blank role, name or mobile is "-".
         missing = [w for w, v in (("role", this_role), ("name", name), ("mobile", mobile)) if not v]
         if missing:
             result.warn(
@@ -629,27 +633,26 @@ def _read_call_tree(sheet: _Sheet, result: Workbook) -> None:
         for number, row in block["rows"]:
             if not row["C"]:
                 continue
-            mobile = _value(row["E"])
-            missing = (("caller", caller), ("division", row["D"]), ("mobile", mobile))
-            what = (
-                _either([word for word, value in missing if not value])
-                if any(not value for _, value in missing)
-                else ""
-            )
             contact = _one_line(row["C"])
-            if what:
+            mobile = _value(row["E"])
+            # Text counts for the mobile ("Sesuai dokumen BCP masing-masing"); the division may
+            # be blank. A blank caller or mobile is "-".
+            missing = [
+                word for word, value in (("caller", caller), ("mobile", mobile)) if not value
+            ]
+            if missing:
                 result.warn(
                     CALL_TREE,
                     f"C{number}",
-                    f'Level {block["level"]}: {contact} has no {what}: imported with "-". '
-                    "Fill it in on the Call tree tab.",
+                    f"Level {block['level']}: {contact} has no {_either(missing)}: imported with "
+                    '"-". Fill it in on the Call tree tab.',
                 )
             result.call_tree.append(
                 {
                     "level": block["level"],
                     "caller": caller or "-",
                     "contact_name": contact,
-                    "division": _one_line(row["D"]) or "-",
+                    "division": _one_line(row["D"]),
                     "mobile": mobile or "-",
                     "home_phone": _value(row["F"]),
                 }
@@ -879,7 +882,7 @@ def preview(data: bytes, filename: str | None, user: User | None) -> dict:
             )
     year = (result.assessment_date or local_today()).year
     return {
-        "filename": filename,
+        "filename": clean_filename(filename),
         "kind": result.kind,
         "kind_label": KIND_LABELS[result.kind],
         "template": TEMPLATES[result.kind],
@@ -934,6 +937,15 @@ def _existing_view(location: RaLocation | None, year: int) -> dict | None:
         "id": location.id,
         "code": location.code,
         "name": location.name,
+        # Its registered details, shown read-only on the review page.
+        "address": location.address,
+        "province": location.province,
+        "city": location.city,
+        "district": location.district,
+        "zip_code": location.zip_code,
+        "region": location.region,
+        "area": location.area,
+        "region_description": location.region_description,
         "is_active": location.is_active,
         "approval_status": location.approval_status,
         "contacts": len(location.contacts),
@@ -1032,8 +1044,18 @@ def run_import(
         problem = signer_problem(licom, kind)
         if problem:
             raise ValidationFailed({"assessment.licom_user_id": problem})
+        has_final = location is not None and any(
+            row.status == "approved" for row in location.assessments
+        )
+        # A new building's first RA (or one picked as New building) can be back-dated this
+        # year, not to an earlier year (as New assessment).
+        problem = assessments.new_building_date_problem(
+            plan.reason or ("annual_review" if has_final else "new_building"),
+            plan.assessment_date,
+        )
+        if problem:
+            raise ValidationFailed({"assessment.assessment_date": problem})
         if location is not None:
-            has_final = any(row.status == "approved" for row in location.assessments)
             reason = plan.reason or ("annual_review" if has_final else None)
             scope.check_pick(location, reason, user, permissions)
             clash = next(
@@ -1123,7 +1145,7 @@ def run_import(
             licom_user_id=plan.licom_user_id,
             **{
                 key: getattr(plan, key)
-                for key in ("reason", "lic_phone", "licom_phone")
+                for key in ("reason", "lic_phone", "licom_phone", "due_date")
                 if getattr(plan, key)
             },
         )
@@ -1134,7 +1156,7 @@ def run_import(
         "workbook_imported",
         user,
         location,
-        filename=(filename or "")[:255] or None,
+        filename=clean_filename(filename),
         new_building=created,
         parts=saved,
         ratings=len(ratings) if assessment else 0,
