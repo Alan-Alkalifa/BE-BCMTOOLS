@@ -116,10 +116,7 @@ def test_the_griya_workbook_reads_like_the_sample():
     messages = [w.message for w in workbook.warnings]
     assert any('"Floor Warden 6 dst" says "Detail Lengkap Sesuai Lampiran"' in m for m in messages)
     assert any("DAMKAR has no name" in m for m in messages)
-    assert (
-        'Level 1: D-1 Level MAGDALENA has no mobile: imported with "-". '
-        "Fill it in on the Call tree tab." in messages
-    )
+    assert 'Level 1: D-1 Level MAGDALENA has no mobile: imported with "-".' in messages
     # Text the workbook writes instead of a person or a number comes in as it is.
     imt = next(
         e for e in workbook.call_tree if e["division"] == "Ketua Inciden Management Team (IMT)"

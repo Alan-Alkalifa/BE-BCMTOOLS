@@ -332,7 +332,7 @@ def _read_contacts(sheet: _Sheet, result: Workbook, layout: dict) -> None:
                 FRONT,
                 f"F{more}",
                 f'"Floor Warden 6 dst" says "{_short(extra)}": the wardens it refers to are not '
-                "in the workbook. Add them on the building's Emergency contacts tab.",
+                "in the workbook.",
             )
     for kind, label in CONTACT_SLOTS.items():
         row = layout[kind]
@@ -348,9 +348,7 @@ def _read_contacts(sheet: _Sheet, result: Workbook, layout: dict) -> None:
                 name = {"hospital": "Rumah Sakit", "police": "Polisi"}.get(
                     kind, "Pemadam Kebakaran"
                 )
-                result.warn(
-                    FRONT, f"D{row}", f'{label} has no name: imported as "{name}". Rename it.'
-                )
+                result.warn(FRONT, f"D{row}", f'{label} has no name: imported as "{name}".')
             contact = {
                 "kind": kind,
                 "name": name,
@@ -406,7 +404,7 @@ def _add_contact(result: Workbook, contact: dict, cell: str, label: str) -> None
             FRONT,
             cell,
             f"{label}{' (' + contact['name'] + ')' if contact.get('name') else ''} has no "
-            f"{missing_text}: left out. Add it on the building's Emergency contacts tab.",
+            f"{missing_text}: left out.",
         )
         return
     result.contacts.append({key: value for key, value in contact.items() if value is not None})
@@ -594,7 +592,7 @@ def _read_team(sheet: _Sheet, result: Workbook) -> None:
                 TEAM,
                 f"C{number}",
                 f"{member['role']} – {member['name']} has no {_either(missing)}: "
-                'imported with "-". Fill it in on the Recovery team tab.',
+                'imported with "-".',
             )
         result.recovery_team.append(member)
 
@@ -645,7 +643,7 @@ def _read_call_tree(sheet: _Sheet, result: Workbook) -> None:
                     CALL_TREE,
                     f"C{number}",
                     f"Level {block['level']}: {contact} has no {_either(missing)}: imported with "
-                    '"-". Fill it in on the Call tree tab.',
+                    '"-".',
                 )
             result.call_tree.append(
                 {
@@ -863,7 +861,7 @@ def preview(data: bytes, filename: str | None, user: User | None) -> dict:
             FRONT,
             LAYOUTS[result.kind]["lic"],
             f"The workbook's LIC is {result.lic.name}. In BCM Tools the person who imports is "
-            "the LIC (the assessor). Hand the RA over later to change it.",
+            "the LIC (the assessor).",
         )
     division_names = {d.name.lower(): d for d in divisions.list_divisions()}
     for unit in result.occupants:
