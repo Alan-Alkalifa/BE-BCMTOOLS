@@ -363,7 +363,12 @@ def _link_interdependencies(
         item.application_id = application.id
         item.system_name = application.application_name
         values = applications.characteristics(application, cfg)
-        if values["final"] is None and require_final and application.id not in stored:
+        if (
+            values["final"] is None
+            and require_final
+            and application.id not in stored
+            and f"{prefix}.application_id" not in errors
+        ):
             errors[f"{prefix}.application_id"] = (
                 f"{application.application_code} has no final SCCA yet. Only an application "
                 "with a final SCCA can be added."
