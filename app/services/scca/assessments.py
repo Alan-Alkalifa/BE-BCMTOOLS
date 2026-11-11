@@ -194,9 +194,14 @@ def create(
     *,
     check_date: bool = True,
     require_final_links: bool = True,
+    migrate_to: Application | None = None,
+    commit: bool = True,
 ) -> SccaAssessment:
     """`check_date=False` for seeded SCCAs, whose dates go back years on purpose;
-    `require_final_links=False` for seeded links to applications seeded without a final SCCA."""
+    `require_final_links=False` for seeded links to applications seeded without a final SCCA.
+    `migrate_to` (Administration > SCCA migration): the SCCA of a signed workbook goes
+    straight to this application, without the reason, access scope and required-header rules
+    (the workbook is a record of what was signed, as it was)."""
     assessment = SccaAssessment(formula_version=version, created_by=user, updated_by=user)
     config = load_config(version)
     cfg = scca_config.for_version(version)
@@ -208,10 +213,17 @@ def create(
     if data.contributor_id is not None:
         set_contributor(assessment, data.contributor_id, user)
     apply_people(assessment)
-    if assessment.assessment_reason:
-        applications.link(assessment, data.application_id, cfg, user)
-        _check_and_link_previous(assessment, cfg, user, permissions, own_id=None)
-    _apply_due_date(assessment, required=True, cfg=cfg)
+    if migrate_to is not None:
+        assessment.application = migrate_to
+        assessment.application_code = migrate_to.application_code
+        chosen_due = assessment.due_date
+        _apply_due_date(assessment, required=False, cfg=cfg, lenient=True)
+        assessment.due_date = chosen_due or assessment.due_date
+    else:
+        if assessment.assessment_reason:
+            applications.link(assessment, data.application_id, cfg, user)
+            _check_and_link_previous(assessment, cfg, user, permissions, own_id=None)
+        _apply_due_date(assessment, required=True, cfg=cfg)
     assessment.ref_no = _next_ref_no(assessment.assessment_date or local_today())
     _upsert_answers(assessment, data.answers, config)
     validate_interdependencies(data.interdependencies, cfg)
@@ -232,7 +244,8 @@ def create(
         reason=assessment.assessment_reason,
         category_to=assessment.final_category,
     )
-    db.session.commit()
+    if commit:
+        db.session.commit()
     return assessment
 
 
@@ -287,12 +300,18 @@ def set_answers(
 
 
 def set_interdependencies(
-    assessment: SccaAssessment, items: list[InterdependencyIn], user: User | None
+    assessment: SccaAssessment,
+    items: list[InterdependencyIn],
+    user: User | None,
+    *,
+    require_final: bool = True,
 ) -> SccaAssessment:
+    """`require_final=False` (SCCA migration): a signed workbook's link to an application that
+    has no final SCCA keeps the workbook's values."""
     before, category = activity.snapshot(assessment), assessment.final_category
     cfg = scca_config.for_assessment(assessment)
     validate_interdependencies(items, cfg, assessment.interdependencies)
-    sources = _link_interdependencies(assessment, items, cfg)
+    sources = _link_interdependencies(assessment, items, cfg, require_final=require_final)
     _replace_interdependencies(assessment, items, cfg, sources)
     activity.log_changes("interdependencies_saved", assessment, user, before, category)
     return _save(assessment, user)
@@ -879,7 +898,11 @@ def override_problems(assessment: SccaAssessment) -> dict[str, str]:
     return {}
 
 
-def _apply_due_date(assessment: SccaAssessment, required: bool, cfg=None) -> None:
+def _apply_due_date(
+    assessment: SccaAssessment, required: bool, cfg=None, lenient: bool = False
+) -> None:
+    """`lenient` (a migrated workbook): the renewal date is the standard period after the
+    assessment date unless one was given; none of the custom-date rules."""
     errors = {}
     if required:
         checks = {
@@ -909,6 +932,9 @@ def _apply_due_date(assessment: SccaAssessment, required: bool, cfg=None) -> Non
     months = cfg.renewal_months
     standard = _add_months(assessment.assessment_date, months)
     reason = assessment.assessment_reason
+    if lenient:
+        assessment.due_date = assessment.due_date or standard
+        return
     if not cfg.attr("assessment_reason", reason, "custom_due_date", False):
         assessment.due_date = standard
         return

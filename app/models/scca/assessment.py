@@ -93,6 +93,15 @@ class SccaAssessment(db.Model):
     renewal_of_id: Mapped[int | None] = mapped_column(
         ForeignKey("scca_assessments.id", ondelete="SET NULL"), index=True
     )
+    # Brought in from a signed workbook by Administration > SCCA migration: when, in which
+    # run, and the day it was approved on paper (its steps read "Approved outside BCM Tools").
+    # `record_only`: a workbook of an older form, kept without ratings.
+    migrated_at: Mapped[datetime | None] = mapped_column(DateTime)
+    migration_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("scca_migration_runs.id", ondelete="SET NULL"), index=True
+    )
+    approved_outside_on: Mapped[date | None] = mapped_column(Date)
+    record_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
@@ -335,3 +344,25 @@ class SccaSettings(db.Model):
     )
 
     updated_by = relationship("User")
+
+
+class SccaMigrationRun(db.Model):
+    """One run of Administration > SCCA migration: who, when, and what happened to each
+    workbook (`result`: imported / skipped / failed rows). `undone_at`: the run was reversed."""
+
+    __tablename__ = "scca_migration_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    imported: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    skipped: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    failed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    result: Mapped[list | None] = mapped_column(JSON)
+    # False while workbooks are still being added (the links are saved when it finishes).
+    finished: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime)
+    undone_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+    created_by = relationship("User", foreign_keys=[created_by_id])
+    undone_by = relationship("User", foreign_keys=[undone_by_id])
