@@ -839,6 +839,37 @@ Both reports carry everything on Manage except reviewer and approver comments an
 
 The template is the official workbook, `app/services/scca/reports/templates/scca_tools_v4_2.xlsx`. Every input cell is overwritten (blank when the assessment has no value), so its sample data never leaks into a report. To move to a newer workbook, replace the file and check the cell map in `excel.py`; `tests/scca/test_scca_reports.py` checks that the engine reproduces every cached value in the template and that the workbook's Computation sheet agrees with `calculator.py` for 150 random rating sets.
 
+### Upload Excel and SCCA migration
+
+Both read the SCCA Tools workbook with one reader (`services/scca/imports.py`): the cells the Excel report writes (`reports/excel.py`), read back. A workbook BCM Tools exported reads back to the same SCCA. `read_workbook` saves nothing and lists what it couldn't take as notes with their sheet and cell: an **error** stops a user's upload, a **warning** doesn't (the value is left out or converted, and says so: "4 jam" reads as 4 hours, "soon" is an error). Never taken from a workbook: the CIMBN block (the configuration's), an A3 row's category, RTO, RPO and DR capacity (the linked application's final SCCA's), the scores and category (calculated here), the status and the approvals.
+
+**Upload Excel** (New assessment, and on an open draft in Manage; `scca.create` / the draft's editors):
+
+- `GET /api/scca/imports/template` is the workbook of the active configuration, empty (with `?application_id=`, the header of that application from its latest SCCA). Its `SCCA details` sheet (title and configuration version) marks it as the BCM Tools template.
+- `POST /api/scca/imports/preview` reads a filled workbook: ratings read, the calculated category, each A3 row and whether it can be linked, recovery blocks filled, and `problems`. Refused (`422` on `file`) when it isn't the template of the active configuration, its layout was changed (sheets, the 18 question codes), or it has macros or a password; 10 MB at most.
+- `POST /api/scca/imports` creates the draft with the form's choices (`options`: reason, application or code and name, contributor, due date) through `assessments.create`, so every rule of New assessment holds (reason, access scope, the date within this year). An A3 row that can't be linked (not in the application list, inactive, no final SCCA) is left out and listed.
+- `POST /api/scca/assessments/{id}/import` (and `/import/preview`) replaces an open draft's ratings, interdependencies, recovery values, override and application details; the application, reason, dates and people stay.
+
+**SCCA migration** (Administration > SCCA migration, `scca.migrate`: Administrator and, on a new database, BCM Admin; `services/scca/migration.py`) brings signed workbooks in. A run takes the workbooks and an optional **manifest** (`GET /api/admin/scca-migration/manifest`): one row per workbook with what it doesn't say.
+
+| The workbook lacks | Where it comes from |
+| --- | --- |
+| Application code | Manifest; else the workbook's name when it is exactly one application; else the row is blocked. A code that isn't in the application list creates the application (active) |
+| Reason | Manifest; else New application for the application's first SCCA, then the renewal reason (Annual review) |
+| Renewal date | Manifest; else the configured period after the assessment date |
+| Approval | Manifest `Approved on`: every step with a name on the form reads *Approved outside BCM Tools* on that day; a step without one is skipped. No approved-on day: a draft |
+| Assessor, signers, IT support as users | The user whose name or email is exactly that; else the name is kept as text and the administrator owns a draft |
+| Status | Final when complete (18 ratings and justifications, the required recovery blocks) with an approved-on day; else draft, with the reasons listed |
+| An older form (other questions) | A **record**: no ratings, the manifest's final category, RTO and RPO, the workbook attached (`record_only`) |
+
+`POST .../preview` says what a run would do with each workbook and saves nothing (`state`: ready, blocked, skipped, unreadable; `?format=xlsx` for a report). A run saves the ready ones, each on its own, oldest first, in three passes: applications, SCCAs, then the A3 links (each takes its values from the linked application's final SCCA, which may be in the same run; a link to an application still without one keeps the workbook's values and is listed). `POST .../runs` does it in one call; the page sends it in parts because a proxy limits a request's size: `POST .../runs/start`, `POST .../runs/{id}/files` per workbook, `POST .../runs/{id}/finish`.
+
+A migrated SCCA has `migrated_at`, `migration_run_id` and `approved_outside_on` (migration `f7a3d5c9e2b1`), shows the tag *Migrated*, keeps the workbook as an attachment (`purpose = migration_source`) and prints "Approved outside BCM Tools <date> (signed workbook)" in the reports. A final one sets its application's category, RTO and RPO when it is the application's newest final. Unlike the forms: old assessment dates are allowed, the reason and access scope rules aren't applied, a value that can't be read is left out, no emails are sent (renewal notices follow the usual schedule afterwards). A workbook for an application and assessment date already in BCM Tools is skipped. Logged as `scca.migrated` per SCCA and `scca.migration_run`.
+
+`POST .../runs/{id}/undo` deletes the run's SCCAs, their attachments and the applications it created, and gives each application back the characteristics of its earlier final SCCA: for 7 days, while none of its SCCAs was changed, renewed or gives its values to another SCCA's A3 row.
+
+Not built: mapping an unmatched person or A3 row to another one on the review page (fix the application list or the workbook and review again), and reading the ratings of older forms.
+
 ## RA module
 
 The Risk Assessment Location module reproduces the workbook *HO Risk Assessment Location – Version 2025 – r4* (the Location Risk Profile, LRP, scorecard). A **location** (an office building such as Griya CIMB Niaga 2) is kept once, with its **building profile**: the emergency contacts of Section B and the Location Continuity Plan (LCP) sheets — the units working in the building (Section C) with their business continuity strategy (Section F, same rows), the recovery team and the call tree. The profile is kept up to date on the location and shared by all of its RA cycles. Each RA cycle is an **assessment** of that location for a period (year), with the Location Incident Coordinator (LIC) and Commander (LICOM), the 33-hazard questionnaire of Section D, the gross and residual heat maps, the risk summary and four sign-offs, approved in turn by assigned BCM Tools users (see *Sign-off workflow*).

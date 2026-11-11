@@ -66,6 +66,8 @@ class Signoff:
     on_behalf_by: str | None = None
     excel_box: int | None = None
     skipped: bool = False
+    # A migrated SCCA: the day it was approved on paper, outside BCM Tools.
+    outside_on: date | None = None
 
     @property
     def stamp(self) -> str:
@@ -76,6 +78,8 @@ class Signoff:
             return NOT_REQUIRED
         if self.status not in {"approved", "rejected"} or self.decided_at is None:
             return ""
+        if self.outside_on is not None:
+            return f"Approved outside BCM Tools {self.outside_on:%d-%b-%Y} (signed workbook)"
         local = self.decided_at + WIB_OFFSET  # stored in UTC
         stamp = f"{self.status.capitalize()} {local:%d-%b-%Y %H:%M} WIB (BCM Tools)"
         if self.on_behalf_by:
@@ -217,6 +221,7 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
                 sub_dir=(row.sub_dir or "") if row else "",
                 status=row.status if row else None,
                 decided_at=row.decided_at if row else None,
+                outside_on=assessment.approved_outside_on if row else None,
                 on_behalf_by=(
                     (row.on_behalf_by.display_name or row.on_behalf_by.email)
                     if row and row.on_behalf_by

@@ -240,6 +240,7 @@ def test_menu_follows_permissions(app, client):
         "admin.mail",
         "admin.applications",
         "admin.scca_config",
+        "admin.scca_migration",
         "admin.ra_config",
         "admin.audit",
     ]

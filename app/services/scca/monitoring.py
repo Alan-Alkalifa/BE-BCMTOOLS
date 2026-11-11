@@ -119,6 +119,7 @@ class Sca:
     renewal_of_id: int | None = None
     contributor_id: int | None = None
     in_revision: bool = False
+    migrated: bool = False
 
     @property
     def directorate(self) -> str | None:
@@ -202,6 +203,7 @@ def _load(filters: Filters | None = None) -> list[Sca]:
                 )
                 .exists(),
             ),
+            SccaAssessment.migrated_at.is_not(None),
         )
         .outerjoin(owner, owner.id == SccaAssessment.application_owner_user_id)
         .outerjoin(assessor, assessor.id == SccaAssessment.created_by_id)
@@ -270,6 +272,7 @@ def _sca_ref(row: Sca | None) -> dict | None:
         "ref_no": row.ref_no,
         "status": row.status,
         "in_revision": bool(row.in_revision),
+        "migrated": bool(row.migrated),
         "category": row.category,
         "assessment_date": _iso(row.assessment_date),
         "finalised_at": _iso(row.finalised_at),

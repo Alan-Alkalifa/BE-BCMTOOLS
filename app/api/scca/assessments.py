@@ -8,7 +8,7 @@ from werkzeug.exceptions import Conflict
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import SccaAssessment, SccaFormulaVersion, User
+from ...models import SccaAssessment, SccaAttachment, SccaFormulaVersion, User
 from ...models.scca import CATEGORIES, STATUSES
 from ...schemas.scca.assessment import (
     AnswersIn,
@@ -201,6 +201,7 @@ def _summary(assessment: SccaAssessment) -> dict:
         "is_complete": assessment.calculated_at is not None,
         "status": assessment.status,
         "in_revision": assessment.in_revision,
+        "migrated": assessment.migrated_at is not None,
         "pending_role": assessment.pending_role,
         "pending_step": role_title(assessment.pending_role, assessment) or None,
         "waiting_for_me": access.is_pending_approver(assessment, _current_user()),
@@ -227,6 +228,28 @@ def _interdependency_source(row) -> dict:
                 "finalised_at": _json(source.finalised_at),
                 "final_category": source.final_category,
             }
+            if source is not None
+            else None
+        ),
+    }
+
+
+def _migrated(assessment: SccaAssessment) -> dict | None:
+    """How a migrated SCCA came in (Administration > SCCA migration), else null."""
+    if assessment.migrated_at is None:
+        return None
+    source = db.session.scalars(
+        db.select(SccaAttachment).where(
+            SccaAttachment.assessment_id == assessment.id,
+            SccaAttachment.purpose == "migration_source",
+        )
+    ).first()
+    return {
+        "at": _json(assessment.migrated_at),
+        "approved_outside_on": _json(assessment.approved_outside_on),
+        "record_only": bool(assessment.record_only),
+        "workbook": (
+            {"id": source.id, "filename": source.filename, "size": source.size}
             if source is not None
             else None
         ),
@@ -343,6 +366,7 @@ def _detail(assessment: SccaAssessment) -> dict:
         **_pick(assessment, HEADER_FIELDS),
         **_pick(assessment, APPROVAL_FIELDS),
         "in_revision": assessment.in_revision,
+        "migrated": _migrated(assessment),
         "assessor_user": _person(assessment.created_by),
         "contributor": _person(assessment.contributor),
         "assessment_date": _json(assessment.assessment_date),
