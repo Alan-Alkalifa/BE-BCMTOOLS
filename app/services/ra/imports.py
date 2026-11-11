@@ -1053,6 +1053,10 @@ def run_import(
             )
         if not location.is_active:
             raise ValidationFailed({"location_id": "This location is inactive."})
+        if options.assessment is not None and not location.assessable:
+            raise ValidationFailed(
+                {"location_id": "This location was rejected, so no assessment can be made for it."}
+            )
     elif options.location is None:
         raise ValidationFailed(
             {"location": "Complete the building's details, or choose an existing one."}

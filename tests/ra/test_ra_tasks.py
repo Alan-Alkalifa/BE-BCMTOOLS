@@ -58,7 +58,7 @@ def test_a_new_building_and_incident_wait_on_task_management(ra, mails):
         json={"hazard_code": "H01", "latitude": -6.2, "longitude": 106.8, "radius_m": 1000},
     )  # fmt: skip
     assert incident.status_code == 201, incident.json
-    assert mails[-1]["subject"].startswith("Approve the incident: Incident CR-")
+    assert mails[-1]["subject"].startswith("Approve the disaster: Disaster CR-")
 
     # A BCM user (no approval rights) has no Location tab; an approver sees both on it.
     sign_in(ra, ALAN, roles=("bcm_user",))
@@ -72,7 +72,7 @@ def test_a_new_building_and_incident_wait_on_task_management(ra, mails):
     # The incident comes first: it is urgent.
     first, second = data["items"]
     assert (first["type"], first["module"], first["action"], first["url"]) == (
-        "incident", "location", "declare", f"/crises/{incident.json['id']}"
+        "incident", "location", "declare", f"/disasters/{incident.json['id']}"
     )  # fmt: skip
     assert (second["type"], second["ref"], second["kind"]) == (
         "building", building["code"], "head_office"
@@ -113,14 +113,14 @@ def test_waiting_buildings_and_incidents_are_reminded(ra, mails):
     # Monday 10:00: the incident has waited an hour, the building no working day yet.
     result = reminders.run(MONDAY + timedelta(hours=1))
     assert (result.approvals_reminded, result.approvals_escalated) == (1, 0)
-    assert mails[-1]["subject"].startswith("Reminder: Incident CR-")
+    assert mails[-1]["subject"].startswith("Reminder: Disaster CR-")
     assert reminders.run(MONDAY + timedelta(hours=1, minutes=30)).approvals_reminded == 0
     # Saturday night, outside the window: the incident is still reminded and escalated.
     late = MONDAY + timedelta(days=5, hours=14)
     result = reminders.run(late)
     assert result.skipped == "Outside the sending window."
     assert (result.approvals_reminded, result.approvals_escalated) == (1, 1)
-    escalation = next(m for m in mails if m["subject"].startswith("Escalation: Incident"))
+    escalation = next(m for m in mails if m["subject"].startswith("Escalation: Disaster"))
     assert bcm.email in escalation["to"]
 
     # The building: after 3 working days (Thursday), then every 2, escalated after 7.

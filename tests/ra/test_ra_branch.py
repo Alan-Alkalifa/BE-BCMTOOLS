@@ -138,14 +138,20 @@ def test_branch_formula(ra):
     formula = ra.get("/api/ra/formula?kind=branch").json
     assert (formula["code"], formula["kind"]) == ("branch-2025-r4", "branch")
     assert formula["inputs"] == list(KIND_INPUTS["branch"])
-    assert formula["signoff_roles"] == ["prepared_by", "approved_by", "reviewed_by"]
+    # The building approver signs only an RA of a new branch waiting for approval.
+    assert formula["signoff_roles"] == [
+        "prepared_by",
+        "approved_by",
+        "reviewed_by",
+        "building_approval",
+    ]
     assert formula["categories"][0]["hazards"][2]["short_name"] == "Gempabumi"
     assert formula["matrix"][1] == {"probability": 5, "impact": 2, "level": "High"}
     assert "HIGH" in formula["risk_summary_note_en"]
 
     head_office = ra.get("/api/ra/formula").json
     assert head_office["kind"] == "head_office"
-    assert len(head_office["signoff_roles"]) == 4
+    assert len(head_office["signoff_roles"]) == 5  # with the building approver
     assert ra.get("/api/ra/formula?kind=region").status_code == 422
 
 
@@ -444,7 +450,7 @@ def test_the_location_module_has_its_own_permission(ra):
     menu = {node["code"]: node for node in ra.get("/api/me/menu").json["items"]}
     assert "locations" in menu and "ra" not in menu and "ra_branch" not in menu
     routes = [child["route"] for child in menu["locations"]["children"]]
-    assert routes == ["/locations", "/locations/map", "/crises", "/crises/guidebook"]
+    assert routes == ["/locations", "/locations/map", "/disasters", "/disasters/guidebook"]
     # Every building and branch, the map, incidents and the guidebook read.
     listed = ra.get(f"{LOCATIONS}?kind=all&page=1").json["items"]
     assert {row["id"] for row in listed} == {head_office["location"]["id"], branch["id"]}

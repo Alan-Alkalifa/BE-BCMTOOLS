@@ -204,7 +204,7 @@ def test_bcm_is_emailed_once_about_a_recent_earthquake_near_a_place(ra, mails):
     assert len(mails) == 1
     email = mails[0]
     assert email["to"] == [ALAN["email"]]
-    assert email["subject"] == "Earthquake M5.6 near KCP Bogor Pajajaran: declare an incident?"
+    assert email["subject"] == "Earthquake M5.6 near KCP Bogor Pajajaran: declare a disaster?"
     assert "KCP Bogor Pajajaran (branch), 0,7 km from the epicentre" in email["html"]
     assert "Griya CIMB Niaga 2 (building)" in email["html"]
     assert "Source: BMKG (Badan Meteorologi, Klimatologi, dan Geofisika)" in email["html"]

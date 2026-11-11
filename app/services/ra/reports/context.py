@@ -20,7 +20,7 @@ from ..assessments import evaluate
 from ..calculator import HazardResult, Issue
 from ..formula import load_config
 from ..locations import snapshot_rows
-from ..texts import role_label, steps, text
+from ..texts import role_label, steps_when, text
 
 WIB_OFFSET = timedelta(hours=7)
 
@@ -211,6 +211,18 @@ def day_text(value: date | datetime | None) -> str:
     return f"{value:%d-%b-%Y}" if value else ""
 
 
+def _building_pending(assessment) -> bool:
+    """The building approver signs this RA (as signoff.building_pending): kept from Submit, or
+    for a draft while its building is new and waiting for approval."""
+    if assessment.status != "draft":
+        return bool(getattr(assessment, "building_pending", False))
+    location = assessment.location
+    return (
+        getattr(location, "approval_status", None) == "pending"
+        and getattr(location, "approval_action", None) != "deactivate"
+    )
+
+
 def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> ReportData:
     version = assessment.formula_version
     kind = version.kind
@@ -247,7 +259,7 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
     current = assessment.current_signoff_role if assessment.status == "in_signoff" else None
     rows_by_role = {row.role: row for row in assessment.signoffs}
     signoffs = []
-    for step in steps(version):
+    for step in steps_when(version, _building_pending(assessment)):
         role, heading, title = step.code, step.label, step.title
         row = rows_by_role.get(role)
         signoffs.append(

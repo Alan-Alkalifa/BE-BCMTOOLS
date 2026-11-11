@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from ...extensions import db
 from ...models import RaFormulaVersion
-from ...models.ra import KIND_SIGNOFF_ROLES, SIGNER_MODES
+from ...models.ra import BUILDING_PENDING_STEP, KIND_SIGNOFF_ROLES, SIGNER_MODES, STEP_CONDITIONS
 
 # Each default sign-off step's label (the heading of the sign-off box) and title (who signs it).
 DEFAULT_ROLES: dict[str, dict[str, tuple[str, str]]] = {
@@ -99,6 +99,9 @@ def texts(version: RaFormulaVersion) -> dict[str, str | None]:
 
 # The LIC prepares the RA and the LICOM reviews it (both picked on the Details tab).
 DEFAULT_MODES = {"prepared_by": "lic", "reviewed_by": "licom"}
+# The extra step of an RA on a new building waiting for approval: after the workbook's steps,
+# signed by BCM's default signer (or whoever the assessor picks). Not on the Excel report.
+PENDING_STEP = ("Building approved by", "Building approver (the building waits for approval)")
 
 
 @dataclass(frozen=True)
@@ -112,6 +115,8 @@ class Step:
     signer_mode: str = "chosen"
     signer_roles: tuple[str, ...] = ()
     report_box: int | None = None
+    # always, or building_pending: only on an RA whose building is new and waiting for approval.
+    condition: str = "always"
 
     def view(self) -> dict:
         return {
@@ -124,21 +129,36 @@ class Step:
             "signer_mode": self.signer_mode,
             "signer_roles": list(self.signer_roles),
             "report_box": self.report_box,
+            "condition": self.condition,
         }
 
 
 def default_steps(kind: str) -> list[Step]:
-    """The workbook's steps: every step required, one per sign-off box in order."""
+    """The workbook's steps: every step required, one per sign-off box in order, then the
+    building approver, who signs only while the building is new and waiting for approval."""
     return [
-        Step(
-            code=code,
-            label=DEFAULT_ROLES[kind][code][0],
-            title=DEFAULT_ROLES[kind][code][1],
-            signer_mode=DEFAULT_MODES.get(code, "chosen"),
-            report_box=index,
-        )
-        for index, code in enumerate(KIND_SIGNOFF_ROLES[kind], start=1)
+        *(
+            Step(
+                code=code,
+                label=DEFAULT_ROLES[kind][code][0],
+                title=DEFAULT_ROLES[kind][code][1],
+                signer_mode=DEFAULT_MODES.get(code, "chosen"),
+                report_box=index,
+            )
+            for index, code in enumerate(KIND_SIGNOFF_ROLES[kind], start=1)
+        ),
+        pending_step(),
     ]
+
+
+def pending_step() -> Step:
+    return Step(
+        code=BUILDING_PENDING_STEP,
+        label=PENDING_STEP[0],
+        title=PENDING_STEP[1],
+        signer_mode="default",
+        condition="building_pending",
+    )
 
 
 def _step(row: dict) -> Step:
@@ -152,6 +172,7 @@ def _step(row: dict) -> Step:
         signer_mode=mode if mode in SIGNER_MODES else "chosen",
         signer_roles=tuple(row.get("signer_roles") or ()),
         report_box=int(box) if box else None,
+        condition=row.get("condition") if row.get("condition") in STEP_CONDITIONS else "always",
     )
 
 
@@ -161,6 +182,17 @@ def steps(version: RaFormulaVersion) -> list[Step]:
     if not stored:
         return default_steps(version.kind)
     return [_step(row) for row in stored if row.get("code")]
+
+
+def steps_when(version: RaFormulaVersion, building_pending: bool) -> list[Step]:
+    """The steps that sign an RA: the building_pending steps only when its building is new and
+    waiting for approval."""
+    return [row for row in steps(version) if row.condition == "always" or building_pending]
+
+
+def has_pending_step(version: RaFormulaVersion) -> bool:
+    """An RA on a building waiting for approval can be submitted: a step signs for it."""
+    return any(row.condition == "building_pending" for row in steps(version))
 
 
 def step(version: RaFormulaVersion, code: str | None) -> Step | None:

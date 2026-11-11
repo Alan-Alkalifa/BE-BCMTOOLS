@@ -61,7 +61,7 @@ class CrisisCloseIn(Schema):
 
 
 class DecisionIn(Schema):
-    """Approving a building or an incident someone else asked for; the note is optional."""
+    """Approving a building or a disaster someone else asked for; the note is optional."""
 
     note: Long | None = None
 

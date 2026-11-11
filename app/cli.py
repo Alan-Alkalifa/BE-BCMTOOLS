@@ -328,7 +328,7 @@ def ra_group():
 @ra_group.command(
     "run-reminders",
     help="Send the RA sign-off reminders, escalations and renewal notices, and the reminders "
-    "for buildings and incidents waiting for approval, that are due. Safe to run often (every "
+    "for buildings and disasters waiting for approval, that are due. Safe to run often (every "
     "30 minutes): nothing is sent twice.",
 )
 @click.option("--now", "now_text", default=None, help="Pretend it is this UTC time (testing).")
@@ -356,7 +356,7 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
 @ra_group.command(
     "seed-demo",
     help="Create ten demo buildings and branches (DEMO ...), one per RA use case: renewals, "
-    "sign-off waiting and escalated, returned, drafts, approvals of buildings and incidents. "
+    "sign-off waiting and escalated, returned, drafts, approvals of buildings and disasters. "
     "Each has its Organization (two head office directorates, OTAAI and CEBB, and the "
     "branches' Network directorate); the demo users get HR profiles with directorate heads, "
     "and an example D-3 access rule is added. SIGNER is the user who sees the Approval cases "
@@ -381,7 +381,7 @@ def ra_seed_demo(signer: str, reset: bool, password: str):
         removed = demo.reset()
         click.echo(
             f"Removed {removed['locations']} demo places, {removed['assessments']} RAs, "
-            f"{removed['incidents']} incidents and {removed['rules']} demo access rule(s)."
+            f"{removed['incidents']} disasters and {removed['rules']} demo access rule(s)."
         )
     try:
         result = demo.seed(signer.strip().lower(), password or None)
@@ -395,7 +395,7 @@ def ra_seed_demo(signer: str, reset: bool, password: str):
 
 @ra_group.command(
     "reset-demo",
-    help="Delete the DEMO buildings and branches, their RAs and incidents, and the demo "
+    help="Delete the DEMO buildings and branches, their RAs and disasters, and the demo "
     "access rule.",
 )
 def ra_reset_demo():
@@ -406,7 +406,7 @@ def ra_reset_demo():
     removed = demo.reset()
     click.echo(
         f"Removed {removed['locations']} demo places, {removed['assessments']} RAs, "
-        f"{removed['incidents']} incidents and {removed['rules']} demo access rule(s)."
+        f"{removed['incidents']} disasters and {removed['rules']} demo access rule(s)."
     )
 
 
@@ -432,7 +432,7 @@ def ra_seed_buildings(reset: bool):
         click.echo(f"  {location.code}  {location.name}")
 
 
-@ra_group.command("reset-buildings", help="Delete the DUMMY buildings and their RAs and incidents.")
+@ra_group.command("reset-buildings", help="Delete the DUMMY buildings and their RAs and disasters.")
 def ra_reset_buildings():
     from .services.ra import sample_buildings
 

@@ -5,7 +5,14 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
-from ...models.ra import CRITICAL_RATINGS, GUIDE_SCALES, KINDS, MTD_BANDS, SIGNER_MODES
+from ...models.ra import (
+    CRITICAL_RATINGS,
+    GUIDE_SCALES,
+    KINDS,
+    MTD_BANDS,
+    SIGNER_MODES,
+    STEP_CONDITIONS,
+)
 from ..scca.assessment import EmailText
 from .assessment import StepCode
 from .types import Long, Name, Schema, text
@@ -86,6 +93,9 @@ class StepIn(Schema):
     signer_mode: Literal[SIGNER_MODES] = "chosen"
     signer_roles: list[text(64)] = Field(default_factory=list, max_length=20)
     report_box: int | None = Field(default=None, ge=1, le=4)
+    # always, or building_pending: signs only an RA whose building is new and waiting for
+    # approval (such an RA can be submitted only when its version has one).
+    condition: Literal[STEP_CONDITIONS] = "always"
 
 
 class StepsIn(Schema):
@@ -132,6 +142,6 @@ class SettingsIn(Schema):
     overdue_repeat_days: int = Field(ge=1, le=365)
     window_start_hour: int = Field(ge=0, le=23)
     window_end_hour: int = Field(ge=1, le=24)
-    # A declared incident waiting for approval (any hour): remind every N hours, escalate after M.
+    # A declared disaster waiting for approval (any hour): remind every N hours, escalate after M.
     incident_reminder_hours: int = Field(default=1, ge=1, le=24)
     incident_escalate_hours: int = Field(default=4, ge=1, le=72)

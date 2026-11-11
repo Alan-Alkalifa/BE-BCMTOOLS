@@ -72,12 +72,25 @@ def test_steps_are_checked(admin):
         "steps.1.signer_mode": "The LIC signs one step only."
     }
     assert "steps.0.code" in errors([{**STEPS[0], "code": "Prepared By"}])
+    assert errors([{**STEPS[1], "condition": "building_pending"}]) == {
+        "steps": "Keep at least one step that always signs."
+    }
+    assert "steps.0.condition" in errors([{**STEPS[1], "condition": "sometimes"}])
     # RA Branch has three boxes on its report.
     branch = draft(admin, kind="branch")["code"]
     response = admin.put(
         f"{VERSIONS}/{branch}/steps?kind=branch", json={"steps": [{**STEPS[1], "report_box": 4}]}
     )
     assert response.json["details"] == {"steps.0.report_box": "The report has 3 sign-off boxes."}
+
+    # The building approver: a step that signs only while the building waits for approval.
+    approver = step(
+        "building_check", "Checked by", "Building approver", condition="building_pending"
+    )
+    saved = admin.put(url, json={"steps": [*STEPS, approver]})
+    assert saved.status_code == 200, saved.json
+    assert saved.json["signoff_steps"][-1]["condition"] == "building_pending"
+    assert saved.json["signoff_steps"][0]["condition"] == "always"
 
     saved = admin.put(url, json={"steps": STEPS})
     assert saved.status_code == 200, saved.json

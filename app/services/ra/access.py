@@ -12,17 +12,17 @@ Head office (RA) and branches (RA Branch) are granted separately:
   location's annual review (like scca.monitor). Without it, Monitoring shows the RAs the user
   takes part in and what their access scope opens (services/ra/scope.py).
 
-The Location module (Buildings, the building map, incidents, the incident guidebook) has its
+The Location module (Buildings, the building map, disasters, the disaster guidebook) has its
 own permission, so it can be given to anyone:
 
 - location.access: see the Location menu and read every building and branch, the map, the
-  incidents and the guidebook. Without it, RA (RA Branch) access still opens the buildings
+  disasters and the guidebook. Without it, RA (RA Branch) access still opens the buildings
   (branches) of its side read-only, for the RA pages that link there, but not the menu.
 
-- ra.manage or ra_branch.manage: edit the incident guidebook, delete an incident.
-- ra.crisis.declare: declare, update and close incidents on the building map.
+- ra.manage or ra_branch.manage: edit the disaster guidebook, delete a disaster.
+- ra.crisis.declare: declare, update and close disasters on the building map.
 - ra.location.approve: approve or reject a new building, a building's deactivation and a
-  declared incident, when someone else asked for it (four-eyes, like the configuration).
+  declared disaster, when someone else asked for it (four-eyes, like the configuration).
 """
 
 ACCESS = "ra.access"

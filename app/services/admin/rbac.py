@@ -48,8 +48,13 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "location.access": (
         "location",
-        "See the Location menu: every building and branch, the building map, incidents and the"
-        " incident guidebook (read only; adding and editing need RA edit rights)",
+        "See the Location menu: every building and branch, the building map, disasters and the"
+        " disaster guidebook (read only; adding and editing need RA edit rights)",
+    ),
+    "location.master": (
+        "location",
+        "See Administration > Master building: every building and branch (adding and editing"
+        " need RA edit rights)",
     ),
     "ra.access": (
         "ra",
@@ -63,7 +68,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "ra.manage": (
         "ra",
         "RA (head office): delete any building or assessment, change a signer, approve on a"
-        " signer's behalf, return or reopen an RA; edit the incident guidebook",
+        " signer's behalf, return or reopen an RA; edit the disaster guidebook",
     ),
     "ra_branch.access": (
         "ra",
@@ -76,7 +81,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "ra_branch.manage": (
         "ra",
         "RA Branch: delete any branch or assessment, change a signer, approve on a signer's"
-        " behalf, return or reopen an RA; edit the incident guidebook",
+        " behalf, return or reopen an RA; edit the disaster guidebook",
     ),
     "ra.monitor": (
         "ra",
@@ -88,10 +93,10 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "RA Branch: see every RA in Monitoring and work on any branch's annual review (without"
         " it, Monitoring shows the RAs you take part in and your access scope)",
     ),
-    "ra.crisis.declare": ("ra", "Declare, update and close incidents on the building map"),
+    "ra.crisis.declare": ("ra", "Declare, update and close disasters on the building map"),
     "ra.location.approve": (
         "ra",
-        "Approve or reject new buildings, building deactivations and declared incidents"
+        "Approve or reject new buildings, building deactivations and declared disasters"
         " requested by someone else",
     ),
     "ra.config.view": (
@@ -123,6 +128,7 @@ ADMINISTRATOR = "administrator"
 RA_GRANTS: dict[str, tuple[str, ...]] = {
     "bcm_admin": (
         "location.access",
+        "location.master",
         "ra.access",
         "ra.edit",
         "ra.manage",
@@ -169,8 +175,8 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ),
     "bcm_admin": (
         "BCM Admin",
-        "Works on every SCCA and RA: monitoring, the approval board, the settings, incidents and"
-        " the incident guidebook.",
+        "Works on every SCCA and RA: monitoring, the approval board, the settings, disasters and"
+        " the disaster guidebook.",
         (
             "scca.access",
             "scca.create",
@@ -191,7 +197,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     "bcm_management": (
         "BCM Management",
         "Watches every SCCA in Monitoring and opens SCCAs and RAs read-only; declares and closes"
-        " incidents.",
+        " disasters.",
         (
             "scca.access",
             "scca.view_all",
@@ -316,18 +322,18 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     ),
     (
         "locations.crises",
-        "Incidents",
+        "Disasters",
         "i-lucide-siren",
-        "/crises",
+        "/disasters",
         "locations",
         30,
         "location.access",
     ),
     (
         "locations.guidebook",
-        "Incident guidebook",
+        "Disaster guidebook",
         "i-lucide-book-marked",
-        "/crises/guidebook",
+        "/disasters/guidebook",
         "locations",
         40,
         "location.access",
@@ -373,6 +379,16 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "admin",
         50,
         "admin.audit.view",
+    ),
+    # The master of buildings and branches (for now the Buildings register, in Administration).
+    (
+        "admin.buildings",
+        "Master building",
+        "i-lucide-building",
+        "/admin/buildings",
+        "admin",
+        45,
+        "location.master",
     ),
     (
         "admin.applications",

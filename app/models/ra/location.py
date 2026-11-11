@@ -16,8 +16,11 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
+    and_,
     func,
+    or_,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ...extensions import db
@@ -47,6 +50,8 @@ class RaLocation(db.Model):
     city: Mapped[str | None] = mapped_column(String(255))
     district: Mapped[str | None] = mapped_column(String(255))
     zip_code: Mapped[str | None] = mapped_column(String(16))
+    # How many people the building can hold on site (Buildings: On-site Capacity).
+    onsite_capacity: Mapped[int | None] = mapped_column(Integer)
     # A branch's place in the Network organisation (the region directory, RaNetworkUnit):
     # directorate, region (the Sub Directorate) and area (the Group).
     directorate: Mapped[str | None] = mapped_column(String(255), index=True)
@@ -96,6 +101,40 @@ class RaLocation(db.Model):
     # Soft delete: a deleted building is kept (with its ID) but hidden everywhere.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+    @hybrid_property
+    def in_service(self) -> bool:
+        """Active and approved as a building. A new building waiting for approval and a
+        rejected one count as inactive; a building whose deactivation waits for approval is
+        still active. Inactive places are on the building map, but no disaster or earthquake
+        affects them."""
+        return bool(self.is_active) and (
+            self.approval_status == "approved" or self.approval_action == "deactivate"
+        )
+
+    @in_service.inplace.expression
+    @classmethod
+    def _in_service_expression(cls):
+        # COALESCE, so that NOT in_service is true (not NULL) for a building without an action.
+        return and_(
+            cls.is_active.is_(True),
+            or_(
+                cls.approval_status == "approved",
+                func.coalesce(cls.approval_action, "") == "deactivate",
+            ),
+        )
+
+    @hybrid_property
+    def assessable(self) -> bool:
+        """A new RA can be made for it: active and not rejected. A new building waiting for
+        approval can have one (it signs with the building approver); an inactive or rejected
+        building can't."""
+        return bool(self.is_active) and self.approval_status != "rejected"
+
+    @assessable.inplace.expression
+    @classmethod
+    def _assessable_expression(cls):
+        return and_(cls.is_active.is_(True), cls.approval_status != "rejected")
 
     created_by = relationship("User", foreign_keys=[created_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])

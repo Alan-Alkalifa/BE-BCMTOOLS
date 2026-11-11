@@ -51,8 +51,26 @@ def _now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+def building_pending(assessment: RaAssessment) -> bool:
+    """The RA's building is new and waiting for approval: its version's building_pending steps
+    sign too. A draft follows the building as it is now; at Submit this is kept on the RA
+    (`building_pending`) until the RA is returned."""
+    if assessment.status != "draft":
+        return bool(assessment.building_pending)
+    location = assessment.location
+    return location is not None and is_new_and_waiting(location)
+
+
+def is_new_and_waiting(location) -> bool:
+    return location.approval_status == "pending" and location.approval_action != "deactivate"
+
+
 def steps_of(assessment: RaAssessment) -> list[texts.Step]:
-    return texts.steps(assessment.formula_version)
+    """The steps that sign this RA, in order. While a new RA is built (no building attached
+    yet) every step of its version, so its signers can be filled in."""
+    if assessment.status == "draft" and assessment.location is None:
+        return texts.steps(assessment.formula_version)
+    return texts.steps_when(assessment.formula_version, building_pending(assessment))
 
 
 def roles_of(assessment: RaAssessment) -> tuple[str, ...]:
@@ -211,16 +229,8 @@ def submit(assessment: RaAssessment, complete: bool, user: User | None) -> None:
     errors = {}
     if not complete:
         errors["status"] = "Rate every hazard without open issues before submitting."
-    location = assessment.location
-    if location is not None and not (
-        location.approval_status == "approved" or location.approval_action == "deactivate"
-    ):
-        noun = "branch" if location.kind == "branch" else "building"
-        errors["location_id"] = (
-            f"The {noun} is waiting for approval. Submit this RA once someone approves it."
-            if location.approval_status == "pending"
-            else f"The {noun} was rejected. Fix it and submit it for approval first."
-        )
+    if problem := location_problem(assessment):
+        errors["location_id"] = problem
     steps = steps_of(assessment)
     errors.update(signers.apply_fixed(assessment, steps, assessment.formula_version.kind))
     for step in steps:
@@ -235,6 +245,7 @@ def submit(assessment: RaAssessment, complete: bool, user: User | None) -> None:
 
     for row in assessment.signoffs:
         _clear_approval(row)
+    assessment.building_pending = building_pending(assessment)
     assessment.status = "in_signoff"
     assessment.current_signoff_role = order[0]
     assessment.submitted_at = _now()
@@ -246,6 +257,23 @@ def submit(assessment: RaAssessment, complete: bool, user: User | None) -> None:
     _event(assessment, "submitted", None, user, None)
     activity.record("assessment_submitted", user, assessment, next_step=order[0])
     db.session.commit()
+
+
+def location_problem(assessment: RaAssessment) -> str | None:
+    """Why the RA's building stops it being submitted: inactive, rejected, or new and waiting
+    for approval when the RA's version has no step for that (RA configuration > Sign-off
+    steps). None when it may be submitted."""
+    location = assessment.location
+    if location is None:
+        return None
+    noun = "branch" if location.kind == "branch" else "building"
+    if not location.is_active:
+        return f"The {noun} is inactive, so this RA can't be submitted."
+    if location.approval_status == "rejected":
+        return f"The {noun} was rejected. Fix it and submit it for approval first."
+    if is_new_and_waiting(location) and not texts.has_pending_step(assessment.formula_version):
+        return f"The {noun} is waiting for approval. Submit this RA once someone approves it."
+    return None
 
 
 def can_approve(assessment: RaAssessment, user: User | None, permissions=None) -> bool:

@@ -35,6 +35,12 @@ KIND_SIGNOFF_ROLES = {
 # - lic / licom: the location incident coordinator / commander picked on the Details tab.
 SIGNER_MODES = ("chosen", "default", "fixed", "lic", "licom")
 TEAM_SIGNER_MODES = {"lic": "lic_user", "licom": "licom_user"}
+# When a step signs: always, or only on an RA whose building is new and waiting for approval
+# (building_pending). Such an RA can be submitted only when its version has one of these steps;
+# the step then signs too (decided at Submit, kept until the RA is returned).
+STEP_CONDITIONS = ("always", "building_pending")
+# The step the workbook's defaults add for a building waiting for approval.
+BUILDING_PENDING_STEP = "building_approval"
 # The sign-off boxes on the front sheet of each workbook (the Excel report): 4 and 3.
 REPORT_BOXES = {"head_office": 4, "branch": 3}
 # Configuration versions (RA configuration): one active per kind, at most one draft per kind,
@@ -46,7 +52,7 @@ CRITICAL_RATINGS = ("Critical", "Very Important", "Important", "Necessary", "Oth
 MTD_BANDS = ("0-4 hours", "4-12 hours", "12-24 hours", "24-48 hours", "> 48 hours")
 REF_PREFIXES = {"head_office": "RA", "branch": "RAB"}
 # Why an RA is made (like SCCA's assessment reason). Annual review renews the building's last
-# final RA; New building is its first RA. ("After an incident" was dropped on 28 Oct 2026; its
+# final RA; New building is its first RA. ("After a disaster" was dropped on 28 Oct 2026; its
 # RAs became Structural change, migration c8e4a2f6d1b3.)
 REASONS = {
     "annual_review": "Annual review",
@@ -96,7 +102,7 @@ CALL_TREE_FIELDS = ("level", "caller", "contact_name", "division", "mobile", "ho
 
 # Crisis events on the location map. A crisis is a hazard (H01-H33, the codes both workbooks
 # share) happening at a point, affecting every pinned location within its radius.
-# A declared incident waits for approval (pending) until someone else approves it (open) or
+# A declared disaster waits for approval (pending) until someone else approves it (open) or
 # rejects it (rejected).
 CRISIS_STATUSES = ("pending", "open", "closed", "rejected")
 # A building's approval: a new building and a deactivation wait for someone else's approval.

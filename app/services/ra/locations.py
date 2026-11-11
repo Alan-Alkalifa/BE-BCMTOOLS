@@ -40,9 +40,13 @@ def location_query(
     region: str | None = None,
     approval: str | None = None,
     province: str | None = None,
+    in_service: bool | None = None,
+    assessable: bool | None = None,
 ):
     """Locations of one kind (None: head office buildings and branches together), not deleted.
-    `approval`: pending (waiting for approval), rejected or approved."""
+    `approval`: pending (waiting for approval), rejected or approved. `in_service`: active and
+    approved (True), or inactive, waiting for approval as a new building or rejected (False);
+    `active` is the building's own switch only (the pickers)."""
     query = db.select(RaLocation).where(RaLocation.deleted_at.is_(None))
     if kind:
         query = query.where(RaLocation.kind == kind)
@@ -64,11 +68,15 @@ def location_query(
         query = query.where(RaLocation.approval_status == approval)
     if province:
         query = query.where(RaLocation.province == province)
+    if in_service is not None:
+        query = query.where(RaLocation.in_service if in_service else ~RaLocation.in_service)
+    if assessable is not None:
+        query = query.where(RaLocation.assessable if assessable else ~RaLocation.assessable)
     return query
 
 
 # The Buildings register's sortable columns (`sort`), newest change first by default.
-SORTS = ("updated_at", "name", "code", "kind", "province", "assessments")
+SORTS = ("updated_at", "name", "code", "kind", "province", "city", "district", "assessments")
 DEFAULT_SORT = ("updated_at", "desc")
 
 
@@ -95,21 +103,25 @@ def list_locations(
     region: str | None = None,
     approval: str | None = None,
     province: str | None = None,
+    in_service: bool | None = None,
     sort: str | None = None,
     direction: str | None = None,
+    assessable: bool | None = None,
 ) -> list[RaLocation]:
-    query = location_query(kind, q, active, region, approval, province)
+    query = location_query(kind, q, active, region, approval, province, in_service, assessable)
     return list(db.session.scalars(_ordered(query, sort, direction)))
 
 
 def page_locations(
     kind, q, active, region, approval, province, page: int, per_page: int,
-    sort: str | None = None, direction: str | None = None,
+    sort: str | None = None, direction: str | None = None, in_service: bool | None = None,
+    assessable: bool | None = None,
 ):  # fmt: skip
     if sort not in SORTS:
         sort, direction = DEFAULT_SORT
+    query = location_query(kind, q, active, region, approval, province, in_service, assessable)
     return db.paginate(
-        _ordered(location_query(kind, q, active, region, approval, province), sort, direction),
+        _ordered(query, sort, direction),
         page=page,
         per_page=per_page,
         max_per_page=100,

@@ -486,7 +486,12 @@ def step_averages(filters: Filters, now: datetime | None = None) -> list[RaStepA
 
     version = active_version(filters.kind)
     # The steps of the active version, then any other step that was approved in the period.
-    order = [step.code for step in texts.steps(version)] if version else []
+    # The building approver (building_pending) only when it approved something in the period.
+    order = (
+        [step.code for step in texts.steps(version) if step.condition == "always"]
+        if version
+        else []
+    )
     order += [role for role in durations if role not in order]
     return [
         RaStepAverage(

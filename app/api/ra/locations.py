@@ -39,8 +39,14 @@ from .common import (
 def ra_list_locations():
     """Locations of a kind (`kind=all`: buildings and branches together). With `page`, one
     page of them; without it, all of them (for the pickers). `approval=pending` lists the
-    ones waiting for approval (also rejected / approved); `province` keeps one province."""
+    ones waiting for approval (also rejected / approved); `province` keeps one province.
+    `in_service=true` keeps the active, approved ones; `in_service=false` the inactive ones,
+    with the new buildings waiting for approval and the rejected ones (the register's status
+    filter). `active` is the building's own switch only. `assessable=true` keeps the ones a new
+    RA can be made for: active and not rejected (New assessment's picker)."""
     active = request.args.get("active")
+    assessable = request.args.get("assessable")
+    in_service = request.args.get("in_service")
     approval = request.args.get("approval", "").strip() or None
     if approval is not None and approval not in LOCATION_APPROVAL_STATUSES:
         allowed = ", ".join(LOCATION_APPROVAL_STATUSES)
@@ -53,6 +59,12 @@ def ra_list_locations():
         "region": request.args.get("region", "").strip() or None,
         "approval": approval,
         "province": request.args.get("province", "").strip() or None,
+        "in_service": (
+            None if in_service in (None, "") else in_service.lower() in ("1", "true", "yes")
+        ),
+        "assessable": (
+            None if assessable in (None, "") else assessable.lower() in ("1", "true", "yes")
+        ),
     }
     # The register sorts by a column (`sort`, `dir`); the newest change first by default.
     sort = request.args.get("sort") or None

@@ -93,13 +93,27 @@ def test_formula_carries_the_texts_and_role_titles(ra):
         "signer_mode": "lic",
         "signer_roles": [],
         "report_box": 1,
+        "condition": "always",
     }
     assert [row["signer_mode"] for row in data["signoff_steps"]] == [
         "lic",
         "chosen",
         "licom",
         "chosen",
+        "default",
     ]
+    # The building approver signs only an RA of a new building waiting for approval.
+    assert data["signoff_steps"][-1] == {
+        "code": "building_approval",
+        "role": "building_approval",
+        "label": "Building approved by",
+        "title": "Building approver (the building waits for approval)",
+        "mandatory": True,
+        "signer_mode": "default",
+        "signer_roles": [],
+        "report_box": None,
+        "condition": "building_pending",
+    }
     assert data["hazard_intro"].startswith("Identify all threats relevant to the location.")
     assert data["signoff_statement_en"].startswith("I declare that the Risk Assessment")
     assert "risk_summary_note" not in data and "signoff_statement" not in data
@@ -109,6 +123,7 @@ def test_formula_carries_the_texts_and_role_titles(ra):
         "BOSM",
         "Branch Manager (BM)",
         "NRSOH",
+        "Building approver (the building waits for approval)",
     ]
     assert ra.get("/api/ra/formula?version=nope").status_code == 404
 

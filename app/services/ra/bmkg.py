@@ -17,9 +17,9 @@ the others still count.
 
 When a relevant earthquake has an active building or branch with a map pin within the alert
 radius (`bmkg_alert_radius_km`, 100 km by default) and happened in the last 24 hours, the users
-who may declare incidents (`ra.crisis.declare`) are emailed once, with the places, the distances
-and a link to the building map, where an incident can be declared from it. Nothing is declared
-automatically: the incident still waits for someone else's approval.
+who may declare disasters (`ra.crisis.declare`) are emailed once, with the places, the distances
+and a link to the building map, where a disaster can be declared from it. Nothing is declared
+automatically: the disaster still waits for someone else's approval.
 
 BMKG must be credited as the data source wherever the data is shown (`SOURCE`).
 """
@@ -328,7 +328,7 @@ def poll(feeder: Feeder | None = None, at: datetime | None = None) -> PollResult
 
 
 def recipients() -> list[User]:
-    """Who may declare an incident (`ra.crisis.declare`)."""
+    """Who may declare a disaster (`ra.crisis.declare`)."""
     return list(
         db.session.scalars(
             db.select(User).where(User.id.in_(rbac.users_with(DECLARE)), User.is_active)
@@ -352,7 +352,7 @@ def title(row: RaEarthquake, found: list[Nearby]) -> str:
 
 
 def alert(row: RaEarthquake, found: list[Nearby], at: datetime | None = None) -> bool:
-    """Email the users who may declare incidents, once per earthquake."""
+    """Email the users who may declare disasters, once per earthquake."""
     base = current_app.config["PUBLIC_BASE_URL"]
     lines = [
         f"<b>Magnitude:</b> {row.magnitude}",
@@ -371,7 +371,7 @@ def alert(row: RaEarthquake, found: list[Nearby], at: datetime | None = None) ->
     body = mail.layout(
         title(row, found),
         "<p>BMKG reports an earthquake near your buildings or branches. If they are affected,"
-        " declare an incident from it on the building map: it waits for someone else's"
+        " declare a disaster from it on the building map: it waits for someone else's"
         " approval, as usual.</p>"
         f"<p>{'<br>'.join(line for line in lines if line)}</p>"
         f"<p><b>Within {admin_config.settings().bmkg_alert_radius_km} km:</b></p>"
@@ -385,7 +385,7 @@ def alert(row: RaEarthquake, found: list[Nearby], at: datetime | None = None) ->
     sent = False
     if to:
         try:
-            sent = bool(mail.send(to, f"{title(row, found)}: declare an incident?", body))
+            sent = bool(mail.send(to, f"{title(row, found)}: declare a disaster?", body))
         except Exception as error:  # noqa: BLE001 (never block the run)
             logger.warning("Could not send the earthquake email to %s: %s", to, error)
     row.alerted_at = at or now()

@@ -12,9 +12,9 @@ Scheduler).
   approved.
 - A returned RA its assessor hasn't accepted yet (Need revision) reminds the assessor once each
   working day, from the working day after the return, until they accept it.
-- Buildings and incidents waiting for approval remind their approvers (approvals.py, Task
-  Management): buildings like a sign-off step, incidents every few hours at any hour.
-- Emails go out on weekdays inside the sending window (WIB), except incident reminders. Every
+- Buildings and disasters waiting for approval remind their approvers (approvals.py, Task
+  Management): buildings like a sign-off step, disasters every few hours at any hour.
+- Emails go out on weekdays inside the sending window (WIB), except disaster reminders. Every
   send is recorded (on the sign-off step or the waiting record, or as an `ra_notices` row), so
   running the command twice sends nothing new.
 """
@@ -64,7 +64,7 @@ def run(now: datetime | None = None, *, ignore_window: bool = False) -> RunResul
     if not config.reminders_enabled:
         result.skipped = "Reminders are off in RA configuration."
         return result
-    # Waiting buildings and incidents: incidents at any hour, buildings inside the window.
+    # Waiting buildings and disasters: disasters at any hour, buildings inside the window.
     waiting = approvals.run(config, now, ignore_window=ignore_window)
     result.approvals_reminded, result.approvals_escalated = waiting.reminded, waiting.escalated
     if not ignore_window and not in_window(now, config.window_start_hour, config.window_end_hour):

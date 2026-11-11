@@ -447,6 +447,8 @@ def set_steps(version: RaFormulaVersion, data: StepsIn, actor: User | None):
         errors["steps"] = "Put one step in each report box."
     if not data.steps[-1].mandatory:
         errors[f"steps.{len(data.steps) - 1}.mandatory"] = "The last step is always required."
+    if all(step.condition == "building_pending" for step in data.steps):
+        errors["steps"] = "Keep at least one step that always signs."
     known = set(db.session.scalars(db.select(Role.code)))
     most = REPORT_BOXES[version.kind]
     seen_team: set[str] = set()
@@ -473,6 +475,7 @@ def set_steps(version: RaFormulaVersion, data: StepsIn, actor: User | None):
             "signer_mode": step.signer_mode,
             "signer_roles": list(dict.fromkeys(step.signer_roles)),
             "report_box": step.report_box,
+            "condition": step.condition,
         }
         for step in data.steps
     ]
