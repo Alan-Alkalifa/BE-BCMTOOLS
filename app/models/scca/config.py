@@ -156,10 +156,11 @@ class SccaRecoveryStandard(db.Model):
     rto_from_h: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
     rto_to_h: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
     uptime_min_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 3))
-    # What the CIMBN recovery architecture standard block of an SCCA is filled with (read-only on
-    # the Recovery tab): HA and DR type are codes of the version's `ha` and `dr_type` lists, DR
-    # capacity a percentage. Empty: not set in the configuration.
+    # What the CIMBN recovery architecture standard block of an SCCA is (read-only on the
+    # Recovery tab): RPO, HA and DR type are codes of the version's `rpo`, `ha` and `dr_type`
+    # lists, DR capacity a percentage. Empty: not set in the configuration.
     ha: Mapped[str | None] = mapped_column(String(64))
+    rpo: Mapped[str | None] = mapped_column(String(32))
     dr_capacity: Mapped[str | None] = mapped_column(String(32))
     dr_type: Mapped[str | None] = mapped_column(String(32))
 

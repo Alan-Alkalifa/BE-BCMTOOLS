@@ -609,7 +609,12 @@ def _create(ctx: Context, header: dict, **children) -> SccaAssessment:
     data = AssessmentCreate(**header, **children)
     # The history predates the access scope: seeded as BCM would (the reason rules still hold).
     row = assessments.create(
-        data, version, assessor, [*_perms(assessor), "scca.view_all"], check_date=False
+        data,
+        version,
+        assessor,
+        [*_perms(assessor), "scca.view_all"],
+        check_date=False,
+        require_final_links=False,
     )
     if row.application is not None and row.application.application_code.startswith(PREFIX):
         short = row.application.application_code.removeprefix(PREFIX)

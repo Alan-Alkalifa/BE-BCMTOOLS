@@ -6,6 +6,7 @@ from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.scca.scca_seed import (
     SAMPLE_RATINGS,
     add_application,
+    finalise_linked,
     give_final,
     interdependency,
     open_scope,
@@ -311,6 +312,7 @@ def test_interdependencies_are_replaced(signed_in):
         interdependency("downstream", "Data Warehouse"),
         interdependency("upstream", "ESB", criticality_category="Critical"),
     ]
+    finalise_linked(*items)
     body = signed_in.put(url, json={"interdependencies": items}).json
     assert [(i["direction"], i["seq"], i["system_name"]) for i in body["interdependencies"]] == [
         ("upstream", 1, "Core Banking"),
@@ -485,7 +487,8 @@ def test_recovery_values_match_frontend_fields(signed_in):
     assert kinds["current_it"]["instance_type"] == "Different"
     assert kinds["current_it"]["mtd"] is None
     assert kinds["current_it"]["dr_type"] is None
-    assert kinds["cimbn_standard"]["dr_type"] == "Warm DR"
+    # The CIMBN block is the configured standard (no DR type in the seeded one), not what was sent.
+    assert kinds["cimbn_standard"]["dr_type"] is None
     assert kinds["cimbn_standard"]["instance_type"] is None
     assert kinds["final"]["ha"] == "Active - Active"
     assert kinds["final"]["dr_capacity"] == "50% - 50%"
@@ -526,20 +529,11 @@ def test_interdependency_gaps_use_committed_rto(signed_in):
     draft = create(signed_in)
     url = f"/api/scca/assessments/{draft['id']}"
     signed_in.put(url, json={"recovery_values": [{"kind": "current_it", "rto": "6"}]})
-    body = signed_in.put(
-        f"{url}/interdependencies",
-        json={
-            "interdependencies": [
-                interdependency(
-                    "upstream",
-                    "Core Banking",
-                    criticality_category="Critical",
-                    rto="12",
-                    dependency="Full",
-                )
-            ]
-        },
-    ).json
+    item = interdependency(
+        "upstream", "Core Banking", criticality_category="Critical", rto="12", dependency="Full"
+    )
+    finalise_linked(item)
+    body = signed_in.put(f"{url}/interdependencies", json={"interdependencies": [item]}).json
     gaps = body["interdependencies"][0]["gaps"]
     assert "RTO 12 h is longer than the committed RTO of 6 h." in gaps
 
@@ -654,8 +648,26 @@ def test_an_interdependency_takes_its_values_from_the_current_final_scca(signed_
     db.session.commit()
     again = signed_in.get(f"/api/scca/assessments/{draft['id']}").json["interdependencies"][0]
     assert again["criticality_category"] == "Very Important"
-    # An application without a final SCCA keeps what the assessor entered.
+    # Only an application with a final SCCA can be added.
     plain = interdependency("downstream", "Data Warehouse", criticality_category="Important")
-    body = signed_in.put(url, json={"interdependencies": [plain]}).json
-    assert body["interdependencies"][0]["criticality_category"] == "Important"
-    assert body["interdependencies"][0]["source"] is None
+    refused = signed_in.put(url, json={"interdependencies": [sent, plain]})
+    assert refused.status_code == 422
+    assert refused.json["details"] == {
+        "interdependencies.1.application_id": "DWH has no final SCCA yet. Only an application "
+        "with a final SCCA can be added."
+    }
+    # One listed before the rule (no final SCCA) stays, with what the assessor entered.
+    warehouse = db.session.scalars(
+        db.select(Application).where(Application.application_code == "DWH")
+    ).one()
+    stored = db.session.get(SccaAssessment, draft["id"])
+    stored.interdependencies.append(
+        SccaInterdependency(
+            direction="downstream", seq=1, application_id=warehouse.id, system_name="DWH"
+        )
+    )
+    db.session.commit()
+    body = signed_in.put(url, json={"interdependencies": [sent, plain]}).json
+    kept = body["interdependencies"][1]
+    assert (kept["system_name"], kept["criticality_category"]) == ("Data Warehouse", "Important")
+    assert kept["source"] is None

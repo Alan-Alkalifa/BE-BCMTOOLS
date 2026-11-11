@@ -6,7 +6,7 @@ from app.extensions import db
 from app.models import AuditEvent
 from app.models.scca import SIGNOFF_ROLES
 from tests.conftest import ALAN, RINA, sign_in
-from tests.scca.scca_seed import interdependency
+from tests.scca.scca_seed import finalise_linked, interdependency
 from tests.scca.test_scca_approval import (  # noqa: F401
     ANSWERS,
     as_signer,
@@ -69,14 +69,14 @@ def test_every_write_is_logged_with_what_changed(signed_in):
     signed_in.put(url(draft, "answers"), json={"answers": lower})
     ratings = events(draft["id"])[-1]
     assert ratings.event == "scca.ratings_saved"
-    assert ratings.detail["sections"] == ["rating"]
+    # The new category's standard replaces the CIMBN recovery block.
+    assert ratings.detail["sections"] == ["rating", "recovery"]
     assert ratings.detail["category_from"] == draft["result"]["final_category"]
     assert ratings.detail["category_to"] != ratings.detail["category_from"]
 
-    signed_in.put(
-        url(draft, "interdependencies"),
-        json={"interdependencies": [interdependency("upstream", "Payment Gateway")]},
-    )
+    link = interdependency("upstream", "Payment Gateway")
+    finalise_linked(link)
+    signed_in.put(url(draft, "interdependencies"), json={"interdependencies": [link]})
     assert events(draft["id"])[-1].event == "scca.interdependencies_saved"
 
 

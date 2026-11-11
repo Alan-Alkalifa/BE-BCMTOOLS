@@ -489,14 +489,15 @@ def test_the_cimbn_block_follows_the_configured_standard(signed_in):
 
     version = active_version()
     critical = next(row for row in version.recovery_standards if row.category == "Critical")
-    critical.ha, critical.dr_capacity, critical.dr_type = "Yes (Prod)", "50", "Hot DR"
+    critical.rpo, critical.ha = "LST", "Yes (Prod)"
+    critical.dr_capacity, critical.dr_type = "50", "Hot DR"
     db.session.commit()
 
     draft = create(signed_in)  # the sample rates Critical
     cimbn = next(row for row in draft["recovery_values"] if row["kind"] == "cimbn_standard")
     assert (cimbn["availability_sla"], cimbn["rto"]) == ("99.5", "2")
     assert (cimbn["ha"], cimbn["dr_capacity"], cimbn["dr_type"]) == ("Yes (Prod)", "50", "Hot DR")
-    assert cimbn["rpo"] == "LST"  # the assessor's
+    assert cimbn["rpo"] == "LST"
 
     sent = [
         {**row, "dr_type": "Cold DR", "dr_capacity": "10", "rpo": "LDB"}
@@ -506,4 +507,17 @@ def test_the_cimbn_block_follows_the_configured_standard(signed_in):
     ]
     saved = signed_in.put(url(draft), json={"recovery_values": sent}).json
     cimbn = next(row for row in saved["recovery_values"] if row["kind"] == "cimbn_standard")
-    assert (cimbn["dr_type"], cimbn["dr_capacity"], cimbn["rpo"]) == ("Hot DR", "50", "LDB")
+    # Read-only: what a client sends is replaced, every field.
+    assert (cimbn["dr_type"], cimbn["dr_capacity"], cimbn["rpo"]) == ("Hot DR", "50", "LST")
+
+    # A value the standard doesn't set is empty, and doesn't hold up the submit: the block
+    # isn't the assessor's to fill in.
+    critical.dr_type = None
+    db.session.commit()
+    saved = signed_in.put(url(draft), json={"recovery_values": sent}).json
+    cimbn = next(row for row in saved["recovery_values"] if row["kind"] == "cimbn_standard")
+    assert cimbn["dr_type"] is None
+    from app.models import SccaAssessment
+    from app.services.scca.approval import recovery_missing
+
+    assert recovery_missing(db.session.get(SccaAssessment, draft["id"])) == []

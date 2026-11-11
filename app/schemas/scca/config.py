@@ -113,6 +113,7 @@ class StandardIn(Schema):
     ha: Medium | None = None
     dr_capacity: float | None = Field(default=None, ge=0, le=100)
     dr_type: Medium | None = None
+    rpo: Medium | None = None
 
 
 class FormulaIn(Schema):

@@ -294,6 +294,7 @@ def payload(version: SccaFormulaVersion) -> dict:
                 "ha": s.ha,
                 "dr_capacity": _num(s.dr_capacity) if s.dr_capacity else None,
                 "dr_type": s.dr_type,
+                "rpo": s.rpo,
             }
             for s in version.recovery_standards
         ],

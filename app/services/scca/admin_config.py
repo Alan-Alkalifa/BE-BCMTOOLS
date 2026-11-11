@@ -223,6 +223,7 @@ def copy_version(source: SccaFormulaVersion, code: str, name: str) -> SccaFormul
             ha=s.ha,
             dr_capacity=s.dr_capacity,
             dr_type=s.dr_type,
+            rpo=s.rpo,
         )
         for s in source.recovery_standards
     ]
@@ -505,14 +506,14 @@ def set_formula(version: SccaFormulaVersion, data: FormulaIn, actor: User | None
             errors["recovery_standards"] = "One standard per category."
         lists = {
             name: {item.code for item in version.list_items if item.list == name}
-            for name in ("ha", "dr_type")
+            for name in ("rpo", "ha", "dr_type")
         }
         for index, s in enumerate(data.recovery_standards):
             for low, high in (("mtd_from_h", "mtd_to_h"), ("rto_from_h", "rto_to_h")):
                 a, b = getattr(s, low), getattr(s, high)
                 if a is not None and b is not None and a > b:
                     errors[f"recovery_standards.{index}.{high}"] = "Must not be below 'from'."
-            for field, label in (("ha", "HA (Prod / DR)"), ("dr_type", "DR type")):
+            for field, label in (("rpo", "RPO"), ("ha", "HA (Prod / DR)"), ("dr_type", "DR type")):
                 value = getattr(s, field)
                 if value and value not in lists[field]:
                     errors[f"recovery_standards.{index}.{field}"] = (
@@ -565,6 +566,7 @@ def set_formula(version: SccaFormulaVersion, data: FormulaIn, actor: User | None
                 ha=s.ha or None,
                 dr_capacity=_percent_text(s.dr_capacity),
                 dr_type=s.dr_type or None,
+                rpo=s.rpo or None,
             )
             for s in sorted(data.recovery_standards, key=lambda s: order[s.category])
         ]
