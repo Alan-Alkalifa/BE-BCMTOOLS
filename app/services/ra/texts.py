@@ -52,6 +52,11 @@ DEFAULTS: dict[str, dict[str, str]] = {
             "2. Any preventive actions being planned.\n"
             "3. Insurance coverage for possible losses."
         ),
+        "building_pending_note_en": (
+            "This building is waiting for approval, so this assessment must be signed by the"
+            " Building approver first, before the other signers. Their signature also approves"
+            " the building, which then becomes active."
+        ),
     },
     "branch": {
         "type_description": "The branch that is assessed each RA cycle.",
@@ -72,6 +77,11 @@ DEFAULTS: dict[str, dict[str, str]] = {
             "2. Any preventive actions being planned.\n"
             "3. Insurance coverage for possible losses."
         ),
+        "building_pending_note_en": (
+            "This branch is waiting for approval, so this assessment must be signed by the"
+            " Building approver first, before the other signers. Their signature also approves"
+            " the branch, which then becomes active."
+        ),
     },
 }
 # The texts BCM edits on the Statements and notes tab, in the order shown there. All English:
@@ -82,6 +92,7 @@ TEXT_FIELDS = (
     "hazard_intro",
     "signoff_statement_en",
     "risk_summary_note_en",
+    "building_pending_note_en",
 )
 
 
@@ -99,7 +110,7 @@ def texts(version: RaFormulaVersion) -> dict[str, str | None]:
 
 # The LIC prepares the RA and the LICOM reviews it (both picked on the Details tab).
 DEFAULT_MODES = {"prepared_by": "lic", "reviewed_by": "licom"}
-# The extra step of an RA on a new building waiting for approval: after the workbook's steps,
+# The extra step of an RA on a new building waiting for approval: before the workbook's steps,
 # signed by BCM's default signer (or whoever the assessor picks). Not on the Excel report.
 PENDING_STEP = ("Building approved by", "Building approver (the building waits for approval)")
 
@@ -134,9 +145,11 @@ class Step:
 
 
 def default_steps(kind: str) -> list[Step]:
-    """The workbook's steps: every step required, one per sign-off box in order, then the
-    building approver, who signs only while the building is new and waiting for approval."""
+    """The building approver, who signs first and only while the building is new and waiting
+    for approval, then the workbook's steps: every step required, one per sign-off box in
+    order."""
     return [
+        pending_step(),
         *(
             Step(
                 code=code,
@@ -147,7 +160,6 @@ def default_steps(kind: str) -> list[Step]:
             )
             for index, code in enumerate(KIND_SIGNOFF_ROLES[kind], start=1)
         ),
-        pending_step(),
     ]
 
 
@@ -176,12 +188,18 @@ def _step(row: dict) -> Step:
     )
 
 
+def pending_first(rows: list) -> list:
+    """The building_pending steps always sign first, before the steps that always sign; each
+    group keeps its order."""
+    return sorted(rows, key=lambda row: row.condition != "building_pending")
+
+
 def steps(version: RaFormulaVersion) -> list[Step]:
     """The version's sign-off steps in approval order (the defaults when none are stored)."""
     stored = version.signoff_steps
     if not stored:
         return default_steps(version.kind)
-    return [_step(row) for row in stored if row.get("code")]
+    return pending_first([_step(row) for row in stored if row.get("code")])
 
 
 def steps_when(version: RaFormulaVersion, building_pending: bool) -> list[Step]:

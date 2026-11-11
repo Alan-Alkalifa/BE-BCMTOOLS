@@ -214,7 +214,7 @@ def test_import_creates_the_building_its_profile_and_a_draft_ra(ra):
     )  # fmt: skip
     assert response.status_code == 201, response.json
     body = response.json
-    assert body["location"]["created"] is True and body["location"]["code"] == "RA-HQ-0001"
+    assert body["location"]["created"] is True and body["location"]["code"] == "HO-0001"
     assert body["saved"] == {"contacts": 8, "occupants": 39, "recovery_team": 25, "call_tree": 39}
     assert body["ratings"] == 33 and body["warnings"]
 

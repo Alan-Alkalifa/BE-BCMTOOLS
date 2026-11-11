@@ -42,7 +42,7 @@ class RaLocation(db.Model):
         String(16), default="head_office", server_default="head_office", index=True
     )
     name: Mapped[str] = mapped_column(String(255))
-    # The building's permanent ID: RA-HQ-0001… (head office) or RA-BR-0001… (branch), numbered
+    # The building's permanent ID: HO-0001… (head office) or BR-0001… (branch), numbered
     # per kind in order of creation; never changed or reused (services/ra/locations.py).
     code: Mapped[str | None] = mapped_column(String(16))
     address: Mapped[str | None] = mapped_column(Text)

@@ -142,7 +142,7 @@ def provinces(kind: str | None) -> list[str]:
 
 
 def next_code(kind: str) -> str:
-    """The next building ID of `kind`: RA-HQ-0001, RA-HQ-0002, … (RA-BR-… for branches). A
+    """The next building ID of `kind`: HO-0001, HO-0002, … (BR-… for branches). A
     counter per kind keeps the last number given, so a deleted building's ID is never reused."""
     counter = db.session.scalars(
         db.select(RaLocationCounter).filter_by(kind=kind).with_for_update()
@@ -284,7 +284,12 @@ def approve(
     location: RaLocation, note: str | None, user: User | None, permissions=None
 ) -> RaLocation:
     _check_decider(location, user, permissions)
-    _audit(location, "ra.building_approved", user, note=note)
+    _approved(location, note, user)
+    return _save(location, user)
+
+
+def _approved(location: RaLocation, note: str | None, user: User | None, **extra) -> None:
+    _audit(location, "ra.building_approved", user, note=note, **extra)
     if location.approval_action == "deactivate":
         location.is_active = False
     location.approval_status = "approved"
@@ -292,7 +297,18 @@ def approve(
     location.decided_by = user
     location.decided_at = _now()
     location.decision_note = note
-    return _save(location, user)
+    location.updated_by = user
+
+
+def approve_by_signoff(location: RaLocation, user: User | None, note: str, **extra) -> bool:
+    """The RA's building approver signed: a new building still waiting for approval is
+    approved by that signature (and becomes active). The caller commits. Returns whether it
+    was approved."""
+    if location.approval_status != "pending" or location.approval_action == "deactivate":
+        return False
+    location.is_active = True
+    _approved(location, note, user, **extra)
+    return True
 
 
 def reject(location: RaLocation, note: str, user: User | None, permissions=None) -> RaLocation:

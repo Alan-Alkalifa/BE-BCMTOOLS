@@ -48,6 +48,8 @@ class RaFormulaVersion(db.Model):
     signoff_statement_en: Mapped[str | None] = mapped_column(Text)
     risk_summary_note: Mapped[str | None] = mapped_column(Text)
     risk_summary_note_en: Mapped[str | None] = mapped_column(Text)
+    # The card on an RA the building approver signs first (its building waits for approval).
+    building_pending_note_en: Mapped[str | None] = mapped_column(Text)
     hazard_intro: Mapped[str | None] = mapped_column(Text)
     type_description: Mapped[str | None] = mapped_column(Text)
     # The sign-off steps in approval order (services/ra/texts.py): [{"code", "label", "title",

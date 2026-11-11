@@ -2860,7 +2860,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, additionalProperties: false, properties: { type_description: { type: string, nullable: true }, hazard_intro: { type: string, nullable: true }, instructions: { type: string, nullable: true }, signoff_statement: { type: string, nullable: true }, signoff_statement_en: { type: string, nullable: true }, risk_summary_note: { type: string, nullable: true }, risk_summary_note_en: { type: string, nullable: true } } }
+            schema: { type: object, additionalProperties: false, properties: { type_description: { type: string, nullable: true }, hazard_intro: { type: string, nullable: true }, instructions: { type: string, nullable: true }, signoff_statement: { type: string, nullable: true }, signoff_statement_en: { type: string, nullable: true }, risk_summary_note: { type: string, nullable: true }, risk_summary_note_en: { type: string, nullable: true }, building_pending_note_en: { type: string, nullable: true } } }
       responses:
         "200":
           description: OK.
@@ -5163,7 +5163,7 @@ paths:
         - $ref: "#/components/parameters/RaKind"
         - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
-        - { name: q, in: query, description: "Building name or ID (RA-HQ-0001), region or address.", schema: { type: string } }
+        - { name: q, in: query, description: "Building name or ID (HO-0001), region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - { name: directorate, in: query, description: "The location's Directorate (GET /api/ra/monitoring/org-values).", schema: { type: string } }
         - { name: sub_directorate, in: query, schema: { type: string } }
@@ -5206,7 +5206,7 @@ paths:
         - $ref: "#/components/parameters/RaKind"
         - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
-        - { name: q, in: query, description: "Building name or ID (RA-HQ-0001), region or address.", schema: { type: string } }
+        - { name: q, in: query, description: "Building name or ID (HO-0001), region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - { name: directorate, in: query, description: "The location's Directorate (GET /api/ra/monitoring/org-values).", schema: { type: string } }
         - { name: sub_directorate, in: query, schema: { type: string } }
@@ -5250,7 +5250,7 @@ paths:
         - $ref: "#/components/parameters/RaKind"
         - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
-        - { name: q, in: query, description: "Building name or ID (RA-HQ-0001), region or address.", schema: { type: string } }
+        - { name: q, in: query, description: "Building name or ID (HO-0001), region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - { name: directorate, in: query, description: "The location's Directorate (GET /api/ra/monitoring/org-values).", schema: { type: string } }
         - { name: sub_directorate, in: query, schema: { type: string } }
@@ -6448,7 +6448,7 @@ components:
           type: string
           enum: [always, building_pending]
           default: always
-          description: "When the step signs. `building_pending`: only an RA whose building is new and waiting for approval (the default steps end with such a step, the building approver). Without one, that RA can't be submitted until the building is approved. At least one step must always sign."
+          description: "When the step signs. `building_pending`: only an RA whose building is new and waiting for approval (the default steps start with such a step, the building approver). These steps always sign first, before the steps that always sign, whatever order they are sent in. Without one, that RA can't be submitted until the building is approved. At least one step must always sign."
     RaSignerStep:
       type: object
       properties:
@@ -7024,6 +7024,7 @@ components:
         signoff_statement_en: { type: string, nullable: true, description: The statement in English. }
         risk_summary_note: { type: string, nullable: true }
         risk_summary_note_en: { type: string, nullable: true, description: The CIM note in English. }
+        building_pending_note_en: { type: string, nullable: true, description: "The text of the card on an RA the building approver signs first (its building waits for approval). Edited on RA configuration > Statements and notes; empty uses the default." }
         hazard_intro: { type: string, nullable: true, description: Shown above the hazards table. }
         type_description: { type: string, nullable: true, description: Describes the building type on Building Data Entry. }
         categories:

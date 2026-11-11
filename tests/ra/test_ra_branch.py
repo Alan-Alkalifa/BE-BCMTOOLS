@@ -138,12 +138,12 @@ def test_branch_formula(ra):
     formula = ra.get("/api/ra/formula?kind=branch").json
     assert (formula["code"], formula["kind"]) == ("branch-2025-r4", "branch")
     assert formula["inputs"] == list(KIND_INPUTS["branch"])
-    # The building approver signs only an RA of a new branch waiting for approval.
+    # The building approver signs first, and only an RA of a new branch waiting for approval.
     assert formula["signoff_roles"] == [
+        "building_approval",
         "prepared_by",
         "approved_by",
         "reviewed_by",
-        "building_approval",
     ]
     assert formula["categories"][0]["hazards"][2]["short_name"] == "Gempabumi"
     assert formula["matrix"][1] == {"probability": 5, "impact": 2, "level": "High"}
@@ -474,21 +474,21 @@ def test_the_location_module_has_its_own_permission(ra):
 
 
 def test_buildings_get_a_permanent_id_per_kind(ra):
-    """RA-HQ-0001… for head office buildings, RA-BR-0001… for branches; never reused."""
+    """HO-0001… for head office buildings, BR-0001… for branches; never reused."""
     first = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara A"}).json
     second = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara B"}).json
     branch = ra.post(LOCATIONS, json=BRANCH).json
     assert (first["code"], second["code"], branch["code"]) == (
-        "RA-HQ-0001",
-        "RA-HQ-0002",
-        "RA-BR-0001",
+        "HO-0001",
+        "HO-0002",
+        "BR-0001",
     )
     # A deleted building's ID is not given again.
     assert ra.delete(f"{LOCATIONS}/{second['id']}").status_code == 204
     third = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara C"}).json
-    assert third["code"] == "RA-HQ-0003"
+    assert third["code"] == "HO-0003"
     # Search finds a building by its ID.
-    found = ra.get(f"{LOCATIONS}?kind=all&q=RA-BR-0001&page=1").json["items"]
+    found = ra.get(f"{LOCATIONS}?kind=all&q=BR-0001&page=1").json["items"]
     assert [row["name"] for row in found] == [BRANCH["name"]]
 
 
@@ -505,9 +505,9 @@ def test_deleted_buildings_are_kept_but_hidden(ra):
     assert ra.get("/api/ra/map").json["places"] == []
     again = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara A"})
     assert again.status_code == 201
-    assert (first["code"], again.json["code"]) == ("RA-HQ-0001", "RA-HQ-0002")
+    assert (first["code"], again.json["code"]) == ("HO-0001", "HO-0002")
     audit = db.session.scalars(db.select(AuditEvent).filter_by(event="ra.building_deleted")).one()
-    assert audit.detail["code"] == "RA-HQ-0001"
+    assert audit.detail["code"] == "HO-0001"
 
 
 def test_the_register_sorts_by_a_column(ra):

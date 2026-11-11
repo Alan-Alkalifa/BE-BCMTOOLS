@@ -441,15 +441,35 @@ def _record_approval(assessment, row: RaSignoff, user: User | None, comment) -> 
     row.signed_on = now.date()
     row.approved_by = user
     row.comment = comment
+    _approve_building(assessment, row, user)
     return now
 
 
+def _approve_building(assessment: RaAssessment, row: RaSignoff, user: User | None) -> None:
+    """The building approver's signature (a step that signs while the building waits for
+    approval) approves the new building too, if it is still waiting."""
+    step = texts.step(assessment.formula_version, row.role)
+    if step is None or step.condition != "building_pending" or assessment.location is None:
+        return
+    from .locations import approve_by_signoff
+
+    approve_by_signoff(
+        assessment.location,
+        user,
+        f"Approved by signing {assessment.ref_no or 'the RA'}: {step.label}.",
+        assessment_id=assessment.id,
+    )
+
+
 def _advance(assessment: RaAssessment, now: datetime) -> None:
-    """The next step with a signer is up; after the last one the assessment is approved."""
-    order = roles_of(assessment)
-    current = assessment.current_signoff_role
-    later = order[order.index(current) + 1 :] if current in order else ()
-    following = [code for code in later if _signed(assessment, code)]
+    """The first step in order with a signer that hasn't approved yet is up (an RA submitted
+    before the building approver moved first still gets that signature); after the last one
+    the assessment is approved."""
+    following = [
+        code
+        for code in roles_of(assessment)
+        if _signed(assessment, code) and signoff(assessment, code).approved_at is None
+    ]
     if following:
         assessment.current_signoff_role = following[0]
     else:

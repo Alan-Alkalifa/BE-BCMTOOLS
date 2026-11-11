@@ -355,8 +355,11 @@ def _signoff_row(assessment: RaAssessment, now: datetime) -> SignoffRow:
         and event.created_at >= assessment.submitted_at
     ]  # fmt: skip
     since = max(starts) if starts else assessment.submitted_at
-    order = signoff.signing_order(assessment)
-    later = list(order[order.index(role) + 1 :]) if role in order else []
+    # Still to sign after the waiting step: every step with a signer that hasn't approved yet.
+    approved = {row.role for row in assessment.signoffs if row.approved_at is not None}
+    later = [
+        code for code in signoff.signing_order(assessment) if code != role and code not in approved
+    ]
 
     working_days_waiting = working_days_between(since, now)
     working_days_in_signoff = working_days_between(assessment.submitted_at, now)

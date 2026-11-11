@@ -445,8 +445,12 @@ def set_steps(version: RaFormulaVersion, data: StepsIn, actor: User | None):
     boxes = [step.report_box for step in data.steps if step.report_box is not None]
     if len(set(boxes)) != len(boxes):
         errors["steps"] = "Put one step in each report box."
-    if not data.steps[-1].mandatory:
-        errors[f"steps.{len(data.steps) - 1}.mandatory"] = "The last step is always required."
+    # The building_pending steps always sign first (texts.pending_first), so the last step is
+    # the last one that always signs.
+    ordered = texts.pending_first(list(data.steps))
+    if not ordered[-1].mandatory:
+        last = next(i for i, step in enumerate(data.steps) if step is ordered[-1])
+        errors[f"steps.{last}.mandatory"] = "The last step is always required."
     if all(step.condition == "building_pending" for step in data.steps):
         errors["steps"] = "Keep at least one step that always signs."
     known = set(db.session.scalars(db.select(Role.code)))
@@ -477,7 +481,7 @@ def set_steps(version: RaFormulaVersion, data: StepsIn, actor: User | None):
             "report_box": step.report_box,
             "condition": step.condition,
         }
-        for step in data.steps
+        for step in ordered
     ]
     version.signoff_steps = stored
     if texts.roles(version) != before:

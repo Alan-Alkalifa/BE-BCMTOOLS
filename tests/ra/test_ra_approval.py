@@ -5,12 +5,20 @@ Administrator and BCM admin (ra.manage) may also decide on their own requests.""
 import pytest
 
 from app.extensions import db
-from app.models import AuditEvent, RaFormulaVersion
+from app.models import AuditEvent, RaAssessment, RaFormulaVersion
 from app.services.ra import texts
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import ADDRESS, seed_ra_formula
 from tests.ra.test_ra_api import ASSESSMENTS, team, user_id
-from tests.ra.test_ra_signoff import act, assign, complete_assessment, ho_signers
+from tests.ra.test_ra_signoff import (
+    BUDI,
+    DEWI,
+    act,
+    as_user,
+    assign,
+    complete_assessment,
+    ho_signers,
+)
 
 LOCATIONS = "/api/ra/locations"
 
@@ -55,7 +63,7 @@ def test_a_new_building_waits_for_someone_elses_approval(ra):
     assessment = complete_assessment(ra, location_id=building["id"])
     assert assessment["location_approved"] is True
     assert assessment["building_pending"] is True
-    assert assessment["signoff_step_codes"][-1] == "building_approval"
+    assert assessment["signoff_step_codes"][0] == "building_approval"
     assign(ra, assessment, ho_signers())
 
     # A BCM user can't approve; BCM management (Rina) can.
@@ -219,7 +227,7 @@ def test_an_inactive_or_rejected_building_gets_no_new_assessment(ra):
 
 def test_a_waiting_building_adds_the_building_approver(ra):
     """Submitted while its building is new and waiting for approval, an RA is signed by the
-    building approver too, after the other steps, even once the building is approved."""
+    building approver too, first, even once the building is approved."""
     building = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara Baru"}).json
     assessment = complete_assessment(ra, location_id=building["id"])
     assign(ra, assessment, ho_signers())
@@ -237,12 +245,59 @@ def test_a_waiting_building_adds_the_building_approver(ra):
     submitted = ra.get(f"/api/ra/assessments/{assessment['id']}").json
     assert submitted["building_pending"] is True
     assert submitted["signoff_step_codes"] == [
+        "building_approval",
         "prepared_by",
         "acknowledged_by_unit",
         "reviewed_by",
         "acknowledged_by_bcm",
-        "building_approval",
     ]
+    assert submitted["current_signoff_role"] == "building_approval"
+    # The building approver signs first, then the others in order.
+    assert act(as_user(ra, RINA), assessment, "approve").status_code == 200
+    after = ra.get(f"/api/ra/assessments/{assessment['id']}").json
+    assert after["current_signoff_role"] == "prepared_by"
+
+
+def test_the_building_approvers_signature_approves_the_building(ra):
+    """Signing the RA's building approver step approves the new building too: it becomes
+    approved and active, with who signed as its decider."""
+    building = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara Baru"}).json
+    assert (building["approval"]["status"], building["in_service"]) == ("pending", False)
+    assessment = complete_assessment(ra, location_id=building["id"])
+    assign(ra, assessment, {**ho_signers(), "building_approval": user_id(RINA)})
+    assert act(ra, assessment, "submit").status_code == 200
+    assert act(as_user(ra, RINA), assessment, "approve").status_code == 200
+
+    approved = ra.get(f"{LOCATIONS}/{building['id']}").json
+    assert approved["approval"]["status"] == "approved"
+    assert approved["approval"]["decided_by"] == RINA["name"]
+    assert approved["approval"]["note"].endswith(": Building approved by.")
+    assert (approved["is_active"], approved["in_service"]) == (True, True)
+    event = db.session.scalars(
+        db.select(AuditEvent).where(AuditEvent.event == "ra.building_approved")
+    ).one()
+    assert event.detail["assessment_id"] == assessment["id"]
+    # The RA goes on with the other signers; the step still applies (kept from Submit).
+    after = ra.get(f"/api/ra/assessments/{assessment['id']}").json
+    assert (after["building_pending"], after["current_signoff_role"]) == (True, "prepared_by")
+
+
+def test_an_ra_submitted_before_the_move_still_gets_the_building_approver(ra):
+    """An RA submitted while the building approver signed last (waiting at a later step) still
+    gets that signature: the next step is always the first one that hasn't approved yet."""
+    building = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara Baru"}).json
+    assessment = complete_assessment(ra, location_id=building["id"])
+    assign(ra, assessment, {**ho_signers(), "building_approval": user_id(RINA)})
+    assert act(ra, assessment, "submit").status_code == 200
+    row = db.session.get(RaAssessment, assessment["id"])
+    row.current_signoff_role = "prepared_by"  # the old order: the building approver last
+    db.session.commit()
+    assert act(as_user(ra, ALAN), assessment, "approve").status_code == 200
+    waiting = ra.get(f"/api/ra/assessments/{assessment['id']}").json
+    assert waiting["current_signoff_role"] == "building_approval"
+    for person in (RINA, RINA, BUDI, DEWI):
+        assert act(as_user(ra, person), assessment, "approve").status_code == 200
+    assert ra.get(f"/api/ra/assessments/{assessment['id']}").json["status"] == "approved"
 
 
 def test_without_a_building_approver_step_a_waiting_building_cant_submit(ra):
