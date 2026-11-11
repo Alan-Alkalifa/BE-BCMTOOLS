@@ -220,6 +220,9 @@ def copy_version(source: SccaFormulaVersion, code: str, name: str) -> SccaFormul
             rto_from_h=s.rto_from_h,
             rto_to_h=s.rto_to_h,
             uptime_min_pct=s.uptime_min_pct,
+            ha=s.ha,
+            dr_capacity=s.dr_capacity,
+            dr_type=s.dr_type,
         )
         for s in source.recovery_standards
     ]
@@ -500,11 +503,21 @@ def set_formula(version: SccaFormulaVersion, data: FormulaIn, actor: User | None
         categories = [s.category for s in data.recovery_standards]
         if sorted(categories) != sorted(CATEGORIES):
             errors["recovery_standards"] = "One standard per category."
+        lists = {
+            name: {item.code for item in version.list_items if item.list == name}
+            for name in ("ha", "dr_type")
+        }
         for index, s in enumerate(data.recovery_standards):
             for low, high in (("mtd_from_h", "mtd_to_h"), ("rto_from_h", "rto_to_h")):
                 a, b = getattr(s, low), getattr(s, high)
                 if a is not None and b is not None and a > b:
                     errors[f"recovery_standards.{index}.{high}"] = "Must not be below 'from'."
+            for field, label in (("ha", "HA (Prod / DR)"), ("dr_type", "DR type")):
+                value = getattr(s, field)
+                if value and value not in lists[field]:
+                    errors[f"recovery_standards.{index}.{field}"] = (
+                        f"Pick a {label} from the version's {label} list."
+                    )
     if errors:
         raise ValidationFailed(errors)
 
@@ -549,6 +562,9 @@ def set_formula(version: SccaFormulaVersion, data: FormulaIn, actor: User | None
                 rto_from_h=dec(s.rto_from_h),
                 rto_to_h=dec(s.rto_to_h),
                 uptime_min_pct=dec(s.uptime_min_pct),
+                ha=s.ha or None,
+                dr_capacity=_percent_text(s.dr_capacity),
+                dr_type=s.dr_type or None,
             )
             for s in sorted(data.recovery_standards, key=lambda s: order[s.category])
         ]
@@ -755,6 +771,14 @@ def impact(version: SccaFormulaVersion, limit: int = 200) -> dict:
         "re_rate": re_rate,
         "items": items,
     }
+
+
+def _percent_text(value: float | None) -> str | None:
+    """A DR capacity as the recovery forms store it: "100", "50", "33.3"."""
+    if value is None:
+        return None
+    number = float(value)
+    return str(int(number)) if number == int(number) else str(round(number, 3))
 
 
 def _flatten(data: dict) -> dict[tuple[str, str], object]:

@@ -502,3 +502,23 @@ def test_only_an_editor_moves_a_draft(signed_in, person):
     publish(signed_in, "V4.3")
     sign_in(signed_in, RINA, roles=["bcm_admin"])
     assert signed_in.post(url(old, "move-version")).status_code == 403
+
+
+def test_the_standard_sets_ha_dr_capacity_and_dr_type_per_category(signed_in):
+    draft = start_draft(signed_in)
+    standards = [dict(s) for s in draft["recovery_standards"]]
+    standards[0].update(ha="Not a choice", dr_capacity=50, dr_type="Hot DR")
+    refused = signed_in.put(f"{BASE}/V4.3/formula", json={"recovery_standards": standards})
+    assert refused.status_code == 422
+    assert "HA (Prod / DR)" in refused.json["details"]["recovery_standards.0.ha"]
+
+    standards[0]["ha"] = "Yes (Prod)"
+    saved = signed_in.put(f"{BASE}/V4.3/formula", json={"recovery_standards": standards}).json
+    critical = next(s for s in saved["recovery_standards"] if s["category"] == "Critical")
+    assert (critical["ha"], critical["dr_capacity"], critical["dr_type"]) == (
+        "Yes (Prod)",
+        50,
+        "Hot DR",
+    )
+    other = next(s for s in saved["recovery_standards"] if s["category"] == "Other")
+    assert other["ha"] is None  # every category is listed, Other included

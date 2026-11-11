@@ -99,10 +99,24 @@ def dr_percent(value: str | None, cfg=None) -> str | None:
 
 
 def characteristics(application: Application, cfg=None) -> dict:
-    """What an interdependency row is filled with when this application is picked: the
-    master's category, RTO and RPO, and the DR capacity of its latest final SCCA."""
+    """What an interdependency row takes when this application is picked: the final category,
+    RTO, RPO and DR capacity of its latest final SCCA (the master's values when it has none)."""
     final = latest_final(application)
     row = _final_row(final)
+    if final is not None:
+        return {
+            "criticality_category": final.final_category or application.category,
+            "rto": (row.rto if row and row.rto else application.rto_hours),
+            "rpo": (row.rpo if row and row.rpo else application.rpo),
+            "dr_capacity": dr_percent(row.dr_capacity if row else None, cfg),
+            "final": {
+                "id": final.id,
+                "ref_no": final.ref_no,
+                "finalised_at": final.finalised_at.isoformat() + "Z"
+                if final.finalised_at
+                else None,
+            },
+        }
     return {
         "criticality_category": application.category,
         "rto": application.rto_hours,

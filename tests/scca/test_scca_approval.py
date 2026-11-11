@@ -220,11 +220,16 @@ def test_reject_returns_to_draft_and_resubmit_starts_again(signed_in, mails):
     assert mails[-1]["to"] == ["alan@example.co.id", "rina@example.co.id"]
     assert "RTO is wrong" in mails[-1]["html"]
 
+    # A rejected draft reads In revision everywhere until it is resubmitted.
+    assert body["in_revision"] is True
     sign_in(signed_in, RINA)
+    listed = signed_in.get("/api/scca/assessments?mine=1&status=draft").json["items"]
+    assert [(row["id"], row["in_revision"]) for row in listed] == [(draft["id"], True)]
     assert signed_in.put(url(draft), json={"country": "Indonesia"}).status_code == 200
     again = signed_in.post(url(draft, "submit")).json
     assert again["pending_role"] == "system_user_lead"
     assert {s["status"] for s in again["signoffs"]} == {"pending"}
+    assert again["in_revision"] is False
 
 
 def test_there_is_no_recall_once_submitted(signed_in, mails):
@@ -476,3 +481,29 @@ def test_submit_needs_every_justification_country_vendor_and_contributor(signed_
         },
     )
     assert missing.json["details"] == {"country": "Required.", "vendor_name": "Required."}
+
+
+def test_the_cimbn_block_follows_the_configured_standard(signed_in):
+    from app.extensions import db
+    from app.services.scca.formula import active_version
+
+    version = active_version()
+    critical = next(row for row in version.recovery_standards if row.category == "Critical")
+    critical.ha, critical.dr_capacity, critical.dr_type = "Yes (Prod)", "50", "Hot DR"
+    db.session.commit()
+
+    draft = create(signed_in)  # the sample rates Critical
+    cimbn = next(row for row in draft["recovery_values"] if row["kind"] == "cimbn_standard")
+    assert (cimbn["availability_sla"], cimbn["rto"]) == ("99.5", "2")
+    assert (cimbn["ha"], cimbn["dr_capacity"], cimbn["dr_type"]) == ("Yes (Prod)", "50", "Hot DR")
+    assert cimbn["rpo"] == "LST"  # the assessor's
+
+    sent = [
+        {**row, "dr_type": "Cold DR", "dr_capacity": "10", "rpo": "LDB"}
+        if row["kind"] == "cimbn_standard"
+        else row
+        for row in SAMPLE_RECOVERY
+    ]
+    saved = signed_in.put(url(draft), json={"recovery_values": sent}).json
+    cimbn = next(row for row in saved["recovery_values"] if row["kind"] == "cimbn_standard")
+    assert (cimbn["dr_type"], cimbn["dr_capacity"], cimbn["rpo"]) == ("Hot DR", "50", "LDB")

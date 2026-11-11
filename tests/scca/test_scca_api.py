@@ -353,8 +353,9 @@ def test_application_search_returns_the_latest_header_per_application(signed_in)
     give_final(omni, assessment_date=date(2023, 3, 1))
     open_scope(make_user(ALAN), omni)
     review = {"application_id": omni.id, "assessment_reason": "annual_review"}
-    old = create(signed_in, **review, assessment_date="2024-03-01", vendor_name="Old vendor")
-    db.session.get(SccaAssessment, old["id"]).status = "final"  # reviewed in 2024
+    old = create(signed_in, **review, assessment_date="2026-01-02", vendor_name="Old vendor")
+    row = db.session.get(SccaAssessment, old["id"])
+    row.status, row.assessment_date = "final", date(2024, 3, 1)  # reviewed in 2024
     db.session.commit()
     create(
         signed_in, **review, assessment_date="2026-03-01", vendor_name="KPSG", country="Indonesia"
@@ -590,3 +591,71 @@ def test_recovery_hours_cover_the_necessary_and_other_bands(signed_in):
         ).status_code
         == 422
     )
+
+
+def test_the_assessment_date_can_be_back_dated_within_this_year_only(signed_in):
+    from datetime import timedelta
+
+    from app.services.scca.workdays import local_today
+
+    today = local_today()
+    bad = signed_in.post(
+        "/api/scca/assessments", json={**APPLICATION, "assessment_date": f"{today.year - 1}-12-31"}
+    )
+    assert bad.status_code == 422
+    assert bad.json["details"]["assessment_date"] == (
+        f"The assessment date can be earlier this year, but not before 1 Jan {today.year}."
+    )
+    future = signed_in.post(
+        "/api/scca/assessments",
+        json={**APPLICATION, "assessment_date": (today + timedelta(days=1)).isoformat()},
+    )
+    assert future.status_code == 422
+    assert "future" in future.json["details"]["assessment_date"]
+
+    first = create(signed_in, assessment_date=f"{today.year}-01-01")
+    url = f"/api/scca/assessments/{first['id']}"
+    assert (
+        signed_in.put(url, json={"assessment_date": f"{today.year - 1}-06-01"}).status_code == 422
+    )
+    assert signed_in.put(url, json={"assessment_date": today.isoformat()}).status_code == 200
+
+
+def test_an_interdependency_takes_its_values_from_the_current_final_scca(signed_in):
+    from app.models import Application, SccaRecoveryValue
+
+    draft = create(signed_in)
+    core = db.session.scalars(
+        db.select(Application).where(Application.application_code == "CBS")
+    ).one()
+    final = give_final(core, category="Very Important")
+    final.recovery_values = [
+        SccaRecoveryValue(kind="final", rto="6", rpo="LDB", dr_capacity="100%")
+    ]
+    db.session.commit()
+
+    url = f"/api/scca/assessments/{draft['id']}/interdependencies"
+    sent = interdependency(
+        "upstream", "Core Banking", criticality_category="Other", rto="72", rpo="LST"
+    )
+    body = signed_in.put(url, json={"interdependencies": [sent]}).json
+    row = body["interdependencies"][0]
+    assert (row["criticality_category"], row["rto"], row["rpo"], row["dr_capacity"]) == (
+        "Very Important",
+        "6",
+        "LDB",
+        "100",
+    )
+    assert row["application_code"] == "CBS"
+    assert row["source"]["id"] == final.id and row["source"]["ref_no"] == final.ref_no
+
+    # Kept on the row when the application gets a newer final SCCA.
+    final.final_category = "Critical"
+    db.session.commit()
+    again = signed_in.get(f"/api/scca/assessments/{draft['id']}").json["interdependencies"][0]
+    assert again["criticality_category"] == "Very Important"
+    # An application without a final SCCA keeps what the assessor entered.
+    plain = interdependency("downstream", "Data Warehouse", criticality_category="Important")
+    body = signed_in.put(url, json={"interdependencies": [plain]}).json
+    assert body["interdependencies"][0]["criticality_category"] == "Important"
+    assert body["interdependencies"][0]["source"] is None
