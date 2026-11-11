@@ -167,17 +167,43 @@ def search_applications(q: str | None, limit: int = 20, ids: set[int] | None = N
     return [(row, applications.latest_assessment(row)) for row in rows]
 
 
+def assessment_date_problem(value: date | None, today: date | None = None) -> str | None:
+    """The date a person picks: it can be back-dated within this year (WIB), not into an
+    earlier year and not into the future. Checked on create and when the date changes; renewals
+    and generated annual reviews take today, and a draft kept from an earlier year still saves."""
+    if value is None:
+        return None
+    today = today or local_today()
+    if value > today:
+        return "The assessment date can't be in the future."
+    if value.year < today.year:
+        return f"The assessment date can be earlier this year, but not before 1 Jan {today.year}."
+    return None
+
+
+def _check_assessment_date(assessment: SccaAssessment) -> None:
+    if problem := assessment_date_problem(assessment.assessment_date):
+        raise ValidationFailed({"assessment_date": problem})
+
+
 def create(
     data: AssessmentCreate,
     version: SccaFormulaVersion,
     user: User | None,
     permissions: list[str] | None = None,
+    *,
+    check_date: bool = True,
+    require_final_links: bool = True,
 ) -> SccaAssessment:
+    """`check_date=False` for seeded SCCAs, whose dates go back years on purpose;
+    `require_final_links=False` for seeded links to applications seeded without a final SCCA."""
     assessment = SccaAssessment(formula_version=version, created_by=user, updated_by=user)
     config = load_config(version)
     cfg = scca_config.for_version(version)
 
     _apply_fields(assessment, data, cfg)
+    if check_date:
+        _check_assessment_date(assessment)
     _assign_creator(assessment, user)
     if data.contributor_id is not None:
         set_contributor(assessment, data.contributor_id, user)
@@ -189,8 +215,10 @@ def create(
     assessment.ref_no = _next_ref_no(assessment.assessment_date or local_today())
     _upsert_answers(assessment, data.answers, config)
     validate_interdependencies(data.interdependencies, cfg)
-    _link_interdependencies(assessment, data.interdependencies)
-    _replace_interdependencies(assessment, data.interdependencies, cfg)
+    sources = _link_interdependencies(
+        assessment, data.interdependencies, cfg, require_final=require_final_links
+    )
+    _replace_interdependencies(assessment, data.interdependencies, cfg, sources)
     signers.prefill(assessment, cfg)
     _recompute(assessment, config)
     _validate_override(assessment)
@@ -222,8 +250,11 @@ def update(
         set_contributor(assessment, data.contributor_id, user)
     cfg = scca_config.for_assessment(assessment)
     picked = (assessment.application_id, assessment.assessment_reason)
+    date_before = assessment.assessment_date
     _apply_fields(assessment, data, cfg)
     sent = data.model_fields_set
+    if "assessment_date" in sent and assessment.assessment_date != date_before:
+        _check_assessment_date(assessment)
     apply_people(assessment)
     # The Application tab sends the whole header (with the name), so it is checked as a whole.
     # Other tabs send only their own fields (the Recovery tab sends customer_facing), and must
@@ -261,12 +292,13 @@ def set_interdependencies(
     before, category = activity.snapshot(assessment), assessment.final_category
     cfg = scca_config.for_assessment(assessment)
     validate_interdependencies(items, cfg, assessment.interdependencies)
-    _link_interdependencies(assessment, items)
-    _replace_interdependencies(assessment, items, cfg)
+    sources = _link_interdependencies(assessment, items, cfg)
+    _replace_interdependencies(assessment, items, cfg, sources)
     activity.log_changes("interdependencies_saved", assessment, user, before, category)
     return _save(assessment, user)
 
 
+INTERDEPENDENCY_FROM_FINAL = ("criticality_category", "rto", "rpo", "dr_capacity")
 INTERDEPENDENCY_REQUIRED = {
     "criticality_category": "category",
     "rto": "RTO (hours)",
@@ -277,15 +309,28 @@ INTERDEPENDENCY_REQUIRED = {
 }
 
 
-def _link_interdependencies(assessment: SccaAssessment, items: list[InterdependencyIn]) -> None:
+def _link_interdependencies(
+    assessment: SccaAssessment,
+    items: list[InterdependencyIn],
+    cfg=None,
+    *,
+    require_final: bool = True,
+) -> list[int | None]:
     """Each upstream/downstream application comes from the application master: an active one
     (or one this SCCA already lists), not the SCCA's own, once per direction. Every field but
-    the workaround and the gap notes is required. The row keeps the application's name."""
+    the workaround and the gap notes is required. The row keeps the application's name.
+
+    The category, RTO, RPO and DR capacity are the application's current final SCCA's (read-only
+    in the form; what a client sends is replaced) and stored on the row with that SCCA's id, so
+    the row keeps them when the application is reassessed. Only an application with a final SCCA
+    can be added; one this SCCA already lists without one (added before this rule) keeps what the
+    assessor entered. Returns the source SCCA id per item."""
     from ...models import Application
 
     stored = {row.application_id for row in assessment.interdependencies if row.application_id}
     seen: set[tuple[str, int]] = set()
     errors: dict[str, str] = {}
+    sources: list[int | None] = [None] * len(items)
     for index, item in enumerate(items):
         prefix = f"interdependencies.{index}"
         application = (
@@ -317,12 +362,30 @@ def _link_interdependencies(assessment: SccaAssessment, items: list[Interdepende
         seen.add((item.direction, application.id))
         item.application_id = application.id
         item.system_name = application.application_name
+        values = applications.characteristics(application, cfg)
+        if (
+            values["final"] is None
+            and require_final
+            and application.id not in stored
+            and f"{prefix}.application_id" not in errors
+        ):
+            errors[f"{prefix}.application_id"] = (
+                f"{application.application_code} has no final SCCA yet. Only an application "
+                "with a final SCCA can be added."
+            )
+            continue
+        if values["final"] is not None:
+            sources[index] = values["final"]["id"]
+            for field in INTERDEPENDENCY_FROM_FINAL:
+                if values[field] not in (None, ""):
+                    setattr(item, field, values[field])
         for field, label in INTERDEPENDENCY_REQUIRED.items():
             value = getattr(item, field)
             if value is None or (isinstance(value, str) and not value.strip()):
                 errors[f"{prefix}.{field}"] = f"Enter the {label}."
     if errors:
         raise ValidationFailed(errors)
+    return sources
 
 
 def _check_and_link_previous(
@@ -474,6 +537,7 @@ def renew(
             for row in source.interdependencies
         ],
         cfg,
+        [row.source_assessment_id for row in source.interdependencies],
     )
     assessment.recovery_values = [
         SccaRecoveryValue(
@@ -669,16 +733,22 @@ def _refresh_interdependency_gaps(assessment: SccaAssessment, cfg=None) -> None:
 
 
 def _replace_interdependencies(
-    assessment: SccaAssessment, items: list[InterdependencyIn], cfg=None
+    assessment: SccaAssessment,
+    items: list[InterdependencyIn],
+    cfg=None,
+    sources: list[int | None] | None = None,
 ) -> None:
     committed_rto = _committed_rto(assessment)
     seq = Counter()
     rows = []
-    for item in items:
+    for index, item in enumerate(items):
         seq[item.direction] += 1
         values = item.model_dump()
         values["gaps"] = interdependency_gaps(values, committed_rto, cfg)
-        rows.append(SccaInterdependency(seq=seq[item.direction], **values))
+        source = sources[index] if sources and index < len(sources) else None
+        rows.append(
+            SccaInterdependency(seq=seq[item.direction], source_assessment_id=source, **values)
+        )
     assessment.interdependencies = rows
 
 
@@ -692,6 +762,63 @@ def _recompute(assessment: SccaAssessment, config: FormulaConfig) -> None:
     assessment.final_category = (
         assessment.override_category if assessment.override_type else assessment.computed_category
     )
+    if assessment.status in (None, "draft"):  # None: being created
+        apply_cimbn_standard(assessment)
+
+
+# The CIMBN recovery architecture standard block follows the configuration (read-only on the
+# Recovery tab); its RPO is still the assessor's.
+CIMBN_STANDARD_FIELDS = ("availability_sla", "rto", "rpo", "ha", "dr_capacity", "dr_type")
+RECOVERY_VALUE_FIELDS = (
+    "availability_sla",
+    "mtd",
+    "rto",
+    "rpo",
+    "ha",
+    "dr_capacity",
+    "instance_type",
+    "dr_type",
+)
+
+
+def _number_text(value) -> str | None:
+    if value is None:
+        return None
+    number = float(value)
+    return str(int(number)) if number == int(number) else str(number)
+
+
+def cimbn_standard_values(version: SccaFormulaVersion, category: str | None) -> dict:
+    """The CIMBN block's values for a final category in `version` (all None without one)."""
+    standard = next(
+        (row for row in version.recovery_standards if category and row.category == category),
+        None,
+    )
+    if standard is None:
+        return dict.fromkeys(CIMBN_STANDARD_FIELDS)
+    return {
+        "availability_sla": _number_text(standard.uptime_min_pct),
+        "rto": _number_text(standard.rto_to_h),
+        "rpo": standard.rpo or None,
+        "ha": standard.ha or None,
+        "dr_capacity": standard.dr_capacity or None,
+        "dr_type": standard.dr_type or None,
+    }
+
+
+def apply_cimbn_standard(assessment: SccaAssessment) -> None:
+    """The CIMBN block is the standard of the SCCA's final category and version (SCCA
+    configuration > Formula), read-only: what a client sends is replaced. A value the standard
+    doesn't set is empty; the block's other fields are cleared."""
+    values = cimbn_standard_values(assessment.formula_version, assessment.final_category)
+    row = next((r for r in assessment.recovery_values if r.kind == "cimbn_standard"), None)
+    if row is None:
+        if all(value is None for value in values.values()):
+            return
+        row = SccaRecoveryValue(kind="cimbn_standard")
+        assessment.recovery_values.append(row)
+    for field in RECOVERY_VALUE_FIELDS:
+        setattr(row, field, values.get(field))
 
 
 def _assign_creator(assessment: SccaAssessment, user: User | None) -> None:

@@ -109,6 +109,11 @@ class StandardIn(Schema):
     rto_from_h: Hours = Field(default=None, ge=0, le=10_000)
     rto_to_h: Hours = Field(default=None, ge=0, le=10_000)
     uptime_min_pct: float | None = Field(default=None, ge=0, le=100)
+    # The CIMBN recovery architecture standard block of an SCCA takes these (read-only there).
+    ha: Medium | None = None
+    dr_capacity: float | None = Field(default=None, ge=0, le=100)
+    dr_type: Medium | None = None
+    rpo: Medium | None = None
 
 
 class FormulaIn(Schema):

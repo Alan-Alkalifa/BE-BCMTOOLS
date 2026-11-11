@@ -167,8 +167,10 @@ RECOVERY_LABELS = {
     "instance_type": "Instance",
     "dr_type": "DR type",
 }
-# Every recovery block is required at submit except the regulatory one ("leave blank if none").
-REQUIRED_RECOVERY_KINDS = ("current_it", "business", "cimbn_standard", "final")
+# The assessor's recovery blocks are required at submit, except the regulatory one ("leave blank
+# if none"). The CIMBN block isn't the assessor's: it is the configured standard (empty where
+# SCCA configuration > Formula doesn't set a value).
+REQUIRED_RECOVERY_KINDS = ("current_it", "business", "final")
 
 
 def recovery_missing(assessment: SccaAssessment) -> list[str]:

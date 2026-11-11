@@ -291,6 +291,10 @@ def payload(version: SccaFormulaVersion) -> dict:
                 "rto_from_h": _num(s.rto_from_h),
                 "rto_to_h": _num(s.rto_to_h),
                 "uptime_min_pct": _num(s.uptime_min_pct),
+                "ha": s.ha,
+                "dr_capacity": _num(s.dr_capacity) if s.dr_capacity else None,
+                "dr_type": s.dr_type,
+                "rpo": s.rpo,
             }
             for s in version.recovery_standards
         ],

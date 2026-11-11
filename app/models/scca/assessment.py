@@ -107,6 +107,7 @@ class SccaAssessment(db.Model):
     contributor = relationship("User", foreign_keys=[contributor_id])
     answers: Mapped[list["SccaAnswer"]] = relationship(cascade="all, delete-orphan")
     interdependencies: Mapped[list["SccaInterdependency"]] = relationship(
+        foreign_keys="SccaInterdependency.assessment_id",
         order_by="[SccaInterdependency.direction.desc(), SccaInterdependency.seq]",
         cascade="all, delete-orphan",
     )
@@ -118,6 +119,11 @@ class SccaAssessment(db.Model):
     events: Mapped[list["SccaApprovalEvent"]] = relationship(
         order_by="SccaApprovalEvent.id", cascade="all, delete-orphan"
     )
+
+    @property
+    def in_revision(self) -> bool:
+        """A draft a signer rejected, not resubmitted yet (Submit resets the sign-off rows)."""
+        return self.status == "draft" and any(row.status == "rejected" for row in self.signoffs)
 
 
 class SccaAnswer(db.Model):
@@ -160,8 +166,14 @@ class SccaInterdependency(db.Model):
     gaps: Mapped[str | None] = mapped_column(Text)
     # The assessor's own gap notes, kept next to the automatic ones.
     gaps_note: Mapped[str | None] = mapped_column(Text)
+    # The final SCCA of `application` the category, RTO, RPO and DR capacity were taken from
+    # when the row was saved (kept as stored here even after that application is reassessed).
+    source_assessment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("scca_assessments.id", ondelete="SET NULL")
+    )
 
     application = relationship("Application")
+    source = relationship("SccaAssessment", foreign_keys=[source_assessment_id])
 
 
 class SccaRecoveryValue(db.Model):

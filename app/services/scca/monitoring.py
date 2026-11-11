@@ -38,6 +38,15 @@ from .workdays import local_today, now_utc, working_days_between, working_time
 
 RENEWAL_HORIZON_DAYS = 90
 BUCKET_LABELS = {"overdue": "Overdue", "due_30": "Due in 30 days", "due_90": "Due in 31–90 days"}
+
+
+def _status_text(ref: dict | None) -> str | None:
+    """An SCCA's status in words for the Excel exports: In revision for a rejected draft."""
+    if not ref:
+        return None
+    return "in revision" if ref.get("in_revision") else ref["status"].replace("_", " ")
+
+
 REGISTER_HISTORY = 10
 
 
@@ -109,6 +118,7 @@ class Sca:
     app_directorate: str | None = None
     renewal_of_id: int | None = None
     contributor_id: int | None = None
+    in_revision: bool = False
 
     @property
     def directorate(self) -> str | None:
@@ -183,6 +193,15 @@ def _load(filters: Filters | None = None) -> list[Sca]:
             AppRow.directorate,
             SccaAssessment.renewal_of_id,
             SccaAssessment.contributor_id,
+            db.and_(
+                SccaAssessment.status == "draft",
+                db.select(SccaSignoff.id)
+                .where(
+                    SccaSignoff.assessment_id == SccaAssessment.id,
+                    SccaSignoff.status == "rejected",
+                )
+                .exists(),
+            ),
         )
         .outerjoin(owner, owner.id == SccaAssessment.application_owner_user_id)
         .outerjoin(assessor, assessor.id == SccaAssessment.created_by_id)
@@ -250,6 +269,7 @@ def _sca_ref(row: Sca | None) -> dict | None:
         "id": row.id,
         "ref_no": row.ref_no,
         "status": row.status,
+        "in_revision": bool(row.in_revision),
         "category": row.category,
         "assessment_date": _iso(row.assessment_date),
         "finalised_at": _iso(row.finalised_at),
@@ -352,7 +372,11 @@ def renewals(filters: Filters, rows: list[Sca] | None = None, today: date | None
                 "contributor_id": final.contributor_id,
                 "owner": final.owner,
                 "renewal": _sca_ref(renewal),
-                "renewal_status": renewal.status if renewal else "not_started",
+                "renewal_status": (
+                    ("in_revision" if renewal.in_revision else renewal.status)
+                    if renewal
+                    else "not_started"
+                ),
             }
         )
     order = {"overdue": 0, "due_30": 1, "due_90": 2}
@@ -567,7 +591,7 @@ EXPORTS = {
             ),
             ("Renewal date", lambda r: r["renewal_date"]),
             ("Open SCCA", lambda r: (r["open"] or {}).get("ref_no")),
-            ("Open status", lambda r: (r["open"] or {}).get("status")),
+            ("Open status", lambda r: _status_text(r["open"])),
             ("Owner", lambda r: r["owner"]),
             ("Assessor", lambda r: r["assessor"]),
             ("Contributor", lambda r: r["contributor"]),
