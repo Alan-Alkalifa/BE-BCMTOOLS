@@ -12,6 +12,7 @@ from app.cli import ra_poll_bmkg
 from app.extensions import db
 from app.models import RaEarthquake
 from app.services.ra import admin_config, bmkg
+from app.services.ra.crisis import QUAKE_HAZARD
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import seed_playbook, seed_ra_formula
 from tests.ra.test_ra_crisis import pinned
@@ -298,6 +299,15 @@ def test_the_building_map_lists_recent_earthquakes_with_the_places_near(ra, mail
     ]
     unknown = ra.post(CRISES, json={**body, "earthquake_id": 999})
     assert unknown.json["details"] == {"earthquake_id": "This earthquake is not in BCM Tools."}
+    # Its hazard stays an earthquake, when declaring and when updating.
+    flood = ra.post(CRISES, json={**body, "hazard_code": "H01"})
+    assert flood.status_code == 422
+    assert flood.json["details"] == {"hazard_code": QUAKE_HAZARD}
+    changed = ra.put(
+        f"{CRISES}/{declared.json['id']}", json={"hazard_code": "H01", "note": "Not a quake."}
+    )
+    assert changed.status_code == 422
+    assert changed.json["details"] == {"hazard_code": QUAKE_HAZARD}
     assert found["branch"]["id"] in {row["location"]["id"] for row in item["nearby"]}
 
     # Anyone who reads the map sees the list; only who may declare gets the button.

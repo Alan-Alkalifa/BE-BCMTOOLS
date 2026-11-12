@@ -132,6 +132,17 @@ def _check_hazard(code: str) -> None:
         raise ValidationFailed({"hazard_code": "Choose one of the RA hazards."})
 
 
+QUAKE_HAZARD = "A disaster from a BMKG earthquake is an earthquake. Its hazard can't be changed."
+
+
+def _check_quake_hazard(code: str) -> None:
+    """A disaster declared from a BMKG earthquake keeps the earthquake hazard."""
+    from . import bmkg
+
+    if code != bmkg.earthquake_hazard_code():
+        raise ValidationFailed({"hazard_code": QUAKE_HAZARD})
+
+
 def _resolve_point(event: RaCrisisEvent, data: CrisisUpdate, fields: set[str]) -> None:
     """Set the location and the point from what was sent."""
     if "location_id" in fields:
@@ -167,6 +178,8 @@ def create(data: CrisisCreate, user: User | None) -> RaCrisisEvent:
     _check_hazard(data.hazard_code)
     if data.earthquake_id is not None and db.session.get(RaEarthquake, data.earthquake_id) is None:
         raise ValidationFailed({"earthquake_id": "This earthquake is not in BCM Tools."})
+    if data.earthquake_id is not None:
+        _check_quake_hazard(data.hazard_code)
     fields = (data.model_fields_set - {"earthquake_id"}) | {"location_id"}
     event = RaCrisisEvent(
         hazard_code=data.hazard_code,
@@ -275,6 +288,8 @@ def update(event: RaCrisisEvent, data: CrisisUpdate, user: User | None) -> RaCri
     changes = []
     if "hazard_code" in fields and data.hazard_code != event.hazard_code:
         _check_hazard(data.hazard_code)
+        if event.earthquake_id is not None:
+            _check_quake_hazard(data.hazard_code)
         changes.append(
             f"Hazard: {hazard_label(event.hazard_code, known)} → "
             f"{hazard_label(data.hazard_code, known)}"
