@@ -72,6 +72,10 @@ def test_steps_are_checked(admin):
         "steps.1.signer_mode": "The LIC signs one step only."
     }
     assert "steps.0.code" in errors([{**STEPS[0], "code": "Prepared By"}])
+    assert errors([{**STEPS[1], "condition": "building_pending"}]) == {
+        "steps": "Keep at least one step that always signs."
+    }
+    assert "steps.0.condition" in errors([{**STEPS[1], "condition": "sometimes"}])
     # RA Branch has three boxes on its report.
     branch = draft(admin, kind="branch")["code"]
     response = admin.put(
@@ -79,11 +83,30 @@ def test_steps_are_checked(admin):
     )
     assert response.json["details"] == {"steps.0.report_box": "The report has 3 sign-off boxes."}
 
+    # The building approver: a step that signs only while the building waits for approval.
+    approver = step(
+        "building_check", "Checked by", "Building approver", condition="building_pending"
+    )
+    # It always signs first: sent last, it is stored first.
+    saved = admin.put(url, json={"steps": [*STEPS, approver]})
+    assert saved.status_code == 200, saved.json
+    assert saved.json["signoff_steps"][0]["code"] == "building_check"
+    assert [row["code"] for row in saved.json["signoff_steps"][1:]] == [r["code"] for r in STEPS]
+    # The last step is the last one that always signs, so an optional approver sent last is fine.
+    optional = admin.put(url, json={"steps": [*STEPS, {**approver, "mandatory": False}]})
+    assert optional.status_code == 200, optional.json
+    last = {**STEPS[-1], "mandatory": False}
+    refused = admin.put(url, json={"steps": [*STEPS[:-1], last, approver]})
+    assert refused.json["details"] == {
+        f"steps.{len(STEPS) - 1}.mandatory": "The last step is always required."
+    }
+
     saved = admin.put(url, json={"steps": STEPS})
     assert saved.status_code == 200, saved.json
     assert [row["code"] for row in saved.json["signoff_steps"]] == [row["code"] for row in STEPS]
     assert saved.json["signoff_roles"] == [row["code"] for row in STEPS]
-    assert saved.json["default_steps"][0]["signer_mode"] == "lic"
+    assert saved.json["default_steps"][0]["code"] == "building_approval"
+    assert saved.json["default_steps"][1]["signer_mode"] == "lic"
     changes = admin.get(f"{VERSIONS}/{code}/diff").json["changes"]
     parts = {(row["item"], row["field"]) for row in changes if row["part"] == "Sign-off steps"}
     assert ("checked_by_risk", "Label") in parts and ("acknowledged_by_bcm", "Signer") in parts

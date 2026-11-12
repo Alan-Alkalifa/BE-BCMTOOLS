@@ -37,9 +37,9 @@ from .access import APPROVE, is_manager
 from .formula import active_version
 
 EARTH_RADIUS_M = 6_371_008.8
-LOCKED = "This incident is closed. Reopen it to change it."
-PENDING = "This incident is waiting for approval. It can be closed once it is approved."
-REJECTED = "This incident was rejected, so it can't be updated."
+LOCKED = "This disaster is closed. Reopen it to change it."
+PENDING = "This disaster is waiting for approval. It can be closed once it is approved."
+REJECTED = "This disaster was rejected, so it can't be updated."
 NOTE_REQUIRED = "Write the update: what is happening now, or why it changed."
 
 
@@ -77,12 +77,16 @@ def hazard_label(code: str, known: dict[str, RaHazard] | None = None) -> str:
     return hazard.short_name if hazard else code
 
 
-def pinned_locations() -> list[RaLocation]:
+def pinned_locations(include_inactive: bool = False) -> list[RaLocation]:
+    """The pinned buildings and branches in service (active and approved): the ones an
+    disaster or an earthquake can affect. `include_inactive`: every pinned one not deleted,
+    for the building map (inactive, waiting for approval as new, or rejected)."""
+    conditions = [] if include_inactive else [RaLocation.in_service]
     return list(
         db.session.scalars(
             db.select(RaLocation)
             .where(
-                RaLocation.is_active.is_(True),
+                *conditions,
                 RaLocation.deleted_at.is_(None),
                 RaLocation.latitude.is_not(None),
                 RaLocation.longitude.is_not(None),
@@ -110,7 +114,7 @@ def list_events(status: str | None, q: str | None, page: int, per_page: int):
 
 
 def open_events() -> list[RaCrisisEvent]:
-    """Open incidents and the ones waiting for approval (the map flags those)."""
+    """Open disasters and the ones waiting for approval (the map flags those)."""
     return list(
         db.session.scalars(
             db.select(RaCrisisEvent)
@@ -126,6 +130,17 @@ def open_events() -> list[RaCrisisEvent]:
 def _check_hazard(code: str) -> None:
     if code not in hazards():
         raise ValidationFailed({"hazard_code": "Choose one of the RA hazards."})
+
+
+QUAKE_HAZARD = "A disaster from a BMKG earthquake is an earthquake. Its hazard can't be changed."
+
+
+def _check_quake_hazard(code: str) -> None:
+    """A disaster declared from a BMKG earthquake keeps the earthquake hazard."""
+    from . import bmkg
+
+    if code != bmkg.earthquake_hazard_code():
+        raise ValidationFailed({"hazard_code": QUAKE_HAZARD})
 
 
 def _resolve_point(event: RaCrisisEvent, data: CrisisUpdate, fields: set[str]) -> None:
@@ -163,6 +178,8 @@ def create(data: CrisisCreate, user: User | None) -> RaCrisisEvent:
     _check_hazard(data.hazard_code)
     if data.earthquake_id is not None and db.session.get(RaEarthquake, data.earthquake_id) is None:
         raise ValidationFailed({"earthquake_id": "This earthquake is not in BCM Tools."})
+    if data.earthquake_id is not None:
+        _check_quake_hazard(data.hazard_code)
     fields = (data.model_fields_set - {"earthquake_id"}) | {"location_id"}
     event = RaCrisisEvent(
         hazard_code=data.hazard_code,
@@ -221,10 +238,10 @@ def approval_actions(event: RaCrisisEvent, user: User | None, permissions) -> di
 
 
 def _check_decider(event: RaCrisisEvent, user: User | None, permissions) -> None:
-    """The Administrator and BCM admin (ra.manage) may decide on an incident they declared
+    """The Administrator and BCM admin (ra.manage) may decide on a disaster they declared
     themselves; anyone else needs a second person."""
     if event.status != "pending":
-        raise Conflict("This incident is not waiting for approval.")
+        raise Conflict("This disaster is not waiting for approval.")
     if user is not None and event.declared_by_id == user.id and not is_manager(permissions):
         raise Forbidden("This request requires approval by another user with approval rights.")
 
@@ -232,7 +249,7 @@ def _check_decider(event: RaCrisisEvent, user: User | None, permissions) -> None
 def approve(
     event: RaCrisisEvent, note: str | None, user: User | None, permissions=None
 ) -> RaCrisisEvent:
-    """The incident is confirmed: it is open, and can be updated and closed."""
+    """The disaster is confirmed: it is open, and can be updated and closed."""
     _check_decider(event, user, permissions)
     event.status = "open"
     event.decided_by, event.decided_at, event.decision_note = user, now(), note
@@ -256,10 +273,10 @@ def reject(event: RaCrisisEvent, note: str, user: User | None, permissions=None)
 
 
 def update(event: RaCrisisEvent, data: CrisisUpdate, user: User | None) -> RaCrisisEvent:
-    """An update of an open incident, or of one still waiting for approval (its approver then
+    """An update of an open disaster, or of one still waiting for approval (its approver then
     approves it as it stands): the hazard, place, radius, start or description, with the update
     itself (`note`, required: what is happening now, or why it changed), kept in the history
-    with what changed. A closed incident is reopened first; a rejected one stays as it was."""
+    with what changed. A closed disaster is reopened first; a rejected one stays as it was."""
     if event.status == "rejected":
         raise ValidationFailed({"status": REJECTED})
     if event.status not in {"open", "pending"}:
@@ -271,6 +288,8 @@ def update(event: RaCrisisEvent, data: CrisisUpdate, user: User | None) -> RaCri
     changes = []
     if "hazard_code" in fields and data.hazard_code != event.hazard_code:
         _check_hazard(data.hazard_code)
+        if event.earthquake_id is not None:
+            _check_quake_hazard(data.hazard_code)
         changes.append(
             f"Hazard: {hazard_label(event.hazard_code, known)} → "
             f"{hazard_label(data.hazard_code, known)}"
@@ -312,7 +331,7 @@ def close(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisis
     if event.status == "pending":
         raise ValidationFailed({"status": PENDING})
     if event.status != "open":
-        raise ValidationFailed({"status": "This incident is already closed."})
+        raise ValidationFailed({"status": "This disaster is already closed."})
     event.status = "closed"
     event.closed_at = now()
     event.closed_by = user
@@ -326,7 +345,7 @@ def close(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisis
 
 def reopen(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisisEvent:
     if event.status != "closed":
-        raise ValidationFailed({"status": "This incident is open."})
+        raise ValidationFailed({"status": "This disaster is open."})
     event.status = "open"
     event.closed_at = event.closed_by = event.closing_note = None
     event.updated_by = user
@@ -337,7 +356,7 @@ def reopen(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisi
 
 
 def delete(event: RaCrisisEvent, user: User | None = None) -> None:
-    """Soft delete, for an incident declared by mistake: kept, but hidden everywhere."""
+    """Soft delete, for a disaster declared by mistake: kept, but hidden everywhere."""
     event.deleted_at = datetime.now(UTC).replace(tzinfo=None)
     event.deleted_by = user
     activity.record("incident_deleted", user, event, status=event.status)

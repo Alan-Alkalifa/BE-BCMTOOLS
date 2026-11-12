@@ -116,10 +116,7 @@ def test_the_griya_workbook_reads_like_the_sample():
     messages = [w.message for w in workbook.warnings]
     assert any('"Floor Warden 6 dst" says "Detail Lengkap Sesuai Lampiran"' in m for m in messages)
     assert any("DAMKAR has no name" in m for m in messages)
-    assert (
-        'Level 1: D-1 Level MAGDALENA has no mobile: imported with "-". '
-        "Fill it in on the Call tree tab." in messages
-    )
+    assert 'Level 1: D-1 Level MAGDALENA has no mobile: imported with "-".' in messages
     # Text the workbook writes instead of a person or a number comes in as it is.
     imt = next(
         e for e in workbook.call_tree if e["division"] == "Ketua Inciden Management Team (IMT)"
@@ -188,6 +185,14 @@ def test_preview_says_what_the_workbook_holds_and_lacks(ra):
     location = create_location(ra)
     again = upload(ra, GRIYA.read_bytes()).json["existing"]
     assert again["id"] == location["id"] and again["occupants"] == 0
+    assert again["open_assessment"] is None
+    # An RA still in progress: the card offers no new one until it is final.
+    draft = create(ra, location_id=location["id"])
+    busy = upload(ra, GRIYA.read_bytes()).json["existing"]["open_assessment"]
+    assert busy == {
+        "id": draft["id"], "kind": "head_office", "ref_no": draft["ref_no"],
+        "period_year": 2025, "status": "draft", "revision_state": None,
+    }  # fmt: skip
 
 
 def test_only_editors_of_the_workbooks_kind_import(ra):
@@ -209,7 +214,7 @@ def test_import_creates_the_building_its_profile_and_a_draft_ra(ra):
     )  # fmt: skip
     assert response.status_code == 201, response.json
     body = response.json
-    assert body["location"]["created"] is True and body["location"]["code"] == "RA-HQ-0001"
+    assert body["location"]["created"] is True and body["location"]["code"] == "HO-0001"
     assert body["saved"] == {"contacts": 8, "occupants": 39, "recovery_team": 25, "call_tree": 39}
     assert body["ratings"] == 33 and body["warnings"]
 
@@ -382,6 +387,20 @@ def test_a_branch_workbook_exported_by_bcm_tools_reads_back(ra):
     assert copy["ref_no"].startswith("RAB-2025-")
     h01 = next(row for row in copy["ratings"] if row["code"] == "H01")
     assert (h01["historical"], h01["residual_monetary"], h01["action_plan"]) == (3, 2, "Tanggul.")
+
+
+def test_preview_counts_a_hazard_without_its_mitigation_as_not_rated(ra):
+    """As on the RA: a hazard needs its existing mitigation to count as rated."""
+    book = openpyxl.load_workbook(GRIYA)
+    rating = book["LRP(rating)"]
+    row = next(r for r in range(12, 90) if str(rating[f"C{r}"].value).strip() == "1")
+    rating[f"O{row}"] = None
+    buffer = io.BytesIO()
+    book.save(buffer)
+    body = upload(ra, buffer.getvalue()).json
+    assert (body["ratings"]["rated"], body["ratings"]["total"]) == (32, 33)
+    first = next(item for item in body["ratings"]["items"] if item["no"] == 1)
+    assert first["complete"] is False
 
 
 def test_imported_values_are_sanitised():

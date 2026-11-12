@@ -90,7 +90,7 @@ def _summary(event: RaCrisisEvent, known, places) -> dict:
 
 
 def _quake_ref(row) -> dict:
-    """The BMKG earthquake an incident was declared from."""
+    """The BMKG earthquake a disaster was declared from."""
     return {
         "id": row.id,
         "magnitude": float(row.magnitude),
@@ -212,7 +212,7 @@ def _detail(event: RaCrisisEvent) -> dict:
 
 
 def _event(event_id: int) -> RaCrisisEvent:
-    """The incident; a deleted one is gone (404)."""
+    """The disaster; a deleted one is gone (404)."""
     event = db.get_or_404(RaCrisisEvent, event_id)
     if event.deleted_at is not None:
         abort(404)
@@ -222,17 +222,19 @@ def _event(event_id: int) -> RaCrisisEvent:
 @api_bp.get("/ra/map")
 @require_permission(*LOCATION_READ)
 def ra_map():
-    """Every active, pinned head office building and branch with its latest RA and where its
-    approval stands (a new building waiting for approval is on the map too), the open crises,
-    and how many active locations have no pin yet."""
-    places = crisis.pinned_locations()
+    """Every pinned head office building and branch with its latest RA, whether it is in
+    service, and where its approval stands: inactive ones, new ones waiting for approval and
+    rejected ones are on the map too. The open crises (they affect only the places in
+    service), and how many places in service have no pin yet."""
+    places = crisis.pinned_locations(include_inactive=True)
+    in_service = [row for row in places if row.in_service]
     latest = crisis.latest_levels(places)
     known = crisis.hazards()
     unpinned = dict.fromkeys(KINDS, 0)
     rows = db.session.execute(
         db.select(RaLocation.kind, db.func.count())
         .where(
-            RaLocation.is_active.is_(True),
+            RaLocation.in_service,
             RaLocation.deleted_at.is_(None),
             RaLocation.latitude.is_(None),
         )
@@ -242,11 +244,17 @@ def ra_map():
         unpinned[kind] = count
     return jsonify(
         places=[
-            {**_place(row), "latest": _latest(latest.get(row.id)), "approval": _approval(row)}
+            {
+                **_place(row),
+                "is_active": row.is_active,
+                "in_service": row.in_service,
+                "latest": _latest(latest.get(row.id)),
+                "approval": _approval(row),
+            }
             for row in places
         ],
         unpinned=unpinned,
-        crises=[_summary(event, known, places) for event in crisis.open_events()],
+        crises=[_summary(event, known, in_service) for event in crisis.open_events()],
         can_declare=DECLARE in current_permissions(),
     )
 
@@ -255,7 +263,7 @@ def ra_map():
 @require_permission(*LOCATION_READ)
 def ra_earthquakes():
     """BMKG's recent relevant earthquakes (magnitude 5.0 or more, or felt), newest first, each
-    with the active buildings and branches within the alert radius and the incidents declared
+    with the active buildings and branches within the alert radius and the disasters declared
     from it; the poll status, and BMKG as the source (it must be shown with the data)."""
     days = min(max(request.args.get("days", 7, type=int), 1), 30)
     settings = admin_config.settings()
@@ -316,7 +324,7 @@ def ra_update_crisis(event_id: int):
 @api_bp.post("/ra/crises/<int:event_id>/approve")
 @require_permission(APPROVE)
 def ra_approve_crisis(event_id: int):
-    """Confirm a declared incident (someone else, unless Administrator / BCM admin): it opens."""
+    """Confirm a declared disaster (someone else, unless Administrator / BCM admin): it opens."""
     data = body(DecisionIn)
     return jsonify(
         _detail(crisis.approve(_event(event_id), data.note, current_user(), current_permissions()))

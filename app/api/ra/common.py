@@ -35,6 +35,7 @@ LOCATION_FIELDS = (
     "city",
     "district",
     "zip_code",
+    "onsite_capacity",
     "directorate",
     "sub_directorate",
     "org_group",
@@ -174,9 +175,15 @@ def workflow(assessment: RaAssessment) -> dict:
         "awaiting_signer": user_ref(awaiting.signer) if awaiting else None,
         "can_edit": editable,
         "can_submit": editable,
-        # False while the building waits for approval (or was rejected): submitting is refused.
-        "location_approved": assessment.location is None
-        or locations.is_registered(assessment.location),
+        # False while the building stops the RA being submitted (inactive, rejected, or new and
+        # waiting for approval without a step for that in the RA's version); why in
+        # `location_problem`.
+        "location_approved": signoff.location_problem(assessment) is None,
+        "location_problem": signoff.location_problem(assessment),
+        # The steps that sign this RA, in order: the version's building_pending steps only while
+        # its building is new and waiting for approval (kept from Submit once submitted).
+        "signoff_step_codes": list(signoff.roles_of(assessment)),
+        "building_pending": signoff.building_pending(assessment),
         "can_approve": signoff.can_approve(assessment, user, permissions),
         "can_return": signoff.can_return(assessment, user, permissions),
         # BCM (ra.manage): change the signer of the waiting step or approve it on their behalf.
@@ -374,6 +381,15 @@ def location_summary(location: RaLocation) -> dict:
     final = next((row for row in location.assessments if row.status == "approved"), None)
     return {
         **pick(location, LOCATION_FIELDS),
+        "in_service": location.in_service,
+        # A new RA can be made for it (active and not rejected).
+        "assessable": location.assessable,
+        # The people working on site: the occupants' employees (None without occupants).
+        "onsite_employees": (
+            sum(row.employee_count or 0 for row in location.occupants)
+            if location.occupants
+            else None
+        ),
         "approval": location_approval(location),
         "approval_can": locations.approval_actions(location, current_user(), current_permissions()),
         "assessment_count": len(location.assessments),

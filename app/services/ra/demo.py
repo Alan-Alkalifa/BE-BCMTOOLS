@@ -2,20 +2,20 @@
 (`flask ra seed-demo`). Never in production.
 
 Everything it makes is marked: building and branch names start with "DEMO ", users are
-demo.ra.*@example.com. `reset()` removes exactly the DEMO buildings with their RAs and incidents.
+demo.ra.*@example.com. `reset()` removes exactly the DEMO buildings with their RAs and disasters.
 Dates are relative to the day it runs, so the renewal buckets and waiting times stay right.
 The signer (the user who runs the demo) sees the Approval and approval-request cases.
 
-D01  Menara Sudirman     HO      Approved RA, renewal overdue; an open flood incident
+D01  Menara Sudirman     HO      Approved RA, renewal overdue; an open flood disaster
 D02  Graha Thamrin       HO      Approved RA, renewal due within 30 days
 D03  Wisma Kuningan      HO      Approved RA due in 31-90 days, and the next cycle in draft
 D04  Plaza Senayan       HO      In sign-off, waiting for the signer (their Approval inbox)
 D05  Gedung Bintaro      HO      In sign-off, stuck 8 working days at Reviewed by: escalated
 D06  Tower Kemang        HO      Returned for changes by the BCM head
-D07  KCP Bogor Pajajaran Branch  Approved branch RA with a High residual; a pending incident
+D07  KCP Bogor Pajajaran Branch  Approved branch RA with a High residual; a pending disaster
 D08  KC Bandung          Branch  Draft, 12 of 33 hazards rated
-D09  Menara Cikini       HO      New building waiting for approval; its RA is complete but
-                                 can't be submitted yet
+D09  Menara Cikini       HO      New building waiting for approval; its RA is complete and,
+                                 submitted, is signed by the building approver too
 D10  KCP Depok Margonda  Branch  Approved branch RA; making the branch inactive waits for
                                  approval
 
@@ -213,7 +213,7 @@ def _demo_locations() -> list[RaLocation]:
 
 
 def reset() -> dict[str, int]:
-    """Delete the DEMO buildings and branches with their RAs and incidents, and the example
+    """Delete the DEMO buildings and branches with their RAs and disasters, and the example
     access rule. The demo users stay, so their passwords keep working."""
     places = _demo_locations()
     ids = [place.id for place in places]
@@ -604,7 +604,7 @@ def seed(signer_email: str, password: str | None = None) -> dict:
     ctx.cases["signer"] = f"HR profile {_signer_profile(signer)}"
     _rules()
 
-    # D01: approved last cycle, renewal overdue; an open flood incident at the building.
+    # D01: approved last cycle, renewal overdue; an open flood disaster at the building.
     d01 = _place(ctx, "D01", "head_office", "Menara Sudirman",
                  {"address": "Jl. Jend. Sudirman Kav. 25", **jakarta, "district": "Setiabudi",
                   "zip_code": "12920"}, (-6.2146, 106.8183))  # fmt: skip
@@ -628,7 +628,7 @@ def seed(signer_email: str, password: str | None = None) -> dict:
         ctx.users["officer"],
     )
     crisis.approve(flood, "Confirmed by the BCM head (demo).", ctx.users["bcmhead"])
-    ctx.cases["D01"] = f"{ra.ref_no} approved, renewal overdue; incident {flood.ref_no} open"
+    ctx.cases["D01"] = f"{ra.ref_no} approved, renewal overdue; disaster {flood.ref_no} open"
 
     # D02: approved, renewal due within 30 days.
     d02 = _place(ctx, "D02", "head_office", "Graha Thamrin",
@@ -705,7 +705,7 @@ def seed(signer_email: str, password: str | None = None) -> dict:
     _retime(ra, _at_nine(today - timedelta(days=12)))
     ctx.cases["D06"] = f"{ra.ref_no} returned for changes by the BCM head"
 
-    # D07: branch, approved with a High residual; a pending incident (signer approves).
+    # D07: branch, approved with a High residual; a pending disaster (signer approves).
     d07 = _place(ctx, "D07", "branch", "KCP Bogor Pajajaran",
                  {"address": "Jl. Pajajaran No. 27", "province": "Jawa Barat",
                   "city": "Bogor", "district": "Bogor Timur", "zip_code": "16143"},
@@ -728,7 +728,7 @@ def seed(signer_email: str, password: str | None = None) -> dict:
         ctx.users["officer"],
     )
     ctx.cases["D07"] = (
-        f"{ra.ref_no} approved with a High residual; incident {quake.ref_no} pending approval"
+        f"{ra.ref_no} approved with a High residual; disaster {quake.ref_no} pending approval"
     )
 
     # D08: branch draft, 12 of 33 hazards rated.
@@ -742,7 +742,8 @@ def seed(signer_email: str, password: str | None = None) -> dict:
                         team=("bosm", "nrsoh"))  # fmt: skip
     ctx.cases["D08"] = f"{draft.ref_no} draft (12/33)"
 
-    # D09: new building waiting for approval; its RA is complete but can't be submitted.
+    # D09: new building waiting for approval; its RA is complete (the building approver signs
+    # it too once submitted).
     d09 = _place(ctx, "D09", "head_office", "Menara Cikini",
                  {"address": "Jl. Cikini Raya No. 60", "province": "DKI Jakarta",
                   "city": "Jakarta Pusat", "district": "Menteng", "zip_code": "10330"},

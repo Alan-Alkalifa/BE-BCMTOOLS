@@ -208,8 +208,8 @@ def test_menu_follows_permissions(app, client):
     assert [child["route"] for child in tree[4]["children"]] == [
         "/locations",
         "/locations/map",
-        "/crises",
-        "/crises/guidebook",
+        "/disasters",
+        "/disasters/guidebook",
     ]
 
     sign_in(client, ALAN, roles=["bcm_management"])
@@ -238,6 +238,7 @@ def test_menu_follows_permissions(app, client):
         "admin.roles",
         "admin.menus",
         "admin.mail",
+        "admin.buildings",
         "admin.applications",
         "admin.scca_config",
         "admin.scca_migration",

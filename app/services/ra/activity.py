@@ -2,10 +2,10 @@
 
 Every change to a building (its details, pin, emergency contacts, occupants, recovery team and
 call tree, its approval), an RA (created, edited, ratings, sign-off steps, deleted), an
-incident (declared, approved, updated, closed) and the guidebook is an `ra.*` audit event.
+disaster (declared, approved, updated, closed) and the guidebook is an `ra.*` audit event.
 Each event's detail names the record the way the log shows and searches it: `building` and
 `building_id` (the building the change is about), `code` (the building ID), `ref_no` (the RA or
-incident), `kind` (head_office or branch), plus what changed.
+disaster), `kind` (head_office or branch), plus what changed.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ def _about(target) -> dict:
 
 
 def record(event: str, user: User | None, target=None, **detail) -> None:
-    """An `ra.<event>` audit event about `target` (a building, an RA or an incident)."""
+    """An `ra.<event>` audit event about `target` (a building, an RA or a disaster)."""
     db.session.flush()
     about = {key: value for key, value in _about(target).items() if value is not None}
     audit.record(

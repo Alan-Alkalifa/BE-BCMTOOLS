@@ -84,7 +84,7 @@ def publish(client, version):
 def test_formula_carries_the_texts_and_role_titles(ra):
     data = ra.get("/api/ra/formula").json
     assert data["status"] == "active"
-    assert data["signoff_steps"][0] == {
+    assert data["signoff_steps"][1] == {
         "code": "prepared_by",
         "role": "prepared_by",
         "label": "Prepared by",
@@ -93,19 +93,35 @@ def test_formula_carries_the_texts_and_role_titles(ra):
         "signer_mode": "lic",
         "signer_roles": [],
         "report_box": 1,
+        "condition": "always",
     }
     assert [row["signer_mode"] for row in data["signoff_steps"]] == [
+        "default",
         "lic",
         "chosen",
         "licom",
         "chosen",
     ]
+    # The building approver signs first, and only an RA of a new building waiting for approval.
+    assert data["signoff_steps"][0] == {
+        "code": "building_approval",
+        "role": "building_approval",
+        "label": "Building approved by",
+        "title": "Building approver (the building waits for approval)",
+        "mandatory": True,
+        "signer_mode": "default",
+        "signer_roles": [],
+        "report_box": None,
+        "condition": "building_pending",
+    }
     assert data["hazard_intro"].startswith("Identify all threats relevant to the location.")
     assert data["signoff_statement_en"].startswith("I declare that the Risk Assessment")
     assert "risk_summary_note" not in data and "signoff_statement" not in data
     assert data["risk_summary_note_en"].startswith("All threats with a Residual")
+    assert data["building_pending_note_en"].startswith("This building is waiting for approval")
     branch = ra.get("/api/ra/formula?kind=branch").json
     assert [row["title"] for row in branch["signoff_steps"]] == [
+        "Building approver (the building waits for approval)",
         "BOSM",
         "Branch Manager (BM)",
         "NRSOH",
@@ -175,6 +191,11 @@ def test_draft_edit_and_four_eyes_publish(admin):
     assert texts.json["hazard_intro"] == "Rate every hazard."
     assert texts.json["stored_texts"]["signoff_statement_en"] is None
     assert texts.json["signoff_statement_en"].startswith("I declare")
+    # The card on an RA the building approver signs first has its own text.
+    note = admin.put(f"{VERSIONS}/{code}/texts", json={"building_pending_note_en": "Ask Rina."})
+    assert note.json["building_pending_note_en"] == "Ask Rina."
+    cleared = admin.put(f"{VERSIONS}/{code}/texts", json={"building_pending_note_en": ""})
+    assert cleared.json["building_pending_note_en"].startswith("This building is waiting")
 
     guides = {"historical": [{"rating": r, "guidance": f"Level {r}"} for r in range(1, 6)]}
     assert admin.put(f"{VERSIONS}/{code}/guides", json={"guides": guides}).status_code == 200

@@ -1,19 +1,19 @@
 """Task Management: what waits for someone, one tab per module, by role.
 
 The modules a user sees (`tabs`): SCCA with `scca.access`, RA HO with `ra.access`, RA Branch with
-`ra_branch.access`, and Location (buildings and incidents waiting for approval) for whoever
+`ra_branch.access`, and Location (buildings and disasters waiting for approval) for whoever
 approves them (`ra.location.approve` or a manage permission).
 
 In each module the user sees, by role:
 - **BCM of the module** (`overseen`): every SCCA in approval and its renewals (`scca.monitor` or
   `scca.approval.manage`), every RA HO / RA Branch in sign-off and its renewals (`ra.manage` /
-  `ra_branch.manage`), every building and incident waiting for approval.
+  `ra_branch.manage`), every building and disaster waiting for approval.
 - **Everyone else**: what waits for them: the SCCA approvals and RA sign-off steps they sign,
   and the renewals of the records they are responsible for (an SCCA they created; an RA where
   they are the LIC, the LICOM or its creator).
 
 Each task says its module (scca, ra, ra_branch, location), its type (signoff, renewal, building,
-incident), how urgent it is (`level`: ok, reminder, escalated for waiting steps, overdue, due_30
+disaster), how urgent it is (`level`: ok, reminder, escalated for waiting steps, overdue, due_30
 and due_90 for renewals), where it is acted on (`url`) and whether it waits for the user (`mine`).
 Task Management sends no reminders: the reminder rules and the Approval BCM board do. The Home
 overview counts each module at a glance (`summary`).
@@ -283,7 +283,7 @@ def collect(user: User, permissions, today: date | None = None) -> list:
         for row in rows:
             add(_ra_renewal(row, user))
 
-    # Buildings and incidents waiting for approval.
+    # Buildings and disasters waiting for approval.
     if APPROVE in permissions or is_manager(permissions):
         for task in ra_approvals.tasks(now=now):
             add(_location(task, user, permissions))
@@ -324,7 +324,7 @@ def matches(task: dict, module=None, type_=None, level=None, q=None) -> bool:
 def summary(user: User, permissions) -> dict:
     """The Home overview: each module the user sees, at a glance. A sign-off module counts what
     waits for the user and, for its BCM, every sign-off, the stuck ones and the renewals; the
-    others count their own renewals. Location counts the buildings and incidents waiting."""
+    others count their own renewals. Location counts the buildings and disasters waiting."""
     rows = collect(user, permissions)
     watched = set(overseen(permissions))
     modules = []

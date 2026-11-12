@@ -99,6 +99,51 @@ def test_map_says_where_each_places_approval_stands(ra, places):
     assert on_map["KCP Bintaro"] == {"status": "pending", "action": "deactivate"}
 
 
+def test_inactive_waiting_and_rejected_places_are_on_the_map_but_not_affected(ra, places):
+    """Only places in service (active and approved, or a deactivation waiting) count for an
+    incident; inactive ones, new ones waiting for approval and rejected ones are still on the
+    map, marked as not in service."""
+    from tests.ra.ra_seed import ADDRESS
+
+    def new(name, point):
+        body = {**ADDRESS, "name": name, "latitude": point[0], "longitude": point[1]}
+        response = ra.post("/api/ra/locations", json=body)
+        assert response.status_code == 201, response.json
+        return response.json
+
+    new("Menara Baru", NEAR)  # waiting for approval
+    rejected = new("Menara Ditolak", NEAR)
+    assert (
+        ra.post(f"/api/ra/locations/{rejected['id']}/reject", json={"note": "Duplicate."})
+    ).status_code == 200
+    mid = f"/api/ra/locations/{places['mid']['id']}"
+    ra.put(mid, json={"is_active": False})
+    assert ra.post(f"{mid}/approve", json={}).json["is_active"] is False
+    near = f"/api/ra/locations/{places['near']['id']}"
+    ra.put(near, json={"is_active": False})  # a deactivation waiting: still in service
+    create_location(ra, name="Menara Lama", is_active=False)  # inactive, no pin
+
+    data = ra.get("/api/ra/map").json
+    state = {p["name"]: (p["is_active"], p["in_service"]) for p in data["places"]}
+    assert state == {
+        "Griya CIMB Niaga 2": (True, True),
+        "KCP Bintaro": (True, True),
+        "KC Kebayoran": (False, False),
+        "KC Bandung": (True, True),
+        "Menara Baru": (True, False),
+        "Menara Ditolak": (True, False),
+    }
+    # Only places in service without a pin are listed as missing one.
+    assert data["unpinned"] == {"head_office": 1, "branch": 0}
+
+    crisis = declare(ra, latitude=GRIYA[0], longitude=GRIYA[1], radius_m=15_000)
+    detail = ra.get(f"{CRISES}/{crisis['id']}").json
+    affected = [row["location"]["name"] for row in detail["affected"]]
+    assert affected == ["Griya CIMB Niaga 2", "KCP Bintaro"]
+    on_map = ra.get("/api/ra/map").json["crises"][0]
+    assert on_map["affected_count"] == 2
+
+
 def test_declare_at_a_location_with_instructions(ra, places):
     assessment = create(ra, location_id=places["griya"]["id"])
     saved = ra.put(
@@ -238,7 +283,7 @@ def test_an_update_needs_its_message_and_works_while_pending(ra, places):
     assert ra.post(f"{url}/reject", json={"note": "A drill."}).status_code == 200
     refused = ra.put(url, json={"radius_m": 2000, "note": "Bigger."})
     assert refused.json["details"] == {
-        "status": "This incident was rejected, so it can't be updated."
+        "status": "This disaster was rejected, so it can't be updated."
     }
 
 
@@ -278,7 +323,7 @@ def test_a_declared_incident_waits_for_someone_elses_approval(ra, places):
     # On the map, flagged as pending; it can't be closed yet (updating it is tested above).
     assert [row["status"] for row in ra.get("/api/ra/map").json["crises"]] == ["pending"]
     closing = ra.post(f"{url}/close", json={})
-    assert closing.json["details"]["status"].startswith("This incident is waiting for approval")
+    assert closing.json["details"]["status"].startswith("This disaster is waiting for approval")
     # Alan declared it: he can't approve it himself.
     assert crisis["approval_can"] == {"approve": False, "reject": False, "own": True}
     assert ra.post(f"{url}/approve", json={}).status_code == 403

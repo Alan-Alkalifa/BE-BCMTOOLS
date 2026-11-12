@@ -59,6 +59,9 @@ class RaAssessment(db.Model):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
     submitted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # The building was new and waiting for approval when the RA was submitted: its version's
+    # building_pending steps sign too (signoff.steps_of). Ignored while the RA is a draft.
+    building_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # The building's profile (contacts, occupants, recovery team, call tree) as it was at the
     # final approval: an approved RA's PDF and Excel show it, not today's profile. Cleared when
     # the RA goes back to draft. JSON without DEFAULT (MySQL).
@@ -257,7 +260,7 @@ class RaSettings(db.Model):
     overdue_repeat_days: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
     window_start_hour: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
     window_end_hour: Mapped[int] = mapped_column(Integer, default=17, server_default="17")
-    # A declared incident waiting for approval: the approvers are reminded every N hours and
+    # A declared disaster waiting for approval: the approvers are reminded every N hours and
     # BCM is told after M hours, at any hour (buildings follow the sign-off rules above).
     incident_reminder_hours: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     incident_escalate_hours: Mapped[int] = mapped_column(Integer, default=4, server_default="4")

@@ -268,7 +268,7 @@ def test_excel_exports(ra, portfolio):
         "Menara",
         "Sentraya",
     ]
-    assert all(sheet.cell(row, 1).value.startswith("RA-HQ-") for row in range(6, sheet.max_row + 1))
+    assert all(sheet.cell(row, 1).value.startswith("HO-") for row in range(6, sheet.max_row + 1))
     # Statuses in SCCA's words; a building without an RA is one row with the RA left empty.
     assert [sheet.cell(row, 13).value for row in range(6, 9)] == ["In approval", "Draft", None]
     assert sheet.cell(6, 4).value == "OPS"  # the Directorate column

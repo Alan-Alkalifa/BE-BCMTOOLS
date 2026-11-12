@@ -84,7 +84,7 @@ class RaCrisisEvent(db.Model):
         DateTime, server_default=func.now(), onupdate=func.now()
     )
 
-    # Soft delete (an incident declared by mistake): kept, but hidden everywhere.
+    # Soft delete (a disaster declared by mistake): kept, but hidden everywhere.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     # The BMKG earthquake it was declared from, if any (services/ra/bmkg.py).

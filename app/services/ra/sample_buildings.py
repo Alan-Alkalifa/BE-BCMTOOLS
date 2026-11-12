@@ -4,7 +4,7 @@ organization, map pin, emergency contacts, occupants, recovery team and call tre
 
 They are approved and have no RA yet, so each one is ready for a New building RA. Their names
 start with "DUMMY ", which keeps them apart from `flask ra seed-demo` (its "DEMO " places):
-`reset()` removes exactly these five, with any RA or incident made on them since. They are added
+`reset()` removes exactly these five, with any RA or disaster made on them since. They are added
 by the demo BCM officer and approved by the demo BCM head (four-eyes), the demo users of
 services/ra/demo.py. Missing divisions are added to the division list (RA configuration >
 Divisions); existing ones of the same name are used as they are.
@@ -188,7 +188,7 @@ def _locations() -> list[RaLocation]:
 
 
 def reset() -> int:
-    """Delete the DUMMY buildings with any RA or incident made on them. The division list and
+    """Delete the DUMMY buildings with any RA or disaster made on them. The division list and
     the demo users stay."""
     places = _locations()
     ids = [place.id for place in places]

@@ -40,9 +40,13 @@ def location_query(
     region: str | None = None,
     approval: str | None = None,
     province: str | None = None,
+    in_service: bool | None = None,
+    assessable: bool | None = None,
 ):
     """Locations of one kind (None: head office buildings and branches together), not deleted.
-    `approval`: pending (waiting for approval), rejected or approved."""
+    `approval`: pending (waiting for approval), rejected or approved. `in_service`: active and
+    approved (True), or inactive, waiting for approval as a new building or rejected (False);
+    `active` is the building's own switch only (the pickers)."""
     query = db.select(RaLocation).where(RaLocation.deleted_at.is_(None))
     if kind:
         query = query.where(RaLocation.kind == kind)
@@ -64,11 +68,15 @@ def location_query(
         query = query.where(RaLocation.approval_status == approval)
     if province:
         query = query.where(RaLocation.province == province)
+    if in_service is not None:
+        query = query.where(RaLocation.in_service if in_service else ~RaLocation.in_service)
+    if assessable is not None:
+        query = query.where(RaLocation.assessable if assessable else ~RaLocation.assessable)
     return query
 
 
 # The Buildings register's sortable columns (`sort`), newest change first by default.
-SORTS = ("updated_at", "name", "code", "kind", "province", "assessments")
+SORTS = ("updated_at", "name", "code", "kind", "province", "city", "district", "assessments")
 DEFAULT_SORT = ("updated_at", "desc")
 
 
@@ -95,21 +103,25 @@ def list_locations(
     region: str | None = None,
     approval: str | None = None,
     province: str | None = None,
+    in_service: bool | None = None,
     sort: str | None = None,
     direction: str | None = None,
+    assessable: bool | None = None,
 ) -> list[RaLocation]:
-    query = location_query(kind, q, active, region, approval, province)
+    query = location_query(kind, q, active, region, approval, province, in_service, assessable)
     return list(db.session.scalars(_ordered(query, sort, direction)))
 
 
 def page_locations(
     kind, q, active, region, approval, province, page: int, per_page: int,
-    sort: str | None = None, direction: str | None = None,
+    sort: str | None = None, direction: str | None = None, in_service: bool | None = None,
+    assessable: bool | None = None,
 ):  # fmt: skip
     if sort not in SORTS:
         sort, direction = DEFAULT_SORT
+    query = location_query(kind, q, active, region, approval, province, in_service, assessable)
     return db.paginate(
-        _ordered(location_query(kind, q, active, region, approval, province), sort, direction),
+        _ordered(query, sort, direction),
         page=page,
         per_page=per_page,
         max_per_page=100,
@@ -130,7 +142,7 @@ def provinces(kind: str | None) -> list[str]:
 
 
 def next_code(kind: str) -> str:
-    """The next building ID of `kind`: RA-HQ-0001, RA-HQ-0002, … (RA-BR-… for branches). A
+    """The next building ID of `kind`: HO-0001, HO-0002, … (BR-… for branches). A
     counter per kind keeps the last number given, so a deleted building's ID is never reused."""
     counter = db.session.scalars(
         db.select(RaLocationCounter).filter_by(kind=kind).with_for_update()
@@ -272,7 +284,12 @@ def approve(
     location: RaLocation, note: str | None, user: User | None, permissions=None
 ) -> RaLocation:
     _check_decider(location, user, permissions)
-    _audit(location, "ra.building_approved", user, note=note)
+    _approved(location, note, user)
+    return _save(location, user)
+
+
+def _approved(location: RaLocation, note: str | None, user: User | None, **extra) -> None:
+    _audit(location, "ra.building_approved", user, note=note, **extra)
     if location.approval_action == "deactivate":
         location.is_active = False
     location.approval_status = "approved"
@@ -280,7 +297,18 @@ def approve(
     location.decided_by = user
     location.decided_at = _now()
     location.decision_note = note
-    return _save(location, user)
+    location.updated_by = user
+
+
+def approve_by_signoff(location: RaLocation, user: User | None, note: str, **extra) -> bool:
+    """The RA's building approver signed: a new building still waiting for approval is
+    approved by that signature (and becomes active). The caller commits. Returns whether it
+    was approved."""
+    if location.approval_status != "pending" or location.approval_action == "deactivate":
+        return False
+    location.is_active = True
+    _approved(location, note, user, **extra)
+    return True
 
 
 def reject(location: RaLocation, note: str, user: User | None, permissions=None) -> RaLocation:

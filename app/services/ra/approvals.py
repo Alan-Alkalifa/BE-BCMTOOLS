@@ -1,15 +1,15 @@
-"""Task Management: the buildings and incidents waiting for someone else's approval
+"""Task Management: the buildings and disasters waiting for someone else's approval
 (four-eyes), and the emails that keep them moving.
 
-- A new building (or branch), a building's deactivation and a declared incident wait for a
+- A new building (or branch), a building's deactivation and a declared disaster wait for a
   user with `ra.location.approve` other than who asked (BCM admin may decide their own).
 - When one starts waiting, every approver but the requester is emailed at once.
 - `flask ra run-reminders` (every 30 minutes) then reminds the approvers:
   - a building after `reminder_after_days` working days, then every `reminder_every_days`, and
     escalates once to BCM (`ra.manage`) and the extra addresses after `escalate_after_days`,
     inside the sending window, the same rules as a waiting sign-off step;
-  - an incident every `incident_reminder_hours`, and escalates once after
-    `incident_escalate_hours`, at any hour: an incident can't wait for office hours.
+  - a disaster every `incident_reminder_hours`, and escalates once after
+    `incident_escalate_hours`, at any hour: a disaster can't wait for office hours.
 - "Remind now" on Task Management sends a reminder at once; it counts as one.
 Every reminder is counted on the record (`approval_reminders_sent`, `approval_reminded_at`,
 `approval_escalated_at`) and logged as RA activity, so a second run sends nothing new.
@@ -45,7 +45,7 @@ ACTIONS = {
 class Task:
     """One record waiting for approval, as Task Management lists it."""
 
-    type: str  # building or incident
+    type: str  # building or disaster
     record: RaLocation | RaCrisisEvent
     action: str  # register, deactivate or declare
     requested_by: User | None
@@ -61,7 +61,7 @@ class Task:
 
 
 def approvers(exclude: User | None = None) -> list[User]:
-    """Active users who may approve buildings and incidents, except `exclude` (who asked)."""
+    """Active users who may approve buildings and disasters, except `exclude` (who asked)."""
     rows = db.session.scalars(
         db.select(User).where(User.id.in_(rbac.users_with(APPROVE)), User.is_active)
     )
@@ -135,7 +135,7 @@ def tasks(
     q: str | None = None,
     now: datetime | None = None,
 ) -> list[Task]:
-    """Everything waiting for approval, longest waiting first. Incidents first: they are urgent."""
+    """Everything waiting for approval, longest waiting first. Disasters first: they are urgent."""
     now = now or now_utc()
     found: list[Task] = []
     like = f"%{q}%" if q else None
@@ -192,7 +192,7 @@ def _base() -> str:
 def link(task_or_record) -> str:
     record = getattr(task_or_record, "record", task_or_record)
     if isinstance(record, RaCrisisEvent):
-        return f"/crises/{record.id}"
+        return f"/disasters/{record.id}"
     return f"/locations/{record.id}"
 
 
@@ -200,7 +200,7 @@ def title(task: Task) -> str:
     record = task.record
     if task.type == "incident":
         place = record.location.name if record.location else "a map point"
-        return f"Incident {record.ref_no} at {place}"
+        return f"Disaster {record.ref_no} at {place}"
     noun = KIND_NOUNS.get(record.kind, "building")
     label = ACTIONS.get(task.action, "New {noun}").format(noun=noun)
     return f"{label}: {record.name}"
@@ -259,8 +259,8 @@ def _email(task: Task, recipients: list[User], intro: str, subject: str, extra=N
 def notify_new(task: Task) -> bool:
     """At once, to every approver but the requester."""
     if task.type == "incident":
-        intro = "An incident was declared and waits for your approval before it shows as open."
-        subject = f"Approve the incident: {title(task)}"
+        intro = "A disaster was declared and waits for your approval before it shows as open."
+        subject = f"Approve the disaster: {title(task)}"
     else:
         intro = "This waits for your approval. Someone other than who asked approves it."
         subject = f"Waiting for your approval: {title(task)}"
@@ -343,7 +343,7 @@ def _due(task: Task, now: datetime, every_days: int | None, every_hours: int | N
 
 
 def run(config, now: datetime | None = None, *, ignore_window: bool = False) -> ApprovalRun:
-    """Remind and escalate what waits for approval. Incidents at any hour; buildings inside
+    """Remind and escalate what waits for approval. Disasters at any hour; buildings inside
     the sending window, like the sign-off reminders."""
     now = now or now_utc()
     result = ApprovalRun()

@@ -111,8 +111,14 @@ def list_assessments(
 def create(data: AssessmentCreate, version: RaFormulaVersion, user: User | None) -> RaAssessment:
     """`version` is the active formula of the location's kind."""
     location = db.session.get(RaLocation, data.location_id)
-    if location is None or not location.is_active or location.kind != version.kind:
+    if location is None or location.deleted_at is not None or location.kind != version.kind:
         raise ValidationFailed({"location_id": "Choose an active location."})
+    if not location.assessable:
+        noun = "branch" if location.kind == "branch" else "building"
+        state = "rejected" if location.approval_status == "rejected" else "inactive"
+        raise ValidationFailed(
+            {"location_id": f"This {noun} is {state}, so no assessment can be made for it."}
+        )
 
     with db.session.no_autoflush:
         assessment = _build(data, version, location, user)

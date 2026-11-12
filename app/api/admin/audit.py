@@ -35,9 +35,9 @@ RA_GROUPS = {
 
 
 def _ra_activity(query, term: str):
-    """Every `ra.*` event: buildings and their profile, RAs and their sign-off, incidents,
+    """Every `ra.*` event: buildings and their profile, RAs and their sign-off, disasters,
     approvals and reminders, RA configuration. `building_id` shows one building with its RAs
-    and incidents; `q` searches the user, the building, its ID and the RA or incident ref."""
+    and disasters; `q` searches the user, the building, its ID and the RA or disaster ref."""
     query = query.where(AuditEvent.event.like("ra.%"))
     if group := RA_GROUPS.get(request.args.get("group", "")):
         query = query.where(or_(*(AuditEvent.event.like(pattern) for pattern in group)))

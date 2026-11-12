@@ -67,8 +67,8 @@ tags:
       (`page`, `per_page`, 25 by default). Needs `ra.access`.
   - name: RA location map
     description: |
-      One map of every head office building and branch, incidents and the incident
-      guidebook. An incident is a hazard (H01-H33) at a point with an affected radius; it shows on
+      One map of every head office building and branch, disasters and the disaster
+      guidebook. A disaster is a hazard (H01-H33) at a point with an affected radius; it shows on
       the map until it is closed, and its history is kept. Declaring, updating and closing needs
       `ra.crisis.declare`; editing the guidebook `ra.manage`.
   - name: Administration
@@ -1728,11 +1728,11 @@ paths:
         `…_call_tree_saved` with `rows` and `before`, the approval and deletion events), RAs
         (`ra.assessment_created`, `…_updated`, `ra.ratings_saved` with `hazards`,
         `…_submitted`, `ra.step_approved`, `…_returned`, `ra.signer_changed`,
-        `ra.approved_on_behalf`, `…_deleted`), incidents (`ra.incident_*`), approvals waiting
+        `ra.approved_on_behalf`, `…_deleted`), disasters (`ra.incident_*`), approvals waiting
         (`ra.approval_notice_sent`, `…_reminder_sent`, `…_escalated`), the guidebook and RA
         configuration. `detail` names the record: `building`, `building_id`, `code`, `ref_no`,
-        `kind`. `group` narrows it to buildings, assessments, signoff, incidents, approvals or
-        configuration; `building_id` to one building with its RAs and incidents.
+        `kind`. `group` narrows it to buildings, assessments, signoff, disasters, approvals or
+        configuration; `building_id` to one building with its RAs and disasters.
         With `kind=scca`: SCCA activity (`scca.created`, `scca.updated`, `scca.ratings_saved`, `scca.interdependencies_saved`,
         `scca.submitted`, `scca.approved`, `scca.rejected`, `scca.recalled`, `scca.finalised`, `scca.comment_added`,
         `scca.report_downloaded`). Their `target_id` is the assessment; `detail` holds `ref_no`, `application` and, by event,
@@ -1742,8 +1742,8 @@ paths:
         - sessionCookie: []
       parameters:
         - { name: kind, in: query, schema: { type: string, enum: [auth, admin, scca, ra] } }
-        - { name: group, in: query, description: "With kind=ra: buildings, assessments, signoff, incidents, approvals or configuration.", schema: { type: string } }
-        - { name: building_id, in: query, description: "With kind=ra: one building's activity, with its RAs and incidents.", schema: { type: integer } }
+        - { name: group, in: query, description: "With kind=ra: buildings, assessments, signoff, disasters, approvals or configuration.", schema: { type: string } }
+        - { name: building_id, in: query, description: "With kind=ra: one building's activity, with its RAs and disasters.", schema: { type: integer } }
         - { name: q, in: query, description: "Part of the ID; with kind=scca also the user's name, the reference number or the application.", schema: { type: string } }
         - { name: assessment_id, in: query, description: "With kind=scca: one assessment's activity.", schema: { type: integer } }
         - { name: event, in: query, description: "With kind=scca or ra: one action, e.g. approved (for scca.approved).", schema: { type: string } }
@@ -2860,7 +2860,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, additionalProperties: false, properties: { type_description: { type: string, nullable: true }, hazard_intro: { type: string, nullable: true }, instructions: { type: string, nullable: true }, signoff_statement: { type: string, nullable: true }, signoff_statement_en: { type: string, nullable: true }, risk_summary_note: { type: string, nullable: true }, risk_summary_note_en: { type: string, nullable: true } } }
+            schema: { type: object, additionalProperties: false, properties: { type_description: { type: string, nullable: true }, hazard_intro: { type: string, nullable: true }, instructions: { type: string, nullable: true }, signoff_statement: { type: string, nullable: true }, signoff_statement_en: { type: string, nullable: true }, risk_summary_note: { type: string, nullable: true }, risk_summary_note_en: { type: string, nullable: true }, building_pending_note_en: { type: string, nullable: true } } }
       responses:
         "200":
           description: OK.
@@ -4304,7 +4304,8 @@ paths:
       description: |
         Reads the official HO or Cabang workbook (`.xlsx`, 10 MB or less, multipart field
         `file`) without saving anything: the building or branch (and the registered one of the
-        same name, `existing`), the LIC and LICOM with the BCM Tools users they may be, the
+        same name, `existing`, with its RA still in progress, `existing.open_assessment`: while
+        there is one, no new RA can be made for the building), the LIC and LICOM with the BCM Tools users they may be, the
         sign-off box names, the emergency contacts, the LCP sheets (HO only), every hazard's
         ratings matched to the RA configuration by number with their gross and residual level,
         what BCM Tools needs that the workbook lacks (`missing`) and every row left out or
@@ -4405,14 +4406,14 @@ paths:
         with `ra.manage`, RA Branch with `ra_branch.manage`, Location for its approvers) sees
         every task of it; everyone else the SCCA approvals and RA sign-off steps waiting for them
         and the renewals of what they are responsible for (an SCCA they created; an RA where they
-        are the LIC, the LICOM or its creator). Incidents first, then stuck steps and overdue
+        are the LIC, the LICOM or its creator). Disasters first, then stuck steps and overdue
         renewals, then the longest waiting. `counts` are the module's per type before the
         filters, `tabs` each module's total. Task Management sends no reminders.
       security:
         - sessionCookie: []
       parameters:
         - { name: module, in: query, schema: { type: string, enum: [scca, ra, ra_branch, location] } }
-        - { name: type, in: query, schema: { type: string, enum: [signoff, renewal, building, incident] } }
+        - { name: type, in: query, schema: { type: string, enum: [signoff, renewal, building, disaster] } }
         - { name: level, in: query, description: "stuck (sign-offs past the escalation), overdue or due (renewals).", schema: { type: string, enum: [stuck, overdue, due] } }
         - { name: q, in: query, description: "Title, reference, step or who must act.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
@@ -4440,7 +4441,7 @@ paths:
     get:
       tags: [Tasks]
       summary: The Home overview (each module at a glance)
-      description: "One entry per module the user sees. SCCA, RA HO and RA Branch: the sign-offs waiting for the user (`mine`), those in approval and stuck past the escalation, overdue and due renewals (every one for its BCM, `oversees`; otherwise the user's own). Location: the buildings and incidents waiting for approval."
+      description: "One entry per module the user sees. SCCA, RA HO and RA Branch: the sign-offs waiting for the user (`mine`), those in approval and stuck past the escalation, overdue and due renewals (every one for its BCM, `oversees`; otherwise the user's own). Location: the buildings and disasters waiting for approval."
       security:
         - sessionCookie: []
       responses:
@@ -4492,7 +4493,15 @@ paths:
           schema: { type: string }
         - name: active
           in: query
-          description: "`true` for active locations only, `false` for inactive only."
+          description: "The building's own switch: `true` for active locations only, `false` for inactive only (the pickers; a new building waiting for approval is active here)."
+          schema: { type: boolean }
+        - name: in_service
+          in: query
+          description: "`true`: active and approved (a deactivation waiting still counts). `false`: inactive, with the new buildings waiting for approval and the rejected ones. The register's Active and Inactive filters."
+          schema: { type: boolean }
+        - name: assessable
+          in: query
+          description: "`true`: the locations a new RA can be made for, active and not rejected (New assessment's picker). A new building waiting for approval is assessable; its RA is signed by the building approver too."
           schema: { type: boolean }
         - name: approval
           in: query
@@ -4515,7 +4524,7 @@ paths:
           description: >-
             Column to sort by. With `page` the default is `updated_at` (newest change first);
             without `page` (the pickers) the order is by name.
-          schema: { type: string, enum: [updated_at, name, code, kind, province, assessments] }
+          schema: { type: string, enum: [updated_at, name, code, kind, province, city, district, assessments] }
         - name: dir
           in: query
           description: "`asc` or `desc` (default) for `sort`."
@@ -5515,7 +5524,7 @@ paths:
         - $ref: "#/components/parameters/RaKind"
         - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
-        - { name: q, in: query, description: "Building name or ID (RA-HQ-0001), region or address.", schema: { type: string } }
+        - { name: q, in: query, description: "Building name or ID (HO-0001), region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - { name: directorate, in: query, description: "The location's Directorate (GET /api/ra/monitoring/org-values).", schema: { type: string } }
         - { name: sub_directorate, in: query, schema: { type: string } }
@@ -5558,7 +5567,7 @@ paths:
         - $ref: "#/components/parameters/RaKind"
         - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
-        - { name: q, in: query, description: "Building name or ID (RA-HQ-0001), region or address.", schema: { type: string } }
+        - { name: q, in: query, description: "Building name or ID (HO-0001), region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - { name: directorate, in: query, description: "The location's Directorate (GET /api/ra/monitoring/org-values).", schema: { type: string } }
         - { name: sub_directorate, in: query, schema: { type: string } }
@@ -5602,7 +5611,7 @@ paths:
         - $ref: "#/components/parameters/RaKind"
         - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
-        - { name: q, in: query, description: "Building name or ID (RA-HQ-0001), region or address.", schema: { type: string } }
+        - { name: q, in: query, description: "Building name or ID (HO-0001), region or address.", schema: { type: string } }
         - { name: region, in: query, schema: { type: string } }
         - { name: directorate, in: query, description: "The location's Directorate (GET /api/ra/monitoring/org-values).", schema: { type: string } }
         - { name: sub_directorate, in: query, schema: { type: string } }
@@ -5969,17 +5978,18 @@ paths:
   /api/ra/map:
     get:
       tags: [RA location map]
-      summary: Every pinned building and branch, and the open incidents
+      summary: Every pinned building and branch, and the open disasters
       description: |
-        Active head office buildings and branches with a map pin, each with its latest RA and
-        where its approval stands (a new building waiting for approval is listed too), the
-        open incidents (with how many places each affects), and how many active locations
-        still have no pin. Needs `ra.access`.
+        Every head office building and branch with a map pin, each with its latest RA, whether
+        it is in service and where its approval stands: inactive ones, new ones waiting for
+        approval and rejected ones are listed too. The open disasters (with how many places
+        each affects; only places in service count), and how many places in service still
+        have no pin. Needs `ra.access`.
       security:
         - sessionCookie: []
       responses:
         "200":
-          description: The places and open incidents.
+          description: The places and open disasters.
           content:
             application/json:
               schema:
@@ -5993,6 +6003,10 @@ paths:
                         - $ref: "#/components/schemas/RaPlace"
                         - type: object
                           properties:
+                            is_active: { type: boolean, description: "The building's own switch." }
+                            in_service:
+                              type: boolean
+                              description: "Active and approved (a deactivation waiting still counts). False for an inactive place, a new one waiting for approval and a rejected one: shown faded, and no disaster or earthquake affects it."
                             latest:
                               type: object
                               nullable: true
@@ -6029,7 +6043,7 @@ paths:
       description: |
         BMKG's earthquakes of the last `days` (7 by default, 1 to 30) that are relevant: of the
         minimum magnitude or more (5.0) or felt by people, newest first. Each lists the active
-        buildings and branches with a pin within the alert radius and the incidents declared
+        buildings and branches with a pin within the alert radius and the disasters declared
         from it. `source` must be shown with the data (BMKG's terms). `stale` when the last good
         poll is older than 30 minutes. Needs `location.access`, `ra.access` or
         `ra_branch.access`.
@@ -6053,7 +6067,7 @@ paths:
                       days: { type: integer }
                       source: { type: string, example: "BMKG (Badan Meteorologi, Klimatologi, dan Geofisika)" }
                       source_url: { type: string, example: "https://data.bmkg.go.id/gempabumi/" }
-                      hazard_code: { type: string, example: H03, description: "The RA hazard for an earthquake, to declare an incident with." }
+                      hazard_code: { type: string, example: H03, description: "The RA hazard for an earthquake, to declare a disaster with." }
                       can_declare: { type: boolean, description: "Holds `ra.crisis.declare`." }
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -6063,7 +6077,7 @@ paths:
   /api/ra/crises:
     get:
       tags: [RA location map]
-      summary: List incidents (the incident history)
+      summary: List disasters (the disaster history)
       description: Newest start first. Needs `ra.access`.
       security:
         - sessionCookie: []
@@ -6083,7 +6097,7 @@ paths:
           schema: { type: integer, default: 20, maximum: 100 }
       responses:
         "200":
-          description: A page of incidents.
+          description: A page of disasters.
           content:
             application/json:
               schema:
@@ -6100,7 +6114,7 @@ paths:
           $ref: "#/components/responses/Forbidden"
     post:
       tags: [RA location map]
-      summary: Declare an incident
+      summary: Declare a disaster
       description: |
         Needs `ra.crisis.declare`. The point is the location's pin (`location_id`) or explicit
         `latitude` and `longitude` (which win when both are sent). `started_at` defaults to now;
@@ -6120,7 +6134,7 @@ paths:
                   required: [hazard_code]
       responses:
         "201":
-          description: The incident with its instructions.
+          description: The disaster with its instructions.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -6136,9 +6150,9 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     get:
       tags: [RA location map]
-      summary: An incident with its instructions per affected place
+      summary: A disaster with its instructions per affected place
       description: |
-        Every active pinned location within the radius (and the incident's own location) with
+        Every active pinned location within the radius (and the disaster's own location) with
         what to do there: the guidebook steps for the hazard, the location's latest RA rating for
         it (latest approved, else latest), its emergency contacts, call tree and recovery team,
         and the nearest places outside the affected area. Needs `ra.access`.
@@ -6146,7 +6160,7 @@ paths:
         - sessionCookie: []
       responses:
         "200":
-          description: The incident.
+          description: The disaster.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -6158,12 +6172,12 @@ paths:
           $ref: "#/components/responses/NotFound"
     put:
       tags: [RA location map]
-      summary: Update an open or pending incident
+      summary: Update an open or pending disaster
       description: |
         Needs `ra.crisis.declare`. Fields left out are unchanged. `note`, the update itself (what
         is happening now, or why it changed), is required (422 on `note` without it); it is added
-        to the history after what changed. An incident waiting for approval can be updated too
-        (its approver approves it as it stands); a closed incident must be reopened first, and a
+        to the history after what changed. A disaster waiting for approval can be updated too
+        (its approver approves it as it stands); a closed disaster must be reopened first, and a
         rejected one can't be updated (422 on `status`).
       security:
         - sessionCookie: []
@@ -6176,7 +6190,7 @@ paths:
             schema: { $ref: "#/components/schemas/RaCrisisInput" }
       responses:
         "200":
-          description: The updated incident.
+          description: The updated disaster.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -6190,9 +6204,9 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
     delete:
       tags: [RA location map]
-      summary: Delete an incident declared by mistake
+      summary: Delete a disaster declared by mistake
       description: >-
-        Needs `ra.manage`. A real incident is closed instead, which keeps its history. A soft
+        Needs `ra.manage`. A real disaster is closed instead, which keeps its history. A soft
         delete: the row is kept with `deleted_at` and `deleted_by` (audit `ra.incident_deleted`)
         but is gone from the list and the map, and its URL answers 404.
       security:
@@ -6214,11 +6228,11 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     post:
       tags: [RA location map]
-      summary: Approve a declared incident someone else asked for
+      summary: Approve a declared disaster someone else asked for
       description: |
         Four-eyes, like an RA configuration publish: needs `ra.location.approve`, and the
         requester can't approve their own request (`403`), unless they hold `ra.manage` (Administrator, BCM admin). `409` when nothing is waiting.
-        Approved, the incident is open; rejected, it leaves the map.
+        Approved, the disaster is open; rejected, it leaves the map.
       security:
         - sessionCookie: []
       parameters:
@@ -6246,7 +6260,7 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     post:
       tags: [RA location map]
-      summary: Reject a declared incident, with the reason
+      summary: Reject a declared disaster, with the reason
       description: Needs `ra.location.approve`; not the requester. The reason is required.
       security:
         - sessionCookie: []
@@ -6279,8 +6293,8 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     post:
       tags: [RA location map]
-      summary: Add an update to the incident history
-      description: Needs `ra.access`, so everyone working on the incident can log what happens.
+      summary: Add an update to the disaster history
+      description: Needs `ra.access`, so everyone working on the disaster can log what happens.
       security:
         - sessionCookie: []
       parameters:
@@ -6297,7 +6311,7 @@ paths:
                 note: { type: string, minLength: 1 }
       responses:
         "200":
-          description: The incident.
+          description: The disaster.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -6315,7 +6329,7 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     post:
       tags: [RA location map]
-      summary: Close an incident
+      summary: Close a disaster
       description: Needs `ra.crisis.declare`. It leaves the map and stays in the history.
       security:
         - sessionCookie: []
@@ -6327,7 +6341,7 @@ paths:
             schema: { $ref: "#/components/schemas/RaCrisisNote" }
       responses:
         "200":
-          description: The closed incident.
+          description: The closed disaster.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -6345,7 +6359,7 @@ paths:
       - $ref: "#/components/parameters/CrisisId"
     post:
       tags: [RA location map]
-      summary: Reopen a closed incident
+      summary: Reopen a closed disaster
       description: Needs `ra.crisis.declare`.
       security:
         - sessionCookie: []
@@ -6357,7 +6371,7 @@ paths:
             schema: { $ref: "#/components/schemas/RaCrisisNote" }
       responses:
         "200":
-          description: The reopened incident.
+          description: The reopened disaster.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaCrisis" }
@@ -6373,9 +6387,9 @@ paths:
   /api/ra/playbook:
     get:
       tags: [RA location map]
-      summary: The incident guidebook
+      summary: The disaster guidebook
       description: |
-        The incident guidebook (stored and served as the "playbook"): BCM's standard steps for each of the 33 hazards, in three phases. The module ships
+        The disaster guidebook (stored and served as the "playbook"): BCM's standard steps for each of the 33 hazards, in three phases. The module ships
         starter steps (`reviewed: false`) until someone with `ra.manage` saves a hazard's steps.
         Needs `ra.access`.
       security:
@@ -6760,8 +6774,8 @@ components:
       properties:
         key: { type: string, example: ra_signoff-12 }
         module: { type: string, enum: [scca, ra, ra_branch, location] }
-        type: { type: string, enum: [signoff, renewal, building, incident] }
-        id: { type: integer, nullable: true, description: "The SCCA, RA, building or incident." }
+        type: { type: string, enum: [signoff, renewal, building, disaster] }
+        id: { type: integer, nullable: true, description: "The SCCA, RA, building or disaster." }
         title: { type: string }
         ref: { type: string, nullable: true }
         detail: { type: string, nullable: true, description: "The step, the renewal state, the hazard or the building task." }
@@ -6778,7 +6792,7 @@ components:
         escalated: { type: boolean }
         level: { type: string, enum: [ok, reminder, escalated, overdue, due_30, due_90] }
         mine: { type: boolean, description: "It waits for the user." }
-        own: { type: boolean, description: "A building or incident the user asked for (someone else decides)." }
+        own: { type: boolean, description: "A building or disaster the user asked for (someone else decides)." }
         url: { type: string, description: "Where it is acted on." }
     RaSignoffStep:
       type: object
@@ -6791,6 +6805,11 @@ components:
         signer_mode: { type: string, enum: [chosen, default, fixed, lic, licom], default: chosen }
         signer_roles: { type: array, items: { type: string }, description: "Role codes that may sign; empty: anyone with access." }
         report_box: { type: integer, nullable: true, minimum: 1, maximum: 4, description: "The Excel report's sign-off box; null: not on the form." }
+        condition:
+          type: string
+          enum: [always, building_pending]
+          default: always
+          description: "When the step signs. `building_pending`: only an RA whose building is new and waiting for approval (the default steps start with such a step, the building approver). These steps always sign first, before the steps that always sign, whatever order they are sent in. Without one, that RA can't be submitted until the building is approved. At least one step must always sign."
     RaSignerStep:
       type: object
       properties:
@@ -7366,6 +7385,7 @@ components:
         signoff_statement_en: { type: string, nullable: true, description: The statement in English. }
         risk_summary_note: { type: string, nullable: true }
         risk_summary_note_en: { type: string, nullable: true, description: The CIM note in English. }
+        building_pending_note_en: { type: string, nullable: true, description: "The text of the card on an RA the building approver signs first (its building waits for approval). Edited on RA configuration > Statements and notes; empty uses the default." }
         hazard_intro: { type: string, nullable: true, description: Shown above the hazards table. }
         type_description: { type: string, nullable: true, description: Describes the building type on Building Data Entry. }
         categories:
@@ -7433,6 +7453,7 @@ components:
         city: { type: string, minLength: 1 }
         district: { type: string, minLength: 1 }
         zip_code: { type: string, minLength: 1, maxLength: 10 }
+        onsite_capacity: { type: integer, nullable: true, minimum: 0, maximum: 100000, description: "How many people the building can hold on site (Buildings: On-site Capacity)." }
         region: { type: string, nullable: true, description: "A branch's region (Sub Directorate) from GET /api/ra/regions; required for a new branch once the directory has regions, free text while it is empty." }
         directorate: { type: string, nullable: true, description: "The organization the location belongs to (GET /api/ra/org-values). A branch's Directorate and Sub Directorate follow its region." }
         sub_directorate: { type: string, nullable: true }
@@ -7475,6 +7496,8 @@ components:
         city: { type: string, nullable: true }
         district: { type: string, nullable: true }
         zip_code: { type: string, nullable: true, maxLength: 10 }
+        onsite_capacity: { type: integer, nullable: true, description: "How many people the building can hold on site." }
+        onsite_employees: { type: integer, nullable: true, description: "The occupants' employees added up (Buildings: On-site Employees); null without occupants." }
         directorate: { type: string, nullable: true, description: "The location's Directorate (a branch's comes from the region directory)." }
         sub_directorate: { type: string, nullable: true, description: "A branch's is its region." }
         org_group: { type: string, nullable: true, description: "The location's Group (as the user master's `org_group`). A branch's is its area." }
@@ -7486,14 +7509,22 @@ components:
         region_description: { type: string, nullable: true, description: "A branch's own description of its region (free text)." }
         latitude: { type: number, nullable: true }
         longitude: { type: number, nullable: true }
-        is_active: { type: boolean }
+        is_active: { type: boolean, description: "The building's own switch." }
+        in_service:
+          type: boolean
+          description: "Active and approved (a deactivation waiting still counts). False for an inactive building, a new one waiting for approval and a rejected one: the register shows them as Inactive, and no disaster or earthquake affects them."
+        assessable:
+          type: boolean
+          description: "A new RA can be made for it: active and not rejected. An inactive or rejected building can't get one; a new building waiting for approval can (the building approver signs it too)."
         approval:
           type: object
           description: |
             Four-eyes approval: a new building (`register`) and making it inactive
             (`deactivate`) wait for someone else with `ra.location.approve` (the Administrator and BCM
             admin, `ra.manage`, may decide on their own). While a new
-            building is pending or rejected its RAs can't be submitted.
+            building is rejected its RAs can't be submitted; while it is pending they can,
+            and the version's building approver step signs them too (without such a step
+            they wait for the building's approval).
           properties:
             status: { type: string, enum: [pending, approved, rejected] }
             action: { type: string, enum: [register, deactivate], nullable: true }
@@ -7808,7 +7839,7 @@ components:
         overdue_repeat_days: { type: integer, minimum: 1, maximum: 365 }
         window_start_hour: { type: integer, minimum: 0, maximum: 23, description: Sending window start (WIB, weekdays). }
         window_end_hour: { type: integer, minimum: 1, maximum: 24 }
-        incident_reminder_hours: { type: integer, minimum: 1, maximum: 24, default: 1, description: "An incident waiting for approval reminds its approvers every N hours, at any hour." }
+        incident_reminder_hours: { type: integer, minimum: 1, maximum: 24, default: 1, description: "A disaster waiting for approval reminds its approvers every N hours, at any hour." }
         incident_escalate_hours: { type: integer, minimum: 1, maximum: 72, default: 4, description: "After N hours BCM and the extra addresses are told once." }
         updated_at: { type: string, format: date-time, nullable: true, readOnly: true }
         updated_by: { type: string, nullable: true, readOnly: true }
@@ -7928,6 +7959,10 @@ components:
             awaiting_signer: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
             can_edit: { type: boolean, description: Only drafts can be changed. }
             can_submit: { type: boolean }
+            location_approved: { type: boolean, description: "False while the building stops the RA being submitted: inactive, rejected, or new and waiting for approval without a building approver step in the RA's version." }
+            location_problem: { type: string, nullable: true, description: Why the building stops the RA being submitted. }
+            signoff_step_codes: { type: array, items: { type: string }, description: "The steps that sign this RA, in order: the version's building_pending steps only while its building is new and waiting for approval (kept from Submit once submitted)." }
+            building_pending: { type: boolean, description: "Its building is new and waiting for approval (a draft follows the building; a submitted RA keeps what it was at Submit): the building approver signs it too." }
             can_approve: { type: boolean, description: The current user may approve the current step. }
             can_return: { type: boolean }
             can_act_for_signer: { type: boolean, description: "BCM (`ra.manage`) may change the signer of the waiting step or approve it on the signer's behalf. False for the RA's assessor (its creator), as SCCA's." }
@@ -8128,7 +8163,7 @@ components:
         status:
           type: string
           enum: [pending, open, closed, rejected]
-          description: A declared incident is pending until someone else approves (open) or rejects it.
+          description: A declared disaster is pending until someone else approves (open) or rejects it.
         closed_at: { type: string, format: date-time, nullable: true }
         affected_count: { type: integer }
         declared_by: { type: string, nullable: true }
@@ -8162,7 +8197,7 @@ components:
                 type: object
                 properties:
                   location: { $ref: "#/components/schemas/RaPlace" }
-                  distance_m: { type: integer, description: From the incident point. }
+                  distance_m: { type: integer, description: From the disaster point. }
                   assessment:
                     type: object
                     nullable: true
