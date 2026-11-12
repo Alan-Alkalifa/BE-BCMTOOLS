@@ -6,6 +6,7 @@ from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.scca.scca_seed import (
     SAMPLE_RATINGS,
     add_application,
+    finalise_linked,
     give_final,
     interdependency,
     open_scope,
@@ -311,6 +312,7 @@ def test_interdependencies_are_replaced(signed_in):
         interdependency("downstream", "Data Warehouse"),
         interdependency("upstream", "ESB", criticality_category="Critical"),
     ]
+    finalise_linked(*items)
     body = signed_in.put(url, json={"interdependencies": items}).json
     assert [(i["direction"], i["seq"], i["system_name"]) for i in body["interdependencies"]] == [
         ("upstream", 1, "Core Banking"),
@@ -353,8 +355,9 @@ def test_application_search_returns_the_latest_header_per_application(signed_in)
     give_final(omni, assessment_date=date(2023, 3, 1))
     open_scope(make_user(ALAN), omni)
     review = {"application_id": omni.id, "assessment_reason": "annual_review"}
-    old = create(signed_in, **review, assessment_date="2024-03-01", vendor_name="Old vendor")
-    db.session.get(SccaAssessment, old["id"]).status = "final"  # reviewed in 2024
+    old = create(signed_in, **review, assessment_date="2026-01-02", vendor_name="Old vendor")
+    row = db.session.get(SccaAssessment, old["id"])
+    row.status, row.assessment_date = "final", date(2024, 3, 1)  # reviewed in 2024
     db.session.commit()
     create(
         signed_in, **review, assessment_date="2026-03-01", vendor_name="KPSG", country="Indonesia"
@@ -484,7 +487,8 @@ def test_recovery_values_match_frontend_fields(signed_in):
     assert kinds["current_it"]["instance_type"] == "Different"
     assert kinds["current_it"]["mtd"] is None
     assert kinds["current_it"]["dr_type"] is None
-    assert kinds["cimbn_standard"]["dr_type"] == "Warm DR"
+    # The CIMBN block is the configured standard (no DR type in the seeded one), not what was sent.
+    assert kinds["cimbn_standard"]["dr_type"] is None
     assert kinds["cimbn_standard"]["instance_type"] is None
     assert kinds["final"]["ha"] == "Active - Active"
     assert kinds["final"]["dr_capacity"] == "50% - 50%"
@@ -525,20 +529,11 @@ def test_interdependency_gaps_use_committed_rto(signed_in):
     draft = create(signed_in)
     url = f"/api/scca/assessments/{draft['id']}"
     signed_in.put(url, json={"recovery_values": [{"kind": "current_it", "rto": "6"}]})
-    body = signed_in.put(
-        f"{url}/interdependencies",
-        json={
-            "interdependencies": [
-                interdependency(
-                    "upstream",
-                    "Core Banking",
-                    criticality_category="Critical",
-                    rto="12",
-                    dependency="Full",
-                )
-            ]
-        },
-    ).json
+    item = interdependency(
+        "upstream", "Core Banking", criticality_category="Critical", rto="12", dependency="Full"
+    )
+    finalise_linked(item)
+    body = signed_in.put(f"{url}/interdependencies", json={"interdependencies": [item]}).json
     gaps = body["interdependencies"][0]["gaps"]
     assert "RTO 12 h is longer than the committed RTO of 6 h." in gaps
 
@@ -590,3 +585,89 @@ def test_recovery_hours_cover_the_necessary_and_other_bands(signed_in):
         ).status_code
         == 422
     )
+
+
+def test_the_assessment_date_can_be_back_dated_within_this_year_only(signed_in):
+    from datetime import timedelta
+
+    from app.services.scca.workdays import local_today
+
+    today = local_today()
+    bad = signed_in.post(
+        "/api/scca/assessments", json={**APPLICATION, "assessment_date": f"{today.year - 1}-12-31"}
+    )
+    assert bad.status_code == 422
+    assert bad.json["details"]["assessment_date"] == (
+        f"The assessment date can be earlier this year, but not before 1 Jan {today.year}."
+    )
+    future = signed_in.post(
+        "/api/scca/assessments",
+        json={**APPLICATION, "assessment_date": (today + timedelta(days=1)).isoformat()},
+    )
+    assert future.status_code == 422
+    assert "future" in future.json["details"]["assessment_date"]
+
+    first = create(signed_in, assessment_date=f"{today.year}-01-01")
+    url = f"/api/scca/assessments/{first['id']}"
+    assert (
+        signed_in.put(url, json={"assessment_date": f"{today.year - 1}-06-01"}).status_code == 422
+    )
+    assert signed_in.put(url, json={"assessment_date": today.isoformat()}).status_code == 200
+
+
+def test_an_interdependency_takes_its_values_from_the_current_final_scca(signed_in):
+    from app.models import Application, SccaRecoveryValue
+
+    draft = create(signed_in)
+    core = db.session.scalars(
+        db.select(Application).where(Application.application_code == "CBS")
+    ).one()
+    final = give_final(core, category="Very Important")
+    final.recovery_values = [
+        SccaRecoveryValue(kind="final", rto="6", rpo="LDB", dr_capacity="100%")
+    ]
+    db.session.commit()
+
+    url = f"/api/scca/assessments/{draft['id']}/interdependencies"
+    sent = interdependency(
+        "upstream", "Core Banking", criticality_category="Other", rto="72", rpo="LST"
+    )
+    body = signed_in.put(url, json={"interdependencies": [sent]}).json
+    row = body["interdependencies"][0]
+    assert (row["criticality_category"], row["rto"], row["rpo"], row["dr_capacity"]) == (
+        "Very Important",
+        "6",
+        "LDB",
+        "100",
+    )
+    assert row["application_code"] == "CBS"
+    assert row["source"]["id"] == final.id and row["source"]["ref_no"] == final.ref_no
+
+    # Kept on the row when the application gets a newer final SCCA.
+    final.final_category = "Critical"
+    db.session.commit()
+    again = signed_in.get(f"/api/scca/assessments/{draft['id']}").json["interdependencies"][0]
+    assert again["criticality_category"] == "Very Important"
+    # Only an application with a final SCCA can be added.
+    plain = interdependency("downstream", "Data Warehouse", criticality_category="Important")
+    refused = signed_in.put(url, json={"interdependencies": [sent, plain]})
+    assert refused.status_code == 422
+    assert refused.json["details"] == {
+        "interdependencies.1.application_id": "DWH has no final SCCA yet. Only an application "
+        "with a final SCCA can be added."
+    }
+    # One listed before the rule (no final SCCA) stays, with what the assessor entered.
+    warehouse = db.session.scalars(
+        db.select(Application).where(Application.application_code == "DWH")
+    ).one()
+    stored = db.session.get(SccaAssessment, draft["id"])
+    stored.interdependencies.append(
+        SccaInterdependency(
+            direction="downstream", seq=1, application_id=warehouse.id, system_name="DWH"
+        )
+    )
+    db.session.commit()
+    body = signed_in.put(url, json={"interdependencies": [sent, plain]}).json
+    kept = body["interdependencies"][1]
+    assert (kept["system_name"], kept["criticality_category"]) == ("Data Warehouse", "Important")
+    assert kept["source"] is None

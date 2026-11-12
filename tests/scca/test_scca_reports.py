@@ -30,7 +30,11 @@ RATING_ROWS = {
 
 
 def create_sample(client, **fields) -> int:
+    from tests.scca.scca_seed import configure_cimbn_standard, finalise_linked
     from tests.scca.test_scca_approval import it_support_id
+
+    finalise_linked()
+    configure_cimbn_standard()
 
     answers = [
         {"code": code, "rating": rating, "justification": f"Because {code}"}

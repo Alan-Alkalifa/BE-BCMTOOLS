@@ -640,7 +640,7 @@ The SCCA menu has three items, each for one job:
 `applications` (Administration > Applications, `scca.application.view` / `scca.application.manage`; `GET/POST /api/applications`, `GET/PATCH/DELETE /api/applications/{id}`) holds one row per application, with or without an SCCA: code (unique, upper case), name, category, RTO (hours), RPO (LDB / LST / NA), description, active. `services/admin/applications.py`:
 
 - **The reason decides how an SCCA gets its application** (the reason's `lookup` rule in SCCA configuration > Lists). Annual review and System change pick an existing, active application (`application_id`; code and name are copied from the master). New application types a code that must not exist yet; the SCCA gets a new **inactive** row that follows the draft's code and name and becomes active when the SCCA is final. Switching a draft from New application to a review drops that row.
-- **Upstream and downstream applications** (`scca_interdependencies.application_id`) are picked from the master too: active, not the SCCA's own, once per direction, every field required except workaround and the gap notes (`gaps_note`, kept next to the automatic `gaps`).
+- **Upstream and downstream applications** (`scca_interdependencies.application_id`) are picked from the master too, several at once in a table (A3 Interdependency > Add applications): active, not the SCCA's own, once per direction, every field required except workaround and the gap notes (`gaps_note`, kept next to the automatic `gaps`). Category, RTO, RPO and DR capacity are the application's **current final SCCA**'s (`applications.characteristics`): read-only in the form, replaced on the server whatever a client sends, and stored on the row with that SCCA (`source_assessment_id`, migration `d8a4f2c6e1b9`), so the row keeps them when the application is reassessed. The form shows *Current SCCA <ref>, final <date>* under the name. **Only an application with a final SCCA can be added** (`422` on `interdependencies.N.application_id`: "… has no final SCCA yet."; greyed out in the table); a row listed before this rule without one keeps what the assessor entered. Seeded SCCAs aren't checked (`assessments.create(require_final_links=False)`).
 - **A final SCCA writes its final characteristics** (category, RTO, RPO) to its application and logs `application.final_characteristics`. A manual edit is overwritten by the next final SCCA. The code can't change once an SCCA uses the application; an application in use can be deactivated, not deleted.
 - `GET /api/scca/applications` (the Application tab's lookup, `scca.access`) returns active applications with the header of their latest SCCA and their final characteristics (`characteristics`: category, RTO, RPO, DR capacity in % from the latest final SCCA), which the forms fill in.
 
@@ -648,9 +648,15 @@ The migration `e3b7c1a9d4f2` started SCCA clean: it deleted every SCCA (with its
 
 ### Submit checks and gaps
 
-`approval.submit_problems` refuses Submit (`422`, keyed by tab) until every mandatory field is filled: the Application tab header, all 18 ratings, every interdependency field but workaround and gap notes, every recovery block except Regulatory requirements (`Current IT`, `Business`, `CIMBN standard`, `Final`), the override fields when the category is changed, and a user on every required sign-off step. Gaps (rating-note warnings, interdependency gaps, recovery gaps against the business, regulatory and CIMBN standard values) never block Submit; the frontend shows the same gap check in Manage, Approval and Monitoring.
+`approval.submit_problems` refuses Submit (`422`, keyed by tab) until every mandatory field is filled: the Application tab header, all 18 ratings, every interdependency field but workaround and gap notes, every recovery block the assessor fills in (`Current IT`, `Business`, `Final`; not Regulatory requirements, and not the CIMBN standard, which is the configuration's), the override fields when the category is changed, and a user on every required sign-off step. Gaps (rating-note warnings, interdependency gaps, recovery gaps against the business, regulatory and CIMBN standard values) never block Submit; the frontend shows the same gap check in Manage, Approval and Monitoring.
 
 Long SCCA text (descriptions, justifications, workarounds, gap notes, comments, approval notes) is limited to 2,000 characters; the forms show a counter on every text field.
+
+**Assessment date:** it can be back-dated within this year (WIB), not into an earlier year and not into the future (`422` on `assessment_date`), on create and when the date changes; a draft kept from an earlier year still saves, and renewals, generated annual reviews and `seed-demo` are not checked (`assessments.assessment_date_problem`).
+
+**In revision:** a draft a signer rejected (`signoffs` with `rejected`, until it is resubmitted) has `in_revision: true` in the list, the detail and Monitoring's SCCA references, and reads *In revision* in Manage, Monitoring, the record header and the history (`sccaStatusKey`); Monitoring's Renewals `renewal_status` is `in_revision` and the exports write *in revision*.
+
+**Rating tab:** under each question, only the guidance of the rating picked shows, above its justification; the score summary is on the Recovery and Result tabs.
 
 ### Monitoring
 
@@ -737,7 +743,7 @@ Everything an SCCA form offers or computes is stored per **version** (`scca_form
 |---|---|---|
 | Questions and guides | `scca_questions`, `scca_question_options` | Codes fixed (the weights refer to them); texts, allowed ratings, rating labels and the Indonesian guides change |
 | Formula | `scca_weights` (sets `D:TYPE0`, `D:<code>=5`, `D`, and `CIA` for the C/I/A mix), `scca_level_thresholds`, `scca_category_matrix` | Each set adds up to 1; levels 1–5 rise from 0; 25 matrix cells |
-| Recovery standards | `scca_recovery_standards` | Text for the forms and reports, and numbers (`mtd_to_h`, `rto_to_h`, `uptime_min_pct`) for the gap checks |
+| Recovery standards | `scca_recovery_standards` | Text for the forms and reports, numbers (`mtd_to_h`, `rto_to_h`, `uptime_min_pct`) for the gap checks, and `rpo`, `ha`, `dr_capacity` (%), `dr_type` per category (`rpo` migration `e4c1b7d9f3a2`). Every category, Other included, shows on the Recovery tab. An SCCA's **CIMBN recovery architecture standard** block **is** its final category's standard: availability/SLA (`uptime_min_pct`), RTO (`rto_to_h`), RPO, HA, DR capacity and DR type, every field read-only on the Recovery tab and set by the server on every draft save, whatever a client sends (`assessments.apply_cimbn_standard`); a value the standard leaves empty is empty ("Not set in SCCA configuration > Formula"). On the tab, Final system characteristics is edited with the other blocks and the CIMBN block sits beside the summary |
 | Choice lists | `scca_list_items` | 13 lists: reason, deployment model, business days and hours, category, hours, RPO, HA, instance, DR type, DR capacity, processing mode, dependency. An item has a code (stored on the SCCA), a label (form), a report text (Excel cell and PDF) and rules (`attrs`: renewal, custom_due_date, rank, a3_rating, color, hours, counts_as_ha, percent, counts_for_a3, needs_workaround) |
 | Sign-off steps | `scca_signoff_steps` | Order, title, short name, required (the last always), signer mode `chosen` / `default` / `fixed`, signer roles, Excel box 1–8, comments on every tab |
 | Rating notes | `scca_rating_notes` | `follows`, `a3`, `i4` warnings under the questions |
@@ -832,6 +838,37 @@ Both downloads are built from the saved assessment by `app/services/scca/reports
 Both reports carry everything on Manage except reviewer and approver comments and notes: the header names the contributor (IT Support), interdependencies show the application code, and the workbook gets an extra **SCCA details** sheet with what the form has no cell for (ref. no., configuration version, status, application code, reason, assessment and renewal dates, assessor (application owner), contributor (IT support), final category, sign-off steps without a box such as BCM Reviewer, and the gaps) after the official sheets (`xlsx_template.fill(..., extra_sheets=)`).
 
 The template is the official workbook, `app/services/scca/reports/templates/scca_tools_v4_2.xlsx`. Every input cell is overwritten (blank when the assessment has no value), so its sample data never leaks into a report. To move to a newer workbook, replace the file and check the cell map in `excel.py`; `tests/scca/test_scca_reports.py` checks that the engine reproduces every cached value in the template and that the workbook's Computation sheet agrees with `calculator.py` for 150 random rating sets.
+
+### Upload Excel and SCCA migration
+
+Both read the SCCA Tools workbook with one reader (`services/scca/imports.py`): the cells the Excel report writes (`reports/excel.py`), read back. A workbook BCM Tools exported reads back to the same SCCA. `read_workbook` saves nothing and lists what it couldn't take as notes with their sheet and cell: an **error** stops a user's upload, a **warning** doesn't (the value is left out or converted, and says so: "4 jam" reads as 4 hours, "soon" is an error). Never taken from a workbook: the CIMBN block (the configuration's), an A3 row's category, RTO, RPO and DR capacity (the linked application's final SCCA's), the scores and category (calculated here), the status and the approvals.
+
+**Upload Excel** (New assessment, and on an open draft in Manage; `scca.create` / the draft's editors):
+
+- `GET /api/scca/imports/template` is the workbook of the active configuration, empty (with `?application_id=`, the header of that application from its latest SCCA). Its `SCCA details` sheet (title and configuration version) marks it as the BCM Tools template.
+- `POST /api/scca/imports/preview` reads a filled workbook: ratings read, the calculated category, each A3 row and whether it can be linked, recovery blocks filled, and `problems`. Refused (`422` on `file`) when it isn't the template of the active configuration, its layout was changed (sheets, the 18 question codes), or it has macros or a password; 10 MB at most.
+- `POST /api/scca/imports` creates the draft with the form's choices (`options`: reason, application or code and name, contributor, due date) through `assessments.create`, so every rule of New assessment holds (reason, access scope, the date within this year). An A3 row that can't be linked (not in the application list, inactive, no final SCCA) is left out and listed.
+- `POST /api/scca/assessments/{id}/import` (and `/import/preview`) replaces an open draft's ratings, interdependencies, recovery values, override and application details; the application, reason, dates and people stay.
+
+**SCCA migration** (Administration > SCCA migration, `scca.migrate`: Administrator and, on a new database, BCM Admin; `services/scca/migration.py`) brings signed workbooks in. A run takes the workbooks and an optional **manifest** (`GET /api/admin/scca-migration/manifest`): one row per workbook with what it doesn't say.
+
+| The workbook lacks | Where it comes from |
+| --- | --- |
+| Application code | Manifest; else the workbook's name when it is exactly one application; else the row is blocked. A code that isn't in the application list creates the application (active) |
+| Reason | Manifest; else New application for the application's first SCCA, then the renewal reason (Annual review) |
+| Renewal date | Manifest; else the configured period after the assessment date |
+| Approval | Manifest `Approved on`: every step with a name on the form reads *Approved outside BCM Tools* on that day; a step without one is skipped. No approved-on day: a draft |
+| Assessor, signers, IT support as users | The user whose name or email is exactly that; else the name is kept as text and the administrator owns a draft |
+| Status | Final when complete (18 ratings and justifications, the required recovery blocks) with an approved-on day; else draft, with the reasons listed |
+| An older form (other questions) | A **record**: no ratings, the manifest's final category, RTO and RPO, the workbook attached (`record_only`) |
+
+`POST .../preview` says what a run would do with each workbook and saves nothing (`state`: ready, blocked, skipped, unreadable; `?format=xlsx` for a report). A run saves the ready ones, each on its own, oldest first, in three passes: applications, SCCAs, then the A3 links (each takes its values from the linked application's final SCCA, which may be in the same run; a link to an application still without one keeps the workbook's values and is listed). `POST .../runs` does it in one call; the page sends it in parts because a proxy limits a request's size: `POST .../runs/start`, `POST .../runs/{id}/files` per workbook, `POST .../runs/{id}/finish`.
+
+A migrated SCCA has `migrated_at`, `migration_run_id` and `approved_outside_on` (migration `f7a3d5c9e2b1`), shows the tag *Migrated*, keeps the workbook as an attachment (`purpose = migration_source`) and prints "Approved outside BCM Tools <date> (signed workbook)" in the reports. A final one sets its application's category, RTO and RPO when it is the application's newest final. Unlike the forms: old assessment dates are allowed, the reason and access scope rules aren't applied, a value that can't be read is left out, no emails are sent (renewal notices follow the usual schedule afterwards). A workbook for an application and assessment date already in BCM Tools is skipped. Logged as `scca.migrated` per SCCA and `scca.migration_run`.
+
+`POST .../runs/{id}/undo` deletes the run's SCCAs, their attachments and the applications it created, and gives each application back the characteristics of its earlier final SCCA: for 7 days, while none of its SCCAs was changed, renewed or gives its values to another SCCA's A3 row.
+
+Not built: mapping an unmatched person or A3 row to another one on the review page (fix the application list or the workbook and review again), and reading the ratings of older forms.
 
 ## RA module
 

@@ -3909,6 +3909,367 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/scca/imports/template:
+    get:
+      tags: [SCCA]
+      summary: Download the SCCA upload template
+      description: |
+        The SCCA Tools workbook of the active configuration with nothing filled in, carrying the
+        `SCCA details` sheet that marks it as the BCM Tools template (and its configuration
+        version). With `application_id`, the header of that application (from its latest SCCA) is
+        filled in. Needs `scca.create`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: application_id
+          in: query
+          required: false
+          schema: { type: integer }
+      responses:
+        "200":
+          description: "The workbook, `SCCA_Upload-template_<version>[_<code>].xlsx`."
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/scca/imports/preview:
+    post:
+      tags: [SCCA]
+      summary: Read a filled SCCA template before creating the draft
+      description: |
+        Reads the workbook (`file`, .xlsx, 10 MB or less) without saving: the ratings read, the
+        calculated category, each A3 row and whether it can be linked, the recovery blocks filled,
+        and `problems` (level `error`, `warning` or `info`, with sheet and cell). `can_import` is
+        false while there is an error. Refused (`422` on `file`) when the file isn't the BCM Tools
+        template of the active configuration, was restructured, has macros or a password. The
+        CIMBN block and an A3 row's category, RTO, RPO and DR capacity are never taken from the
+        workbook. `options` may carry `application_id` (the application picked in the form). Needs
+        `scca.create`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+                options: { type: string, description: "JSON" }
+      responses:
+        "200":
+          description: "What the workbook holds."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/scca/imports:
+    post:
+      tags: [SCCA]
+      summary: Create a draft SCCA from the filled template
+      description: |
+        The same `file`, with the New assessment form's choices in `options` (JSON):
+        `assessment_reason`, `application_id` (Annual review, System change) or `application_code`
+        and `application_name` (New application), `contributor_id`, `due_date`. Everything else is
+        the workbook's. The draft is created by the same service as `POST /api/scca/assessments`,
+        with the same rules (reason, access scope, the assessment date within this year). A
+        workbook with an error is refused; an A3 row that can't be linked (not in the application
+        list, no final SCCA) is left out. Needs `scca.create`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+                options: { type: string, description: "JSON" }
+      responses:
+        "201":
+          description: "The draft, as `GET /api/scca/assessments/{id}`."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/scca/assessments/{assessment_id}/import/preview:
+    post:
+      tags: [SCCA]
+      summary: Read a filled template before replacing an open draft
+      description: |
+        As `POST /api/scca/imports/preview`, for a draft the caller can edit (the template of the
+        draft's configuration version).
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: assessment_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: "What the workbook holds."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/scca/assessments/{assessment_id}/import:
+    post:
+      tags: [SCCA]
+      summary: Replace an open draft's content from the filled template
+      description: |
+        Replaces the draft's ratings, interdependencies, recovery values, override and application
+        details with the workbook's. The application, reason, dates and people stay. Only the
+        draft's editors, while it is a draft.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: assessment_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: "The draft."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/admin/scca-migration/manifest:
+    get:
+      tags: [Administration]
+      summary: Download the empty SCCA migration manifest
+      description: |
+        One sheet, one row per workbook: file name, application code and name, reason, assessment
+        date, approved on, renewal date, status, and for older forms the final category, RTO and
+        RPO. Needs `scca.migrate`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: "The manifest workbook."
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/scca-migration/preview:
+    post:
+      tags: [Administration]
+      summary: Say what a migration run would do with each workbook
+      description: |
+        Reads the signed workbooks (`files`, repeated; .xlsx or .zip of them) and the optional
+        `manifest` without saving. Per workbook: `state` (ready, blocked, skipped, unreadable),
+        what it becomes (`outcome`: final, draft, or record for an older form), the application
+        (existing or new), the dates, the people and whether they are users, the reasons a ready
+        one is a draft and not final, and the reader's notes with sheet and cell. `options` (JSON):
+        `skip` and `draft`, lists of file names. `?format=xlsx` returns the same as a workbook.
+        Needs `scca.migrate`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: format
+          in: query
+          required: false
+          schema: { type: string, enum: [xlsx] }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                files: { type: array, items: { type: string, format: binary } }
+                manifest: { type: string, format: binary }
+                options: { type: string, description: "JSON" }
+      responses:
+        "200":
+          description: "`items`, `counts` and `limits`."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/admin/scca-migration/runs:
+    get:
+      tags: [Administration]
+      summary: List the SCCA migration runs
+      description: |
+        The last 50 runs with their rows, whether each is finished and can still be undone.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: "`items`."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Run an SCCA migration in one call
+      description: |
+        Start, every workbook of the upload, finish. Each ready workbook is saved on its own,
+        oldest first: a complete one with an approved-on day becomes a final SCCA marked migrated
+        (steps `Approved outside BCM Tools`, the workbook attached, the application's category, RTO
+        and RPO set), others a draft, an older form a record. Old dates are allowed; the reason and
+        access scope rules aren't applied; no emails are sent. Logged as `scca.migrated` per SCCA
+        and `scca.migration_run`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                files: { type: array, items: { type: string, format: binary } }
+                manifest: { type: string, format: binary }
+                options: { type: string, description: "JSON" }
+      responses:
+        "201":
+          description: "The run."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/admin/scca-migration/runs/start:
+    post:
+      tags: [Administration]
+      summary: Start an SCCA migration run sent in parts
+      description: |
+        For uploads larger than one request may be: then `POST .../runs/{run_id}/files` per
+        workbook (oldest first) and `POST .../runs/{run_id}/finish`.
+      security:
+        - sessionCookie: []
+      responses:
+        "201":
+          description: "The empty run."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/scca-migration/runs/{run_id}/files:
+    post:
+      tags: [Administration]
+      summary: Add workbooks to a migration run
+      description: |
+        Saves the ready workbooks of this request into the run. Their interdependency links wait
+        for the finish.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                files: { type: array, items: { type: string, format: binary } }
+                manifest: { type: string, format: binary }
+                options: { type: string, description: "JSON" }
+      responses:
+        "200":
+          description: "`items`: the rows added."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/admin/scca-migration/runs/{run_id}/finish:
+    post:
+      tags: [Administration]
+      summary: Finish a migration run
+      description: |
+        Saves the interdependency links of the run's SCCAs (each takes its category, RTO, RPO and
+        DR capacity from the linked application's final SCCA; one without a final SCCA keeps the
+        workbook's values and is listed) and the totals.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: "The run."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/admin/scca-migration/runs/{run_id}/undo:
+    post:
+      tags: [Administration]
+      summary: Undo a migration run
+      description: |
+        Deletes the run's SCCAs with their attached workbooks and the applications it created,
+        and gives each application back the characteristics of its earlier final SCCA. Refused
+        after 7 days, or when one of the SCCAs was changed, renewed or gives its values to another
+        SCCA's A3 row.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: "The run."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/ra/imports/template:
     get:
       tags: [RA]

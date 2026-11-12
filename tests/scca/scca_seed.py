@@ -263,6 +263,37 @@ def interdependency(direction: str, name: str, **fields) -> dict:
     return row
 
 
+def configure_cimbn_standard(category: str = "Critical") -> None:
+    """Set the active version's CIMBN standard for `category` to the sample's CIMBN block
+    (the workbook's), which an SCCA of that category then shows."""
+    from app.extensions import db
+    from app.services.scca.formula import active_version
+
+    sample = next(row for row in SAMPLE_RECOVERY if row["kind"] == "cimbn_standard")
+    standard = next(row for row in active_version().recovery_standards if row.category == category)
+    for field in ("rpo", "ha", "dr_capacity", "dr_type"):
+        setattr(standard, field, sample.get(field))
+    db.session.commit()
+
+
+def finalise_linked(*rows: dict) -> None:
+    """Give the upstream/downstream application of each interdependency payload (default: the
+    sample's) a final SCCA with the row's category, RTO and RPO: only an application with a
+    final SCCA can be added, and the row then takes these values. Skips one that has one."""
+    from app.extensions import db
+    from app.models import Application
+    from app.services.admin.applications import latest_final
+
+    for row in rows or SAMPLE_INTERDEPENDENCIES:
+        application = db.session.scalars(
+            db.select(Application).where(Application.application_name == row["system_name"])
+        ).one()
+        if latest_final(application) is not None:
+            continue
+        application.rto_hours, application.rpo = row.get("rto"), row.get("rpo")
+        give_final(application, category=row.get("criticality_category") or "Normal")
+
+
 def give_final(
     application, due_date=None, category: str = "Normal", created_by=None, assessment_date=None
 ):

@@ -46,6 +46,10 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "scca",
         "Add, edit and deactivate applications in Administration > Applications",
     ),
+    "scca.migrate": (
+        "scca",
+        "Bring signed SCCA workbooks into BCM Tools (Administration > SCCA migration)",
+    ),
     "location.access": (
         "location",
         "See the Location menu: every building and branch, the building map, disasters and the"
@@ -190,6 +194,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.config.publish",
             "scca.application.view",
             "scca.application.manage",
+            "scca.migrate",
             *RA_GRANTS["bcm_admin"],
         ),
         False,
@@ -407,6 +412,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "admin",
         47,
         "scca.config.view",
+    ),
+    (
+        "admin.scca_migration",
+        "SCCA migration",
+        "i-lucide-file-up",
+        "/admin/scca-migration",
+        "admin",
+        48,
+        "scca.migrate",
     ),
     (
         "admin.ra_config",

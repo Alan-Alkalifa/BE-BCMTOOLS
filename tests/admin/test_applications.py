@@ -194,6 +194,14 @@ def test_upstream_and_downstream_applications_come_from_the_master(signed_in):
     path = url(draft, "interdependencies")
     cbs = db.session.scalars(db.select(Application).filter_by(application_code="CBS")).one()
     legacy = add_application("LEGACY", "Legacy Teller", is_active=False)
+    # Only an application with a final SCCA can be added; it gives the category (Normal here).
+    give_final(cbs)
+    dwh = db.session.scalars(db.select(Application).filter_by(application_code="DWH")).one()
+    no_final = signed_in.put(
+        path,
+        json={"interdependencies": [{**interdependency("upstream", ""), "application_id": dwh.id}]},
+    )
+    assert "no final SCCA" in no_final.json["details"]["interdependencies.0.application_id"]
 
     missing = signed_in.put(
         path, json={"interdependencies": [{"direction": "upstream", "application_id": cbs.id}]}
@@ -202,15 +210,8 @@ def test_upstream_and_downstream_applications_come_from_the_master(signed_in):
     details = missing.json["details"]
     assert set(details) == {
         f"interdependencies.0.{field}"
-        for field in (
-            "criticality_category",
-            "rto",
-            "rpo",
-            "dr_capacity",
-            "processing_mode",
-            "dependency",
-        )
-    }  # workaround and gaps are optional
+        for field in ("rto", "rpo", "dr_capacity", "processing_mode", "dependency")
+    }  # workaround and gaps are optional; RTO, RPO and DR capacity: none on CBS's final SCCA
 
     unknown = signed_in.put(
         path, json={"interdependencies": [interdependency("upstream", "Not in the list")]}
