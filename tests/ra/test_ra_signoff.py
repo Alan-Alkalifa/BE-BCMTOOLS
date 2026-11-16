@@ -142,11 +142,15 @@ def test_full_sign_off(ra):
     assert [e["role"] for e in done["signoff_history"][1:]] == list(HO_ROLES)
 
     # Approved: locked for good, nothing left to approve, only an admin can reopen it.
+    alan = as_user(ra, ALAN)
     assert (
-        dewi.put(url, json={"lic_phone": "0812-3333-4444"})
+        alan.put(url, json={"lic_phone": "0812-3333-4444"})
         .json["details"]["status"]
         .startswith("This assessment is approved")
     )
+    # A signer never edits it (only its assessor and LICOM do, as SCCA's).
+    dewi = as_user(ra, DEWI)
+    assert dewi.put(url, json={"lic_phone": "0812-3333-4444"}).status_code == 403
     assert act(dewi, assessment, "approve").status_code == 403
     assert act(dewi, assessment, "return", comment="Reopen").status_code == 403
 

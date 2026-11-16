@@ -28,7 +28,9 @@ from .common import (
     can_delete,
     detail,
     get_assessment,
+    get_editable,
     kind_arg,
+    manage_row,
     require_kind,
     require_version,
     summary,
@@ -45,7 +47,9 @@ def ra_list_assessments():
     page = assessments.list_assessments(
         status=status if status in STATUSES else None,
         awaiting_user=current_user() if awaiting_me else None,
-        created_by=current_user() if mine else None,
+        viewer=current_user(),
+        permissions=current_permissions(),
+        mine=mine,
         kind=require_kind(kind_arg()),
         q=request.args.get("q", "").strip() or None,
         location_id=request.args.get("location_id", type=int),
@@ -56,7 +60,7 @@ def ra_list_assessments():
         per_page=request.args.get("per_page", 20, type=int),
     )
     return jsonify(
-        items=[summary(a) for a in page.items],
+        items=[manage_row(a) if mine else summary(a) for a in page.items],
         page=page.page,
         per_page=page.per_page,
         total=page.total,
@@ -110,7 +114,7 @@ def ra_move_version(assessment_id: int):
     """Move a draft to the active configuration version of its kind, as SCCA's. Ratings of a
     hazard the new version no longer has, and signers who may no longer sign a step, are cleared
     and listed in `cleared`."""
-    assessment = get_assessment(assessment_id, "edit")
+    assessment = get_editable(assessment_id)
     version = require_version(assessment.formula_version.kind)
     cleared = assessments.move_version(assessment, version, current_user())
     return jsonify({**detail(assessment), "cleared": cleared})
@@ -151,7 +155,7 @@ def ra_download_report(assessment_id: int, fmt: str):
 @api_bp.put("/ra/assessments/<int:assessment_id>")
 @require_permission(*ANY_EDIT)
 def ra_update_assessment(assessment_id: int):
-    assessment = get_assessment(assessment_id, "edit")
+    assessment = get_editable(assessment_id)
     data = body(AssessmentUpdate)
     if "reason" in data.model_fields_set and data.reason != assessment.reason:
         scope.check_pick(
@@ -181,7 +185,7 @@ def ra_update_assessment(assessment_id: int):
 @api_bp.put("/ra/assessments/<int:assessment_id>/ratings")
 @require_permission(*ANY_EDIT)
 def ra_set_ratings(assessment_id: int):
-    assessment = get_assessment(assessment_id, "edit")
+    assessment = get_editable(assessment_id)
     data = body(RatingsIn)
     return jsonify(detail(assessments.set_ratings(assessment, data.ratings, current_user())))
 
@@ -189,7 +193,7 @@ def ra_set_ratings(assessment_id: int):
 @api_bp.post("/ra/assessments/<int:assessment_id>/submit")
 @require_permission(*ANY_EDIT)
 def ra_submit_assessment(assessment_id: int):
-    assessment = get_assessment(assessment_id, "edit")
+    assessment = get_editable(assessment_id)
     complete = assessments.evaluate(assessment).summary.complete
     signoff.submit(assessment, complete, current_user())
     return jsonify(detail(assessment))

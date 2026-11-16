@@ -5032,7 +5032,12 @@ paths:
     get:
       tags: [RA]
       summary: List assessments
-      description: Most recently updated first.
+      description: |
+        Most recently updated first. Only the RAs the user may open, as SCCA's. Every RA of the
+        side for BCM (`ra.monitor` / `ra.manage`, RA Branch the ra_branch ones), otherwise the
+        ones they are the assessor (LIC), LICOM or a signer of, and the generated annual reviews
+        their access scope opens. The same rule guards GET /api/ra/assessments/{id}, its reports
+        and attachments (403). Only its assessor and LICOM change a draft.
       security:
         - sessionCookie: []
       parameters:
@@ -5065,7 +5070,7 @@ paths:
           schema: { type: string, enum: [me] }
         - name: mine
           in: query
-          description: "`1`: only assessments the signed-in user created (Manage)."
+          description: "`1` (Manage, as SCCA's): the RAs the user is the assessor or LICOM of, and the generated annual reviews their access scope opens, with `my_role` and `next_step`."
           schema: { type: string, enum: ["1"] }
         - name: page
           in: query
@@ -5660,7 +5665,9 @@ paths:
         with `ra.monitor` / `ra.manage` (RA Branch: the ra_branch ones) every location of the
         side; otherwise the locations of the RAs the user makes, is the LIC or LICOM of or
         signs, and those their access scope opens for an Annual review. Each row has
-        `renewal_status` (the open RA's status, or `not_started`) and `can_generate`.
+        `renewal_status` (the open RA's status, or `not_started`), `can_generate` and
+        `licom_user_id` (the last final's LICOM, suggested by Generate). The response also has
+        `contributor_levels`, the levels a generated annual review's LICOM may have.
       security:
         - sessionCookie: []
       parameters:
@@ -5855,11 +5862,15 @@ paths:
       summary: Generate annual review (one or many last final RAs)
       description: |
         Needs `ra.edit` (RA Branch: `ra_branch.edit`). For each last final RA, a new Annual
-        review draft copying it (details, LICOM, ratings, signers), dated today; the caller is
-        its assessor and so its LIC (their own mobile number unless they were its LIC). Allowed
-        for BCM (`ra.monitor` / `ra.manage`), the users an access rule lets generate for the
-        location, and the last final's assessor or LIC. A location with an open RA is skipped.
-        The new draft's LIC and LICOM are emailed; logged as `ra.renewal_generated`.
+        review draft copying it (details, ratings, signers), dated today. The caller is its
+        assessor and so its LIC (their own mobile number unless they were its LIC). Its LICOM
+        is `licom_user_id`, as SCCA's contributor. A user of the access rules' LICOM levels
+        (D-2 by default) from any directorate, with access to the side, not the caller (422 on
+        `licom_user_id` otherwise). Their profile's mobile is the LICOM mobile, so a row is
+        refused when they have none. Allowed for BCM (`ra.monitor` / `ra.manage`), the users
+        an access rule lets generate for the location, and the last final's assessor, LIC or
+        LICOM. A location with an open RA is skipped. The new draft's LIC and LICOM are
+        emailed. Logged as `ra.renewal_generated`.
       security:
         - sessionCookie: []
       parameters:
@@ -5870,9 +5881,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [assessment_ids]
+              required: [assessment_ids, licom_user_id]
               properties:
                 assessment_ids: { type: array, minItems: 1, maxItems: 100, items: { type: integer } }
+                licom_user_id: { type: integer, description: "The LICOM of every new draft (GET /api/ra/monitoring/renewals/contributors)." }
       responses:
         "200":
           description: "`created` (id, ref_no, renews, location), `skipped` (with `open_id`, `open_ref_no`) and `refused` (with `reason`)."
@@ -5882,6 +5894,40 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/monitoring/renewals/contributors:
+    get:
+      tags: [RA monitoring and approval]
+      summary: LICOM picker of Generate annual review
+      description: "Needs `ra.edit` (RA Branch `ra_branch.edit`). Active users with the side's access of the access rules' LICOM levels (D-2 by default), from any directorate, without the caller."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: q, in: query, description: "Part of the name, email, NIP, department or division.", schema: { type: string } }
+      responses:
+        "200":
+          description: At most 20 users.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  levels: { type: array, items: { type: string } }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        display_name: { type: string }
+                        email: { type: string }
+                        job_title: { type: string, nullable: true }
+                        division: { type: string, nullable: true }
+                        directorate: { type: string, nullable: true }
+                        org_level: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /api/ra/monitoring/org-values:
     get:
@@ -7692,7 +7738,9 @@ components:
         kinds: { type: array, items: { type: string, enum: [head_office, branch] }, description: "Empty: both." }
         reasons: { type: array, items: { type: string, enum: [annual_review, structural_change] } }
         renewal_statuses: { type: array, items: { type: string, enum: [overdue, due_30, due_90, active] } }
+        risk_levels: { type: array, items: { $ref: "#/components/schemas/RaLevel" }, description: "The highest residual of the location's last final RA (as SCCA's categories). Empty for every level." }
         can_generate: { type: boolean }
+        contributor_levels: { type: array, items: { type: string }, default: [D-2], description: "The levels a generated annual review's LICOM may have (as SCCA's contributor levels)." }
         user_ids: { type: array, items: { type: integer } }
         valid_from: { type: string, format: date, nullable: true }
         valid_until: { type: string, format: date, nullable: true }
@@ -7943,8 +7991,20 @@ components:
         current_signoff_role: { allOf: [{ $ref: "#/components/schemas/RaSignoffRole" }], nullable: true }
         is_returned: { type: boolean, description: A draft that a signer returned with a comment. }
         revision_state: { type: string, nullable: true, enum: [need_revision, in_revision] }
-        created_by: { type: string, nullable: true }
+        created_by: { type: string, nullable: true, description: "Its assessor, who is its LIC." }
         updated_at: { type: string, format: date-time }
+        can_open: { type: boolean, description: "The user may open it (its assessor, LICOM, signers, BCM of its side, or the directorate view of a generated annual review)." }
+        renewal_of:
+          type: object
+          nullable: true
+          description: The final RA an Annual review renews.
+          properties:
+            id: { type: integer }
+            ref_no: { type: string }
+            status: { $ref: "#/components/schemas/RaStatus" }
+            can_open: { type: boolean }
+        my_role: { type: string, nullable: true, enum: [assessor, licom, directorate], description: "With `mine=1` only. The user's part in it, as SCCA's My role. `directorate` is a generated annual review the access scope shows read-only." }
+        next_step: { type: string, nullable: true, description: "With `mine=1` only. What to do next in a few words (Rate all 33 hazards, Assign sign-off users, Ready to submit, Waiting for a step, Renewal due in N days)." }
 
     RaHeatMapCell:
       type: object
@@ -8119,6 +8179,7 @@ components:
             lic_user: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
             licom_name: { type: string, nullable: true }
             licom_user: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
+            renewal_of: { type: object, nullable: true, description: "The final RA an Annual review renews (id, ref_no, status, can_open)." }
             location:
               type: object
               properties:

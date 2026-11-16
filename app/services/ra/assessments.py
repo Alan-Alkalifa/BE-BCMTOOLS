@@ -73,14 +73,20 @@ def list_assessments(
     per_page: int,
     status: str | None = None,
     awaiting_user: User | None = None,
-    created_by: User | None = None,
     reason: str | None = None,
+    viewer: User | None = None,
+    permissions=(),
+    mine: bool = False,
 ):
-    """`awaiting_user`: only assessments whose current sign-off step is theirs.
-    `created_by`: only assessments that user created."""
+    """Only the RAs `viewer` may open (scope.visible_to, as SCCA's). `awaiting_user`: only
+    assessments whose current sign-off step is theirs. `mine` (Manage): the RAs the viewer is
+    the assessor or LICOM of, and the generated annual reviews their access scope opens."""
+    from . import scope
+
     query = db.select(RaAssessment).join(RaAssessment.location).where(RaLocation.kind == kind)
-    if created_by is not None:
-        query = query.where(RaAssessment.created_by_id == created_by.id)
+    query = scope.visible_to(query, viewer, permissions, kind)
+    if mine:
+        query = scope.mine(query, viewer, kind)
     if status:
         query = query.where(RaAssessment.status == status)
     if awaiting_user is not None:
@@ -193,6 +199,7 @@ def _build(data: AssessmentCreate, version, location: RaLocation, user: User | N
     _check_team(assessment)
     _check_period(assessment, location.id)
     _check_reason(assessment, location, "reason" in data.model_fields_set)
+    _link_renewal(assessment, location, source)
     _apply_due_date(assessment)
     prefix = f"{REF_PREFIXES[version.kind]}-{assessment.period_year}-"
     assessment.ref_no = next_ref_no(RaAssessment.ref_no, prefix)
@@ -227,6 +234,7 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
             _check_period(assessment, assessment.location_id)
         if "reason" in fields:
             _check_reason(assessment, assessment.location, True)
+            _link_renewal(assessment, assessment.location)
         if fields & {"assessment_date", "due_date", "reason"}:
             _apply_due_date(assessment)
         if data.signoffs is not None:
@@ -413,6 +421,25 @@ def _check_reason(assessment: RaAssessment, location: RaLocation, sent: bool) ->
         raise ValidationFailed(
             {"reason": "This building already has an RA: choose another reason."}
         )
+
+
+def _link_renewal(
+    assessment: RaAssessment, location: RaLocation, source: RaAssessment | None = None
+) -> None:
+    """An Annual review renews the final RA it copies, else the building's last final RA (the
+    Manage list's Renews). Any other reason renews nothing."""
+    if assessment.reason != RENEWAL_REASON:
+        assessment.renewal_of = None
+        return
+    if source is not None and source.status == "approved":
+        assessment.renewal_of = source
+        return
+    finals = [
+        row
+        for row in location.assessments
+        if row is not assessment and row.id is not None and row.status == "approved"
+    ]
+    assessment.renewal_of = max(finals, key=lambda row: (row.period_year, row.id), default=None)
 
 
 def new_building_date_problem(

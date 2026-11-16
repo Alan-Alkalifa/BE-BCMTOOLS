@@ -25,7 +25,7 @@ from ...schemas.ra import (
     PlaybookIn,
     RejectIn,
 )
-from ...services.ra import admin_config, assessments, bmkg, crisis, playbook
+from ...services.ra import admin_config, assessments, bmkg, crisis, playbook, scope
 from ...services.ra.access import (
     ANY_DECLARE,
     ANY_MANAGE,
@@ -71,7 +71,13 @@ def _latest(assessment) -> dict | None:
     return {
         "id": assessment.id,
         **pick(assessment, ("ref_no", "period_year", "status", "highest_residual_level")),
+        "can_open": _can_open(assessment),
     }
+
+
+def _can_open(assessment) -> bool:
+    """The user may open the RA (scope.can_view): a link, else plain text."""
+    return scope.can_view(assessment, current_user(), current_permissions())
 
 
 def _summary(event: RaCrisisEvent, known, places, types=None) -> dict:
@@ -177,6 +183,7 @@ def _instructions(event: RaCrisisEvent, location: RaLocation, places) -> dict:
             "id": assessment.id,
             "kind": location.kind,
             **pick(assessment, ("ref_no", "period_year", "status")),
+            "can_open": _can_open(assessment),
             "rating": None
             if rating is None
             else {

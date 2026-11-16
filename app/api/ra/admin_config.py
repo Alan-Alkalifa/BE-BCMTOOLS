@@ -10,7 +10,7 @@ from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaAccessRule, RaLocation, User
-from ...models.ra import KINDS, RENEWAL_STATUSES, SCOPED_REASONS
+from ...models.ra import KINDS, LEVELS, RENEWAL_STATUSES, SCOPED_REASONS
 from ...schemas.ra import (
     AccessRuleIn,
     BmkgSettingsIn,
@@ -340,6 +340,7 @@ def ra_access_rules_list():
             "renewal_statuses": [
                 {"code": code, "label": scope.STATUS_LABELS[code]} for code in RENEWAL_STATUSES
             ],
+            "risk_levels": [{"code": code, "label": code} for code in LEVELS],
         },
     )
 

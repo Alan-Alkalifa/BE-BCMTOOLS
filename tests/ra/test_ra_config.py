@@ -547,6 +547,7 @@ def test_a_draft_moves_to_the_active_version_like_sccas(admin):
     event = db.session.scalars(db.select(AuditEvent).filter_by(event="ra.version_moved")).one()
     assert event.detail["to_version"] == "2025-r5"
 
-    # Only a draft moves; and only who may edit it.
+    # Only a draft moves, and only by its assessor or LICOM. Rina can't even open it.
     sign_in(admin, RINA, roles=("bcm_user",))
-    assert admin.get(url).json["can_move_version"] is False
+    assert admin.get(url).status_code == 403
+    assert admin.post(f"{url}/move-version").status_code == 403

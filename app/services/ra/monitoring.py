@@ -394,6 +394,11 @@ def _signoff_row(assessment: RaAssessment, now: datetime) -> SignoffRow:
     )
 
 
+def waiting_step(assessment: RaAssessment, now: datetime | None = None) -> SignoffRow:
+    """The step an RA in sign-off waits on: its signer and for how long (Manage's Next step)."""
+    return _signoff_row(assessment, now or now_utc())
+
+
 def _in_signoff(
     kind: str,
     q: str | None = None,

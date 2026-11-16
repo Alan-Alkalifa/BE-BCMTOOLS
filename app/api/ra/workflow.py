@@ -15,7 +15,8 @@ from ...models import RaAssessment, RaLocation
 from ...models.ra import LEVELS, REASONS
 from ...schemas.ra import GenerateIn
 from ...services.admin import audit
-from ...services.ra import monitoring, renewals, scope, signoff
+from ...services.auth import users as user_service
+from ...services.ra import access, monitoring, renewals, scope, signoff
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE
 from ...services.ra.texts import role_title, step_codes
 from .. import api_bp
@@ -132,6 +133,8 @@ def _ref(assessment) -> dict | None:
         "current_step_title": role_title(
             assessment.formula_version, assessment.current_signoff_role
         ),
+        # The user may open it (scope.can_view): a link, else plain text.
+        "can_open": scope.can_view(assessment, current_user(), current_permissions()),
     }
 
 
@@ -150,6 +153,8 @@ def _location(row: monitoring.LocationRow) -> dict:
         # Who made the RA shown (the one in force, else the open one), as SCCA's Assessor.
         "assessor": monitoring.assessor(row.approved or row.open),
         "licom": monitoring.licom(row.approved or row.open),
+        # Generate annual review suggests the last final's LICOM.
+        "licom_user_id": row.approved.licom_user_id if row.approved else None,
         # The building's newest RAs, for the RAs popover (like SCCA's register history).
         "history": [
             _ref(assessment)
@@ -209,7 +214,38 @@ def ra_monitoring_renewals():
             "can_generate": renewals.can_generate(state, user, permissions, rules),
         }
 
-    return jsonify(counts=counts, **_page(rows, serialise))
+    return jsonify(
+        counts=counts, contributor_levels=scope.contributor_levels(rules), **_page(rows, serialise)
+    )
+
+
+@api_bp.get("/ra/monitoring/renewals/contributors")
+@require_permission(*ANY_EDIT)
+def ra_renewal_contributors():
+    """LICOM picker of Generate annual review: active users of the access rules' contributor
+    levels (D-2 by default) from any directorate, with access to the side."""
+    kind = require_kind(kind_arg())
+    levels = scope.contributor_levels()
+    rows = user_service.search(
+        request.args.get("q", "").strip(), access.code(kind), limit=20, levels=levels
+    )
+    me = current_user()
+    return jsonify(
+        levels=levels,
+        items=[
+            {
+                "id": user.id,
+                "display_name": user.display_name,
+                "email": user.email,
+                "job_title": user.job_title,
+                "division": user.division,
+                "directorate": user.directorate,
+                "org_level": user.org_level,
+            }
+            for user in rows
+            if me is None or user.id != me.id
+        ],
+    )
 
 
 @api_bp.post("/ra/monitoring/renewals/generate")
@@ -217,7 +253,11 @@ def ra_monitoring_renewals():
 def ra_generate_renewals():
     """Generate annual review for one or more last final RAs: created, skipped, refused."""
     data = GenerateIn.model_validate(request.get_json(silent=True) or {})
-    return jsonify(renewals.generate(data.assessment_ids, current_user(), current_permissions()))
+    return jsonify(
+        renewals.generate(
+            data.assessment_ids, current_user(), current_permissions(), data.licom_user_id
+        )
+    )
 
 
 @api_bp.get("/ra/monitoring/org-values")

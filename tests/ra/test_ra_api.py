@@ -493,7 +493,8 @@ def test_delete_permissions(ra):
     url = f"{ASSESSMENTS}/{assessment['id']}"
 
     sign_in(ra, RINA)
-    assert ra.get(url).json["can_delete"] is False
+    # Not hers (as SCCA's): she can't open it, nor delete it.
+    assert ra.get(url).status_code == 403
     assert ra.delete(url).status_code == 403
     location_url = f"/api/ra/locations/{assessment['location']['id']}"
     assert ra.delete(location_url).status_code == 403
