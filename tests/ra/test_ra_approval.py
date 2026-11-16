@@ -271,7 +271,7 @@ def test_the_building_approvers_signature_approves_the_building(ra):
     approved = ra.get(f"{LOCATIONS}/{building['id']}").json
     assert approved["approval"]["status"] == "approved"
     assert approved["approval"]["decided_by"] == RINA["name"]
-    assert approved["approval"]["note"].endswith(": Building approved by.")
+    assert approved["approval"]["note"].endswith(": Building approved by Building Approver.")
     assert (approved["is_active"], approved["in_service"]) == (True, True)
     event = db.session.scalars(
         db.select(AuditEvent).where(AuditEvent.event == "ra.building_approved")
@@ -341,3 +341,62 @@ def test_the_register_shows_on_site_employees_and_capacity(ra):
     )
     row = ra.get(f"{LOCATIONS}?kind=all&page=1").json["items"][0]
     assert (row["onsite_employees"], row["onsite_capacity"]) == (170, 180)
+
+
+def test_a_new_building_is_entered_with_its_ra_in_one_go(ra, monkeypatch):
+    """RA › New with the reason New building: the building, its pin and profile and the RA are
+    saved together, or nothing is. The approvers hear of the building once it is saved."""
+    from app.models import RaLocation
+    from app.services.ra import approvals
+
+    told = []
+    monkeypatch.setattr(approvals, "building_requested", lambda location: told.append(location.id))
+    url = f"{ASSESSMENTS}/new-building"
+    body = {
+        "location": {**ADDRESS, "name": "Menara Sentraya", "latitude": -6.2, "longitude": 106.8},
+        "contacts": [{"kind": "police", "name": "Polsek Menteng", "phone": "110", "address": "X"}],
+        "occupants": [{"unit_name": "Treasury", "employee_count": 12}],
+        "recovery_team": [
+            {"team": "location_recovery_team", "role": "LIC", "name": "Bayu", "mobile": "0811"}
+        ],
+        "call_tree": [
+            {
+                "level": 1,
+                "caller": "LIC",
+                "contact_name": "Sari",
+                "division": "Ops",
+                "mobile": "0812",
+            }
+        ],
+        "period_year": 2026,
+        "assessment_date": "2026-11-13",
+        **team(),
+    }
+
+    # A wrong row anywhere saves nothing.
+    bad = ra.post(url, json={**body, "contacts": [{**body["contacts"][0], "address": ""}]})
+    assert bad.status_code == 422
+    assert bad.json["details"] == {"contacts.0.address": "Required."}
+    assert db.session.scalar(db.select(db.func.count(RaLocation.id))) == 0
+    assert db.session.scalar(db.select(db.func.count(RaAssessment.id))) == 0
+    assert told == []
+    nameless = ra.post(url, json={**body, "location": {**body["location"], "name": ""}})
+    assert "location.name" in nameless.json["details"]
+
+    made = ra.post(url, json=body)
+    assert made.status_code == 201, made.json
+    assessment = made.json
+    assert assessment["reason"] == "new_building"
+    assert assessment["building_pending"] is True
+    building = ra.get(f"{LOCATIONS}/{assessment['location']['id']}").json
+    assert building["approval"]["status"] == "pending"
+    assert (building["latitude"], building["longitude"]) == (-6.2, 106.8)
+    assert [row["name"] for row in building["contacts"]] == ["Polsek Menteng"]
+    assert building["occupant_summary"]["employees"] == 12
+    assert building["recovery_team"][0]["name"] == "Bayu"
+    assert building["call_tree"][0]["contact_name"] == "Sari"
+    assert told == [building["id"]]
+
+    # The building's name is taken now.
+    again = ra.post(url, json=body)
+    assert again.json["details"] == {"location.name": "A building with this name already exists."}

@@ -87,8 +87,8 @@ def test_formula_carries_the_texts_and_role_titles(ra):
     assert data["signoff_steps"][1] == {
         "code": "prepared_by",
         "role": "prepared_by",
-        "label": "Prepared by",
-        "title": "Location Incident Coordinator (LIC)",
+        "label": "Prepared by Location Incident Coordinator (LIC)",
+        "title": "LIC",
         "mandatory": True,
         "signer_mode": "lic",
         "signer_roles": [],
@@ -106,8 +106,8 @@ def test_formula_carries_the_texts_and_role_titles(ra):
     assert data["signoff_steps"][0] == {
         "code": "building_approval",
         "role": "building_approval",
-        "label": "Building approved by",
-        "title": "Building approver (the building waits for approval)",
+        "label": "Building approved by Building Approver",
+        "title": "Building Approver",
         "mandatory": True,
         "signer_mode": "default",
         "signer_roles": [],
@@ -121,9 +121,9 @@ def test_formula_carries_the_texts_and_role_titles(ra):
     assert data["building_pending_note_en"].startswith("This building is waiting for approval")
     branch = ra.get("/api/ra/formula?kind=branch").json
     assert [row["title"] for row in branch["signoff_steps"]] == [
-        "Building approver (the building waits for approval)",
+        "Building Approver",
         "BOSM",
-        "Branch Manager (BM)",
+        "Branch Manager",
         "NRSOH",
     ]
     assert ra.get("/api/ra/formula?version=nope").status_code == 404
@@ -178,7 +178,9 @@ def test_draft_edit_and_four_eyes_publish(admin):
     assert admin.put(f"{VERSIONS}/{code}/hazards", json=unknown).status_code == 422
 
     steps = [
-        {**row, "title": "Building coordinator (LIC)"} if row["code"] == "prepared_by" else row
+        {**row, "label": "Prepared by Building coordinator (LIC)"}
+        if row["code"] == "prepared_by"
+        else row
         for row in version["signoff_steps"]
     ]
     steps = [{key: value for key, value in row.items() if key != "role"} for row in steps]
@@ -258,11 +260,19 @@ def test_monitoring_shows_the_step_titles(ra):
     assert act(ra, assessment, "submit").status_code == 200
     rows = ra.get("/api/ra/monitoring/bottlenecks").json["items"]
     assert rows[0]["step"] == "prepared_by"
-    assert rows[0]["step_title"] == "Location Incident Coordinator (LIC)"
+    assert rows[0]["step_title"] == "Prepared by Location Incident Coordinator (LIC)"
     register = ra.get("/api/ra/monitoring/register").json["items"]
-    assert register[0]["open"]["current_step_title"] == "Location Incident Coordinator (LIC)"
+    assert register[0]["open"]["current_step_title"] == (
+        "Prepared by Location Incident Coordinator (LIC)"
+    )
     averages = ra.get("/api/ra/monitoring/bottlenecks/step-averages").json["items"]
-    assert averages[1]["step_title"] == "Unit Critical Business Function"
+    assert averages[1]["step_title"] == "Acknowledged by Unit Critical Business Function"
+    assert [row["step_short"] for row in averages] == [
+        "LIC",
+        "Unit Critical Business Function",
+        "LICOM",
+        "BCM Head",
+    ]
 
 
 def test_divisions(ra):

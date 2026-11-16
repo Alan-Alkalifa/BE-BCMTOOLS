@@ -285,6 +285,7 @@ def ra_monitoring_bottlenecks_step_averages():
             {
                 "step": avg.step,
                 "step_title": avg.step_title,
+                "step_short": avg.step_short,
                 "approvals": avg.approvals,
                 "average_working_days": avg.average_working_days,
             }

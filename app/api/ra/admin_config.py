@@ -19,6 +19,7 @@ from ...schemas.ra import (
     DraftCreate,
     GuidesIn,
     HazardsIn,
+    HazardTypesIn,
     MitigationExamplesIn,
     SettingsIn,
     SignerIn,
@@ -26,7 +27,16 @@ from ...schemas.ra import (
     TextsIn,
     VersionUpdate,
 )
-from ...services.ra import access_rules, admin_config, bmkg, diagrams, divisions, scope, texts
+from ...services.ra import (
+    access_rules,
+    admin_config,
+    bmkg,
+    crisis,
+    diagrams,
+    divisions,
+    scope,
+    texts,
+)
 from .. import api_bp
 from .common import body, kind_arg
 from .config import formula_payload
@@ -262,6 +272,17 @@ def ra_config_bmkg():
 def ra_config_set_bmkg():
     row = bmkg.set_settings(body(BmkgSettingsIn), current_user())
     return jsonify(bmkg.status_view(row))
+
+
+# --- disaster or incident per hazard -----------------------------------------------------------
+
+
+@api_bp.put(f"{BASE}/hazard-types")
+@require_permission(MANAGE)
+def ra_config_set_hazard_types():
+    """Whether each hazard sent is a disaster or an incident: its crises then show in that menu.
+    Read with GET /api/ra/hazard-types."""
+    return jsonify(types=crisis.set_hazard_types(body(HazardTypesIn), current_user()))
 
 
 # --- team charts (recovery team structure and call tree) -----------------------------------

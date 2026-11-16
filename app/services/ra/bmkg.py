@@ -17,9 +17,9 @@ the others still count.
 
 When a relevant earthquake has an active building or branch with a map pin within the alert
 radius (`bmkg_alert_radius_km`, 100 km by default) and happened in the last 24 hours, the users
-who may declare disasters (`ra.crisis.declare`) are emailed once, with the places, the distances
-and a link to the building map, where a disaster can be declared from it. Nothing is declared
-automatically: the disaster still waits for someone else's approval.
+who may update and close disasters (`ra.disaster.update`, BCM) are emailed once, with the
+places, the distances and a link to the building map, where a disaster can be declared from
+it. Nothing is declared automatically: the disaster still waits for someone else's approval.
 
 BMKG must be credited as the data source wherever the data is shown (`SOURCE`).
 """
@@ -45,7 +45,7 @@ from ...models import RaEarthquake, RaLocation, User
 from ..admin import audit, mail, rbac
 from ..scca.workdays import LOCAL_OFFSET
 from . import admin_config, crisis
-from .access import DECLARE
+from .access import UPDATE
 
 logger = logging.getLogger(__name__)
 
@@ -328,10 +328,13 @@ def poll(feeder: Feeder | None = None, at: datetime | None = None) -> PollResult
 
 
 def recipients() -> list[User]:
-    """Who may declare a disaster (`ra.crisis.declare`)."""
+    """BCM: who may update and close a crisis of the earthquake hazard's type
+    (`ra.disaster.update` for a disaster, the default; `ra.incident.update` when BCM made it an
+    incident). Who may only declare isn't emailed."""
+    code = UPDATE[crisis.type_of(earthquake_hazard_code())]
     return list(
         db.session.scalars(
-            db.select(User).where(User.id.in_(rbac.users_with(DECLARE)), User.is_active)
+            db.select(User).where(User.id.in_(rbac.users_with(code)), User.is_active)
         )
     )
 

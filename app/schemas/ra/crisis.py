@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from ...models.ra import CRISIS_MAX_RADIUS_M, PLAYBOOK_PHASES
+from ...models.ra import CRISIS_MAX_RADIUS_M, CRISIS_TYPES, PLAYBOOK_PHASES
 from .types import Latitude, Long, Longitude, Schema, text
 
 HazardCode = text(8, min_length=1)
@@ -41,6 +41,14 @@ class CrisisCreate(CrisisUpdate):
     started_at: datetime | None = None
     # Declared from a BMKG earthquake on the building map (services/ra/bmkg.py).
     earthquake_id: int | None = None
+    # Declared from the Disaster or Incident menu: the hazard must be of that type.
+    type: Literal[CRISIS_TYPES] | None = None
+
+
+class HazardTypesIn(Schema):
+    """Administration > RA configuration > Disaster or incident: hazard code -> type."""
+
+    types: dict[str, Literal[CRISIS_TYPES]]
 
 
 class BmkgSettingsIn(Schema):

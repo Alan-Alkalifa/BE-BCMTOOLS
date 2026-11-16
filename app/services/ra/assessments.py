@@ -23,11 +23,11 @@ from ...models.ra import (
     REF_PREFIXES,
     RENEWAL_REASON,
 )
-from ...schemas.ra import AssessmentCreate, AssessmentUpdate, RatingIn
+from ...schemas.ra import AssessmentCreate, AssessmentUpdate, NewBuildingAssessmentCreate, RatingIn
 from ...schemas.ra.types import phone_problem
 from ..common import add_years, blank, next_ref_no, reject_duplicates
 from ..scca.workdays import local_today
-from . import activity, signers, signoff, texts
+from . import activity, approvals, locations, signers, signoff, texts
 from .access import is_manager, signer_problem
 from .calculator import (
     HazardResult,
@@ -108,8 +108,10 @@ def list_assessments(
     return db.paginate(query, page=page, per_page=per_page, max_per_page=100, error_out=False)
 
 
-def create(data: AssessmentCreate, version: RaFormulaVersion, user: User | None) -> RaAssessment:
-    """`version` is the active formula of the location's kind."""
+def create(
+    data: AssessmentCreate, version: RaFormulaVersion, user: User | None, commit: bool = True
+) -> RaAssessment:
+    """`version` is the active formula of the location's kind. `commit=False`: only flushed."""
     location = db.session.get(RaLocation, data.location_id)
     if location is None or location.deleted_at is not None or location.kind != version.kind:
         raise ValidationFailed({"location_id": "Choose an active location."})
@@ -130,8 +132,48 @@ def create(data: AssessmentCreate, version: RaFormulaVersion, user: User | None)
         reason=assessment.reason,
         copied_from=data.copy_from_id,
     )
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     return assessment
+
+
+def create_with_building(
+    data: NewBuildingAssessmentCreate, version: RaFormulaVersion, user: User | None
+) -> RaAssessment:
+    """RA › New with the reason New building: the building (waiting for approval), its profile
+    and the RA are saved together, or nothing is. Errors on the building's own fields are keyed
+    `location.<field>`; the profile's `contacts.N.<field>`, `occupants.N.<field>`, …"""
+    try:
+        assessment = _create_with_building(data, version, user)
+    except Exception:
+        db.session.rollback()
+        raise
+    db.session.commit()
+    approvals.building_requested(assessment.location)
+    return assessment
+
+
+def _create_with_building(data, version, user):
+    try:
+        location = locations.create(data.location, user, commit=False)
+    except ValidationFailed as error:
+        raise ValidationFailed(
+            {f"location.{key}": message for key, message in error.details.items()}
+        ) from None
+    locations.set_contacts(location, data.contacts, user, commit=False)
+    locations.set_occupants(location, data.occupants, user, commit=False)
+    locations.set_recovery_team(location, data.recovery_team, user, commit=False)
+    locations.set_call_tree(location, data.call_tree, user, commit=False)
+    fields = data.model_dump(
+        exclude_unset=True,
+        exclude={"location", "contacts", "occupants", "recovery_team", "call_tree"},
+    )
+    header = AssessmentCreate.model_validate(
+        {**fields, "location_id": location.id, "reason": "new_building"}
+    )
+    return create(header, version, user, commit=False)
 
 
 def _build(data: AssessmentCreate, version, location: RaLocation, user: User | None):

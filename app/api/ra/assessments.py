@@ -16,6 +16,7 @@ from ...schemas.ra import (
     AssessmentCreate,
     AssessmentUpdate,
     ChangeSignerIn,
+    NewBuildingAssessmentCreate,
     RatingsIn,
     ReturnIn,
 )
@@ -85,6 +86,21 @@ def ra_create_assessment():
         if problem:
             raise ValidationFailed({"assessment_date": problem})
     assessment = assessments.create(data, version, current_user())
+    return jsonify(detail(assessment)), 201
+
+
+@api_bp.post("/ra/assessments/new-building")
+@require_permission(*ANY_EDIT)
+def ra_create_new_building_assessment():
+    """RA › New with the reason New building: the building (waiting for approval), its map pin,
+    emergency contacts, occupants, recovery team and call tree, and the RA are saved together,
+    or nothing is."""
+    data = body(NewBuildingAssessmentCreate)
+    version = require_version(require_kind(data.location.kind, "edit"))
+    problem = assessments.new_building_date_problem("new_building", data.assessment_date)
+    if problem:
+        raise ValidationFailed({"assessment_date": problem})
+    assessment = assessments.create_with_building(data, version, current_user())
     return jsonify(detail(assessment)), 201
 
 

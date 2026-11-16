@@ -24,15 +24,15 @@ def step(code, label, title, **fields):
 
 
 STEPS = [
-    step("prepared_by", "Prepared by", "LIC", signer_mode="lic", report_box=1),
+    step("prepared_by", "Prepared by LIC", "LIC", signer_mode="lic", report_box=1),
     step(
-        "acknowledged_by_bcm", "Acknowledged by", "BCM Head", signer_mode="fixed",
+        "acknowledged_by_bcm", "Acknowledged by BCM Head", "BCM Head", signer_mode="fixed",
         signer_roles=["bcm_admin"], report_box=4,
     ),
-    step("checked_by_risk", "Checked by", "Operational Risk", mandatory=False),
-    step("reviewed_by", "Reviewed by", "LICOM", signer_mode="licom", report_box=3),
+    step("checked_by_risk", "Checked by Operational Risk", "Operational Risk", mandatory=False),
+    step("reviewed_by", "Reviewed by LICOM", "LICOM", signer_mode="licom", report_box=3),
     step(
-        "acknowledged_by_unit", "Acknowledged by", "Unit head", signer_mode="default",
+        "acknowledged_by_unit", "Acknowledged by Unit head", "Unit head", signer_mode="default",
         report_box=2,
     ),
 ]  # fmt: skip
@@ -109,7 +109,7 @@ def test_steps_are_checked(admin):
     assert saved.json["default_steps"][1]["signer_mode"] == "lic"
     changes = admin.get(f"{VERSIONS}/{code}/diff").json["changes"]
     parts = {(row["item"], row["field"]) for row in changes if row["part"] == "Sign-off steps"}
-    assert ("checked_by_risk", "Label") in parts and ("acknowledged_by_bcm", "Signer") in parts
+    assert ("checked_by_risk", "Title") in parts and ("acknowledged_by_bcm", "Signer") in parts
 
 
 def test_configured_steps_run_the_sign_off(admin):
@@ -132,7 +132,7 @@ def test_configured_steps_run_the_sign_off(admin):
     # The fixed step is signed by a BCM admin.
     wrong = admin.put(f"{SIGNERS}/acknowledged_by_bcm", json={"user_id": budi.id})
     assert wrong.json["details"] == {
-        "user_id": "Acknowledged by (BCM Head) is signed by a user with the role bcm_admin."
+        "user_id": "Acknowledged by BCM Head is signed by a user with the role bcm_admin."
     }
     fixed = admin.put(f"{SIGNERS}/acknowledged_by_bcm", json={"user_id": dewi.id})
     assert fixed.status_code == 200 and fixed.json["signer"]["display_name"] == DEWI["name"]
@@ -168,8 +168,8 @@ def test_configured_steps_run_the_sign_off(admin):
     admin.put(f"{SIGNERS}/acknowledged_by_bcm", json={"user_id": None})
     missing = act(admin, assessment, "submit")
     assert missing.json["details"] == {
-        "signoffs.acknowledged_by_bcm": "Acknowledged by has no fixed signer who can sign. Ask"
-        " BCM to set one in Administration > RA configuration > Sign-off steps."
+        "signoffs.acknowledged_by_bcm": "Acknowledged by BCM Head has no fixed signer who can"
+        " sign. Ask BCM to set one in Administration > RA configuration > Sign-off steps."
     }
     admin.put(f"{SIGNERS}/acknowledged_by_bcm", json={"user_id": dewi.id})
 
@@ -193,7 +193,7 @@ def test_configured_steps_run_the_sign_off(admin):
         page.extract_text()
         for page in PdfReader(io.BytesIO(render(assessment["id"], "pdf").data)).pages
     )
-    assert "Checked by," in text and "Not required" in text
+    assert "Checked by Operational Risk," in text and "Not required" in text
     data = reports.build_report_data(db.session.get(RaAssessment, assessment["id"]))
     skipped = {row.role: row.skipped for row in data.signoffs}
     assert skipped["checked_by_risk"] is True and skipped["prepared_by"] is False

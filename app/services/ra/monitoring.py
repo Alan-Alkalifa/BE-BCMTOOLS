@@ -140,6 +140,8 @@ class SignoffRow:
 class RaStepAverage:
     step: str
     step_title: str | None
+    # Its short name (who signs it, e.g. "LIC"), for the chart.
+    step_short: str | None
     approvals: int
     average_working_days: float | None
 
@@ -500,6 +502,7 @@ def step_averages(filters: Filters, now: datetime | None = None) -> list[RaStepA
         RaStepAverage(
             step=role,
             step_title=role_title(version, role) if version else role,
+            step_short=(texts.role_label(version, role)[1] or None) if version else None,
             approvals=len(durations[role]),
             average_working_days=(
                 round(sum(durations[role]) / len(durations[role]), 1) if durations[role] else None

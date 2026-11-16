@@ -30,7 +30,7 @@ from ...models import RaCrisisEvent, RaLocation, User
 from ..admin import mail, rbac
 from ..scca.workdays import in_window, now_utc, working_days_between
 from . import activity
-from .access import APPROVE
+from .access import APPROVE, MASTER
 
 logger = logging.getLogger(__name__)
 
@@ -189,18 +189,29 @@ def _base() -> str:
     return current_app.config["PUBLIC_BASE_URL"]
 
 
+CRISIS_PATHS = {"disaster": "/disasters", "incident": "/incidents"}
+
+
+def _noun(event: RaCrisisEvent) -> str:
+    """ "disaster" or "incident", by its hazard (services/ra/crisis.py)."""
+    from .crisis import noun
+
+    return noun(event)
+
+
 def link(task_or_record) -> str:
     record = getattr(task_or_record, "record", task_or_record)
     if isinstance(record, RaCrisisEvent):
-        return f"/disasters/{record.id}"
-    return f"/locations/{record.id}"
+        return f"{CRISIS_PATHS[_noun(record)]}/{record.id}"
+    # A building is reviewed in Administration > Master building.
+    return f"/admin/buildings/{record.id}"
 
 
 def title(task: Task) -> str:
     record = task.record
     if task.type == "incident":
         place = record.location.name if record.location else "a map point"
-        return f"Disaster {record.ref_no} at {place}"
+        return f"{_noun(record).capitalize()} {record.ref_no} at {place}"
     noun = KIND_NOUNS.get(record.kind, "building")
     label = ACTIONS.get(task.action, "New {noun}").format(noun=noun)
     return f"{label}: {record.name}"
@@ -246,6 +257,10 @@ def _send(to: list[User], subject: str, body: str, extra: list[str] | None = Non
 
 
 def _email(task: Task, recipients: list[User], intro: str, subject: str, extra=None) -> bool:
+    if task.type == "building":
+        # Its link opens Master building: only who may open it is told.
+        masters = set(db.session.scalars(rbac.users_with(MASTER)))
+        recipients = [user for user in recipients if user.id in masters]
     body = mail.layout(
         title(task),
         f"<p>{intro}</p>{_details(task)}"
@@ -259,8 +274,9 @@ def _email(task: Task, recipients: list[User], intro: str, subject: str, extra=N
 def notify_new(task: Task) -> bool:
     """At once, to every approver but the requester."""
     if task.type == "incident":
-        intro = "A disaster was declared and waits for your approval before it shows as open."
-        subject = f"Approve the disaster: {title(task)}"
+        noun = _noun(task.record)
+        intro = f"A {noun} was declared and waits for your approval before it shows as open."
+        subject = f"Approve the {noun}: {title(task)}"
     else:
         intro = "This waits for your approval. Someone other than who asked approves it."
         subject = f"Waiting for your approval: {title(task)}"
@@ -388,10 +404,17 @@ def view(task: Task, user: User | None, permissions) -> dict:
             "ref": record.ref_no,
             "kind": place.kind if place else None,
             "hazard": crisis.hazard_label(record.hazard_code),
+            "crisis_type": crisis.noun(record),
         }
     else:
         can = locations.approval_actions(record, user, permissions)
-        item = {"name": record.name, "ref": record.code, "kind": record.kind, "hazard": None}
+        item = {
+            "name": record.name,
+            "ref": record.code,
+            "kind": record.kind,
+            "hazard": None,
+            "crisis_type": None,
+        }
     return {
         "type": task.type,
         "id": record.id,
