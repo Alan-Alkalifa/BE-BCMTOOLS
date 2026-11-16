@@ -7,7 +7,7 @@ import openpyxl
 import pytest
 
 from app.extensions import db
-from app.models import RaAssessment
+from app.models import RaAssessment, RaSignoff, User
 from app.services.scca.workdays import local_today
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import seed_ra_formula
@@ -199,9 +199,23 @@ def test_history(ra, portfolio):
 def test_manage_lists_drafts_and_mine(ra, portfolio):
     drafts = ra.get(f"{ASSESSMENTS}?status=draft").json
     assert drafts["total"] == 2
+    # Manage, as SCCA's: Alan's drafts, with his role and what to do next.
+    mine = ra.get(f"{ASSESSMENTS}?status=draft&mine=1").json["items"]
+    assert {row["my_role"] for row in mine} == {"assessor"}
+    assert all(row["next_step"] for row in mine)
     rina = as_user(ra, RINA)
     assert rina.get(f"{ASSESSMENTS}?status=draft&mine=1").json["total"] == 0
-    assert rina.get(f"{ASSESSMENTS}?status=draft").json["total"] == 2
+    # Outside Manage she sees only the drafts she signs (she isn't BCM).
+    signs = set(
+        db.session.scalars(
+            db.select(RaSignoff.assessment_id)
+            .join(RaAssessment, RaAssessment.id == RaSignoff.assessment_id)
+            .join(User, User.id == RaSignoff.signer_id)
+            .where(RaAssessment.status == "draft", User.username == RINA["email"])
+        )
+    )
+    listed = rina.get(f"{ASSESSMENTS}?status=draft").json["items"]
+    assert {row["id"] for row in listed} == signs
 
 
 def test_escalation_level_and_assessment_period(ra, portfolio):

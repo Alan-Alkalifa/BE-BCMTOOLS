@@ -10,7 +10,7 @@ from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaAccessRule, RaLocation, User
-from ...models.ra import KINDS, RENEWAL_STATUSES, SCOPED_REASONS
+from ...models.ra import KINDS, LEVELS, RENEWAL_STATUSES, SCOPED_REASONS
 from ...schemas.ra import (
     AccessRuleIn,
     BmkgSettingsIn,
@@ -19,6 +19,7 @@ from ...schemas.ra import (
     DraftCreate,
     GuidesIn,
     HazardsIn,
+    HazardTypesIn,
     MitigationExamplesIn,
     SettingsIn,
     SignerIn,
@@ -26,7 +27,16 @@ from ...schemas.ra import (
     TextsIn,
     VersionUpdate,
 )
-from ...services.ra import access_rules, admin_config, bmkg, diagrams, divisions, scope, texts
+from ...services.ra import (
+    access_rules,
+    admin_config,
+    bmkg,
+    crisis,
+    diagrams,
+    divisions,
+    scope,
+    texts,
+)
 from .. import api_bp
 from .common import body, kind_arg
 from .config import formula_payload
@@ -264,6 +274,17 @@ def ra_config_set_bmkg():
     return jsonify(bmkg.status_view(row))
 
 
+# --- disaster or incident per hazard -----------------------------------------------------------
+
+
+@api_bp.put(f"{BASE}/hazard-types")
+@require_permission(MANAGE)
+def ra_config_set_hazard_types():
+    """Whether each hazard sent is a disaster or an incident: its crises then show in that menu.
+    Read with GET /api/ra/hazard-types."""
+    return jsonify(types=crisis.set_hazard_types(body(HazardTypesIn), current_user()))
+
+
 # --- team charts (recovery team structure and call tree) -----------------------------------
 
 
@@ -319,6 +340,7 @@ def ra_access_rules_list():
             "renewal_statuses": [
                 {"code": code, "label": scope.STATUS_LABELS[code]} for code in RENEWAL_STATUSES
             ],
+            "risk_levels": [{"code": code, "label": code} for code in LEVELS],
         },
     )
 

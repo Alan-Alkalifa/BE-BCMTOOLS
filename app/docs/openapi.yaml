@@ -70,7 +70,7 @@ tags:
       One map of every head office building and branch, disasters and the disaster
       guidebook. A disaster is a hazard (H01-H33) at a point with an affected radius; it shows on
       the map until it is closed, and its history is kept. Declaring, updating and closing needs
-      `ra.crisis.declare`; editing the guidebook `ra.manage`.
+      `ra.disaster.declare` / `ra.incident.declare` to declare, `ra.disaster.update` / `ra.incident.update` to update, close and reopen (by the crisis type); editing the guidebook `ra.manage`.
   - name: Administration
     description: Users, roles and permissions, menus, email settings and the audit log. Each needs its `admin.*` permission.
 
@@ -2761,8 +2761,10 @@ paths:
       summary: Sign-off steps
       description: |
         The sign-off steps in approval order, like SCCA's: steps can be added, removed,
-        reordered and renamed. Each has a code (lower case and `_`), a label (the box heading,
-        e.g. "Prepared by") and a title (who signs), whether it is required (the last step
+        reordered and renamed. Each has a code (lower case and `_`), a `label` shown as its Title
+        (the box heading, e.g. "Prepared by Location Incident Coordinator (LIC)") and a `title`
+        shown as its Short name (who signs, e.g. "LIC"), as SCCA's title and short name, whether
+        it is required (the last step
         always is; an optional step without a signer is skipped and shows "Not required" on the
         reports), who picks the signer (`chosen` on the Sign-off tab, `default` filled in on a
         new RA, `fixed` put on the step at Submit, `lic` or `licom` from the Details tab, each at
@@ -3227,6 +3229,46 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RaBmkgStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/hazard-types:
+    put:
+      tags: [Administration]
+      summary: Set whether hazards are disasters or incidents
+      description: |
+        RA configuration > Disaster or incident: the type of each hazard sent (live; the crises
+        already declared follow their hazard). Logged as `ra.hazard_types_updated` with what
+        changed. 422 on `types` for an unknown hazard. Needs `ra.config.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [types]
+              properties:
+                types:
+                  type: object
+                  additionalProperties: { type: string, enum: [disaster, incident] }
+                  example: { H14: disaster }
+      responses:
+        "200":
+          description: Every hazard's type after the change.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  types:
+                    type: object
+                    additionalProperties: { type: string, enum: [disaster, incident] }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -4400,20 +4442,23 @@ paths:
       summary: Task Management (one module's tab)
       description: |
         What waits for someone in one module: `module` is a tab the user sees (`tabs`: SCCA with
-        `scca.access`, RA HO with `ra.access`, RA Branch with `ra_branch.access`, Location with
-        `ra.location.approve` or a manage permission); another falls back to the first. By role:
-        BCM of the module (`oversees`: SCCA with `scca.monitor` or `scca.approval.manage`, RA HO
-        with `ra.manage`, RA Branch with `ra_branch.manage`, Location for its approvers) sees
-        every task of it; everyone else the SCCA approvals and RA sign-off steps waiting for them
+        `scca.access`, RA HO with `ra.access`, RA Branch with `ra_branch.access`, Sites with
+        `ra.location.approve` or a manage permission); another falls back to the first. A
+        building waiting for approval is in RA HO or RA Branch by its type (buildings are added
+        with their RA), only for who opens Administration > Master building (`location.master`),
+        where its `url` (`/admin/buildings/{id}`) opens it; disasters and incidents are in Sites, each its own type. By role: BCM of
+        the module (`oversees`: SCCA with `scca.monitor` or `scca.approval.manage`, RA HO with
+        `ra.manage`, RA Branch with `ra_branch.manage`, Sites for its approvers) sees every task
+        of it, and whoever approves sees every building, disaster and incident waiting; everyone else the SCCA approvals and RA sign-off steps waiting for them
         and the renewals of what they are responsible for (an SCCA they created; an RA where they
-        are the LIC, the LICOM or its creator). Disasters first, then stuck steps and overdue
+        are the LIC, the LICOM or its creator). Disasters and incidents first, then stuck steps and overdue
         renewals, then the longest waiting. `counts` are the module's per type before the
         filters, `tabs` each module's total. Task Management sends no reminders.
       security:
         - sessionCookie: []
       parameters:
-        - { name: module, in: query, schema: { type: string, enum: [scca, ra, ra_branch, location] } }
-        - { name: type, in: query, schema: { type: string, enum: [signoff, renewal, building, disaster] } }
+        - { name: module, in: query, schema: { type: string, enum: [scca, ra, ra_branch, sites] } }
+        - { name: type, in: query, schema: { type: string, enum: [signoff, renewal, building, disaster, incident] } }
         - { name: level, in: query, description: "stuck (sign-offs past the escalation), overdue or due (renewals).", schema: { type: string, enum: [stuck, overdue, due] } }
         - { name: q, in: query, description: "Title, reference, step or who must act.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
@@ -4427,7 +4472,7 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Task" } }
-                  module: { type: string, nullable: true, enum: [scca, ra, ra_branch, location], description: "The tab shown (null: the user sees none)." }
+                  module: { type: string, nullable: true, enum: [scca, ra, ra_branch, sites], description: "The tab shown (null: the user sees none)." }
                   tabs: { type: array, items: { type: object, properties: { module: { type: string }, total: { type: integer } } } }
                   oversees: { type: boolean, description: "The user sees every task of this module." }
                   counts: { type: object, additionalProperties: { type: integer } }
@@ -4441,7 +4486,7 @@ paths:
     get:
       tags: [Tasks]
       summary: The Home overview (each module at a glance)
-      description: "One entry per module the user sees. SCCA, RA HO and RA Branch: the sign-offs waiting for the user (`mine`), those in approval and stuck past the escalation, overdue and due renewals (every one for its BCM, `oversees`; otherwise the user's own). Location: the buildings and disasters waiting for approval."
+      description: "One entry per module the user sees. SCCA, RA HO and RA Branch: the sign-offs waiting for the user (`mine`), those in approval and stuck past the escalation, overdue and due renewals (every one for its BCM, `oversees`; otherwise the user's own), and RA HO and RA Branch the buildings waiting for approval (`building`, only with `location.master`). Sites: the disasters and incidents waiting for approval."
       security:
         - sessionCookie: []
       responses:
@@ -4457,7 +4502,7 @@ paths:
                     items:
                       type: object
                       properties:
-                        module: { type: string, enum: [scca, ra, ra_branch, location] }
+                        module: { type: string, enum: [scca, ra, ra_branch, sites] }
                         oversees: { type: boolean }
                         mine: { type: integer }
                         in_approval: { type: integer }
@@ -4465,6 +4510,7 @@ paths:
                         overdue_renewals: { type: integer }
                         due_renewals: { type: integer }
                         building: { type: integer }
+                        disaster: { type: integer }
                         incident: { type: integer }
         "401": { $ref: "#/components/responses/Unauthenticated" }
 
@@ -4986,7 +5032,12 @@ paths:
     get:
       tags: [RA]
       summary: List assessments
-      description: Most recently updated first.
+      description: |
+        Most recently updated first. Only the RAs the user may open, as SCCA's. Every RA of the
+        side for BCM (`ra.monitor` / `ra.manage`, RA Branch the ra_branch ones), otherwise the
+        ones they are the assessor (LIC), LICOM or a signer of, and the generated annual reviews
+        their access scope opens. The same rule guards GET /api/ra/assessments/{id}, its reports
+        and attachments (403). Only its assessor and LICOM change a draft.
       security:
         - sessionCookie: []
       parameters:
@@ -5019,7 +5070,7 @@ paths:
           schema: { type: string, enum: [me] }
         - name: mine
           in: query
-          description: "`1`: only assessments the signed-in user created (Manage)."
+          description: "`1` (Manage, as SCCA's): the RAs the user is the assessor or LICOM of, and the generated annual reviews their access scope opens, with `my_role` and `next_step`."
           schema: { type: string, enum: ["1"] }
         - name: page
           in: query
@@ -5087,6 +5138,60 @@ paths:
               schema: { $ref: "#/components/schemas/RaAssessment" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "503":
+          $ref: "#/components/responses/NoRaFormula"
+
+  /api/ra/assessments/new-building:
+    post:
+      tags: [RA]
+      summary: Create an assessment with its new building
+      description: |
+        RA › Manage › New with the reason New building: the building is entered on the same
+        page, not picked. The building (waiting for approval, as `POST /api/ra/locations`), its
+        map pin, emergency contacts, occupants, recovery team and call tree, and the assessment
+        are saved together, or nothing is. The reason is always New building; the assessment's
+        other fields are those of `POST /api/ra/assessments`, without `location_id` and
+        `copy_from_id`. The kind follows `location.kind` and needs that side's edit right. The
+        approvers are emailed once it is saved.
+
+        Errors on the building's own fields are keyed `location.<field>`, on its profile
+        `contacts.<n>.<field>`, `occupants.<n>.<field>`, `recovery_team.<n>.<field>` and
+        `call_tree.<n>.<field>`, and on the assessment by its field.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/RaAssessmentFields"
+                - type: object
+                  required: [location, period_year, assessment_date]
+                  properties:
+                    location:
+                      allOf:
+                        - $ref: "#/components/schemas/RaLocationInput"
+                        - type: object
+                          required: [name]
+                    contacts: { type: array, items: { $ref: "#/components/schemas/RaContactInput" } }
+                    occupants: { type: array, items: { $ref: "#/components/schemas/RaOccupant" } }
+                    recovery_team: { type: array, items: { $ref: "#/components/schemas/RaRecoveryTeamMember" } }
+                    call_tree: { type: array, items: { $ref: "#/components/schemas/RaCallTreeEntry" } }
+      responses:
+        "201":
+          description: The created assessment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/ValidationFailed"
         "503":
@@ -5560,7 +5665,9 @@ paths:
         with `ra.monitor` / `ra.manage` (RA Branch: the ra_branch ones) every location of the
         side; otherwise the locations of the RAs the user makes, is the LIC or LICOM of or
         signs, and those their access scope opens for an Annual review. Each row has
-        `renewal_status` (the open RA's status, or `not_started`) and `can_generate`.
+        `renewal_status` (the open RA's status, or `not_started`), `can_generate` and
+        `licom_user_id` (the last final's LICOM, suggested by Generate). The response also has
+        `contributor_levels`, the levels a generated annual review's LICOM may have.
       security:
         - sessionCookie: []
       parameters:
@@ -5706,7 +5813,8 @@ paths:
                       type: object
                       properties:
                         step: { type: string }
-                        step_title: { type: string }
+                        step_title: { type: string, description: "The step's title (Prepared by Location Incident Coordinator (LIC))." }
+                        step_short: { type: string, nullable: true, description: "The step's short name (LIC), as the chart names the step." }
                         approvals: { type: integer }
                         average_working_days: { type: number, nullable: true }
         "401":
@@ -5754,11 +5862,15 @@ paths:
       summary: Generate annual review (one or many last final RAs)
       description: |
         Needs `ra.edit` (RA Branch: `ra_branch.edit`). For each last final RA, a new Annual
-        review draft copying it (details, LICOM, ratings, signers), dated today; the caller is
-        its assessor and so its LIC (their own mobile number unless they were its LIC). Allowed
-        for BCM (`ra.monitor` / `ra.manage`), the users an access rule lets generate for the
-        location, and the last final's assessor or LIC. A location with an open RA is skipped.
-        The new draft's LIC and LICOM are emailed; logged as `ra.renewal_generated`.
+        review draft copying it (details, ratings, signers), dated today. The caller is its
+        assessor and so its LIC (their own mobile number unless they were its LIC). Its LICOM
+        is `licom_user_id`, as SCCA's contributor. A user of the access rules' LICOM levels
+        (D-2 by default) from any directorate, with access to the side, not the caller (422 on
+        `licom_user_id` otherwise). Their profile's mobile is the LICOM mobile, so a row is
+        refused when they have none. Allowed for BCM (`ra.monitor` / `ra.manage`), the users
+        an access rule lets generate for the location, and the last final's assessor, LIC or
+        LICOM. A location with an open RA is skipped. The new draft's LIC and LICOM are
+        emailed. Logged as `ra.renewal_generated`.
       security:
         - sessionCookie: []
       parameters:
@@ -5769,9 +5881,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [assessment_ids]
+              required: [assessment_ids, licom_user_id]
               properties:
                 assessment_ids: { type: array, minItems: 1, maxItems: 100, items: { type: integer } }
+                licom_user_id: { type: integer, description: "The LICOM of every new draft (GET /api/ra/monitoring/renewals/contributors)." }
       responses:
         "200":
           description: "`created` (id, ref_no, renews, location), `skipped` (with `open_id`, `open_ref_no`) and `refused` (with `reason`)."
@@ -5781,6 +5894,40 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/monitoring/renewals/contributors:
+    get:
+      tags: [RA monitoring and approval]
+      summary: LICOM picker of Generate annual review
+      description: "Needs `ra.edit` (RA Branch `ra_branch.edit`). Active users with the side's access of the access rules' LICOM levels (D-2 by default), from any directorate, without the caller."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: q, in: query, description: "Part of the name, email, NIP, department or division.", schema: { type: string } }
+      responses:
+        "200":
+          description: At most 20 users.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  levels: { type: array, items: { type: string } }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        display_name: { type: string }
+                        email: { type: string }
+                        job_title: { type: string, nullable: true }
+                        division: { type: string, nullable: true }
+                        directorate: { type: string, nullable: true }
+                        org_level: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /api/ra/monitoring/org-values:
     get:
@@ -6030,7 +6177,8 @@ paths:
                   crises:
                     type: array
                     items: { $ref: "#/components/schemas/RaCrisisSummary" }
-                  can_declare: { type: boolean, description: "Holds `ra.crisis.declare`." }
+                  can_declare: { type: boolean, description: "Holds `ra.disaster.declare` or `ra.incident.declare`." }
+                  declare_types: { type: array, items: { type: string, enum: [disaster, incident] }, description: "The types the user may declare (Declare Disaster, Declare Incident)." }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -6068,7 +6216,7 @@ paths:
                       source: { type: string, example: "BMKG (Badan Meteorologi, Klimatologi, dan Geofisika)" }
                       source_url: { type: string, example: "https://data.bmkg.go.id/gempabumi/" }
                       hazard_code: { type: string, example: H03, description: "The RA hazard for an earthquake, to declare a disaster with." }
-                      can_declare: { type: boolean, description: "Holds `ra.crisis.declare`." }
+                      can_declare: { type: boolean, description: "Holds `ra.disaster.declare` or `ra.incident.declare` (for the monitoring of one type: that type's)." }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -6077,14 +6225,25 @@ paths:
   /api/ra/crises:
     get:
       tags: [RA location map]
-      summary: List disasters (the disaster history)
-      description: Newest start first. Needs `ra.access`.
+      summary: List disasters and incidents
+      description: |
+        Newest start first; with `decided`, last decided first. A crisis is a disaster or an
+        incident by its hazard (`GET /api/ra/hazard-types`). Needs `location.access` (or RA
+        access).
       security:
         - sessionCookie: []
       parameters:
+        - name: type
+          in: query
+          description: Only disasters or only incidents.
+          schema: { type: string, enum: [disaster, incident] }
         - name: status
           in: query
-          schema: { type: string, enum: [open, closed] }
+          schema: { type: string, enum: [pending, open, closed, rejected] }
+        - name: decided
+          in: query
+          description: "`1`: only the ones approved or rejected (Approval > Decided)."
+          schema: { type: string, enum: ["1"] }
         - name: q
           in: query
           description: Reference, description, location name or hazard name.
@@ -6114,11 +6273,14 @@ paths:
           $ref: "#/components/responses/Forbidden"
     post:
       tags: [RA location map]
-      summary: Declare a disaster
+      summary: Declare a disaster or an incident
       description: |
-        Needs `ra.crisis.declare`. The point is the location's pin (`location_id`) or explicit
+        Needs the declare permission of its type: `ra.disaster.declare` for a disaster, `ra.incident.declare` for an incident (403 otherwise). The point is the location's pin (`location_id`) or explicit
         `latitude` and `longitude` (which win when both are sent). `started_at` defaults to now;
-        a time without a zone is UTC. The reference is `CR-<year>-NNNN`.
+        a time without a zone is UTC. The reference is `DS-<year>-NNNN` for a disaster and
+        `IC-<year>-NNNN` for an incident, each type counting on its own. With `type` (declared
+        from the Disaster or Incident menu) the hazard must be of it: 422 on `hazard_code`,
+        "Choose one of the incident hazards.".
       security:
         - sessionCookie: []
       parameters:
@@ -6132,6 +6294,8 @@ paths:
                 - $ref: "#/components/schemas/RaCrisisInput"
                 - type: object
                   required: [hazard_code]
+                  properties:
+                    type: { type: string, enum: [disaster, incident] }
       responses:
         "201":
           description: The disaster with its instructions.
@@ -6144,6 +6308,102 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/ValidationFailed"
+
+  /api/ra/crises/monitoring:
+    get:
+      tags: [RA location map]
+      summary: Disaster (or Incident) monitoring
+      description: |
+        For `type` (default disaster) and `year` (default this year): the crises started in the
+        year by status, month and hazard (every hazard of the type, with zeros), the ones open and
+        pending now, the places affected now by the open ones, and the open and pending ones.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: type
+          in: query
+          schema: { type: string, enum: [disaster, incident], default: disaster }
+        - name: year
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  type: { type: string, enum: [disaster, incident] }
+                  year: { type: integer }
+                  years: { type: array, items: { type: integer } }
+                  counts:
+                    type: object
+                    properties:
+                      total: { type: integer }
+                      pending: { type: integer }
+                      open: { type: integer }
+                      closed: { type: integer }
+                      rejected: { type: integer }
+                      open_now: { type: integer }
+                      pending_now: { type: integer }
+                  affected_now: { type: integer }
+                  by_month: { type: array, items: { type: integer }, minItems: 12, maxItems: 12 }
+                  by_hazard:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string }
+                        hazard: { $ref: "#/components/schemas/RaHazardRef" }
+                        total: { type: integer }
+                        pending: { type: integer }
+                        open: { type: integer }
+                        closed: { type: integer }
+                        rejected: { type: integer }
+                  active:
+                    type: array
+                    items: { $ref: "#/components/schemas/RaCrisisSummary" }
+                  can_declare: { type: boolean }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/ra/hazard-types:
+    get:
+      tags: [RA location map]
+      summary: Whether each hazard is a disaster or an incident
+      description: |
+        Every hazard with its type and its default (a hazard in Natural disasters is a disaster,
+        any other an incident), and who changed the setting last. Changed with
+        `PUT /api/admin/ra-config/hazard-types`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/RaHazardRef"
+                        - type: object
+                          properties:
+                            type: { type: string, enum: [disaster, incident] }
+                            default_type: { type: string, enum: [disaster, incident] }
+                  updated_at: { type: string, format: date-time, nullable: true }
+                  updated_by: { type: string, nullable: true }
+                  can_edit: { type: boolean }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/ra/crises/{event_id}:
     parameters:
@@ -6174,7 +6434,7 @@ paths:
       tags: [RA location map]
       summary: Update an open or pending disaster
       description: |
-        Needs `ra.crisis.declare`. Fields left out are unchanged. `note`, the update itself (what
+        Needs the update permission of its type: `ra.disaster.update` for a disaster, `ra.incident.update` for an incident (403 otherwise). Fields left out are unchanged. `note`, the update itself (what
         is happening now, or why it changed), is required (422 on `note` without it); it is added
         to the history after what changed. A disaster waiting for approval can be updated too
         (its approver approves it as it stands); a closed disaster must be reopened first, and a
@@ -6330,7 +6590,7 @@ paths:
     post:
       tags: [RA location map]
       summary: Close a disaster
-      description: Needs `ra.crisis.declare`. It leaves the map and stays in the history.
+      description: "Needs the update permission of its type: `ra.disaster.update` for a disaster, `ra.incident.update` for an incident (403 otherwise). It leaves the map and stays in the history."
       security:
         - sessionCookie: []
       parameters:
@@ -6360,7 +6620,7 @@ paths:
     post:
       tags: [RA location map]
       summary: Reopen a closed disaster
-      description: Needs `ra.crisis.declare`.
+      description: "Needs the update permission of its type: `ra.disaster.update` for a disaster, `ra.incident.update` for an incident (403 otherwise)."
       security:
         - sessionCookie: []
       parameters:
@@ -6387,9 +6647,9 @@ paths:
   /api/ra/playbook:
     get:
       tags: [RA location map]
-      summary: The disaster guidebook
+      summary: The disaster and incident guidebooks
       description: |
-        The disaster guidebook (stored and served as the "playbook"): BCM's standard steps for each of the 33 hazards, in three phases. The module ships
+        The guidebooks (stored and served as the "playbook"): BCM's standard steps for each of the 33 hazards, in three phases, with each hazard's `type`, so Disaster › Guidebook and Incident › Guidebook each show their own. The module ships
         starter steps (`reviewed: false`) until someone with `ra.manage` saves a hazard's steps.
         Needs `ra.access`.
       security:
@@ -6773,9 +7033,9 @@ components:
       type: object
       properties:
         key: { type: string, example: ra_signoff-12 }
-        module: { type: string, enum: [scca, ra, ra_branch, location] }
-        type: { type: string, enum: [signoff, renewal, building, disaster] }
-        id: { type: integer, nullable: true, description: "The SCCA, RA, building or disaster." }
+        module: { type: string, enum: [scca, ra, ra_branch, sites] }
+        type: { type: string, enum: [signoff, renewal, building, disaster, incident] }
+        id: { type: integer, nullable: true, description: "The SCCA, RA, building, disaster or incident." }
         title: { type: string }
         ref: { type: string, nullable: true }
         detail: { type: string, nullable: true, description: "The step, the renewal state, the hazard or the building task." }
@@ -6799,8 +7059,8 @@ components:
       required: [code, label, title]
       properties:
         code: { type: string, pattern: "^[a-z0-9_]+$", maxLength: 32, example: acknowledged_by_bcm }
-        label: { type: string, example: Acknowledged by }
-        title: { type: string, example: Business Continuity Management Head }
+        label: { type: string, description: "The step's title (the heading of the sign-off box).", example: Acknowledged by Business Continuity Management Head }
+        title: { type: string, description: "The step's short name (who signs it).", example: BCM Head }
         mandatory: { type: boolean, default: true }
         signer_mode: { type: string, enum: [chosen, default, fixed, lic, licom], default: chosen }
         signer_roles: { type: array, items: { type: string }, description: "Role codes that may sign; empty: anyone with access." }
@@ -7478,7 +7738,9 @@ components:
         kinds: { type: array, items: { type: string, enum: [head_office, branch] }, description: "Empty: both." }
         reasons: { type: array, items: { type: string, enum: [annual_review, structural_change] } }
         renewal_statuses: { type: array, items: { type: string, enum: [overdue, due_30, due_90, active] } }
+        risk_levels: { type: array, items: { $ref: "#/components/schemas/RaLevel" }, description: "The highest residual of the location's last final RA (as SCCA's categories). Empty for every level." }
         can_generate: { type: boolean }
+        contributor_levels: { type: array, items: { type: string }, default: [D-2], description: "The levels a generated annual review's LICOM may have (as SCCA's contributor levels)." }
         user_ids: { type: array, items: { type: integer } }
         valid_from: { type: string, format: date, nullable: true }
         valid_until: { type: string, format: date, nullable: true }
@@ -7729,8 +7991,20 @@ components:
         current_signoff_role: { allOf: [{ $ref: "#/components/schemas/RaSignoffRole" }], nullable: true }
         is_returned: { type: boolean, description: A draft that a signer returned with a comment. }
         revision_state: { type: string, nullable: true, enum: [need_revision, in_revision] }
-        created_by: { type: string, nullable: true }
+        created_by: { type: string, nullable: true, description: "Its assessor, who is its LIC." }
         updated_at: { type: string, format: date-time }
+        can_open: { type: boolean, description: "The user may open it (its assessor, LICOM, signers, BCM of its side, or the directorate view of a generated annual review)." }
+        renewal_of:
+          type: object
+          nullable: true
+          description: The final RA an Annual review renews.
+          properties:
+            id: { type: integer }
+            ref_no: { type: string }
+            status: { $ref: "#/components/schemas/RaStatus" }
+            can_open: { type: boolean }
+        my_role: { type: string, nullable: true, enum: [assessor, licom, directorate], description: "With `mine=1` only. The user's part in it, as SCCA's My role. `directorate` is a generated annual review the access scope shows read-only." }
+        next_step: { type: string, nullable: true, description: "With `mine=1` only. What to do next in a few words (Rate all 33 hazards, Assign sign-off users, Ready to submit, Waiting for a step, Renewal due in N days)." }
 
     RaHeatMapCell:
       type: object
@@ -7905,6 +8179,7 @@ components:
             lic_user: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
             licom_name: { type: string, nullable: true }
             licom_user: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
+            renewal_of: { type: object, nullable: true, description: "The final RA an Annual review renews (id, ref_no, status, can_open)." }
             location:
               type: object
               properties:
@@ -8001,7 +8276,7 @@ components:
         assessment_date: { type: string, format: date, nullable: true }
         status: { $ref: "#/components/schemas/RaStatus" }
         current_signoff_role: { type: string, nullable: true }
-        current_step_title: { type: string, nullable: true, description: "Who signs the current step, from the assessment's configuration version (e.g. Location Incident Coordinator (LIC))." }
+        current_step_title: { type: string, nullable: true, description: "The current step's title, from the assessment's configuration version (e.g. Prepared by Location Incident Coordinator (LIC))." }
         highest_residual_level: { type: string, nullable: true }
         approved_at: { type: string, format: date-time, nullable: true }
         is_returned: { type: boolean }
@@ -8027,7 +8302,7 @@ components:
         - type: object
           properties:
             step: { type: string }
-            step_title: { type: string, description: "Who signs the step, from the assessment's configuration version, as SCCA shows it." }
+            step_title: { type: string, description: "The step's title, from the assessment's configuration version, as SCCA shows it." }
             signer: { $ref: "#/components/schemas/RaUserRef" }
             waiting_since: { type: string, format: date-time, nullable: true }
             working_days_waiting: { type: integer }
@@ -8082,6 +8357,10 @@ components:
     RaPlaybookEntry:
       allOf:
         - $ref: "#/components/schemas/RaHazardRef"
+        - type: object
+          required: [type]
+          properties:
+            type: { type: string, enum: [disaster, incident], description: "The hazard's type: which guidebook shows it." }
         - $ref: "#/components/schemas/RaPlaybookSteps"
     RaCrisisInput:
       type: object
@@ -8145,7 +8424,11 @@ components:
       type: object
       properties:
         id: { type: integer }
-        ref_no: { type: string, example: CR-2026-0001 }
+        type:
+          type: string
+          enum: [disaster, incident]
+          description: By its hazard (`GET /api/ra/hazard-types`).
+        ref_no: { type: string, example: DS-2026-0001, description: "DS-<year>-NNNN for a disaster, IC-<year>-NNNN for an incident." }
         hazard_code: { type: string }
         hazard: { $ref: "#/components/schemas/RaHazardRef" }
         location:
@@ -8188,7 +8471,7 @@ components:
             closing_note: { type: string, nullable: true }
             closed_by: { type: string, nullable: true }
             updated_at: { type: string, format: date-time }
-            can_manage: { type: boolean, description: "Holds `ra.crisis.declare`." }
+            can_manage: { type: boolean, description: "Holds the update permission of its type (`ra.disaster.update` or `ra.incident.update`): update, close, reopen." }
             can_delete: { type: boolean, description: "Holds `ra.manage`." }
             playbook: { $ref: "#/components/schemas/RaPlaybookSteps" }
             affected:

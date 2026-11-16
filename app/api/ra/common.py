@@ -20,10 +20,11 @@ from ...models.ra import (
     RATING_TEXT_FIELDS,
     RECOVERY_TEAM_FIELDS,
 )
-from ...services.ra import access, assessments, locations, monitoring, signoff
+from ...services.ra import access, assessments, locations, monitoring, scope, signoff
 from ...services.ra.calculator import HazardResult, Issue
 from ...services.ra.formula import active_version, load_config
 from ...services.ra.texts import role_title
+from ...services.scca.workdays import local_today
 
 LOCATION_FIELDS = (
     "id",
@@ -131,10 +132,28 @@ def require_version(kind: str) -> RaFormulaVersion:
     return version
 
 
+NOT_YOURS = (
+    "This RA opens for its assessor, its LICOM, its signers and BCM. Ask one of them, or BCM, if"
+    " you need it."
+)
+NOT_EDITOR = "Only the assessor and the LICOM of this RA can change it."
+
+
 def get_assessment(assessment_id: int, level: str | tuple[str, ...] = "access") -> RaAssessment:
-    """The assessment, if the user holds `level` (or one of the levels) on its side."""
+    """The assessment, if the user holds `level` (or one of the levels) on its side and may open
+    it (scope.can_view, as SCCA's)."""
     assessment = db.get_or_404(RaAssessment, assessment_id)
     _require_any(assessment.formula_version.kind, level)
+    if not scope.can_view(assessment, current_user(), current_permissions()):
+        raise Forbidden(NOT_YOURS)
+    return assessment
+
+
+def get_editable(assessment_id: int) -> RaAssessment:
+    """The assessment, if the user has edit rights on its side and is its assessor or LICOM."""
+    assessment = get_assessment(assessment_id, "edit")
+    if not scope.is_editor(assessment, current_user()):
+        raise Forbidden(NOT_EDITOR)
     return assessment
 
 
@@ -165,7 +184,8 @@ def workflow(assessment: RaAssessment) -> dict:
     # Need revision: nothing can change until the assessor accepts the return.
     editable = (
         assessment.status == "draft"
-        and "ra.edit" in permissions
+        and access.can(permissions, assessment.formula_version.kind, "edit")
+        and scope.is_editor(assessment, user)
         and not signoff.needs_acceptance(assessment)
     )
     accepted_by = assessment.revision_accepted_by
@@ -294,7 +314,79 @@ def summary(assessment: RaAssessment) -> dict:
         else None,
         "created_by": display_name(assessment.created_by),
         "updated_at": json_value(assessment.updated_at),
+        # The current user may open it (scope.can_view): a link, else plain text.
+        "can_open": scope.can_view(assessment, current_user(), current_permissions()),
+        "renewal_of": renewal_ref(assessment.renewal_of),
     }
+
+
+def renewal_ref(assessment: RaAssessment | None) -> dict | None:
+    if assessment is None:
+        return None
+    return {
+        "id": assessment.id,
+        "ref_no": assessment.ref_no,
+        "status": assessment.status,
+        "can_open": scope.can_view(assessment, current_user(), current_permissions()),
+    }
+
+
+def manage_row(assessment: RaAssessment) -> dict:
+    """A Manage row, as SCCA's: the summary with the user's role and what to do next."""
+    return {
+        **summary(assessment),
+        "my_role": scope.my_role(assessment, current_user(), directorate=True),
+        "next_step": next_step(assessment),
+    }
+
+
+def next_step(assessment: RaAssessment) -> str | None:
+    """What the assessor should do next, in a few words (Manage, as SCCA's)."""
+    if assessment.status == "in_signoff":
+        waiting = monitoring.waiting_step(assessment)
+        title = role_title(assessment.formula_version, waiting.role)
+        who = f" ({waiting.signer.name})" if waiting.signer else ""
+        days = waiting.working_days_waiting
+        plural = "" if days == 1 else "s"
+        return f"Waiting for {title}{who}, {days} working day{plural}"
+    if assessment.status == "approved":
+        renewed = db.session.scalar(
+            db.select(RaAssessment.id).where(RaAssessment.renewal_of_id == assessment.id).limit(1)
+        )
+        if renewed is not None:
+            return "Renewal started"
+        due = monitoring.renewal_date(assessment)
+        if due is None:
+            return None
+        days = (due - local_today()).days
+        if days < 0:
+            return f"Renewal overdue by {-days} days"
+        if days <= monitoring.RENEWAL_WINDOW_DAYS:
+            return f"Renewal due in {days} days"
+        return None
+    state = signoff.revision_state(assessment)
+    if state == "need_revision":
+        return "Returned. Accept the return to fix it"
+    if state == "in_revision":
+        return "Returned. Fix and resubmit"
+    if signoff.location_problem(assessment):
+        noun = "branch" if assessment.formula_version.kind == "branch" else "building"
+        return f"The {noun} isn't ready for sign-off"
+    hazards = len(assessment.formula_version.hazards)
+    if assessment.calculated_at is None or assessment.rated_count < hazards:
+        return f"Rate all {hazards} hazards"
+    missing = [
+        step.code
+        for step in signoff.steps_of(assessment)
+        if step.mandatory and step.signer_mode != "fixed" and not _has_signer(assessment, step.code)
+    ]
+    if missing:
+        return "Assign sign-off users"
+    return "Ready to submit"
+
+
+def _has_signer(assessment: RaAssessment, code: str) -> bool:
+    return any(row.role == code and row.signer_id for row in assessment.signoffs)
 
 
 def version_move(assessment: RaAssessment) -> dict:
@@ -308,6 +400,7 @@ def version_move(assessment: RaAssessment) -> dict:
             and latest is not None
             and latest.id != assessment.formula_version_id
             and access.can(current_permissions(), assessment.formula_version.kind, "edit")
+            and scope.is_editor(assessment, current_user())
         ),
     }
 
@@ -328,6 +421,7 @@ def detail(assessment: RaAssessment) -> dict:
         **pick(assessment, HEADER_FIELDS),
         "lic_user": user_ref(assessment.lic_user),
         "licom_user": user_ref(assessment.licom_user),
+        "renewal_of": renewal_ref(assessment.renewal_of),
         "location": pick(assessment.location, LOCATION_FIELDS),
         "ratings": [
             {

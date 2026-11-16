@@ -205,11 +205,25 @@ def test_menu_follows_permissions(app, client):
         "/ra-branch/manage",
         "/ra-branch/approval",
     ]
-    assert [child["route"] for child in tree[4]["children"]] == [
-        "/locations",
-        "/locations/map",
+    # Sites: the building map, then Disaster and Incident under it, each with its Guidebook.
+    sites = tree[4]
+    assert sites["label"] == "Sites"
+    assert [child["code"] for child in sites["children"]] == [
+        "locations.map",
+        "disaster",
+        "incident",
+    ]
+    assert [child["route"] for child in sites["children"][1]["children"]] == [
+        "/disasters/monitoring",
         "/disasters",
+        "/disasters/approval",
         "/disasters/guidebook",
+    ]
+    assert [child["route"] for child in sites["children"][2]["children"]] == [
+        "/incidents/monitoring",
+        "/incidents",
+        "/incidents/approval",
+        "/incidents/guidebook",
     ]
 
     sign_in(client, ALAN, roles=["bcm_management"])
@@ -328,3 +342,23 @@ def test_ra_only_users_can_search_signers(app, client, role):
 
 def test_csrf_header_constant_matches_fixture():
     assert CSRF
+
+
+def test_sync_deletes_retired_menus_and_nests_the_crisis_groups(app):
+    """An older build sharing the database adds Location > Buildings and Sites > Guidebook back
+    and Disaster and Incident at the top level; the next sync puts it right."""
+    from app.models import Menu
+    from app.services.admin import rbac
+
+    rbac.sync()
+    sites = db.session.scalar(db.select(Menu).filter_by(code="locations"))
+    db.session.add(Menu(code="locations.register", label="Buildings", parent_id=sites.id))
+    db.session.add(Menu(code="locations.guidebook", label="Guidebook", parent_id=sites.id))
+    disaster = db.session.scalar(db.select(Menu).filter_by(code="disaster"))
+    disaster.parent_id, disaster.sort_order = None, 44
+    db.session.commit()
+
+    rbac.sync()
+    for code in ("locations.register", "locations.guidebook"):
+        assert db.session.scalar(db.select(Menu).filter_by(code=code)) is None
+    assert (disaster.parent_id, disaster.sort_order) == (sites.id, 50)

@@ -46,6 +46,24 @@ class RaPlaybookStep(db.Model):
     text: Mapped[str] = mapped_column(Text)
 
 
+class RaHazardType(db.Model):
+    """Whether a hazard (by code, the codes both workbooks share) is a disaster or an incident.
+    A live setting (Administration > RA configuration > Disaster or incident), audited. A hazard
+    without a row follows DISASTER_CATEGORY (services/ra/crisis.py: hazard_types)."""
+
+    __tablename__ = "ra_hazard_types"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    hazard_code: Mapped[str] = mapped_column(String(8), unique=True)
+    type: Mapped[str] = mapped_column(String(8))
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    updated_by = relationship("User", foreign_keys=[updated_by_id])
+
+
 class RaCrisisEvent(db.Model):
     """A crisis happening now (open) or in the past (closed): a hazard at a point, usually a
     location's pin, with the radius of the affected area."""

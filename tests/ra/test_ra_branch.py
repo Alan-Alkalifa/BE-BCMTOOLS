@@ -449,8 +449,12 @@ def test_the_location_module_has_its_own_permission(ra):
     sign_in(ra, RINA, roles=["scca_and_location"])
     menu = {node["code"]: node for node in ra.get("/api/me/menu").json["items"]}
     assert "locations" in menu and "ra" not in menu and "ra_branch" not in menu
-    routes = [child["route"] for child in menu["locations"]["children"]]
-    assert routes == ["/locations", "/locations/map", "/disasters", "/disasters/guidebook"]
+    sites = {child["code"]: child for child in menu["locations"]["children"]}
+    assert [child["route"] for child in sites.values()] == ["/locations/map", None, None]
+    # Disaster and Incident are under Sites, opened by the same permission.
+    for group, path in (("disaster", "/disasters"), ("incident", "/incidents")):
+        routes = [child["route"] for child in sites[group]["children"]]
+        assert routes == [f"{path}/monitoring", path, f"{path}/approval", f"{path}/guidebook"]
     # Every building and branch, the map, incidents and the guidebook read.
     listed = ra.get(f"{LOCATIONS}?kind=all&page=1").json["items"]
     assert {row["id"] for row in listed} == {head_office["location"]["id"], branch["id"]}

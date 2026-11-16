@@ -1,11 +1,12 @@
 """Monitoring > Renewals > Generate annual review (one row or the selected rows), as SCCA's
 (services/scca/renewals.py).
 
-For each last final RA: a new Annual review draft copying it (details, team, ratings, signers),
-dated today. The user who generates becomes its assessor, and so its LIC; the LICOM comes along.
-Allowed with edit rights on the side for BCM (`ra.monitor` / `ra.manage`), the users an access
-rule lets generate for the location, and the last final's assessor or LIC. A location with an
-open draft or approval is skipped.
+For each last final RA: a new Annual review draft copying it (details, ratings, signers), dated
+today. The user who generates becomes its assessor, and so its LIC. Its LICOM is the user they
+pick (SCCA's contributor), of the access rules' contributor levels (D-2 by default) from any
+directorate. Allowed with edit rights on the side for BCM (`ra.monitor` / `ra.manage`), the users
+an access rule lets generate for the location, and the last final's assessor, LIC or LICOM. A
+location with an open draft or approval is skipped.
 """
 
 from __future__ import annotations
@@ -14,14 +15,16 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaAssessment, User
 from ...schemas.ra import AssessmentCreate
+from ...schemas.ra.types import phone_problem
 from ..scca.workdays import local_today
 from . import access, activity, assessments, notifications, scope
 from .formula import active_version
 
 
 def is_editor(assessment: RaAssessment, user: User | None) -> bool:
-    """The last final's assessor or LIC may renew it whatever their scope (as SCCA's editors)."""
-    return user is not None and user.id in {assessment.created_by_id, assessment.lic_user_id}
+    """The last final's assessor, LIC or LICOM may renew it whatever their scope (as SCCA's
+    assessor and contributor)."""
+    return scope.is_editor(assessment, user)
 
 
 def can_generate(state: scope.LocationState, user: User | None, permissions, rules=None) -> bool:
@@ -39,8 +42,34 @@ def can_generate(state: scope.LocationState, user: User | None, permissions, rul
     )
 
 
-def generate(source_ids: list[int], actor: User | None, permissions) -> dict:
+def _check_licom(licom: User | None, actor: User | None, kind: str, rules) -> None:
+    problem = scope.contributor_problem(licom, kind, scope.contributor_levels(rules))
+    if problem is None and actor is not None and licom.id == actor.id:
+        problem = "Pick someone else. You are the assessor and LIC."
+    if problem:
+        raise ValidationFailed({"licom_user_id": problem})
+
+
+def _licom_phone(licom: User, source: RaAssessment) -> str | None:
+    """Their profile's mobile, else the last final's LICOM mobile when it is the same person."""
+    if licom.mobile_phone and not phone_problem(licom.mobile_phone):
+        return licom.mobile_phone
+    if source.licom_user_id == licom.id and source.licom_phone:
+        return source.licom_phone
+    return None
+
+
+def generate(
+    source_ids: list[int], actor: User | None, permissions, licom_user_id: int | None = None
+) -> dict:
     rules = scope.active_rules()
+    licom = db.session.get(User, licom_user_id) if licom_user_id else None
+    sources = [db.session.get(RaAssessment, source_id) for source_id in source_ids]
+    kinds = {source.location.kind for source in sources if source is not None}
+    for kind in sorted(kinds):
+        _check_licom(licom, actor, kind, rules)
+    if not kinds:
+        _check_licom(licom, actor, "head_office", rules)
     today = local_today()
     created, skipped, refused = [], [], []
     for source_id in dict.fromkeys(source_ids):
@@ -73,13 +102,25 @@ def generate(source_ids: list[int], actor: User | None, permissions) -> dict:
         if version is None:
             refused.append({**ref, "reason": "No active RA configuration version."})
             continue
+        phone = _licom_phone(licom, source)
+        if phone is None:
+            refused.append(
+                {
+                    **ref,
+                    "reason": f"{licom.name} has no mobile number in their user profile, so they"
+                    " can't be the LICOM. Ask an administrator to add it.",
+                }
+            )
+            continue
         data = AssessmentCreate(
             location_id=source.location_id,
             period_year=today.year,
             assessment_date=today,
             reason="annual_review",
-            # The copy brings the LICOM, the ratings and the signers along.
+            # The copy brings the ratings and the signers along.
             copy_from_id=source.id,
+            licom_user_id=licom.id,
+            licom_phone=phone,
         )
         try:
             draft = assessments.create(data, version, actor)

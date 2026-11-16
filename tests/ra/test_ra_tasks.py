@@ -1,5 +1,5 @@
-"""Task Management: buildings and incidents waiting for approval, the emails to their approvers,
-and the RA activity in the audit log."""
+"""Task Management: buildings (RA HO, RA Branch), disasters and incidents (Sites) waiting for
+approval, the emails to their approvers, and the RA activity in the audit log."""
 
 from datetime import datetime, timedelta
 
@@ -33,7 +33,9 @@ def mails(monkeypatch):
     monkeypatch.setattr(
         approvals.mail,
         "send",
-        lambda to, subject, html, **kw: sent.append({"to": to, "subject": subject}) or True,
+        lambda to, subject, html, **kw: (
+            sent.append({"to": to, "subject": subject, "html": html}) or True
+        ),
     )
     return sent
 
@@ -46,11 +48,17 @@ def add_building(client, name="Menara Sentraya", **fields):
 
 def test_a_new_building_and_incident_wait_on_task_management(ra, mails):
     approver = make_user(APPROVER, roles=("bcm_management",))
+    admin = make_user(
+        {"email": "bcm.admin@example.co.id", "name": "BCM Admin"}, roles=("bcm_admin",)
+    )
     building = add_building(ra)
-    # Every approver but the requester is told at once.
+    # Every approver who opens Master building (where it is reviewed), but the requester, is
+    # told at once.
     notice = mails[-1]
     assert notice["subject"] == "Waiting for your approval: New building: Menara Sentraya"
-    assert approver.email in notice["to"] and "alan@example.co.id" not in notice["to"]
+    assert admin.email in notice["to"] and "alan@example.co.id" not in notice["to"]
+    assert approver.email not in notice["to"]
+    assert f"/admin/buildings/{building['id']}" in notice["html"]
 
     sign_in(ra, ALAN, roles=("bcm_admin",))
     incident = ra.post(
@@ -58,42 +66,53 @@ def test_a_new_building_and_incident_wait_on_task_management(ra, mails):
         json={"hazard_code": "H01", "latitude": -6.2, "longitude": 106.8, "radius_m": 1000},
     )  # fmt: skip
     assert incident.status_code == 201, incident.json
-    assert mails[-1]["subject"].startswith("Approve the disaster: Disaster CR-")
+    assert mails[-1]["subject"].startswith("Approve the disaster: Disaster DS-")
 
-    # A BCM user (no approval rights) has no Location tab; an approver sees both on it.
+    # A BCM user (no approval rights) has no Sites tab. An approver sees the disaster on Sites
+    # and the building on RA HO (buildings are added with their RA).
     sign_in(ra, ALAN, roles=("bcm_user",))
-    assert "location" not in [tab["module"] for tab in ra.get(TASKS).json["tabs"]]
-    assert ra.get(TASKS, query_string={"module": "location"}).json["module"] != "location"
+    assert "sites" not in [tab["module"] for tab in ra.get(TASKS).json["tabs"]]
+    assert ra.get(TASKS, query_string={"module": "sites"}).json["module"] != "sites"
     sign_in(ra, RINA, roles=("bcm_management",))
-    data = ra.get(TASKS, query_string={"module": "location"}).json
-    assert data["module"] == "location" and data["oversees"] is True
-    assert {"module": "location", "total": 2} in data["tabs"]
-    assert (data["counts"]["building"], data["counts"]["incident"]) == (1, 1)
-    # The incident comes first: it is urgent.
-    first, second = data["items"]
-    assert (first["type"], first["module"], first["action"], first["url"]) == (
-        "incident", "location", "declare", f"/disasters/{incident.json['id']}"
+    data = ra.get(TASKS, query_string={"module": "sites"}).json
+    assert data["module"] == "sites" and data["oversees"] is True
+    assert {"module": "sites", "total": 1} in data["tabs"]
+    assert (data["counts"]["disaster"], data["counts"]["incident"]) == (1, 0)
+    (disaster,) = data["items"]
+    assert (disaster["type"], disaster["module"], disaster["action"], disaster["url"]) == (
+        "disaster", "sites", "declare", f"/disasters/{incident.json['id']}"
     )  # fmt: skip
-    assert (second["type"], second["ref"], second["kind"]) == (
-        "building", building["code"], "head_office"
-    )  # fmt: skip
-    assert second["title"] == "New building: Menara Sentraya" and second["mine"] is True
-    assert second["requested_by"] == ALAN["name"]
-    location = {"module": "location"}
-    assert ra.get(TASKS, query_string={**location, "type": "incident"}).json["total"] == 1
-    assert ra.get(TASKS, query_string={"module": "ra"}).json["total"] == 0
-    assert ra.get(TASKS, query_string={**location, "q": "sentraya"}).json["total"] == 1
+    sites = {"module": "sites"}
+    assert ra.get(TASKS, query_string={**sites, "type": "disaster"}).json["total"] == 1
+    assert ra.get(TASKS, query_string={**sites, "type": "incident"}).json["total"] == 0
+
+    # Buildings are only for who opens Master building (BCM admin): BCM management has none.
+    assert ra.get(TASKS, query_string={"module": "ra"}).json["counts"]["building"] == 0
+    assert (
+        "building"
+        not in {row["module"]: row for row in ra.get(f"{TASKS}/summary").json["modules"]}["ra"]
+    )
+    sign_in(ra, RINA, roles=("bcm_admin",))
+    ho = ra.get(TASKS, query_string={"module": "ra"}).json
+    assert ho["counts"]["building"] == 1
+    (task,) = [row for row in ho["items"] if row["type"] == "building"]
+    assert (task["module"], task["ref"], task["kind"]) == ("ra", building["code"], "head_office")
+    assert task["title"] == "New building: Menara Sentraya" and task["mine"] is True
+    assert task["url"] == f"/admin/buildings/{building['id']}"
+    assert task["requested_by"] == ALAN["name"]
+    assert ra.get(TASKS, query_string={"module": "ra", "q": "sentraya"}).json["total"] == 1
+    assert ra.get(TASKS, query_string={"module": "ra_branch"}).json["counts"]["building"] == 0
     # Task Management sends no reminders: the approvers are the administrators.
     assert ra.post(f"{TASKS}/building/{building['id']}/remind").status_code in (404, 405)
-    assert "can_remind" not in second
-    # The Home overview counts them under Location.
-    glance = ra.get(f"{TASKS}/summary").json["modules"]
-    assert {"module": "location", "oversees": True, "building": 1, "incident": 1} in glance
+    assert "can_remind" not in task
+    # The Home overview counts the building under RA HO and the disaster under Sites.
+    glance = {row["module"]: row for row in ra.get(f"{TASKS}/summary").json["modules"]}
+    assert glance["sites"] == {"module": "sites", "oversees": True, "disaster": 1, "incident": 0}
+    assert glance["ra"]["building"] == 1 and glance["ra_branch"]["building"] == 0
 
     # Once decided, it leaves the list.
-    sign_in(ra, RINA, roles=("bcm_management",))
     assert ra.post(f"{LOCATIONS}/{building['id']}/approve", json={}).status_code == 200
-    assert ra.get(TASKS, query_string={"module": "location"}).json["counts"]["building"] == 0
+    assert ra.get(TASKS, query_string={"module": "ra"}).json["counts"]["building"] == 0
 
 
 def test_waiting_buildings_and_incidents_are_reminded(ra, mails):
@@ -113,7 +132,7 @@ def test_waiting_buildings_and_incidents_are_reminded(ra, mails):
     # Monday 10:00: the incident has waited an hour, the building no working day yet.
     result = reminders.run(MONDAY + timedelta(hours=1))
     assert (result.approvals_reminded, result.approvals_escalated) == (1, 0)
-    assert mails[-1]["subject"].startswith("Reminder: Disaster CR-")
+    assert mails[-1]["subject"].startswith("Reminder: Disaster DS-")
     assert reminders.run(MONDAY + timedelta(hours=1, minutes=30)).approvals_reminded == 0
     # Saturday night, outside the window: the incident is still reminded and escalated.
     late = MONDAY + timedelta(days=5, hours=14)

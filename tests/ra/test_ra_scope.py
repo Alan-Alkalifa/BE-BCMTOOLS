@@ -13,7 +13,7 @@ from app.models import AuditEvent, RaAccessRule, RaAssessment, User
 from app.services.scca.workdays import local_today
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import ADDRESS, open_ra_scope, seed_ra_formula
-from tests.ra.test_ra_api import ASSESSMENTS, create_location
+from tests.ra.test_ra_api import ASSESSMENTS, LICOM, create, create_location
 from tests.ra.test_ra_signoff import act, assign, complete_assessment, ho_signers
 from tests.ra.test_ra_workflow import approve_all, set_due, watching
 
@@ -22,6 +22,12 @@ RULES = "/api/admin/ra-config/access-rules"
 OUT_OF_SCOPE = "is outside your access scope (RA configuration > Access scope)."
 # Takes part in no test RA (Rina signs them all, see ho_signers).
 NINA = {"email": "nina@example.co.id", "name": "Nina"}
+# A D-2, picked as the LICOM of generated annual reviews.
+DEDE = {"email": "dede@example.co.id", "name": "Dede"}
+
+
+def licom_id() -> int:
+    return make_user(DEDE, org_level="D-2", mobile_phone="0817-7777-8888").id
 
 
 def alan_id() -> int:
@@ -337,23 +343,39 @@ def test_generate_annual_reviews_from_renewals(ra):
     sign_in(ra, NINA, roles=("bcm_user",))
     rows = {row["location"]["name"]: row for row in ra.get(f"{MONITORING}/renewals").json["items"]}
     assert set(rows) == {"Griya"} and rows["Griya"]["can_generate"] is True
-    result = ra.post(
-        f"{MONITORING}/renewals/generate",
-        json={"assessment_ids": [griya_final["id"], graha_final["id"], 999]},
-    ).json
+    assert ra.get(f"{MONITORING}/renewals").json["contributor_levels"] == ["D-2"]
+    # The LICOM is picked, as SCCA's contributor: a D-2 with RA access, not Nina herself.
+    ids = [griya_final["id"], graha_final["id"], 999]
+    generate = f"{MONITORING}/renewals/generate"
+    assert ra.post(generate, json={"assessment_ids": ids}).json["details"] == {
+        "licom_user_id": "Pick the LICOM."
+    }
+    nina_id = db.session.scalars(db.select(User.id).filter_by(username=NINA["email"])).one()
+    herself = ra.post(generate, json={"assessment_ids": ids, "licom_user_id": nina_id})
+    assert herself.json["details"] == {
+        "licom_user_id": "Pick someone else. You are the assessor and LIC."
+    }
+    rina_id = make_user(RINA, roles=("bcm_user",)).id
+    wrong = ra.post(generate, json={"assessment_ids": ids, "licom_user_id": rina_id})
+    assert wrong.json["details"] == {"licom_user_id": "The LICOM must be a D-2 user."}
+    dede = licom_id()
+    picker = ra.get(f"{MONITORING}/renewals/contributors?kind=head_office").json
+    assert dede in [row["id"] for row in picker["items"]]
+    assert nina_id not in [row["id"] for row in picker["items"]]
+    result = ra.post(generate, json={"assessment_ids": ids, "licom_user_id": dede}).json
     assert [row["renews"] for row in result["created"]] == [griya_final["ref_no"]]
     assert [row["reason"] for row in result["refused"]] == [
         "Outside your access scope (RA configuration > Access scope).",
         "Not a final RA.",
     ]
     draft = ra.get(f"{ASSESSMENTS}/{result['created'][0]['id']}").json
-    # Nina generated it: she is its assessor and LIC; the LICOM and ratings came along.
+    # Nina generated it: she is its assessor and LIC, Dede its LICOM; the ratings came along.
     assert (draft["created_by"], draft["lic_name"], draft["lic_phone"]) == (
         NINA["name"], NINA["name"], "0815-5555-6666"
     )  # fmt: skip
     assert (draft["reason"], draft["status"]) == ("annual_review", "draft")
-    licom = db.session.get(RaAssessment, griya_final["id"]).licom_user_id
-    assert draft["licom_user"]["id"] == licom
+    assert (draft["licom_user"]["id"], draft["licom_phone"]) == (dede, "0817-7777-8888")
+    assert draft["renewal_of"]["id"] == griya_final["id"]
     assert len(draft["ratings"]) == 33
     assert (
         db.session.scalars(db.select(AuditEvent).filter_by(event="ra.renewal_generated"))
@@ -363,7 +385,7 @@ def test_generate_annual_reviews_from_renewals(ra):
     )
 
     # Generated once: the next try skips it (an RA is open), and the row can't generate.
-    again = ra.post(f"{MONITORING}/renewals/generate", json={"assessment_ids": [griya_final["id"]]})
+    again = ra.post(generate, json={"assessment_ids": [griya_final["id"]], "licom_user_id": dede})
     assert again.json["skipped"][0]["open_ref_no"] == draft["ref_no"]
     row = ra.get(f"{MONITORING}/renewals").json["items"][0]
     assert (row["renewal_status"], row["can_generate"]) == ("draft", False)
@@ -373,15 +395,72 @@ def test_generate_annual_reviews_from_renewals(ra):
     db.session.get(User, alan_id()).mobile_phone = None
     db.session.get(RaAssessment, graha_final["id"]).lic_user_id = make_user(NINA, roles=None).id
     db.session.commit()
-    refused = ra.post(
-        f"{MONITORING}/renewals/generate", json={"assessment_ids": [graha_final["id"]]}
-    )  # noqa: E501
+    refused = ra.post(generate, json={"assessment_ids": [graha_final["id"]], "licom_user_id": dede})
     assert "no mobile number" in refused.json["refused"][0]["reason"]
     # Viewers can't generate.
     sign_in(ra, NINA, roles=("viewer",))
     assert (
         ra.post(f"{MONITORING}/renewals/generate", json={"assessment_ids": [1]}).status_code == 403
     )
+
+
+def test_who_opens_and_edits_an_ra_like_sccas(ra):
+    """As SCCA's: BCM of the side, its assessor (LIC), LICOM and signers open an RA. Only the
+    assessor and the LICOM edit a draft. Anyone else gets a 403 and doesn't see it listed."""
+    building = create_location(ra, name="Griya")
+    draft = create(ra, location_id=building["id"])
+    url = f"{ASSESSMENTS}/{draft['id']}"
+
+    sign_in(ra, NINA, roles=("bcm_user",))
+    assert ra.get(url).status_code == 403
+    assert ra.get(url).json["message"].startswith("This RA opens for its assessor")
+    assert draft["id"] not in [row["id"] for row in ra.get(ASSESSMENTS).json["items"]]
+
+    sign_in(ra, LICOM, roles=("bcm_user",))
+    detail = ra.get(url).json
+    assert (detail["can_edit"], detail["can_submit"]) == (True, True)
+    assert ra.put(url, json={"licom_phone": "0813-0000-1111"}).status_code == 200
+    mine = ra.get(f"{ASSESSMENTS}?mine=1").json["items"]
+    assert [(row["id"], row["my_role"]) for row in mine] == [(draft["id"], "licom")]
+    assert mine[0]["next_step"] == "Rate all 33 hazards"
+
+    # BCM opens every RA of the side, but only the assessor and the LICOM change it.
+    sign_in(ra, RINA, roles=("bcm_admin",))
+    assert ra.get(url).json["can_edit"] is False
+    assert ra.put(url, json={"licom_phone": "0813-2222-3333"}).json["message"] == (
+        "Only the assessor and the LICOM of this RA can change it."
+    )
+    assert ra.get(f"{ASSESSMENTS}?mine=1").json["total"] == 0
+
+
+def test_a_generated_annual_review_shows_read_only_to_the_directorate(ra):
+    """As SCCA's directorate view: who an access rule covers sees a generated annual review of
+    a location the rule opens in Manage, read-only. A rule can open only the locations whose
+    last final RA has a highest residual it names."""
+    griya, griya_final = final_ra(ra, name="Griya")
+    created = ra.post(
+        f"{MONITORING}/renewals/generate",
+        json={"assessment_ids": [griya_final["id"]], "licom_user_id": licom_id()},
+    ).json["created"]
+    draft_id = created[0]["id"]
+    make_user(NINA, roles=("bcm_user",))
+    open_ra_scope(NINA)
+
+    sign_in(ra, NINA, roles=("bcm_user",))
+    mine = ra.get(f"{ASSESSMENTS}?mine=1").json["items"]
+    assert [(row["id"], row["my_role"]) for row in mine] == [(draft_id, "directorate")]
+    assert mine[0]["renewal_of"]["ref_no"] == griya_final["ref_no"]
+    url = f"{ASSESSMENTS}/{draft_id}"
+    assert ra.get(url).json["can_edit"] is False
+    assert ra.put(url, json={"licom_phone": "0813-0000-1111"}).status_code == 403
+
+    # A rule for another highest residual no longer opens Griya.
+    level = db.session.get(RaAssessment, griya_final["id"]).highest_residual_level
+    rule = db.session.scalars(db.select(RaAccessRule)).one()
+    rule.risk_levels = [other for other in ("Low", "Medium", "High") if other != level][:1]
+    db.session.commit()
+    assert ra.get(f"{ASSESSMENTS}?mine=1").json["total"] == 0
+    assert ra.get(url).status_code == 403
 
 
 def test_the_default_rule_is_seeded(ra):
