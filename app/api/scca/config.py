@@ -11,6 +11,7 @@ from ...errors import ValidationFailed
 from ...schemas.scca.config import (
     CalculateDraftIn,
     DraftCreate,
+    DrIn,
     FormulaIn,
     ListIn,
     NotesIn,
@@ -124,6 +125,13 @@ def scca_config_set_steps(code: str):
 @require_permission("scca.config.manage")
 def scca_config_set_formula(code: str):
     version = admin_config.set_formula(admin_config.get(code), _body(FormulaIn), current_user())
+    return jsonify(_view(version))
+
+
+@api_bp.put(f"{BASE}/<code>/dr")
+@require_permission("scca.config.manage")
+def scca_config_set_dr(code: str):
+    version = admin_config.set_dr(admin_config.get(code), _body(DrIn), current_user())
     return jsonify(_view(version))
 
 

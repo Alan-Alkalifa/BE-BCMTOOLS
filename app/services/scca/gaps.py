@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from ...models import SccaAssessment
 from . import config as scca_config
+from . import dr
 from .recovery import interdependency_gaps, recovery_gap_messages, standard_gap_messages
 
 TABS = ("rating", "interdependencies", "recovery")
@@ -131,6 +132,10 @@ def gap_list(assessment: SccaAssessment) -> dict[str, list[str]]:
     gaps["recovery"] = recovery_gap_messages(
         it, business, _slice(by_kind.get("regulatory")), cfg
     ) + standard_gap_messages(category, it, business, _standard(assessment, category))
+    final = by_kind.get("final")
+    gaps["recovery"] += dr.gap_messages(
+        assessment, final.rto if final else None, final.dr_type if final else None
+    )
     return gaps
 
 

@@ -41,10 +41,18 @@ from ...models import (
     User,
 )
 from ...models.scca import CATEGORIES, LIST_CODES
-from ...schemas.scca.config import FormulaIn, ListIn, NotesIn, QuestionsIn, StepsIn, VersionUpdate
+from ...schemas.scca.config import (
+    DrIn,
+    FormulaIn,
+    ListIn,
+    NotesIn,
+    QuestionsIn,
+    StepsIn,
+    VersionUpdate,
+)
 from ..admin import audit
 from . import config as scca_config
-from . import signers
+from . import dr, signers
 from .calculator import DIMENSIONS, calculate
 from .formula import active_version, draft_version, load_config
 
@@ -257,6 +265,7 @@ def copy_version(source: SccaFormulaVersion, code: str, name: str) -> SccaFormul
         SccaRatingNote(kind=n.kind, sort_order=n.sort_order, params=dict(n.params or {}))
         for n in source.rating_notes
     ]
+    draft.dr_config = dr.config_of(source)
     return draft
 
 
@@ -640,6 +649,30 @@ def _formula_view(version: SccaFormulaVersion) -> dict:
     return {key: data[key] for key in ("weights", "thresholds", "matrix", "recovery_standards")}
 
 
+def set_dr(version: SccaFormulaVersion, data: DrIn, actor: User | None):
+    """Save the DR decision tab: settings, DR type catalogue and system characteristics."""
+    _editable(version)
+    sent = data.model_dump()
+    before = dr.config_of(version)
+    merged = {
+        "settings": {**before["settings"], **(sent.get("settings") or {})},
+        "catalogue": sent["catalogue"] if data.catalogue is not None else before["catalogue"],
+        "characteristics": (
+            {**before["characteristics"], **sent["characteristics"]}
+            if data.characteristics is not None
+            else before["characteristics"]
+        ),
+    }
+    categories = scca_config.for_version(version).codes("category", active_only=False)
+    dr.raise_if_invalid(merged, categories)
+    after = dr.clean(merged)
+    if after != before:
+        version.dr_config = after
+        _changed(version, actor, "dr", before=before, after=after)
+    db.session.commit()
+    return version
+
+
 def set_notes(version: SccaFormulaVersion, data: NotesIn, actor: User | None):
     _editable(version)
     codes = {q.code for q in version.questions}
@@ -706,6 +739,10 @@ def problems(version: SccaFormulaVersion) -> list[str]:
             found.append(f"{scca_config.LIST_LABELS[name]}: keep at least one active item.")
     if len([i for i in cfg.items("assessment_reason") if i.attrs.get("renewal")]) != 1:
         found.append("Reason for assessment: mark exactly one active reason as the renewal one.")
+    for message in dr.validate_config(
+        dr.config_of(version), cfg.codes("category", active_only=False)
+    ).values():
+        found.append(f"DR decision: {message}")
     if not cfg.steps:
         found.append("Sign-off steps: add at least one step.")
     elif not cfg.steps[-1].mandatory:
@@ -812,6 +849,13 @@ def _flatten(data: dict) -> dict[tuple[str, str], object]:
         flat[("Recovery standards", s["category"])] = {
             k: v for k, v in s.items() if k != "category"
         }
+    drc = data.get("dr") or {}
+    for key, value in (drc.get("settings") or {}).items():
+        flat[("DR decision settings", key)] = value
+    for index, row in enumerate(drc.get("catalogue") or []):
+        flat[("DR type catalogue", f"{index + 1}. {row.get('suggested_dr')}")] = row
+    for category, texts in (drc.get("characteristics") or {}).items():
+        flat[("System characteristics", category)] = texts
     for index, note in enumerate(data["rating_notes"]):
         flat[("Rating notes", f"{index + 1}. {note['kind']}")] = note["params"]
     return flat

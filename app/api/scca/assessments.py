@@ -20,7 +20,7 @@ from ...schemas.scca.assessment import (
     InterdependenciesIn,
 )
 from ...services.admin import applications
-from ...services.scca import access, activity, approval, assessments, reports, scope, signers
+from ...services.scca import access, activity, approval, assessments, dr, reports, scope, signers
 from ...services.scca import config as scca_config
 from ...services.scca.calculator import Result, calculate, missing_codes, validate_ratings
 from ...services.scca.formula import active_version, load_config, version_by_code
@@ -51,6 +51,11 @@ HEADER_FIELDS = (
     "override_category",
     "justification",
     "cim_ref_no",
+    "dr_alt_process",
+    "dr_alt_process_note",
+    "dr_business_accepts",
+    "dr_accept_note",
+    "dr_accepted_by",
 )
 RECOVERY_FIELDS = (
     "kind",
@@ -365,6 +370,7 @@ def _detail(assessment: SccaAssessment) -> dict:
         ),
         **_pick(assessment, HEADER_FIELDS),
         **_pick(assessment, APPROVAL_FIELDS),
+        "dr_decision": dr.current(assessment),
         "in_revision": assessment.in_revision,
         "migrated": _migrated(assessment),
         "assessor_user": _person(assessment.created_by),
@@ -505,15 +511,23 @@ def scca_recovery_standards():
 @api_bp.post("/scca/calculate")
 @require_permission("scca.access")
 def scca_calculate():
+    version = _version_param()
     ratings = _body(CalculateIn).ratings
-    config = load_config(_version_param())
+    config = load_config(version)
     errors = validate_ratings(config, ratings)
     if errors:
         raise ValidationFailed({f"ratings.{code}": msg for code, msg in errors.items()})
     result = calculate(config, ratings)
+    body = _body(CalculateIn)
+    decision = (
+        dr.decide(version, result.category, body.dr_alt_process, body.dr_business_accepts)
+        if result
+        else None
+    )
     return jsonify(
         result={**_result(result), "category": result.category} if result else None,
         missing=missing_codes(config, ratings),
+        dr_decision=decision,
     )
 
 

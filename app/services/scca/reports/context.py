@@ -10,6 +10,7 @@ from decimal import Decimal
 from ....models import SccaAssessment
 from ....models.scca import RECOVERY_KINDS
 from .. import config as scca_config
+from .. import dr
 from ..assessments import person_label
 from ..gaps import gap_lines
 
@@ -133,6 +134,8 @@ class ReportData:
     # The gap summary of Manage ("Recovery: IT committed RTO is longer than ..."), never notes
     # from reviewers or approvers.
     gaps: list[str] = field(default_factory=list)
+    # The DR decision block (services/scca/dr.py report_block).
+    dr: dict = field(default_factory=dict)
 
     @property
     def is_complete(self) -> bool:
@@ -190,6 +193,12 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
         name = row.system_name or ""
         item = {
             "seq": str(row.seq),
+            "name": name,
+            "code": code,
+            "scca_ref": (row.source.ref_no or "") if row.source is not None else "",
+            "scca_final_date": (
+                format_date(row.source.finalised_at) if row.source is not None else ""
+            ),
             # The linked application's code with the name, so the row can be traced back.
             "system_name": f"{name} ({code})" if code and code not in name else name,
             "criticality_category": row.criticality_category or "",
@@ -201,8 +210,8 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
             ),
             "dependency": cfg.report("dependency", row.dependency) if row.dependency else "",
             "workaround": row.workaround or "",
-            # The automatic gaps, then the assessor's own notes.
-            "gaps": "\n".join(part for part in (row.gaps, row.gaps_note) if part),
+            # The assessor's own notes, then the automatic gaps under them.
+            "gaps": "\n".join(part for part in (row.gaps_note, row.gaps) if part),
         }
         (upstream if row.direction == "upstream" else downstream).append(item)
 
@@ -290,6 +299,7 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
         downstream=downstream,
         signoffs=signoffs,
         gaps=gap_lines(assessment),
+        dr=dr.report_block(assessment),
     )
 
 

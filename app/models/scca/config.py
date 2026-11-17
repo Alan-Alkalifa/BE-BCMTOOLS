@@ -46,6 +46,8 @@ class SccaFormulaVersion(db.Model):
     published_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     published_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # DR decision: settings, DR type catalogue and system characteristics (services/scca/dr.py).
+    dr_config: Mapped[dict | None] = mapped_column(JSON)
 
     created_by = relationship("User", foreign_keys=[created_by_id])
     requested_by = relationship("User", foreign_keys=[requested_by_id])
