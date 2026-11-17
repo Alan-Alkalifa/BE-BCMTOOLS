@@ -19,6 +19,7 @@ case).
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ...models.bianca import constants as c
@@ -49,7 +50,22 @@ def _clean(value) -> str:
 # --- MTD and category ---------------------------------------------------------------------
 
 
-def mtd_hours(value) -> float | None:
+# The MTD master (services/bianca/mtd.py) registers itself here: name -> (hours, category), or
+# None for a name it doesn't have. Without it (no database, as in the unit tests) the
+# workbook's own table is used.
+_mtd_source: Callable[[str], tuple[float | None, str | None] | None] | None = None
+
+
+def set_mtd_source(source: Callable[[str], tuple[float | None, str | None] | None]) -> None:
+    global _mtd_source  # noqa: PLW0603 - set once, when the master module loads
+    _mtd_source = source
+
+
+def _from_master(value) -> tuple[float | None, str | None] | None:
+    return _mtd_source(_clean(value)) if _mtd_source is not None else None
+
+
+def parse_mtd(value) -> float | None:
     """'4 hours' -> 4, '2 days' -> 48, '1 week' -> 168; None for NA, SLA or anything else."""
     match = _MTD.match(_clean(value))
     if match is None:
@@ -57,8 +73,19 @@ def mtd_hours(value) -> float | None:
     return _number(match.group(1)) * HOURS_PER[match.group(2).lower()]
 
 
+def mtd_hours(value) -> float | None:
+    """The length of an MTD in hours: the master's, else read from its words ('2 days' -> 48)."""
+    found = _from_master(value)
+    if found is not None:
+        return found[0]
+    return parse_mtd(value)
+
+
 def category_for(expected_mtd) -> str | None:
-    """Part 2a, column F: VLOOKUP of the Expected MTD in the BIA Category table."""
+    """Part 2a, column F: VLOOKUP of the Expected MTD in the BIA Category table (the master)."""
+    found = _from_master(expected_mtd)
+    if found is not None:
+        return found[1]
     return c.BF_CATEGORY_BY_MTD.get(_clean(expected_mtd))
 
 

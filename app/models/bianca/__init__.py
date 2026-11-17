@@ -8,6 +8,7 @@ from .assessment import (
     BiancaItDependency,
     BiancaSignoff,
 )
+from .mtd import BiancaMtd
 
 __all__ = [
     "BiancaApprovalEvent",
@@ -15,5 +16,6 @@ __all__ = [
     "BiancaDependency",
     "BiancaFunction",
     "BiancaItDependency",
+    "BiancaMtd",
     "BiancaSignoff",
 ]

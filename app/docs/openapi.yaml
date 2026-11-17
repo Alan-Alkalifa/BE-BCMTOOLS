@@ -26,6 +26,8 @@ tags:
   - name: Users
   - name: BIANCA
     description: Business impact analysis (BIA) from the BIA workbook.
+  - name: Master data
+    description: The masters BCM keeps for the modules (Administration > Master data), starting with Master MTD.
   - name: SCCA
     description: |
       Every SCCA endpoint needs `scca.access`; creating and the application search need
@@ -6481,7 +6483,10 @@ paths:
       tags: [BIANCA]
       summary: Create a BIA draft
       description: |
-        Creates a draft. Directorate, Sub Directorate and Group are the signed-in user's and can't be sent.
+        Creates a draft. Directorate, Sub Directorate and Group are picked from `/api/bianca/org-options` (`422` for
+        a combination not in it); left out, they are the signed-in user's.
+        `bcm_coordinator_id` / `bcm_alternate_id`: a user from `/api/bianca/people`; their name, NIK, phone and
+        email replace what is sent, except what the directory lacks (`422` for an inactive or unknown user).
         Every field is optional; completeness is checked on submit. Needs `bianca.create`.
       security:
         - sessionCookie: []
@@ -6649,15 +6654,189 @@ paths:
               schema: { type: object, additionalProperties: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/org-options:
+    get:
+      tags: [BIANCA]
+      summary: Organisation lists (Directorate > Sub Directorate > Group)
+      description: |
+        Distinct values from the HR fields of active users: every directorate, the sub directorates of `directorate`
+        and the groups of `directorate` + `sub_directorate`. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: sub_directorate
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/main-location:
+    get:
+      tags: [BIANCA]
+      summary: Main location of a Group
+      description: |
+        From the database: a location registered to the Group, else a building whose occupants list the Group (with
+        its floor), else the office most of the Group's people work at. `location` is null when nothing is known.
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: sub_directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: org_group
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/people:
+    get:
+      tags: [BIANCA]
+      summary: People to pick as BCM Coordinator
+      description: |
+        Active users by name, email, NIP or username, the people of `org_group` first, with name, NIK, phone and
+        email for the form to fill. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+        - name: org_group
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/masterdata/mtds:
+    get:
+      tags: [Master data]
+      summary: The MTD master
+      description: |
+        Every MTD choice of BIANCA in its order, active or not: name, code, Business Function Category, hours, and
+        where it is offered (`for_it`: Part 2a Expected MTD, `for_non_it`: Part 2b upstream / downstream).
+        `active=1|0` filters, `q` searches the name, code and category. Needs `masterdata.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: active
+          in: query
+          required: false
+          schema: { type: string, enum: ["1", "0"] }
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Master data]
+      summary: Add an MTD choice
+      description: |
+        `name`, `code` (made from the name when left out), `category`, `hours`, `for_it`, `for_non_it`,
+        `description`, `sort_order`, `is_active`. `422` for a name or code already used, a category without hours,
+        an IT choice without a category, or a choice offered nowhere. Needs `master.mtd.manage`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/masterdata/mtds/{mtd_id}:
+    put:
+      tags: [Master data]
+      summary: Change an MTD choice
+      description: |
+        The same body as adding one. BIAs keep the name they chose; an inactive choice is no longer offered but
+        stays valid on the BIAs that have it. Needs `master.mtd.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: mtd_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/bianca/imports/template:
     get:
       tags: [BIANCA]
       summary: Download the BIA upload template
       description: |
-        The BIA workbook for the signed-in user's Group, with the application systems and locations of the
-        database in its drop-downs. Needs `bianca.create`; `422` when the user has no Group.
+        The BIA workbook for a Group picked from the organisation list (`directorate`, `sub_directorate`,
+        `org_group`) or, without them, the signed-in user's Group, with the application systems and locations of
+        the database in its drop-downs. Needs `bianca.create`; `422` for a Group not in the list, or no Group.
       security:
         - sessionCookie: []
+      parameters:
+        - name: directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: sub_directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: org_group
+          in: query
+          required: false
+          schema: { type: string }
       responses:
         "200":
           description: "The workbook, `BIANCA_BIA-template_<group>.xlsx`."
@@ -6672,7 +6851,7 @@ paths:
       tags: [BIANCA]
       summary: Read a filled BIA template without saving
       description: |
-        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of the user's own Group, recognised
+        The file (`file`, .xlsx, 10 MB or less) must be a BIANCA template of a Group in the organisation list, recognised
         by its content whatever it is called. Every required cell must be filled.
         Returns `can_import` and `problems` (level, message, sheet, cell). Needs `bianca.create`.
       security:
@@ -6698,7 +6877,7 @@ paths:
       tags: [BIANCA]
       summary: Make a BIA draft from a filled template
       description: |
-        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of the user's own Group, recognised
+        The file (`file`, .xlsx, 10 MB or less) must be a BIANCA template of a Group in the organisation list, recognised
         by its content whatever it is called. Every required cell must be filled.
         `422` with `problems` while anything is missing or wrong; nothing is saved then. Needs `bianca.create`.
       security:
@@ -6724,7 +6903,7 @@ paths:
       tags: [BIANCA]
       summary: Read a filled template for an open draft
       description: |
-        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of the user's own Group, recognised
+        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of this BIA's Group, recognised
         by its content whatever it is called. Every required cell must be filled.
         Needs `bianca.access`; only the creator, only a draft.
       security:
@@ -6757,7 +6936,7 @@ paths:
       tags: [BIANCA]
       summary: Replace an open draft's content from a filled template
       description: |
-        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of the user's own Group, recognised
+        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of this BIA's Group, recognised
         by its content whatever it is called. Every required cell must be filled.
         Needs `bianca.access`; only the creator, only a draft.
       security:

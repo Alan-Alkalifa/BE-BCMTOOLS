@@ -1,10 +1,12 @@
-"""BIANCA masters from the database: application systems (`applications`) and office
-locations (`ra_locations`). Nothing here comes from the Excel workbook."""
+"""BIANCA masters from the database: application systems (`applications`), office locations
+(`ra_locations`), the organisation (Directorate > Sub Directorate > Group, as the HR fields of
+`users` list it) and the people who can be BCM Coordinator (`users`). Nothing here comes from
+the Excel workbook."""
 
-from sqlalchemy import or_
+from sqlalchemy import case, func, or_
 
 from ...extensions import db
-from ...models import Application, RaLocation
+from ...models import Application, RaLocation, RaOccupantUnit, User
 
 
 def applications(q: str | None = None, limit: int = 50):
@@ -62,4 +64,178 @@ def location_dict(row: RaLocation) -> dict:
         "kind": row.kind,
         "city": row.city,
         "province": row.province,
+    }
+
+
+# --- Organisation (Directorate > Sub Directorate > Group) ---------------------------------
+
+
+def _distinct(column, *conditions) -> list[str]:
+    query = (
+        db.select(column)
+        .where(User.is_active.is_(True), column.is_not(None), column != "", *conditions)
+        .distinct()
+        .order_by(column)
+    )
+    return list(db.session.scalars(query).all())
+
+
+def org_options(directorate: str | None = None, sub_directorate: str | None = None) -> dict:
+    """The organisation as cascading lists: every directorate, the sub directorates of the
+    chosen directorate and the groups of the chosen sub directorate."""
+    out = {"directorates": _distinct(User.directorate), "sub_directorates": [], "groups": []}
+    if directorate:
+        out["sub_directorates"] = _distinct(User.sub_directorate, User.directorate == directorate)
+        if sub_directorate:
+            out["groups"] = _distinct(
+                User.org_group,
+                User.directorate == directorate,
+                User.sub_directorate == sub_directorate,
+            )
+    return out
+
+
+def org_options_groups() -> list[str]:
+    """Every Group of the organisation (the upstream / downstream names of the template)."""
+    return _distinct(User.org_group)
+
+
+def org_exists(directorate: str | None, sub_directorate: str | None, group: str | None) -> bool:
+    if not (directorate and sub_directorate and group):
+        return False
+    return (
+        db.session.scalar(
+            db.select(User.id)
+            .where(
+                User.is_active.is_(True),
+                User.directorate == directorate,
+                User.sub_directorate == sub_directorate,
+                User.org_group == group,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+# --- Main location of a Group -------------------------------------------------------------
+
+
+def _in_service():
+    return (
+        RaLocation.deleted_at.is_(None),
+        RaLocation.is_active.is_(True),
+        RaLocation.approval_status == "approved",
+    )
+
+
+def main_location(directorate: str | None, sub_directorate: str | None, group: str | None):
+    """Where the Group works, from the database, as (location, floor, source) or None:
+    1. a location registered to the Group (ra_locations.org_group), head office first;
+    2. a building whose occupants (RA LCP) list the Group, with that floor;
+    3. the office most of the Group's people work at (users.office_location), by name."""
+    if not group:
+        return None
+    query = db.select(RaLocation).where(*_in_service(), RaLocation.org_group == group)
+    if sub_directorate:
+        query = query.where(
+            or_(RaLocation.sub_directorate.is_(None), RaLocation.sub_directorate == sub_directorate)
+        )
+    order = case((RaLocation.kind == "head_office", 0), else_=1)
+    if row := db.session.scalars(query.order_by(order, RaLocation.id).limit(1)).first():
+        return row, None, "location"
+
+    occupant = db.session.execute(
+        db.select(RaLocation, RaOccupantUnit.floor)
+        .join(RaOccupantUnit, RaOccupantUnit.location_id == RaLocation.id)
+        .where(*_in_service(), func.lower(RaOccupantUnit.unit_name) == group.lower())
+        .order_by(RaOccupantUnit.employee_count.desc(), RaLocation.id)
+        .limit(1)
+    ).first()
+    if occupant:
+        return occupant[0], occupant[1], "occupants"
+
+    office = db.session.execute(
+        db.select(User.office_location, func.count(User.id).label("people"))
+        .where(
+            User.is_active.is_(True),
+            User.org_group == group,
+            User.office_location.is_not(None),
+            *([User.directorate == directorate] if directorate else []),
+            *([User.sub_directorate == sub_directorate] if sub_directorate else []),
+        )
+        .group_by(User.office_location)
+        .order_by(func.count(User.id).desc())
+        .limit(1)
+    ).first()
+    if office:
+        row = db.session.scalars(
+            db.select(RaLocation)
+            .where(*_in_service(), func.lower(RaLocation.name) == office[0].strip().lower())
+            .limit(1)
+        ).first()
+        if row:
+            return row, None, "people"
+    return None
+
+
+# --- People (BCM Coordinator and Alternate) -----------------------------------------------
+
+
+def people(q: str | None = None, group: str | None = None, limit: int = 20):
+    """Active users to pick as BCM Coordinator, by name, email, NIP or username. With a
+    Group, its people come first."""
+    query = db.select(User).where(User.is_active.is_(True))
+    if q:
+        term = f"%{q.strip()}%"
+        query = query.where(
+            or_(
+                User.display_name.ilike(term),
+                User.email.ilike(term),
+                User.employee_id.ilike(term),
+                User.username.ilike(term),
+            )
+        )
+    order = [User.display_name, User.id]
+    if group:
+        order.insert(0, case((User.org_group == group, 0), else_=1))
+    return db.session.scalars(query.order_by(*order).limit(limit)).all()
+
+
+def find_person(email: str | None, nik: str | None) -> User | None:
+    """The active user with this email or, failing that, this NIK (an Excel upload names the
+    BCM Coordinator by them)."""
+    for column, value in ((User.email, email), (User.employee_id, nik)):
+        value = (value or "").strip()
+        if not value:
+            continue
+        query = db.select(User).where(User.is_active.is_(True))
+        if column is User.email:
+            query = query.where(func.lower(User.email) == value.lower())
+        else:
+            query = query.where(User.employee_id == value)
+        rows = db.session.scalars(query.limit(2)).all()
+        if len(rows) == 1:
+            return rows[0]
+    return None
+
+
+def _phone(user: User) -> str | None:
+    if user.mobile_phone:
+        return user.mobile_phone
+    phones = [p for p in (user.business_phones or []) if p]
+    return phones[0] if phones else None
+
+
+def person_dict(user: User) -> dict:
+    name = user.display_name or user.email or user.username
+    return {
+        "id": user.id,
+        "name": name,
+        "nik": user.employee_id,
+        "email": user.email,
+        "phone": _phone(user),
+        "job_title": user.job_title,
+        "org_group": user.org_group,
+        "label": f"{name} ({user.employee_id})" if user.employee_id else name,
     }

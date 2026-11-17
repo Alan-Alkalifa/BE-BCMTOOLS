@@ -21,7 +21,8 @@ _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 Percent = Literal[c.PERCENTAGES]
 Capacity = Literal[c.UPSTREAM_CAPACITY]
-DependencyMtd = Literal[c.DEPENDENCY_MTD]
+# The MTD choices are the master's (bianca_mtds, services/bianca/mtd.py), checked when saved.
+DependencyMtd = Medium
 YesNo = Literal[c.YES_NO]
 
 
@@ -82,7 +83,7 @@ class FunctionIn(Schema):
     customer_scores: list[int | None] | None = None
     suggested_mtd: Literal[c.SUGGESTED_MTD] | None = None
     # Part 2a
-    expected_mtd: Literal[c.EXPECTED_MTD] | None = None
+    expected_mtd: Medium | None = None
     it_dependencies: list[ItDependencyIn] = Field(default_factory=list, max_length=c.IT_SLOTS)
     # Part 2b
     planned_capacity: Percent | None = None
@@ -124,14 +125,21 @@ class AssessmentIn(Schema):
     """A BIA's content. On update, only the fields sent change; `functions`, when sent,
     replaces the whole list (the order is the Part 1 order, at most 30)."""
 
-    # Sign Off Page, section A. The organisation (directorate, sub directorate, group) is the
-    # signed-in user's: it is not sent.
+    # Sign Off Page, section A. The organisation is picked from the database (users' HR
+    # fields: Directorate > Sub Directorate > Group); left out on create, it is the user's own.
+    directorate: Name | None = None
+    sub_directorate: Name | None = None
+    org_group: Name | None = None
     group_description: Long | None = None
     main_location_id: int | None = None
     main_floor: Name | None = None
     alt_location_id: int | None = None
     alt_floor: Name | None = None
     recovery_strategy: Long | None = None
+    # Picked from the user directory (/bianca/people); the user's name, NIK, phone and email
+    # then replace what is sent, except what the directory has nothing for. Null: typed.
+    bcm_coordinator_id: int | None = None
+    bcm_alternate_id: int | None = None
     bcm_coordinator: Name | None = None
     bcm_coordinator_nik: Medium | None = None
     bcm_coordinator_phone: Medium | None = None

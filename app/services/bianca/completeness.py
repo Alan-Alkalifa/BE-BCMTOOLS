@@ -12,6 +12,9 @@ from ...models.bianca import constants as c
 from . import calculator as calc
 
 HEADER_REQUIRED = {
+    "directorate": "Directorate",
+    "sub_directorate": "Sub Directorate",
+    "org_group": "Group",
     "group_description": "Group description",
     "main_location_id": "Main location",
     "main_floor": "Main location floor",

@@ -3,6 +3,7 @@ from flask import Blueprint
 api_bp = Blueprint("api", __name__)
 
 # Each module registers its routes on api_bp when imported.
+from . import masterdata  # noqa: E402, F401
 from .admin import (  # noqa: E402, F401
     applications,
     audit,

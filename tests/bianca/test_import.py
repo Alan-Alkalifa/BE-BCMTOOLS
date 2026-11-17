@@ -5,7 +5,6 @@ import pytest
 
 from app.extensions import db
 from app.models import Application, BiancaAssessment, RaLocation
-from app.models.bianca import constants as c
 from app.services.bianca import layout as L
 from tests.conftest import ALAN, RINA, make_user, sign_in
 
@@ -34,7 +33,7 @@ def template(client) -> openpyxl.Workbook:
 
 
 def fill(wb: openpyxl.Workbook) -> openpyxl.Workbook:
-    """Every required cell, for one function."""
+    """Every required cell of the BIA workbook, for one function."""
     sign = wb[L.SIGN]
     values = {
         "group_description": "Handles payments",
@@ -48,77 +47,56 @@ def fill(wb: openpyxl.Workbook) -> openpyxl.Workbook:
         "bcm_coordinator_phone": "0812",
         "bcm_coordinator_email": "budi@example.co.id",
         "bcm_alternate": "Sari",
-        "bcm_alternate_nik": "456",
+        "bcm_alternate_nik": 456,  # typed as a number
         "bcm_alternate_phone": "0813",
         "bcm_alternate_email": "sari@example.co.id",
         "ra_considers_bc": "Yes",
         "ra_tools": "RA tool",
         "ra_controls_included": "Yes",
-        "loss_formula": "Hourly revenue x hours",
-        "justification_rto": "Legacy system, accepted by management",
     }
     for name, value in values.items():
-        sign[f"D{L.sign_row(name)}"] = value
-    for i in range(len(c.STAFF_GRADES)):
-        wb[L.RA].cell(L.RA_FIRST_ROW + i, 4, i + 1)
-    wb[L.RA][L.RA_OTHERS_NOTE] = "Contractors"
-    wb[L.RA][f"D{L.RA_COMPLETED_ROW}"] = "Yes"
+        sign[L.SIGN_CELLS[name][0]] = value
+    for i, ref in enumerate(L.RA_GRADE_CELLS.values()):
+        wb[L.RA][ref] = i + 1
+    wb[L.RA][L.RA_COMPLETED_CELL] = "Yes"
+    wb[L.RA][L.RA_OTHERS_NOTE_CELL] = "Others: Contractors"
+    wb[L.P1]["B73"] = "Hourly revenue x hours"
+    wb[L.P2A]["B132"] = "Legacy system, accepted by management"
 
-    p1, r = wb[L.P1], L.P1_FIRST_ROW
-    p1.cell(r, L.P1_NAME_COL, "Payments")
-    for i in range(8):
-        p1.cell(r, L.P1_LOSS_COL + i, (i + 1) * 1_000_000)
-        p1.cell(r, L.P1_REG_COL + i, 1)
-        p1.cell(r, L.P1_CUST_COL + i, 2)
-    p1.cell(r, L.P1_SUGGESTED_COL, "1 day")
+    p1, r = wb[L.P1], L.p1_row(0)
+    p1[f"C{r}"] = "Payments"
+    for i, column in enumerate(L.P1_LOSS_COLS):
+        p1[f"{column}{r}"] = (i + 1) * 1_000_000
+    for column in L.P1_SCORE_COLS:
+        p1[f"{column}{r}"] = 1
+        p1[f"{column}{r + 1}"] = 2
+    p1[f"U{r}"] = " 1 day"  # the workbook's list has a space before some values
 
-    a = L.P2A_COLS
     p2a = wb[L.P2A]
-    p2a.cell(8, a["expected_mtd"], "1 day")
-    p2a.cell(8, a["application"], "Omni (OMNI)")
-    p2a.cell(8, a["workaround"], "Yes")
-    p2a.cell(8, a["backlog_hours"], 2)
-    p2a.cell(8, a["system_usage"], "Minimal Dependency")
-    p2a.cell(9, a["application"], "Others")
-    p2a.cell(9, a["other_name"], "Legacy")
-    p2a.cell(9, a["other_rto"], "30 hrs")
-    p2a.cell(9, a["other_rpo"], "LST")
-    p2a.cell(9, a["workaround"], "Yes")
-    p2a.cell(9, a["backlog_hours"], 1)
-    p2a.cell(9, a["system_usage"], "Partial Dependency")
+    p2a["E10"] = "1 day"
+    p2a["G10"], p2a["J10"], p2a["K10"], p2a["M10"] = (
+        "Omni (OMNI)", "Yes", 2, "Minimal Dependency",
+    )  # fmt: skip
+    p2a["O11"], p2a["P11"], p2a["Q11"] = "Legacy", "30 hrs", "LST"
+    p2a["R11"], p2a["S11"], p2a["U11"] = "Yes", 1, "Partial Dependency"
 
-    b = L.P2B_COLS
     p2b = wb[L.P2B]
-    p2b.cell(8, b["planned_capacity"], "50%")
-    for key, value in (("name", "NA"),):
-        p2b.cell(8, b[f"up_{key}"], value)
-        p2b.cell(8, b[f"down_{key}"], value)
+    p2b["D9"] = 0.5  # a percentage cell
+    p2b["F9"], p2b["L9"] = "NA", "NA"
 
-    one = {
-        L.P3: dict(
-            total_staff=10,
-            staff_required=5,
-            recovery_level="50%",
-            prioritization_strategy="x",
-            outstanding_strategy="y",
-            alt_site_strategy="Hyspace",
-            seats_current=10,
-            seats_required=5,
-            res_pc=5,
-            res_phone=5,
-            res_fax=0,
-            res_copier=1,
-            vital_record="Contracts",
-            vital_record_location="Safe",
-        ),
-        L.P4: dict(
-            description="d", frequency="Daily", critical_timings="09:00", critical_activity="a"
-        ),
-    }
-    for sheet, fields in one.items():
-        cols = L.one_row_cols(L.P3_FIELDS if sheet == L.P3 else L.P4_FIELDS)
-        for key, value in fields.items():
-            wb[sheet].cell(L.ONE_ROW_FIRST, cols[key], value)
+    p3 = {
+        "total_staff": 10, "staff_required": 5, "recovery_level": "50%",
+        "prioritization_strategy": "x", "outstanding_strategy": "y",
+        "alt_site_strategy": "Hyspace", "seats_current": 10, "seats_required": 5,
+        "res_pc": 5, "res_phone": 5, "res_fax": 0, "res_copier": 1,
+        "vital_record": "Contracts", "vital_record_location": "Safe",
+    }  # fmt: skip
+    for key, value in p3.items():
+        wb[L.P3][f"{L.P3_COLS[key]}{L.P3_FIRST_ROW}"] = value
+    p4 = {"description": "d", "frequency": "Daily", "critical_timings": "09:00",
+          "critical_activity": "a"}  # fmt: skip
+    for key, value in p4.items():
+        wb[L.P4][f"{L.P4_COLS[key]}{L.P4_FIRST_ROW}"] = value
     return wb
 
 
@@ -137,6 +115,7 @@ def test_a_complete_template_makes_a_draft_whatever_the_file_is_called(client_a)
     assert body["problems"] == [] and body["import_result"]["can_import"] is True
     assert (body["org_group"], body["main_location"]["code"]) == ("Group A", "HO-0001")
     assert body["total_staff"] == 15 and body["loss_totals"][0] == 1_000_000
+    assert body["staff_others_note"] == "Contractors"
     fn = body["functions"][0]
     assert (fn["name"], fn["category"]) == ("Payments", "Important")
     omni, legacy = fn["it_dependencies"]
@@ -147,8 +126,8 @@ def test_a_complete_template_makes_a_draft_whatever_the_file_is_called(client_a)
 
 def test_an_empty_cell_stops_the_upload_and_says_what(client_a):
     wb = fill(template(client_a))
-    wb[L.SIGN][f"D{L.sign_row('bcm_coordinator_email')}"] = None
-    wb[L.P4].cell(L.ONE_ROW_FIRST, 3).value = None
+    wb[L.SIGN]["G23"] = None
+    wb[L.P4]["D8"] = None
     response = upload(client_a, wb)
     assert response.status_code == 422
     messages = [p["message"] for p in response.json["problems"]]
@@ -169,39 +148,79 @@ def test_a_file_that_is_not_the_template_is_refused(client_a):
     other.active["A1"] = "hello"
     response = upload(client_a, other)
     assert response.status_code == 422
-    assert "isn't the BIANCA template" in response.json["problems"][0]["message"]
+    assert "isn't the BIA workbook" in response.json["problems"][0]["message"]
 
 
-def test_a_template_of_another_group_is_refused(client_a, client):
-    wb = fill(template(client_a))
+def test_a_template_for_a_picked_group_makes_a_bia_of_that_group(client_a):
     make_user(RINA, directorate="Dir B", sub_directorate="Sub B", org_group="Group B")
-    sign_in(client, RINA)
-    response = upload(client, wb)
+    response = client_a.get(
+        "/api/bianca/imports/template",
+        query_string={"directorate": "Dir B", "sub_directorate": "Sub B", "org_group": "Group B"},
+    )
+    assert response.status_code == 200
+    assert "Group-B" in response.headers["Content-Disposition"]
+    made = upload(client_a, fill(openpyxl.load_workbook(io.BytesIO(response.data))))
+    assert made.status_code == 201, made.json
+    assert (made.json["directorate"], made.json["org_group"]) == ("Dir B", "Group B")
+
+
+def test_a_template_for_a_group_not_in_the_list_is_refused(client_a):
+    bad = {"directorate": "Dir A", "sub_directorate": "Sub A", "org_group": "Ghost"}
+    assert client_a.get("/api/bianca/imports/template", query_string=bad).status_code == 422
+    wb = fill(template(client_a))
+    wb[L.META]["B5"] = "Ghost"
+    response = upload(client_a, wb)
     assert response.status_code == 422
-    assert "made for Group Group A" in response.json["problems"][0]["message"]
+    assert "aren't in the organisation list" in response.json["problems"][0]["message"]
+
+
+def test_a_template_of_another_group_cannot_replace_a_draft(client_a):
+    make_user(RINA, directorate="Dir B", sub_directorate="Sub B", org_group="Group B")
+    draft = client_a.post("/api/bianca/assessments", json={}).json
+    other = client_a.get(
+        "/api/bianca/imports/template",
+        query_string={"directorate": "Dir B", "sub_directorate": "Sub B", "org_group": "Group B"},
+    )
+    url = f"/api/bianca/assessments/{draft['id']}/import"
+    for path in (url, url + "/preview"):
+        wb = fill(openpyxl.load_workbook(io.BytesIO(other.data)))
+        response = upload(client_a, wb, path)
+        assert "not for this BIA's Group" in response.json["problems"][0]["message"]
+    assert upload(client_a, fill(template(client_a)), url).status_code == 200
 
 
 def test_a_changed_group_cell_does_not_matter_only_the_template_does(client_a):
     wb = fill(template(client_a))
-    wb[L.SIGN][f"D{L.sign_row('org_group')}"] = "Group Z"
+    wb[L.SIGN]["G8"] = "Group Z"
     assert upload(client_a, wb).json["org_group"] == "Group A"
+
+
+def test_a_coordinator_in_the_user_directory_is_linked(client_a):
+    sari = make_user(
+        {"email": "sari@example.co.id", "name": "Sari Dewi"}, **GROUP, employee_id="456"
+    )
+    made = upload(client_a, fill(template(client_a))).json
+    assert made["bcm_alternate_user"]["id"] == sari.id
+    assert made["bcm_alternate"] == "Sari Dewi"  # the directory's name, not the typed "Sari"
+    assert made["bcm_coordinator_user"] is None  # budi@ isn't a user: kept as typed
+    assert made["bcm_coordinator"] == "Budi"
 
 
 def test_unknown_system_and_location_are_pointed_at(client_a):
     wb = fill(template(client_a))
-    wb[L.SIGN][f"D{L.sign_row('main_location_id')}"] = "Nowhere (XX-1)"
-    wb[L.P2A].cell(8, L.P2A_COLS["application"], "Ghost (GHOST)")
+    wb[L.SIGN]["G12"] = "Nowhere (XX-1)"
+    wb[L.P2A]["G10"] = "Ghost (GHOST)"
     response = upload(client_a, wb)
     problems = response.json["problems"]
     assert {(p["sheet"], p["cell"]) for p in problems if p["cell"]} >= {
-        (L.SIGN, f"D{L.sign_row('main_location_id')}"),
-        (L.P2A, "E8"),
+        (L.SIGN, "G12"),
+        (L.P2A, "G10"),
     }
 
 
 def test_a_value_outside_the_list_is_refused(client_a):
     wb = fill(template(client_a))
-    wb[L.P1].cell(L.P1_FIRST_ROW, L.P1_SUGGESTED_COL, "5 hours")
+    wb[L.P1]["U10"] = "5 hours"
     response = upload(client_a, wb)
     assert response.status_code == 422
     assert any("suggested_mtd" in p["message"] for p in response.json["problems"])
@@ -209,9 +228,11 @@ def test_a_value_outside_the_list_is_refused(client_a):
 
 def test_data_on_a_row_without_a_function_name_is_flagged(client_a):
     wb = fill(template(client_a))
-    wb[L.P3].cell(L.ONE_ROW_FIRST + 1, 3, 7)
+    wb[L.P3]["G11"] = 7
     response = upload(client_a, wb)
-    assert any("no function name" in p["message"] for p in response.json["problems"])
+    problems = response.json["problems"]
+    assert any("Function 2 has data but no name" in p["message"] for p in problems)
+    assert any((p["sheet"], p["cell"]) == (L.P3, "G11") for p in problems)
 
 
 def test_no_file_and_bad_files(client_a):
@@ -253,3 +274,26 @@ def test_submit_sends_a_complete_bia_to_approval(client_a):
     ]
     assert client_a.post(f"/api/bianca/assessments/{bia['id']}/submit").status_code == 409
     assert client_a.put(f"/api/bianca/assessments/{bia['id']}", json={}).status_code == 409
+
+
+def test_a_copy_of_the_workbook_without_the_bianca_sheet_takes_the_sign_off_group(client_a):
+    """The BIA workbook filled the old way (not downloaded from BIANCA) is read too."""
+    wb = fill(template(client_a))
+    del wb[L.META]
+    made = upload(client_a, wb)
+    assert made.status_code == 201, made.json
+    assert made.json["org_group"] == "Group A"
+    wb = fill(template(client_a))
+    del wb[L.META]
+    wb[L.SIGN]["G8"] = "Nobody's group"
+    refused = upload(client_a, wb)
+    assert refused.status_code == 422
+    assert "Sign Off Page (D7, D8, G8)" in refused.json["problems"][0]["message"]
+
+
+def test_an_older_bianca_template_is_refused(client_a):
+    wb = fill(template(client_a))
+    wb[L.META]["B2"] = "1.0"
+    response = upload(client_a, wb)
+    assert response.status_code == 422
+    assert "older BIANCA template" in response.json["problems"][0]["message"]

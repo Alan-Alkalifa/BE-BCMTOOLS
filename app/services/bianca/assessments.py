@@ -2,8 +2,8 @@
 works out (category, DAAT, total staff, loss totals).
 
 Who can do what (every endpoint also needs `bianca.access`):
-- A BIA belongs to the Group of the user who creates it (directorate, sub directorate and group
-  are copied from the user's profile, never typed).
+- A BIA belongs to a Group (directorate, sub directorate and group), picked from the database
+  (lookups.org_options); a new BIA starts with the creator's own Group.
 - The creator edits and deletes it while it is a draft. Nobody edits a BIA in approval or final.
 - Holders of `bianca.view_all` open every BIA; everyone else the BIAs of their own Group.
 """
@@ -27,6 +27,7 @@ from ...schemas.bianca.assessment import AssessmentIn, FunctionIn, ItDependencyI
 from ...services.sanitize import clean_text
 from . import calculator as calc
 from . import completeness, lookups
+from . import mtd as mtd_master
 
 VIEW_ALL = "bianca.view_all"
 HEADER_FIELDS = tuple(name for name in AssessmentIn.model_fields if name != "functions")
@@ -93,10 +94,15 @@ def next_ref_no(on: date) -> str:
     return f"{prefix}{number:04d}"
 
 
+ORG_FIELDS = ("directorate", "sub_directorate", "org_group")
+# The two people of the Sign Off Page, picked from the user directory (`<role>_id`).
+PEOPLE = {"bcm_coordinator": "BCM Coordinator", "bcm_alternate": "Alternate BCM Coordinator"}
+
+
 def create(data: AssessmentIn, user: User, input_method: str = "web") -> BiancaAssessment:
-    if not user.org_group:
+    if not any(name in data.model_fields_set for name in ORG_FIELDS) and not user.org_group:
         raise ValidationFailed(
-            {"org_group": "Your profile has no Group, so a BIA can't be created for you."}
+            {"org_group": "Pick the Directorate, Sub Directorate and Group of the BIA."}
         )
     bia = BiancaAssessment(
         ref_no=next_ref_no(date.today()),
@@ -135,6 +141,23 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
             continue
         value = getattr(data, name)
         setattr(bia, name, clean_text(value) if isinstance(value, str) else value)
+    if any(name in sent for name in ORG_FIELDS):
+        org = tuple(getattr(bia, name) for name in ORG_FIELDS)
+        if not lookups.org_exists(*org):
+            errors["org_group"] = (
+                "Pick the Directorate, Sub Directorate and Group from the list."
+                if all(org)
+                else "Pick the Directorate, Sub Directorate and Group."
+            )
+    for role, label in PEOPLE.items():
+        user_id = getattr(bia, f"{role}_id")
+        if user_id is None:
+            continue
+        person = db.session.get(User, user_id)
+        if person is None or not person.is_active:
+            errors[f"{role}_id"] = f"{label}: pick an active user from the directory."
+            continue
+        copy_person(bia, role, person)
     for field, label in (("main_location_id", "Main location"), ("alt_location_id", "Alternate")):
         value = getattr(bia, field)
         if value is not None and lookups.location_by_id(value) is None:
@@ -142,10 +165,45 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
     if errors:
         raise ValidationFailed(errors)
     if "functions" in sent and data.functions is not None:
+        _check_mtds(bia, data.functions)
         bia.functions = []
         db.session.flush()  # free the old (assessment, seq) slots before reusing them
         bia.functions = [_function(seq, item) for seq, item in enumerate(data.functions, 1)]
     _refresh(bia)
+
+
+def _check_mtds(bia: BiancaAssessment, functions: list[FunctionIn]) -> None:
+    """Every MTD must be an active choice of the master (Part 2a: for IT, Part 2b: for non-IT).
+    A value the BIA already has stays allowed, so a choice made inactive later doesn't block
+    saving an older BIA."""
+    kept = {fn.expected_mtd for fn in bia.functions} | {
+        getattr(dep, f"{side}_mtd") for fn in bia.functions for dep in fn.dependencies
+        for side in ("up", "down")
+    }  # fmt: skip
+    errors = {}
+    for i, fn in enumerate(functions, 1):
+        if fn.expected_mtd not in kept and not mtd_master.allowed(fn.expected_mtd, "it"):
+            errors[f"functions.{i}.expected_mtd"] = (
+                f"Function {i}: '{fn.expected_mtd}' isn't an Expected MTD in Master MTD."
+            )
+        for j, dep in enumerate(fn.dependencies, 1):
+            for side in ("up", "down"):
+                value = getattr(dep, f"{side}_mtd")
+                if value not in kept and not mtd_master.allowed(value, "non_it"):
+                    errors[f"functions.{i}.dependencies.{j}.{side}_mtd"] = (
+                        f"Function {i}: '{value}' isn't an upstream / downstream MTD in Master MTD."
+                    )
+    if errors:
+        raise ValidationFailed(errors)
+
+
+def copy_person(bia: BiancaAssessment, role: str, person: User) -> None:
+    """The picked user's name, NIK, phone and email onto the BIA. What the directory has
+    replaces whatever was sent (the form shows it read-only); what it lacks stays as typed."""
+    found = lookups.person_dict(person)
+    for suffix, key in (("", "name"), ("_nik", "nik"), ("_phone", "phone"), ("_email", "email")):
+        if found[key]:
+            setattr(bia, f"{role}{suffix}", found[key])
 
 
 def _function(seq: int, item: FunctionIn) -> BiancaFunction:
@@ -274,6 +332,9 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     data = summary(bia)
     data.update({name: getattr(bia, name) for name in HEADER_FIELDS})
     data["main_location"] = _location(bia.main_location)
+    for role in PEOPLE:
+        person = bia.coordinator_user if role == "bcm_coordinator" else bia.alternate_user
+        data[f"{role}_user"] = lookups.person_dict(person) if person is not None else None
     data["alt_location"] = _location(bia.alt_location)
     data["total_staff"] = calc.total_staff(staff_counts(bia))
     data["loss_totals"] = totals

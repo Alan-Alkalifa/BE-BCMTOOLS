@@ -52,6 +52,20 @@ class BiancaAssessment(db.Model):
     alt_floor: Mapped[str | None] = mapped_column(String(64))
     recovery_strategy: Mapped[str | None] = mapped_column(Text)
 
+    # The BCM Coordinator and Alternate, picked from the user directory: their name, NIK, phone
+    # and email below are copies from that user (services/bianca/assessments.py), typed only
+    # where the directory has nothing. No user: typed (an older BIA, or an Excel upload naming
+    # someone who isn't a user).
+    bcm_coordinator_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "users.id", name="fk_bianca_assessments_bcm_coordinator_id", ondelete="SET NULL"
+        ),
+        index=True,
+    )
+    bcm_alternate_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", name="fk_bianca_assessments_bcm_alternate_id", ondelete="SET NULL"),
+        index=True,
+    )
     bcm_coordinator: Mapped[str | None] = mapped_column(String(255))
     bcm_coordinator_nik: Mapped[str | None] = mapped_column(String(64))
     bcm_coordinator_phone: Mapped[str | None] = mapped_column(String(64))
@@ -104,6 +118,8 @@ class BiancaAssessment(db.Model):
 
     main_location = relationship("RaLocation", foreign_keys=[main_location_id])
     alt_location = relationship("RaLocation", foreign_keys=[alt_location_id])
+    coordinator_user = relationship("User", foreign_keys=[bcm_coordinator_id])
+    alternate_user = relationship("User", foreign_keys=[bcm_alternate_id])
     created_by = relationship("User", foreign_keys=[created_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])
     functions: Mapped[list["BiancaFunction"]] = relationship(

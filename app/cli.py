@@ -31,6 +31,7 @@ def register_commands(app: Flask) -> None:
     app.cli.add_command(settings_group)
     app.cli.add_command(scca_group)
     app.cli.add_command(ra_group)
+    app.cli.add_command(bianca_group)
 
 
 @click.group("rbac", help="Roles, permissions and menus.")
@@ -488,3 +489,42 @@ def ra_import_regions(path: str | None, sample: bool):
     areas = sum(1 for row in rows if row["group_name"])
     names = len({row["sub_directorate"] for row in rows})
     click.echo(f"Region directory: {names} regions and {areas} areas.")
+
+
+@click.group("bianca", help="BIANCA (BIA) demo data.")
+def bianca_group():
+    pass
+
+
+@bianca_group.command(
+    "seed-demo",
+    help="Create demo BIAs owned by OWNER (in OWNER's Group): complete drafts, incomplete "
+    "drafts and submitted ones, from the applications and locations in the database. "
+    "Not in production.",
+)
+@click.option("--owner", required=True, help="Email of the user who owns the demo BIAs.")
+@click.option("--count", default=10, show_default=True, type=click.IntRange(1, 100))
+@click.option("--reset", is_flag=True, help="Delete OWNER's earlier demo BIAs first.")
+def bianca_seed_demo(owner: str, count: int, reset: bool):
+    from .errors import ValidationFailed
+    from .services.bianca import demo
+
+    _refuse_in_production("Demo data is never created in production.")
+    user = users.get_by_username(owner)
+    if user is None:
+        raise click.ClickException(f"No user {owner}.")
+    if not user.org_group:
+        raise click.ClickException(
+            f"{owner} has no Group (directorate, sub directorate, group) in the profile."
+        )
+    try:
+        if reset:
+            click.echo(f"{demo.reset(user)} earlier demo BIAs deleted.")
+        made = demo.seed(user, count)
+    except ValidationFailed as error:
+        db.session.rollback()
+        raise click.ClickException(" ".join(error.details.values())) from error
+    db.session.commit()
+    click.echo(f"{len(made)} demo BIAs created for {owner}:")
+    for bia in made:
+        click.echo(f"  {bia.ref_no}  {bia.status:<12} {len(bia.functions)} functions")

@@ -1,495 +1,261 @@
-"""The BIANCA upload template: the BIA workbook, empty, with the drop-downs filled from the
-database (application systems and office locations) and the workbook's own formulas.
+"""The BIANCA upload template: the BIA workbook BCM hands out (Template BIA Ver 2.4), with its
+drop-down lists refreshed from the database on every download.
 
-Formulas, as in the BIA workbook: Part 1's cumulative loss totals, Part 2a's Business Function
-Category (lookup of the Expected MTD in the BIA Category sheet), the RTO and RPO of a chosen
-application, and the RA Questionnaire's total staff. DAAT is not a workbook formula: BIANCA
-works it out when the file is uploaded (calculator.daat) and shows it with its warnings.
+The workbook is edited at the XML level (reports/xlsx_editor.py), not through openpyxl, so its
+notes, pictures, formulas and drop-downs (most of them Excel 2010 data validation extensions,
+which openpyxl drops) stay as BCM made them. On download:
 
-The hidden `BIANCA` sheet is what tells an upload is this template, whatever the file is called
-(layout.META_ROWS), and carries the Group the template was downloaded for.
+- The list sheets the drop-downs read are rewritten from the database: office locations
+  (MST_Office Location), application systems (App. Systems), the MTD master (MST_MTD Time and
+  BIA Category) and the Groups of the organisation (Master Group, the upstream / downstream
+  names). The ranges of the drop-downs and lookups that read them follow their new length.
+- The Sign Off Page gets the Group the template is for (Directorate, Sub Directorate, Group),
+  a floor box under each building, and Yes / No drop-downs for the risk assessment questions.
+- Links to other people's files (a SharePoint workbook, an old local file) are removed, and
+  Excel recalculates every formula when the file is opened.
+- A hidden `BIANCA` sheet marks the file as BIANCA's template and carries its Group (the upload
+  reader recognises the file by it, whatever the file is called).
 """
 
 from __future__ import annotations
 
 import io
 import re
+import zipfile
 from datetime import UTC, datetime
+from functools import cache
+from typing import NamedTuple, Protocol
 
-from openpyxl import Workbook
-from openpyxl.formatting.rule import CellIsRule
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.worksheet.datavalidation import DataValidation
+from lxml import etree
 
-from ...models import User
-from ...models.bianca import constants as c
+from ..reports.xlsx_editor import NS, XlsxPackage
+from ..reports.xlsx_template import _add_sheets, _drop_calc_chain, _full_calc_on_load, _serialise
 from . import layout as L
 from . import lookups
+from . import mtd as mtd_master
 
 MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-RED = "B0170F"
-HEAD = PatternFill("solid", fgColor=RED)
-SUB = PatternFill("solid", fgColor="FEE4E2")
-INPUT = PatternFill("solid", fgColor="FFFFFF")
-FORMULA = PatternFill("solid", fgColor="F2F2F2")
-WHITE = Font(bold=True, color="FFFFFF", name="Calibri")
-BOLD = Font(bold=True, name="Calibri")
-THIN = Side(style="thin", color="BFBFBF")
-BOX = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
-WRAP = Alignment(wrap_text=True, vertical="top")
-CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
+M = f"{{{NS['m']}}}"
+X14 = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+XM = "http://schemas.microsoft.com/office/excel/2006/main"
+# The workbook's own list lengths (the cells cleared before writing the database's lists).
+OLD_LAST_ROW = {L.OFFICES: 99, L.APPS: 600, L.MTD_TIME: 20, L.CATEGORY: 30, L.GROUPS: 500}
+# Elements a <dataValidations> must come before, in a worksheet.
+_AFTER_VALIDATIONS = (
+    "hyperlinks", "printOptions", "pageMargins", "pageSetup", "headerFooter", "rowBreaks",
+    "colBreaks", "customProperties", "cellWatches", "ignoredErrors", "smartTags", "drawing",
+    "legacyDrawing", "legacyDrawingHF", "picture", "oleObjects", "controls", "webPublishItems",
+    "tableParts", "extLst",
+)  # fmt: skip
 
 
-def _head(ws, row: int, col: int, text: str, width: float | None = None) -> None:
-    cell = ws.cell(row, col, text)
-    cell.fill, cell.font, cell.alignment, cell.border = HEAD, WHITE, CENTER, BOX
-    if width:
-        ws.column_dimensions[L.col(col)].width = width
+class Org(Protocol):
+    """Whose template it is: a user (their own Group), a BIA or an OrgUnit."""
+
+    directorate: str | None
+    sub_directorate: str | None
+    org_group: str | None
 
 
-def _input(ws, row: int, col: int, locked: bool = False):
-    cell = ws.cell(row, col)
-    cell.fill = FORMULA if locked else INPUT
-    cell.border, cell.alignment = BOX, WRAP
-    return cell
+class OrgUnit(NamedTuple):
+    directorate: str | None
+    sub_directorate: str | None
+    org_group: str | None
 
 
-def _title(ws, title: str, note: str) -> None:
-    ws["B1"] = title
-    ws["B1"].font = Font(bold=True, size=14, color=RED)
-    ws["B2"] = note
-    ws["B2"].alignment = Alignment(wrap_text=False)
-    ws.sheet_view.showGridLines = False
+@cache
+def _clean_template() -> bytes:
+    """The workbook without its links to other people's files."""
+    package = XlsxPackage(L.TEMPLATE_PATH.read_bytes())
+    package.drop_external_links()
+    return package.to_bytes()
 
 
-def _range(column: str, count: int) -> str:
-    return f"{L.LISTS}!${column}$2:${column}${count + 1}"
+def build_template(org: Org) -> bytes:
+    package = XlsxPackage(_clean_template())
+    ends = _lists(package)
+    _resize_lists(package, ends)
+    _sign(package, org)
+    package.sheet(L.RA).set(L.RA_COMPLETED_CELL, None)  # the sample answered "Yes"
+    package.set_properties(title=f"BIA {org.org_group or ''}".strip(), author="BIANCA - BCM Tools")
+    return _finish(package.to_bytes(), org)
 
 
-def _validation(ws, formula: str, cells: str, *, prompt: str | None = None) -> None:
-    rule = DataValidation(type="list", formula1=f"={formula}", allow_blank=True)
-    rule.error, rule.errorTitle, rule.showErrorMessage = (
-        "Pick a value from the list.",
-        "Value",
-        True,
-    )
-    if prompt:
-        rule.prompt, rule.showInputMessage = prompt, True
-    ws.add_data_validation(rule)
-    rule.add(cells)
-
-
-def _number_rule(ws, cells: str, kind: str = "whole") -> None:
-    rule = DataValidation(type=kind, operator="greaterThanOrEqual", formula1="0", allow_blank=True)
-    rule.error, rule.errorTitle, rule.showErrorMessage = (
-        "Enter a number, 0 or more.",
-        "Number",
-        True,
-    )
-    ws.add_data_validation(rule)
-    rule.add(cells)
-
-
-def build_template(user: User) -> bytes:
-    apps = lookups.applications(limit=5000)
-    places = lookups.locations(limit=5000)
-    book = Workbook()
-    book.remove(book.active)
-    sheets = {name: book.create_sheet(name) for name in L.NEEDED_SHEETS}
-
-    sizes = _lists(sheets[L.LISTS], apps, places)
-    _category(sheets[L.CATEGORY])
-    _sign(sheets[L.SIGN], user, sizes)
-    _ra(sheets[L.RA], sizes)
-    _part1(sheets[L.P1], sizes)
-    _part2a(sheets[L.P2A], sizes)
-    _part2b(sheets[L.P2B], sizes)
-    _one_row(sheets[L.P3], "Part 3 - Recovery strategies", L.P3_FIELDS, sizes)
-    _one_row(sheets[L.P4], "Part 4 - Critical timings", L.P4_FIELDS, sizes)
-    _meta(sheets[L.META], user)
-
-    for name in (L.CATEGORY, L.LISTS, L.META):
-        sheets[name].sheet_state = "hidden"
-    book.active = 0
-    out = io.BytesIO()
-    book.save(out)
-    return out.getvalue()
-
-
-def template_filename(user: User) -> str:
-    group = re.sub(r"[^A-Za-z0-9]+", "-", user.org_group or "").strip("-")
+def template_filename(org: Org) -> str:
+    group = re.sub(r"[^A-Za-z0-9]+", "-", org.org_group or "").strip("-")
     return f"BIANCA_BIA-template{'_' + group if group else ''}.xlsx"
 
 
-# --- hidden sheets ------------------------------------------------------------------------
+# --- the list sheets -----------------------------------------------------------------------
 
 
-def _lists(ws, apps, places) -> dict[str, int]:
-    labels = [L.SYSTEM_NA, L.SYSTEM_OTHERS] + [
-        lookups.application_dict(row)["label"] for row in apps
-    ]
-    ws["A1"], ws["B1"], ws["C1"], ws["E1"] = "System", "RTO", "RPO", "Location"
-    for i, row in enumerate(apps, 4):
-        ws.cell(i, 1, labels[i - 2])
-        ws.cell(i, 2, row.rto_hours or "")
-        ws.cell(i, 3, row.rpo or "")
-    ws.cell(2, 1, L.SYSTEM_NA)
-    ws.cell(3, 1, L.SYSTEM_OTHERS)
-    for i, row in enumerate(places, 2):
-        ws.cell(i, 5, lookups.location_dict(row)["label"])
-    values = {
-        "yes_no": c.YES_NO,
-        "suggested_mtd": c.SUGGESTED_MTD,
-        "expected_mtd": c.EXPECTED_MTD,
-        "dependency_mtd": c.DEPENDENCY_MTD,
-        "percentages": c.PERCENTAGES,
-        "capacity": c.UPSTREAM_CAPACITY,
-        "system_usage": c.SYSTEM_USAGE,
-        "alt_site": c.ALT_SITE_STRATEGIES,
-        "frequency": c.FREQUENCIES,
-        "scores": c.SCORES,
+def _write_column(package: XlsxPackage, sheet: str, first: int, columns: dict[str, list]) -> int:
+    """Write the lists from row `first` and clear what the workbook had below; returns the
+    last row written."""
+    editor = package.sheet(sheet)
+    length = max((len(values) for values in columns.values()), default=0)
+    for column, values in columns.items():
+        for offset in range(max(length, OLD_LAST_ROW[sheet] - first + 1)):
+            value = values[offset] if offset < len(values) else None
+            if value is None and editor.cell(f"{column}{first + offset}") is None:
+                continue
+            editor.set(f"{column}{first + offset}", value)
+    return first + max(length, 1) - 1
+
+
+def _lists(package: XlsxPackage) -> dict[str, int]:
+    places = lookups.locations(limit=5000)
+    apps = lookups.applications(limit=5000)
+    it = mtd_master.options("it")
+    non_it = mtd_master.options("non_it")
+    groups = ["NA", *lookups.org_options_groups()]
+    ends = {
+        L.OFFICES: _write_column(
+            package,
+            L.OFFICES,
+            L.OFFICES_FIRST_ROW,
+            {
+                "B": list(range(1, len(places) + 1)),
+                "C": [lookups.location_dict(row)["label"] for row in places],
+                "D": [row.address for row in places],
+                "E": [],
+                "F": [],
+            },
+        ),
+        L.APPS: _write_column(
+            package,
+            L.APPS,
+            L.APPS_FIRST_ROW,
+            {
+                "A": list(range(1, len(apps) + 2)),
+                "B": [L.SYSTEM_NA, *(lookups.application_dict(row)["label"] for row in apps)],
+                "C": [L.SYSTEM_NA, *(row.application_name for row in apps)],
+                "D": [None, *(row.category for row in apps)],
+                "E": [L.SYSTEM_NA, *(row.rto_hours for row in apps)],
+                "F": [L.SYSTEM_NA, *(row.rpo for row in apps)],
+                "G": [],
+                "H": [],
+            },
+        ),
+        L.CATEGORY: _write_column(
+            package,
+            L.CATEGORY,
+            L.CATEGORY_FIRST_ROW,
+            {"B": [row.name for row in it], "C": [row.category for row in it]},
+        ),
+        L.GROUPS: _write_column(package, L.GROUPS, L.GROUPS_FIRST_ROW, {"A": groups}),
     }
-    sizes = {"apps": len(labels), "places": max(len(places), 1)}
-    for name, items in values.items():
-        column = L.LISTS_FIXED[name]
-        ws[f"{column}1"] = name
-        for i, item in enumerate(items, 2):
-            ws[f"{column}{i}"] = item
-        sizes[name] = len(items)
-    return sizes
+    editor = package.sheet(L.MTD_TIME)
+    for column, rows in ((L.MTD_IT_COL, it), (L.MTD_NON_IT_COL, non_it)):
+        for offset in range(max(len(rows), OLD_LAST_ROW[L.MTD_TIME] - L.MTD_FIRST_ROW + 1)):
+            editor.set(
+                f"{column}{L.MTD_FIRST_ROW + offset}",
+                rows[offset].name if offset < len(rows) else None,
+            )
+        ends[f"{L.MTD_TIME}!{column}"] = L.MTD_FIRST_ROW + max(len(rows), 1) - 1
+    return ends
 
 
-def _category(ws) -> None:
-    ws["A1"], ws["B1"] = "Expected MTD", "Business Function Category"
-    for i, (mtd, category) in enumerate(c.BF_CATEGORY_BY_MTD.items(), 2):
-        ws.cell(i, 1, mtd)
-        ws.cell(i, 2, category)
+def _resize_lists(package: XlsxPackage, ends: dict[str, int]) -> None:
+    """Point the drop-downs and lookups that read a list sheet at its new length."""
+    rules = [
+        # (sheet, first column, first row, last column) -> new last row
+        (L.OFFICES, "C", 4, "C", ends[L.OFFICES]),
+        (L.OFFICES, "C", 4, "D", ends[L.OFFICES]),
+        (L.APPS, "B", 6, "B", ends[L.APPS]),
+        (L.APPS, "B", 6, "F", ends[L.APPS]),
+        (L.CATEGORY, "B", 3, "C", ends[L.CATEGORY]),
+        (L.GROUPS, "A", 2, "A", ends[L.GROUPS]),
+        (L.MTD_TIME, "D", 4, "D", ends[f"{L.MTD_TIME}!D"]),
+        (L.MTD_TIME, "E", 4, "E", ends[f"{L.MTD_TIME}!E"]),
+    ]
+    patterns = [
+        (
+            re.compile(rf"'{re.escape(sheet)}'!\${first}\${row}:\${last}\$\d+"),
+            f"'{sheet}'!${first}${row}:${last}${end}",
+        )
+        for sheet, first, row, last, end in rules
+    ]
+    frequencies = f"'{L.FREQUENCY}'!$A$2:$A$57"
+    for name in package.sheet_parts():
+        root = package.sheet(name).root
+        for element in root.iter(f"{M}f", f"{{{XM}}}f"):
+            text = element.text or ""
+            if "sharepoint" in text.lower() or "http" in text.lower():
+                element.text = frequencies  # Part 4: the frequency list was another file's
+                continue
+            for pattern, replacement in patterns:
+                text = pattern.sub(replacement, text)
+            element.text = text
 
 
-def _meta(ws, user: User) -> None:
+# --- the Sign Off Page ---------------------------------------------------------------------
+
+
+def _sign(package: XlsxPackage, org: Org) -> None:
+    sheet = package.sheet(L.SIGN)
+    for field, ref in L.ORG_CELLS.items():
+        sheet.set(ref, getattr(org, field) or None)
+    # A floor box under each building, in the building box's style.
+    for building, floor in zip(L.BUILDING_CELLS, L.FLOOR_CELLS, strict=True):
+        style = sheet.cell(building).get("s")
+        target = sheet.cell(floor, create=True)
+        if style:
+            target.set("s", style)
+    for ref in L.FLOOR_LABEL_CELLS:
+        sheet.set(ref, L.FLOOR_LABEL)
+    _yes_no(sheet.root, " ".join(L.YES_NO_CELLS))
+
+
+def _yes_no(root, cells: str) -> None:
+    container = root.find(f"{M}dataValidations")
+    if container is None:
+        container = etree.Element(f"{M}dataValidations")
+        anchor = next(
+            (child for child in root if etree.QName(child).localname in _AFTER_VALIDATIONS),
+            None,
+        )
+        if anchor is not None:
+            anchor.addprevious(container)
+        else:
+            root.append(container)
+    rule = etree.SubElement(
+        container,
+        f"{M}dataValidation",
+        {"type": "list", "allowBlank": "1", "showErrorMessage": "1", "sqref": cells},
+    )
+    etree.SubElement(rule, f"{M}formula1").text = '"Yes,No"'
+    container.set("count", str(len(container)))
+
+
+# --- the hidden BIANCA sheet, and recalculation on open -----------------------------------
+
+
+def _finish(data: bytes, org: Org) -> bytes:
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        infos = archive.infolist()
+        members = {info.filename: archive.read(info) for info in infos}
     values = (
         L.TEMPLATE_ID,
         L.TEMPLATE_VERSION,
-        user.directorate or "",
-        user.sub_directorate or "",
-        user.org_group or "",
+        org.directorate or "",
+        org.sub_directorate or "",
+        org.org_group or "",
         datetime.now(UTC).strftime("%Y-%m-%d %H:%M"),
     )
-    for i, (key, value) in enumerate(zip(L.META_ROWS, values, strict=True), 1):
-        ws.cell(i, 1, key)
-        ws.cell(i, 2, value)
-
-
-# --- visible sheets -----------------------------------------------------------------------
-
-
-def _sign(ws, user: User, sizes) -> None:
-    _title(
-        ws,
-        "BIANCA - Business Impact Analysis: Sign Off Page",
-        "Fill every white cell. Grey cells are fixed. Pick from the lists where there is one.",
-    )
-    ws.column_dimensions["A"].width = 3
-    ws.column_dimensions["B"].width = 52
-    ws.column_dimensions["C"].width = 2
-    ws.column_dimensions["D"].width = 70
-    _head(ws, 4, 2, "Item")
-    _head(ws, 4, 4, "Answer")
-    own = {
-        "directorate": user.directorate,
-        "sub_directorate": user.sub_directorate,
-        "org_group": user.org_group,
-    }
-    for field, label, kind in L.SIGN_FIELDS:
-        row = L.sign_row(field)
-        ws.cell(row, 2, label).alignment = WRAP
-        ws.cell(row, 2).border = BOX
-        cell = _input(ws, row, 4, locked=kind == "locked")
-        if kind == "locked":
-            cell.value = own[field]
-        if kind == "long":
-            ws.row_dimensions[row].height = 48
-        if kind == "yesno":
-            _validation(ws, _range(L.LISTS_FIXED["yes_no"], sizes["yes_no"]), f"D{row}")
-        if kind == "location":
-            _validation(ws, _range(L.LISTS_LOCATION_COL, sizes["places"]), f"D{row}")
-
-
-def _ra(ws, sizes) -> None:
-    _title(ws, "RA Questionnaire", "Head count of the Group per grade; the total is calculated.")
-    ws.column_dimensions["B"].width = 44
-    ws.column_dimensions["D"].width = 18
-    ws.column_dimensions["E"].width = 34
-    _head(ws, 4, 2, "Grade")
-    _head(ws, 4, 4, "Head count")
-    _head(ws, 4, 5, "Please specify (Others)")
-    for field, label in c.STAFF_GRADES.items():
-        row = L.RA_GRADE_ROWS[field]
-        ws.cell(row, 2, label).border = BOX
-        _input(ws, row, 4)
-    _number_rule(ws, f"D{L.RA_FIRST_ROW}:D{L.RA_TOTAL_ROW - 1}")
-    _input(ws, int(L.RA_OTHERS_NOTE[1:]), 5)
-    ws.cell(L.RA_TOTAL_ROW, 2, "Total staff").font = BOLD
-    total = _input(ws, L.RA_TOTAL_ROW, 4, locked=True)
-    total.value = f"=SUM(D{L.RA_FIRST_ROW}:D{L.RA_TOTAL_ROW - 1})"
-    total.font = BOLD
-    ws.cell(
-        L.RA_COMPLETED_ROW, 2, "Is the Business Continuity Risk Assessment of the location done?"
-    )
-    ws.cell(L.RA_COMPLETED_ROW, 2).alignment = WRAP
-    _input(ws, L.RA_COMPLETED_ROW, 4)
-    _validation(ws, _range(L.LISTS_FIXED["yes_no"], sizes["yes_no"]), f"D{L.RA_COMPLETED_ROW}")
-
-
-def _part1(ws, sizes) -> None:
-    _title(
-        ws,
-        "Part 1 - Impact assessment",
-        "One row per business function (up to 30). Cumulative financial loss in IDR, and the "
-        "regulatory / customer score (1-3) for each period.",
-    )
-    ws.column_dimensions["A"].width = 5
-    _head(ws, L.P1_HEADER_ROW, 1, "No")
-    _head(ws, L.P1_HEADER_ROW, L.P1_NAME_COL, "Business function", 38)
-    for block, title in (
-        (L.P1_LOSS_COL, "Cumulative financial loss (IDR)"),
-        (L.P1_REG_COL, "Regulatory score (1-3)"),
-        (L.P1_CUST_COL, "Customer service score (1-3)"),
-    ):
-        ws.merge_cells(
-            start_row=L.P1_HEADER_ROW - 1,
-            start_column=block,
-            end_row=L.P1_HEADER_ROW - 1,
-            end_column=block + len(c.PERIODS) - 1,
-        )
-        _head(ws, L.P1_HEADER_ROW - 1, block, title)
-        for i, period in enumerate(c.PERIODS):
-            _head(ws, L.P1_HEADER_ROW, block + i, period, 16 if block == L.P1_LOSS_COL else 9)
-    _head(ws, L.P1_HEADER_ROW, L.P1_SUGGESTED_COL, "Suggested MTD", 16)
-    for row in range(L.P1_FIRST_ROW, L.P1_LAST_ROW + 1):
-        ws.cell(row, 1, row - L.P1_FIRST_ROW + 1).border = BOX
-        for column in range(L.P1_NAME_COL, L.P1_SUGGESTED_COL + 1):
-            cell = _input(ws, row, column)
-            if L.P1_LOSS_COL <= column < L.P1_REG_COL:
-                cell.number_format = "#,##0"
-    ws.cell(L.P1_TOTAL_ROW, L.P1_NAME_COL, "Total cumulative loss").font = BOLD
-    for i in range(len(c.PERIODS)):
-        column = L.col(L.P1_LOSS_COL + i)
-        cell = _input(ws, L.P1_TOTAL_ROW, L.P1_LOSS_COL + i, locked=True)
-        cell.value = f"=SUM({column}{L.P1_FIRST_ROW}:{column}{L.P1_LAST_ROW})"
-        cell.number_format, cell.font = "#,##0", BOLD
-    first, last = L.col(L.P1_LOSS_COL), L.col(L.P1_REG_COL - 1)
-    loss_cells = f"{first}{L.P1_FIRST_ROW}:{last}{L.P1_TOTAL_ROW}"
-    red = PatternFill("solid", bgColor="FFC7CE")
-    ws.conditional_formatting.add(
-        loss_cells, CellIsRule(operator="greaterThan", formula=[str(c.LOSS_ALERT_IDR)], fill=red)
-    )
-    score_cells = (
-        f"{L.col(L.P1_REG_COL)}{L.P1_FIRST_ROW}:{L.col(L.P1_SUGGESTED_COL - 1)}{L.P1_LAST_ROW}"
-    )
-    ws.conditional_formatting.add(
-        score_cells,
-        CellIsRule(
-            operator="equal",
-            formula=[str(c.SCORE_ALERT)],
-            fill=PatternFill("solid", bgColor="FFEB9C"),
-        ),
-    )
-    _number_rule(ws, loss_cells.rsplit(":", 1)[0] + f":{last}{L.P1_LAST_ROW}", "decimal")
-    _validation(
-        ws,
-        _range(L.LISTS_FIXED["scores"], sizes["scores"]),
-        score_cells,
-    )
-    suggested = L.col(L.P1_SUGGESTED_COL)
-    _validation(
-        ws,
-        _range(L.LISTS_FIXED["suggested_mtd"], sizes["suggested_mtd"]),
-        f"{suggested}{L.P1_FIRST_ROW}:{suggested}{L.P1_LAST_ROW}",
-    )
-    ws.freeze_panes = ws.cell(L.P1_FIRST_ROW, L.P1_LOSS_COL)
-
-
-def _function_name(index: int) -> str:
-    ref = f"'{L.P1}'!B{L.P1_FIRST_ROW + index}"
-    return f'=IF({ref}="","",{ref})'
-
-
-def _part2a(ws, sizes) -> None:
-    _title(
-        ws,
-        "Part 2a - IT dependency",
-        "Four rows per business function. Pick the system by name; its RTO and RPO come from the "
-        "application master. Use Others for a system not in the list (fill its columns), or NA.",
-    )
-    cols = L.P2A_COLS
-    heads = {
-        "name": ("Business function", 34),
-        "expected_mtd": ("Expected MTD", 14),
-        "category": ("Business function category", 18),
-        "application": ("IT application system", 40),
-        "rto": ("RTO", 12),
-        "rpo": ("RPO", 10),
-        "workaround": ("Workaround available", 12),
-        "backlog_hours": ("Time to clear backlog (hours)", 14),
-        "system_usage": ("System usage", 20),
-        "gaps": (
-            "Workaround critical gaps (mandatory if RTO > MTD, no workaround and full dependency)",
-            40,
-        ),
-        "other_name": ("Others: system name", 26),
-        "other_rto": ("Others: RTO", 12),
-        "other_rpo": ("Others: RPO", 12),
-        "daat": ("DAAT (hours) - worked out by BIANCA", 18),
-    }
-    for name, (text, width) in heads.items():
-        _head(ws, L.BLOCK_FIRST_ROW - 1, cols[name], text, width)
-    ws.row_dimensions[L.BLOCK_FIRST_ROW - 1].height = 60
-    ws.column_dimensions["A"].width = 5
-    _head(ws, L.BLOCK_FIRST_ROW - 1, 1, "No")
-    app_table = f"{L.LISTS}!$A$2:$C${sizes['apps'] + 1}"
-    for index in range(c.MAX_FUNCTIONS):
-        for slot in range(c.IT_SLOTS):
-            row = L.block_row(index, slot)
-            for column in range(2, cols["daat"] + 1):
-                _input(
-                    ws,
-                    row,
-                    column,
-                    locked=column
-                    in (cols["name"], cols["category"], cols["rto"], cols["rpo"], cols["daat"]),
-                )
-            ws.cell(row, cols["rto"]).value = _lookup(row, cols["application"], app_table, 2)
-            ws.cell(row, cols["rpo"]).value = _lookup(row, cols["application"], app_table, 3)
-        top = L.block_row(index)
-        ws.cell(top, 1, index + 1)
-        ws.cell(top, cols["name"]).value = _function_name(index)
-        mtd = f"{L.col(cols['expected_mtd'])}{top}"
-        table = f"'{L.CATEGORY}'!$A$2:$B$16"
-        lookup = f"VLOOKUP({mtd},{table},2,FALSE)"
-        ws.cell(top, cols["category"]).value = f'=IF({mtd}="","",IFERROR({lookup},""))'
-    last = L.block_row(c.MAX_FUNCTIONS - 1, c.IT_SLOTS - 1)
-    span = lambda key: f"{L.col(cols[key])}{L.BLOCK_FIRST_ROW}:{L.col(cols[key])}{last}"  # noqa: E731
-    _validation(
-        ws, _range(L.LISTS_FIXED["expected_mtd"], sizes["expected_mtd"]), span("expected_mtd")
-    )
-    _validation(ws, f"{L.LISTS}!$A$2:$A${sizes['apps'] + 1}", span("application"))
-    _validation(ws, _range(L.LISTS_FIXED["yes_no"], sizes["yes_no"]), span("workaround"))
-    _validation(
-        ws, _range(L.LISTS_FIXED["system_usage"], sizes["system_usage"]), span("system_usage")
-    )
-    _number_rule(ws, span("backlog_hours"), "decimal")
-    ws.freeze_panes = ws.cell(L.BLOCK_FIRST_ROW, cols["application"])
-
-
-def _lookup(row: int, key_col: int, table: str, index: int) -> str:
-    key = f"{L.col(key_col)}{row}"
-    return f'=IF({key}="","",IFERROR(VLOOKUP({key},{table},{index},FALSE),""))'
-
-
-def _part2b(ws, sizes) -> None:
-    _title(
-        ws,
-        "Part 2b - Non-IT dependency (internal and external)",
-        "Four rows per business function: the upstream and the downstream side by side. "
-        "Write NA in the name when there is none.",
-    )
-    cols = L.P2B_COLS
-    ws.column_dimensions["A"].width = 5
-    _head(ws, L.BLOCK_FIRST_ROW - 1, 1, "No")
-    _head(ws, L.BLOCK_FIRST_ROW - 1, cols["name"], "Business function", 34)
-    _head(ws, L.BLOCK_FIRST_ROW - 1, cols["planned_capacity"], "Function planned capacity", 14)
-    labels = {
-        "name": "name",
-        "capacity": "planned capacity",
-        "mtd": "MTD",
-        "sla": "SLA",
-        "outsourced": "outsourced",
-        "material": "material",
-    }
-    for side, title in (("up", "Upstream"), ("down", "Downstream")):
-        for field, label in labels.items():
-            _head(
-                ws,
-                L.BLOCK_FIRST_ROW - 1,
-                cols[f"{side}_{field}"],
-                f"{title} {label}",
-                22 if field == "name" else 13,
-            )
-    ws.row_dimensions[L.BLOCK_FIRST_ROW - 1].height = 45
-    for index in range(c.MAX_FUNCTIONS):
-        for slot in range(c.DEPENDENCY_SLOTS):
-            row = L.block_row(index, slot)
-            for column in range(2, max(cols.values()) + 1):
-                _input(ws, row, column, locked=column == cols["name"])
-        top = L.block_row(index)
-        ws.cell(top, 1, index + 1)
-        ws.cell(top, cols["name"]).value = _function_name(index)
-    last = L.block_row(c.MAX_FUNCTIONS - 1, c.DEPENDENCY_SLOTS - 1)
-    span = lambda key: f"{L.col(cols[key])}{L.BLOCK_FIRST_ROW}:{L.col(cols[key])}{last}"  # noqa: E731
-    _validation(
-        ws, _range(L.LISTS_FIXED["percentages"], sizes["percentages"]), span("planned_capacity")
-    )
-    for side in ("up", "down"):
-        _validation(
-            ws, _range(L.LISTS_FIXED["capacity"], sizes["capacity"]), span(f"{side}_capacity")
-        )
-        _validation(
-            ws,
-            _range(L.LISTS_FIXED["dependency_mtd"], sizes["dependency_mtd"]),
-            span(f"{side}_mtd"),
-        )
-        for field in ("outsourced", "material"):
-            _validation(
-                ws, _range(L.LISTS_FIXED["yes_no"], sizes["yes_no"]), span(f"{side}_{field}")
-            )
-    ws.freeze_panes = ws.cell(L.BLOCK_FIRST_ROW, cols["planned_capacity"])
-
-
-def _one_row(ws, title: str, fields, sizes) -> None:
-    _title(ws, title, "One row per business function.")
-    cols = L.one_row_cols(fields)
-    ws.column_dimensions["A"].width = 5
-    _head(ws, L.ONE_ROW_FIRST - 1, 1, "No")
-    _head(ws, L.ONE_ROW_FIRST - 1, L.ONE_ROW_NAME_COL, "Business function", 34)
-    for name, label in fields:
-        long = name in {
-            "prioritization_strategy",
-            "outstanding_strategy",
-            "res_others",
-            "vital_record",
-            "vital_record_location",
-            "description",
-            "critical_timings",
-            "critical_activity",
-        }
-        _head(ws, L.ONE_ROW_FIRST - 1, cols[name], label, 36 if long else 16)
-    ws.row_dimensions[L.ONE_ROW_FIRST - 1].height = 32
-    for index in range(c.MAX_FUNCTIONS):
-        row = L.ONE_ROW_FIRST + index
-        ws.cell(row, 1, index + 1)
-        for column in range(L.ONE_ROW_NAME_COL, max(cols.values()) + 1):
-            _input(ws, row, column, locked=column == L.ONE_ROW_NAME_COL)
-        ws.cell(row, L.ONE_ROW_NAME_COL).value = _function_name(index)
-    last = L.ONE_ROW_FIRST + c.MAX_FUNCTIONS - 1
-    span = lambda key: f"{L.col(cols[key])}{L.ONE_ROW_FIRST}:{L.col(cols[key])}{last}"  # noqa: E731
-    for key, source in (
-        ("recovery_level", "percentages"),
-        ("alt_site_strategy", "alt_site"),
-        ("frequency", "frequency"),
-    ):
-        if key in cols:
-            _validation(ws, _range(L.LISTS_FIXED[source], sizes[source]), span(key))
-    for key in (
-        "total_staff",
-        "staff_required",
-        "seats_current",
-        "seats_required",
-        "res_pc",
-        "res_phone",
-        "res_fax",
-        "res_copier",
-    ):
-        if key in cols:
-            _number_rule(ws, span(key))
-    ws.freeze_panes = ws.cell(L.ONE_ROW_FIRST, 3)
+    rows = [list(row) for row in zip(L.META_ROWS, values, strict=True)]
+    added = _add_sheets(members, {L.META: rows})
+    workbook = etree.fromstring(members["xl/workbook.xml"])
+    for sheet in workbook.iterfind("m:sheets/m:sheet", NS):
+        if sheet.get("name") == L.META:
+            sheet.set("state", "hidden")
+    members["xl/workbook.xml"] = _full_calc_on_load(_serialise(workbook))
+    _drop_calc_chain(members)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for info in infos:
+            if info.filename in members:
+                archive.writestr(info, members[info.filename], zipfile.ZIP_DEFLATED)
+        for name in added:
+            archive.writestr(name, members[name], zipfile.ZIP_DEFLATED)
+    return out.getvalue()

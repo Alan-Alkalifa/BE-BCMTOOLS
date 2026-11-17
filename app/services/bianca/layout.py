@@ -1,181 +1,183 @@
-"""Where everything is in the BIANCA workbook.
+"""Where everything is in the BIA workbook (Template BIA Ver 2.4, `templates/bianca_bia_v2_4.xlsx`).
 
-One place, read by the template builder (template.py) and by the upload reader, so what is
-written and what is read back can't drift apart. Sheet and header texts are also what tells an
-upload is the BIANCA template, whatever the file is called.
+The template BIANCA gives out IS that workbook: its sheets, formulas, notes and drop-downs, with
+the drop-down lists refreshed from the database on every download (template.py). This module
+is the one cell map, read by the template builder and by the upload reader, so what is written
+and what is read back can't drift apart. To use a newer workbook, replace the file and check
+the cells below.
 """
 
 from __future__ import annotations
 
-from openpyxl.utils import get_column_letter as letter
+from pathlib import Path
 
 from ...models.bianca import constants as c
 
+TEMPLATE_PATH = Path(__file__).parent / "templates" / "bianca_bia_v2_4.xlsx"
 TEMPLATE_ID = "BIANCA-BIA-TEMPLATE"
-TEMPLATE_VERSION = "1.0"
+TEMPLATE_VERSION = "2.4"
 
 SIGN = "Sign Off Page"
-RA = "RA Questionnaire"
-P1 = "Part 1 Impact"
-P2A = "Part 2a IT Dependency"
-P2B = "Part 2b Non-IT Dependency"
-P3 = "Part 3 Recovery"
+RA = "RA Questionaire"  # the workbook's spelling
+P1 = "Part 1 Impact Assessment"
+P2A = "Part 2a Identify IT Dependency"
+P2B = "Pt2b Identify Non-IT Dependency"
+P3 = "Part 3 Recovery Strategies "  # with the workbook's trailing space
 P4 = "Part 4 Critical Timings"
+# The hidden list sheets the drop-downs read, refreshed from the database on download.
+OFFICES = "MST_Office Location"
+APPS = "App. Systems"
+MTD_TIME = "MST_MTD Time"
 CATEGORY = "BIA Category"
-LISTS = "Lists"
+GROUPS = "Master Group"
+FREQUENCY = "MST Frecuency"
 META = "BIANCA"
-NEEDED_SHEETS = (SIGN, RA, P1, P2A, P2B, P3, P4, CATEGORY, LISTS, META)
+NEEDED_SHEETS = (SIGN, RA, P1, P2A, P2B, P3, P4)
 
-# --- Details sheet (hidden): what marks the file as the template ---------------------------
+# --- BIANCA (hidden, added on download): what marks the file as BIANCA's template ----------
 META_ROWS = ("template", "version", "directorate", "sub directorate", "group", "generated at")
 
-# --- Sign Off Page: label in B, the answer in D --------------------------------------------
-SIGN_FIRST_ROW = 5
-SIGN_FIELDS: list[tuple[str, str, str]] = [
-    # (field, label, kind): kind is text | long | location | yesno | locked
-    ("directorate", "Directorate", "locked"),
-    ("sub_directorate", "Sub Directorate", "locked"),
-    ("org_group", "Group", "locked"),
-    ("group_description", "Group description", "long"),
-    ("main_location_id", "Main location", "location"),
-    ("main_floor", "Main location floor", "text"),
-    ("alt_location_id", "Alternate location", "location"),
-    ("alt_floor", "Alternate location floor", "text"),
-    ("recovery_strategy", "Recovery strategy", "long"),
-    ("bcm_coordinator", "BCM Coordinator name", "text"),
-    ("bcm_coordinator_nik", "BCM Coordinator NIK", "text"),
-    ("bcm_coordinator_phone", "BCM Coordinator phone", "text"),
-    ("bcm_coordinator_email", "BCM Coordinator email", "text"),
-    ("bcm_alternate", "Alternate BCM Coordinator name", "text"),
-    ("bcm_alternate_nik", "Alternate BCM Coordinator NIK", "text"),
-    ("bcm_alternate_phone", "Alternate BCM Coordinator phone", "text"),
-    ("bcm_alternate_email", "Alternate BCM Coordinator email", "text"),
-    ("ra_considers_bc", "Does the risk assessment consider business continuity?", "yesno"),
-    ("ra_tools", "Risk assessment tools (if yes)", "long"),
-    ("ra_controls_included", "Are the controls included in the risk assessment?", "yesno"),
-    (
-        "ra_justification",
-        "Justification (if neither of the two above is Yes)",
-        "long",
-    ),
-    ("loss_formula", "Part 1: how the financial loss is worked out", "long"),
-    ("justification_regulatory", "Part 1: justification of the regulatory scores", "long"),
-    ("justification_customer", "Part 1: justification of the customer scores", "long"),
-    ("justification_rto", "Part 2a: justification when an RTO reaches the Expected MTD", "long"),
-    ("justification_dependency", "Part 2b: justification of a lower capacity / longer MTD", "long"),
-]
-SIGN_LABEL_COL, SIGN_VALUE_COL = "B", "D"
-
-
-def sign_row(field: str) -> int:
-    names = [name for name, _, _ in SIGN_FIELDS]
-    return SIGN_FIRST_ROW + names.index(field)
-
-
-# --- RA Questionnaire: head count per grade in D, total in D10 (=SUM) ----------------------
-RA_FIRST_ROW = 5
-RA_GRADE_ROWS = {name: RA_FIRST_ROW + i for i, name in enumerate(c.STAFF_GRADES)}
-RA_OTHERS_NOTE = "E9"
-RA_TOTAL_ROW = RA_FIRST_ROW + len(c.STAFF_GRADES)
-RA_COMPLETED_ROW = RA_TOTAL_ROW + 1
-RA_VALUE_COL = "D"
-
-# --- Part 1: one row per function ----------------------------------------------------------
-P1_HEADER_ROW = 8
-P1_FIRST_ROW = 9
-P1_LAST_ROW = P1_FIRST_ROW + c.MAX_FUNCTIONS - 1
-P1_TOTAL_ROW = P1_LAST_ROW + 1
-P1_NAME_COL = 2
-P1_LOSS_COL = 3  # C:J
-P1_REG_COL = P1_LOSS_COL + len(c.PERIODS)  # K:R
-P1_CUST_COL = P1_REG_COL + len(c.PERIODS)  # S:Z
-P1_SUGGESTED_COL = P1_CUST_COL + len(c.PERIODS)  # AA
-
-# --- Part 2a / 2b: four rows per function --------------------------------------------------
-BLOCK_FIRST_ROW = 8
-
-
-def block_row(index: int, slot: int = 0) -> int:
-    """Sheet row of function `index` (0-based), slot `slot` (0-based) in Part 2a / 2b."""
-    return BLOCK_FIRST_ROW + index * c.IT_SLOTS + slot
-
-
-P2A_COLS = {
-    "name": 2,  # formula: the function's name
-    "expected_mtd": 3,
-    "category": 4,  # formula: VLOOKUP
-    "application": 5,  # "Name (CODE)", "Others" or "NA"
-    "rto": 6,  # formula: the master's
-    "rpo": 7,  # formula: the master's
-    "workaround": 8,
-    "backlog_hours": 9,
-    "system_usage": 10,
-    "gaps": 11,
-    "other_name": 12,
-    "other_rto": 13,
-    "other_rpo": 14,
-    "daat": 15,  # worked out by BIANCA after the upload
+# --- Sign Off Page ---------------------------------------------------------------------------
+# The organisation: written on download (and read when the file has no BIANCA sheet).
+ORG_CELLS = {"directorate": "D7", "sub_directorate": "D8", "org_group": "G8"}
+# field -> (cell, kind): text | long | location | yesno
+SIGN_CELLS: dict[str, tuple[str, str]] = {
+    "group_description": ("D10", "long"),
+    "main_location_id": ("G12", "location"),
+    "main_floor": ("G13", "text"),
+    "alt_location_id": ("G17", "location"),
+    "alt_floor": ("G18", "text"),
+    "recovery_strategy": ("D20", "long"),
+    "bcm_coordinator": ("D22", "text"),
+    "bcm_coordinator_phone": ("G21", "text"),
+    "bcm_coordinator_nik": ("D23", "text"),
+    "bcm_coordinator_email": ("G23", "text"),
+    "bcm_alternate": ("D24", "text"),
+    "bcm_alternate_phone": ("G24", "text"),
+    "bcm_alternate_nik": ("D25", "text"),
+    "bcm_alternate_email": ("G25", "text"),
+    "ra_considers_bc": ("G26", "yesno"),
+    "ra_tools": ("G28", "long"),
+    "ra_controls_included": ("G29", "yesno"),
+    "ra_justification": ("G31", "long"),
 }
-P2B_COLS = {
-    "name": 2,
-    "planned_capacity": 3,
-    **{
-        f"{side}_{field}": 4 + 6 * s + f
-        for s, side in enumerate(("up", "down"))
-        for f, field in enumerate(("name", "capacity", "mtd", "sla", "outsourced", "material"))
-    },
+# The workbook has one building box per location; BIANCA adds the floor in the box below it.
+FLOOR_CELLS = ("G13", "G18")
+BUILDING_CELLS = ("G12", "G17")
+FLOOR_LABEL = "Nama Gedung (kotak oranye) dan Lantai (kotak di bawahnya)"
+FLOOR_LABEL_CELLS = ("G11", "G16")
+YES_NO_CELLS = ("G26", "G29")
+
+# --- RA Questionaire: head count per grade in E (E13 is the "Non-executive" heading) ----------
+RA_GRADE_CELLS = {
+    "staff_senior": "E10",
+    "staff_middle": "E11",
+    "staff_manager": "E12",
+    "staff_non_staff": "E14",
+    "staff_others": "E15",
+}
+RA_COMPLETED_CELL = "G17"
+# "Others (Please Specify)": the workbook has no box for who the others are, so the label cell
+# is overwritten with them (anything but the label itself is read as the note).
+RA_OTHERS_NOTE_CELL = "D15"
+RA_OTHERS_LABEL = "Others (Please Specify)"
+
+# --- Part 1: two rows per function (A: loss and regulatory score, B: customer score) --------
+P1_FIRST_ROW = 10
+P1_NAME_COL = "C"
+P1_LOSS_COLS = tuple("DEFGHIJK")
+P1_SCORE_COLS = tuple("MNOPQRST")
+P1_SUGGESTED_COL = "U"
+NOTE_CELLS = {
+    "loss_formula": (P1, "B73"),
+    "justification_regulatory": (P1, "L73"),
+    "justification_customer": (P1, "L75"),
+    "justification_rto": (P2A, "B132"),
+    "justification_dependency": (P2B, "B131"),
 }
 
-# --- Part 3 and Part 4: one row per function ------------------------------------------------
-ONE_ROW_FIRST = 8
-P3_FIELDS = [
-    ("total_staff", "Total staff"),
-    ("staff_required", "Staff required"),
-    ("recovery_level", "Recovery level"),
-    ("prioritization_strategy", "Prioritization strategy"),
-    ("outstanding_strategy", "Outstanding strategy"),
-    ("alt_site_strategy", "Alternate site strategy"),
-    ("seats_current", "Current seats"),
-    ("seats_required", "Seats required"),
-    ("res_pc", "PC"),
-    ("res_phone", "Phone"),
-    ("res_fax", "Fax"),
-    ("res_copier", "Copier"),
-    ("res_others", "Other resources"),
-    ("vital_record", "Vital records"),
-    ("vital_record_location", "Vital records location"),
-]
-P4_FIELDS = [
-    ("description", "Function description"),
-    ("frequency", "Frequency"),
-    ("critical_timings", "Critical timings"),
-    ("critical_activity", "Critical activity"),
-]
-ONE_ROW_NAME_COL = 2
-ONE_ROW_FIRST_FIELD_COL = 3
+
+def p1_row(index: int) -> int:
+    """Part 1, row A of function `index` (0-based); row B is the next."""
+    return P1_FIRST_ROW + 2 * index
 
 
-def one_row_cols(fields) -> dict[str, int]:
-    return {name: ONE_ROW_FIRST_FIELD_COL + i for i, (name, _) in enumerate(fields)}
-
-
-def col(number: int) -> str:
-    return letter(number)
-
-
-# --- Lists sheet: the drop-down sources (applications and locations come from the DB) --------
-LISTS_APP_COLS = ("A", "B", "C")  # label, RTO, RPO
-LISTS_LOCATION_COL = "E"
-LISTS_FIXED = {  # name -> column; the values are written from row 2
-    "yes_no": "G",
-    "suggested_mtd": "H",
-    "expected_mtd": "I",
-    "dependency_mtd": "J",
-    "percentages": "K",
-    "capacity": "L",
+# --- Part 2a and Part 2b: four rows per function -------------------------------------------
+P2A_FIRST_ROW = 10
+P2B_FIRST_ROW = 9
+P2A_EXPECTED_COL = "E"
+# A row is either a system of the list (G..N) or one typed under Others (O..V).
+P2A_LISTED = {
+    "application": "G",
+    "workaround": "J",
+    "backlog_hours": "K",
     "system_usage": "M",
-    "alt_site": "N",
-    "frequency": "O",
-    "scores": "P",
+    "gaps": "N",
 }
-SYSTEM_OTHERS, SYSTEM_NA = "Others", "NA"
+P2A_OTHERS = {
+    "application_name": "O",
+    "rto": "P",
+    "rpo": "Q",
+    "workaround": "R",
+    "backlog_hours": "S",
+    "system_usage": "U",
+    "gaps": "V",
+}
+P2B_CAPACITY_COL = "D"
+P2B_COLS = {
+    f"{side}_{field}": column
+    for side, columns in (("up", "FGHIJK"), ("down", "LMNOPQ"))
+    for field, column in zip(
+        ("name", "capacity", "mtd", "sla", "outsourced", "material"), columns, strict=True
+    )
+}
+
+
+def p2a_row(index: int, slot: int = 0) -> int:
+    return P2A_FIRST_ROW + index * c.IT_SLOTS + slot
+
+
+def p2b_row(index: int, slot: int = 0) -> int:
+    return P2B_FIRST_ROW + index * c.DEPENDENCY_SLOTS + slot
+
+
+# --- Part 3 and Part 4: one row per function -----------------------------------------------
+P3_FIRST_ROW = 10
+P3_COLS = {
+    "total_staff": "G",
+    "staff_required": "H",
+    "recovery_level": "I",
+    "prioritization_strategy": "J",
+    "outstanding_strategy": "K",
+    "alt_site_strategy": "L",
+    "seats_current": "M",
+    "seats_required": "N",
+    "res_pc": "O",
+    "res_phone": "P",
+    "res_fax": "Q",
+    "res_copier": "R",
+    "res_others": "S",
+    "vital_record": "T",
+    "vital_record_location": "U",
+}
+P4_FIRST_ROW = 8
+P4_COLS = {
+    "description": "D",
+    "frequency": "E",
+    "critical_timings": "F",
+    "critical_activity": "G",
+}
+
+# --- The list sheets refreshed on download -------------------------------------------------
+# MST_Office Location: from row 4, B no, C "Name (CODE)", D address, E kind, F remarks.
+OFFICES_FIRST_ROW = 4
+# App. Systems: from row 6 (NA first), B "Name (CODE)", C name, D category, E RTO, F RPO.
+APPS_FIRST_ROW = 6
+SYSTEM_NA = "NA"
+# MST_MTD Time: from row 4, D the Expected MTD choices (IT), E the upstream / downstream ones.
+MTD_FIRST_ROW = 4
+MTD_IT_COL, MTD_NON_IT_COL = "D", "E"
+# BIA Category: from row 3, B the MTD, C its category.
+CATEGORY_FIRST_ROW = 3
+# Master Group: from row 2, A the groups (upstream / downstream names).
+GROUPS_FIRST_ROW = 2

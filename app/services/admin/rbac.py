@@ -69,9 +69,15 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "location.master": (
         "location",
-        "See Administration > Master building: every building and branch (adding and editing"
+        "See Master data > Master building: every building and branch (adding and editing"
         " need RA edit rights)",
     ),
+    "masterdata.access": (
+        "masterdata",
+        "See Administration > Master data and read its masters (Master MTD; Master building"
+        " also needs location.master)",
+    ),
+    "master.mtd.manage": ("masterdata", "Add and change the MTD choices of BIANCA (Master MTD)"),
     "ra.access": (
         "ra",
         "RA (head office): see its menus; open its assessments and its buildings; sign off when"
@@ -203,6 +209,12 @@ BIANCA_GRANTS: dict[str, tuple[str, ...]] = {
     "viewer": ("bianca.access",),
 }
 
+# Master data (Administration > Master data). The migration that adds it gives
+# masterdata.access to every role holding location.master, and master.mtd.manage to bcm_admin.
+MASTERDATA_GRANTS: dict[str, tuple[str, ...]] = {
+    "bcm_admin": ("masterdata.access", "master.mtd.manage"),
+}
+
 DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ADMINISTRATOR: (
         "Administrator",
@@ -230,6 +242,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.migrate",
             *RA_GRANTS["bcm_admin"],
             *BIANCA_GRANTS["bcm_admin"],
+            *MASTERDATA_GRANTS["bcm_admin"],
         ),
         False,
     ),
@@ -454,15 +467,16 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         50,
         "admin.audit.view",
     ),
-    # The master of buildings and branches (for now the Buildings register, in Administration).
+    # Master data: one page listing the masters (Master MTD, Master building, ...), each at
+    # /masterdata/<master>. Master building used to be its own item (/admin/buildings).
     (
-        "admin.buildings",
-        "Master building",
-        "i-lucide-building",
-        "/admin/buildings",
+        "admin.masterdata",
+        "Master data",
+        "i-lucide-database",
+        "/masterdata",
         "admin",
         45,
-        "location.master",
+        "masterdata.access",
     ),
     (
         "admin.applications",

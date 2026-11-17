@@ -12,6 +12,7 @@ from .bianca import (
     BiancaDependency,
     BiancaFunction,
     BiancaItDependency,
+    BiancaMtd,
     BiancaSignoff,
 )
 from .ra import (
@@ -78,6 +79,7 @@ __all__ = [
     "BiancaDependency",
     "BiancaFunction",
     "BiancaItDependency",
+    "BiancaMtd",
     "BiancaSignoff",
     "RaAccessRule",
     "RaAssessment",
