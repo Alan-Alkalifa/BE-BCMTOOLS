@@ -292,3 +292,82 @@ def test_the_upload_reads_the_dr_answers_and_never_the_outcome():
         "dr_accepted_by": "Desy",
     }
     assert _dr_answers({DR_LABELS["dr_alt_process"]: "maybe"}) == {}
+
+
+# --- flask scca seed-dr -------------------------------------------------------------------------
+
+
+def seed_dr(app, *args):
+    result = app.test_cli_runner().invoke(args=["scca", "seed-dr", *args])
+    assert result.exit_code == 0, result.output
+    return result.output
+
+
+def stored(code=None):
+    from sqlalchemy import select
+
+    from app.models import SccaFormulaVersion
+
+    query = select(SccaFormulaVersion).where(SccaFormulaVersion.status != "retired")
+    rows = list(db.session.scalars(query.order_by(SccaFormulaVersion.id)))
+    return rows if code is None else next(row for row in rows if row.code == code)
+
+
+def test_seed_dr_fills_a_version_without_a_configuration(app, signed_in):
+    row = stored()[0]
+    row.dr_config = None
+    db.session.commit()
+
+    assert "filled" in seed_dr(app)
+    db.session.expire_all()
+    saved = stored(row.code).dr_config
+    assert saved["catalogue"] == dr.clean(dr.defaults())["catalogue"]
+    assert set(saved["characteristics"]) == {
+        "Critical",
+        "Very Important",
+        "Important",
+        "Necessary",
+        "Other",
+    }
+    assert [r["suggested_dr"] for r in saved["catalogue"]] == [
+        "Platinum",
+        "Gold",
+        "Silver (1)",
+        "Silver (2)",
+        "Bronze",
+    ]
+
+
+def test_seed_dr_keeps_what_was_saved_and_repeating_changes_nothing(app, signed_in):
+    row = stored()[0]
+    custom = dr.clean(dr.defaults())
+    custom["settings"]["rto_gap_pct"] = 55
+    custom["characteristics"].pop("Other")
+    row.dr_config = custom
+    db.session.commit()
+
+    assert "filled" in seed_dr(app, "--version", row.code)
+    db.session.expire_all()
+    saved = stored(row.code).dr_config
+    assert saved["settings"]["rto_gap_pct"] == 55
+    assert "Other" in saved["characteristics"]
+
+    assert "already complete" in seed_dr(app, "--version", row.code)
+
+
+def test_seed_dr_reset_replaces_the_saved_configuration(app, signed_in):
+    row = stored()[0]
+    custom = dr.clean(dr.defaults())
+    custom["settings"]["rto_gap_pct"] = 55
+    row.dr_config = custom
+    db.session.commit()
+
+    assert "reset to the standard" in seed_dr(app, "--version", row.code, "--reset")
+    db.session.expire_all()
+    assert stored(row.code).dr_config["settings"]["rto_gap_pct"] == 70
+
+
+def test_seed_dr_names_an_unknown_version(app, signed_in):
+    result = app.test_cli_runner().invoke(args=["scca", "seed-dr", "--version", "NOPE"])
+    assert result.exit_code != 0
+    assert "NOPE" in result.output

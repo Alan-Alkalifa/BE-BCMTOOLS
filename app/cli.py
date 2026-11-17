@@ -320,6 +320,53 @@ def scca_reset_demo():
     click.echo(f"Removed {removed['sccas']} demo SCCAs and {removed['applications']} applications.")
 
 
+@scca_group.command(
+    "seed-dr",
+    help="Write the DR decision configuration of the standard (H.03.P.02.01 08.2026, Lampiran "
+    "8-10: settings, DR type catalogue, system characteristics) into SCCA formula versions. "
+    "Fills what is missing and is safe to repeat; --reset replaces what is saved. "
+    "Not in production: there, edit it in Administration > SCCA configuration > DR decision.",
+)
+@click.option(
+    "--version",
+    "codes",
+    multiple=True,
+    help="Formula version code (repeatable). Default: every version that is not retired.",
+)
+@click.option("--reset", is_flag=True, help="Replace the saved configuration with the standard.")
+def scca_seed_dr(codes: tuple[str, ...], reset: bool):
+    from sqlalchemy import select
+
+    from .models import SccaFormulaVersion
+    from .services.scca import config as scca_config
+    from .services.scca import dr
+
+    _refuse_in_production(
+        "Not in production: edit the DR decision in Administration > SCCA configuration."
+    )
+    query = select(SccaFormulaVersion).order_by(SccaFormulaVersion.id)
+    query = (
+        query.where(SccaFormulaVersion.code.in_(codes))
+        if codes
+        else query.where(SccaFormulaVersion.status != "retired")
+    )
+    versions = list(db.session.scalars(query))
+    missing = sorted(set(codes) - {v.code for v in versions})
+    if missing:
+        raise click.ClickException(f"No formula version {', '.join(missing)}.")
+    if not versions:
+        raise click.ClickException("There is no formula version to seed.")
+    result = dr.seed(
+        versions,
+        lambda v: scca_config.for_version(v).codes("category", active_only=False),
+        reset=reset,
+    )
+    db.session.commit()
+    scca_config.forget()
+    for code, what in result:
+        click.echo(f"{code}: {what}")
+
+
 @click.group("ra", help="RA reminders, escalation and renewal notices.")
 def ra_group():
     pass
