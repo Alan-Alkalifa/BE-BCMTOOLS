@@ -116,7 +116,7 @@ def texts(version: RaFormulaVersion) -> dict[str, str | None]:
 DEFAULT_MODES = {"prepared_by": "lic", "reviewed_by": "licom"}
 # The extra step of an RA on a new building waiting for approval: before the workbook's steps,
 # signed by BCM's default signer (or whoever the assessor picks). Not on the Excel report.
-PENDING_STEP = ("Building Approved by BCM Administrator", "Building Approver")
+PENDING_STEP = ("Building approved by BCM Administrator", "Building Approver")
 
 
 @dataclass(frozen=True)

@@ -691,3 +691,38 @@ def raise_if_invalid(data: dict, categories: list[str]) -> None:
     errors = validate_config(data, categories)
     if errors:
         raise ValidationFailed(errors)
+
+
+# --- seeding (operators, not the admin screen) ---------------------------------------------------
+
+
+def complete(saved: dict | None) -> dict:
+    """What a version saved, with every missing part filled from the standard: settings keys,
+    an empty catalogue, and each category's characteristics. Nothing saved is overwritten."""
+    saved = saved or {}
+    base = defaults()
+    settings = {**base["settings"], **{k: v for k, v in (saved.get("settings") or {}).items()}}
+    catalogue = saved.get("catalogue") or base["catalogue"]
+    characteristics = copy.deepcopy(base["characteristics"])
+    for category, values in (saved.get("characteristics") or {}).items():
+        characteristics[category] = {**characteristics.get(category, {}), **(values or {})}
+    return {"settings": settings, "catalogue": catalogue, "characteristics": characteristics}
+
+
+def seed(versions, categories_of, *, reset: bool = False) -> list[tuple[str, str]]:
+    """Write the standard's DR decision configuration (Lampiran 8-10) into `versions`.
+
+    `reset` replaces whatever a version saved; otherwise only the missing parts are filled, so
+    running it again changes nothing. `categories_of(version)` lists the version's category
+    codes, for the same validation the admin screen applies. Returns (version code, what
+    happened) pairs; the caller commits."""
+    done = []
+    for version in versions:
+        after = clean(defaults() if reset else complete(version.dr_config))
+        raise_if_invalid(after, categories_of(version))
+        if version.dr_config == after:
+            done.append((version.code, "already complete"))
+            continue
+        version.dr_config = after
+        done.append((version.code, "reset to the standard" if reset else "filled"))
+    return done

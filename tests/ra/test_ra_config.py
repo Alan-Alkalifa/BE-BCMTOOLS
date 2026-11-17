@@ -106,7 +106,7 @@ def test_formula_carries_the_texts_and_role_titles(ra):
     assert data["signoff_steps"][0] == {
         "code": "building_approval",
         "role": "building_approval",
-        "label": "Building Approved by BCM Administrator",
+        "label": "Building approved by BCM Administrator",
         "title": "Building Approver",
         "mandatory": True,
         "signer_mode": "default",

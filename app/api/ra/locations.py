@@ -18,7 +18,7 @@ from ...schemas.ra import (
     RecoveryTeamIn,
     RejectIn,
 )
-from ...services.ra import locations, regions, scope
+from ...services.ra import air_quality, dibi, locations, outbreaks, regions, scope
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE, APPROVE, LOCATION_READ
 from .. import api_bp
 from .common import (
@@ -166,6 +166,22 @@ def ra_create_location():
 @require_permission(*LOCATION_READ)
 def ra_get_location(location_id: int):
     return jsonify(location_detail(get_location(location_id, "location")))
+
+
+@api_bp.get("/ra/locations/<int:location_id>/past-disasters")
+@require_permission(*LOCATION_READ)
+def ra_location_past_disasters(location_id: int):
+    """The disasters BNPB's DIBI recorded in the building's regency over the window, per RA
+    hazard, with the suggested Historical of occurrence rating (services/ra/dibi.py), and the
+    same from WHO's outbreak news (outbreaks) and OpenAQ's air quality (air)."""
+    location = get_location(location_id, "location")
+    return jsonify(
+        {
+            **dibi.history(location),
+            "outbreaks": outbreaks.view(),
+            "air": air_quality.view(location),
+        }
+    )
 
 
 @api_bp.put("/ra/locations/<int:location_id>")

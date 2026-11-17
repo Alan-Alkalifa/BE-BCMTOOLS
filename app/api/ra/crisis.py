@@ -25,7 +25,16 @@ from ...schemas.ra import (
     PlaybookIn,
     RejectIn,
 )
-from ...services.ra import admin_config, assessments, bmkg, crisis, playbook, scope
+from ...services.ra import (
+    admin_config,
+    air_quality,
+    assessments,
+    bmkg,
+    crisis,
+    outbreaks,
+    playbook,
+    scope,
+)
 from ...services.ra.access import (
     ANY_DECLARE,
     ANY_MANAGE,
@@ -304,6 +313,24 @@ def ra_earthquakes():
         # The earthquake hazard's type (a disaster by default) decides who may declare from it.
         can_declare=_may_declare(crisis.type_of(bmkg.earthquake_hazard_code())),
     )
+
+
+@api_bp.get("/ra/outbreaks")
+@require_permission(*LOCATION_READ)
+def ra_outbreaks():
+    """WHO's latest Disease Outbreak News about the country, newest first, for the building
+    map's WHO tab (services/ra/outbreaks.py). WHO is credited as the source."""
+    return jsonify(outbreaks.report())
+
+
+@api_bp.get("/ra/air-quality")
+@require_permission(*LOCATION_READ)
+def ra_air_quality():
+    """Each pinned place's latest PM2.5 at its nearest OpenAQ station, the worst first, with its
+    ISPU band, for the building map's OpenAQ tab (services/ra/air_quality.py). The places come
+    with the map, so only their ids are sent."""
+    places = crisis.pinned_locations(include_inactive=True)
+    return jsonify(air_quality.report(places))
 
 
 def _type_arg() -> str | None:

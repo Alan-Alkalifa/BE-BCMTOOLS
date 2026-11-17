@@ -8,6 +8,7 @@ from .auth.passwords import PasswordHistory, PasswordResetToken
 from .auth.user import User
 from .ra import (
     RaAccessRule,
+    RaAirQuality,
     RaAssessment,
     RaAttachment,
     RaCallTreeEntry,
@@ -27,6 +28,8 @@ from .ra import (
     RaNetworkUnit,
     RaNotice,
     RaOccupantUnit,
+    RaOutbreakNews,
+    RaPastDisaster,
     RaPlaybook,
     RaPlaybookStep,
     RaRating,
@@ -67,6 +70,7 @@ from .scca import (
 __all__ = [
     "Application",
     "RaAccessRule",
+    "RaAirQuality",
     "RaAssessment",
     "RaAttachment",
     "RaCallTreeEntry",
@@ -75,6 +79,8 @@ __all__ = [
     "RaCrisisUpdate",
     "RaDiagram",
     "RaEarthquake",
+    "RaOutbreakNews",
+    "RaPastDisaster",
     "RaDivision",
     "RaNetworkUnit",
     "RaFormulaVersion",
