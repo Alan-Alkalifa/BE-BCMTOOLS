@@ -3556,6 +3556,33 @@ paths:
         "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/scca-config/versions/{code}/dr:
+    put:
+      tags: [Administration]
+      summary: DR decision of the draft
+      description: "The DR decision tab (Standard H.03.P.02.01 08.2026, Lampiran 8-10): `settings` (mandatory categories, MTD threshold, question and outcome texts, RTO gap %, band edge, acceptance mode, legacy mode), the DR type `catalogue` (MTD bands from 0, no gap or overlap, the last open-ended) and the system `characteristics` per category. Any part may be sent; the merged result is checked. Needs `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { settings: { type: object }, catalogue: { type: array, items: { type: object } }, characteristics: { type: object } } }
+      responses:
+        "200":
+          description: The version, with `dr` (settings, catalogue, characteristics).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/scca-config/versions/{code}/notes:
     put:
       tags: [Administration]
@@ -7396,6 +7423,12 @@ components:
         override_category: { allOf: [{ $ref: "#/components/schemas/SccaCategory" }], nullable: true }
         justification: { type: string, nullable: true, description: "Justification, process workaround or remarks. Required for an upgrade or downgrade." }
         cim_ref_no: { type: string, nullable: true, description: "CIM / MKK / RA reference. Required for an upgrade or downgrade." }
+        dr_alt_process: { type: boolean, nullable: true, description: "DR Decision Tree: an alternate business process exists. Asked only for categories where DR is not mandatory (draft only)." }
+        dr_alt_process_note: { type: string, nullable: true, description: "Describes the alternate process (required when yes)." }
+        dr_business_accepts: { type: boolean, nullable: true, description: "DR Decision Tree: the business accepts running without DR (asked when no alternate process)." }
+        dr_accept_note: { type: string, nullable: true, description: "Justification of the acceptance (required when yes)." }
+        dr_accepted_by: { type: string, nullable: true, description: "The business owner who accepted." }
+        dr_decision: { type: object, nullable: true, readOnly: true, description: "The DR decision the server works out: `status` (no_category, needs_answer, complete), `outcome` (proposed, not_required), `reason`, `mtd_h`, `suggested` (the catalogue row) and `characteristics` (Lampiran 8 texts). Live on a draft, the stored copy once submitted; null on a final SCCA from before the DR decision (\"Not assessed\")." }
         recovery_values:
           type: array
           items: { $ref: "#/components/schemas/SccaRecoveryValue" }

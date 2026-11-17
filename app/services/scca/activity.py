@@ -21,6 +21,7 @@ from ..admin import audit
 # Columns that the app works out itself or that track the workflow: not "edits".
 IGNORED_COLUMNS = {
     "id",
+    "dr_decision",
     "formula_version_id",
     "ref_no",
     "created_by_id",
@@ -52,6 +53,16 @@ SECTION_OF = {
     "interdependencies": "interdependencies",
     "recovery_values": "recovery",
     "customer_facing": "recovery",
+    **dict.fromkeys(
+        (
+            "dr_alt_process",
+            "dr_alt_process_note",
+            "dr_business_accepts",
+            "dr_accept_note",
+            "dr_accepted_by",
+        ),
+        "recovery",
+    ),
     **dict.fromkeys(RESULT_FIELDS, "result"),
 }
 SECTION_ORDER = ("details", "rating", "interdependencies", "recovery", "result")

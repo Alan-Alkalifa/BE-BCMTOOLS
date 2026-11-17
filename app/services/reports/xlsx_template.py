@@ -11,7 +11,7 @@ from __future__ import annotations
 import io
 import re
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from functools import cached_property
 from posixpath import join, normpath
@@ -25,6 +25,7 @@ from openpyxl.utils.cell import (
 )
 
 from .formula_engine import CellKey, ExcelError, Workbook, normalise_ref
+from .xlsx_styled import StyledSheet, add_styled_sheet
 
 NS = {
     "m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
@@ -109,12 +110,14 @@ class XlsxTemplate:
         self,
         inputs: Mapping[CellKey, object],
         extra_sheets: Mapping[str, list[list[object]]] | None = None,
+        styled_sheets: Sequence[StyledSheet] = (),
     ) -> bytes:
         """Return a copy of the workbook with `inputs` written and all formulas re-cached.
 
         A value of None clears the cell (its style stays). Writing to a formula cell
         replaces the formula with the value. `extra_sheets` appends plain sheets after the
-        template's (name -> rows of values), for data the template has no cell for.
+        template's (name -> rows of values), for data the template has no cell for;
+        `styled_sheets` adds designed sheets, each in front of the sheet it names.
         """
         inputs = {(sheet, normalise_ref(ref)): value for (sheet, ref), value in inputs.items()}
         for sheet, _ref in inputs:
@@ -148,6 +151,8 @@ class XlsxTemplate:
         _drop_calc_chain(members)
         members["xl/workbook.xml"] = _full_calc_on_load(members["xl/workbook.xml"])
         added = _add_sheets(members, extra_sheets or {})
+        for sheet in styled_sheets:
+            added.append(add_styled_sheet(members, sheet, clean_text))
 
         out = io.BytesIO()
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:

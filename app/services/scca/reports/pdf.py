@@ -296,11 +296,13 @@ def _interdependency_section(data: ReportData) -> list:
         Paragraph(notes, SMALL),
         Spacer(0, 6),
     ]
-    widths = [24, 120, 70, 52, 40, 46, 60, 60, 175]
+    widths = [22, 100, 52, 64, 58, 38, 40, 44, 52, 52, 140]
     widths.append(WIDTH - sum(widths))
     head = [
         "No.",
         "Application Name",
+        "Application Code",
+        "SCCA Ref",
         "System Criticality Category",
         "RTO (hours)",
         "RPO",
@@ -332,16 +334,18 @@ def _interdependency_section(data: ReportData) -> list:
     )
     for title, items in blocks:
         index = len(rows)
-        rows.append([_p(title, BOLD)] + [""] * 9)
+        rows.append([_p(title, BOLD)] + [""] * 11)
         style += [("SPAN", (0, index), (-1, index)), ("BACKGROUND", (0, index), (-1, index), LIGHT)]
         if not items:
-            rows.append([_p("—", CENTER)] + [_p("No systems recorded.", SMALL)] + [""] * 8)
+            rows.append([_p("—", CENTER)] + [_p("No systems recorded.", SMALL)] + [""] * 10)
             style.append(("SPAN", (1, len(rows) - 1), (-1, len(rows) - 1)))
         for number, item in enumerate(items, start=1):
             rows.append(
                 [
                     _p(number, CENTER),
-                    _p(item["system_name"]),
+                    _p(item["name"]),
+                    _p(item["code"] or "—"),
+                    _p(_scca_ref(item)),
                     _p(item["criticality_category"]),
                     _p(hours_text(item["rto"])),
                     _p(item["rpo"]),
@@ -359,6 +363,13 @@ def _interdependency_section(data: ReportData) -> list:
 
 
 # --- SCC_Result ------------------------------------------------------------------------------
+
+
+def _scca_ref(item: dict) -> str:
+    if not item["scca_ref"]:
+        return "—"
+    when = f"\nFinal {item['scca_final_date']}" if item["scca_final_date"] else ""
+    return f"{item['scca_ref']}{when}"
 
 
 def _gap_section(data: ReportData) -> list:
@@ -797,7 +808,51 @@ def _recovery_tables(data: ReportData, width: float) -> list:
     flow: list = []
     for block in blocks:
         flow += [block, Spacer(0, 3)]
+    flow += _dr_block(data, width)
     return flow
+
+
+def _dr_block(data: ReportData, width: float) -> list:
+    """The DR decision under the recovery tables: outcome, answers, the suggested DR (Lampiran
+    10) and the information of the category (Lampiran 8)."""
+    dr = data.dr
+    if not dr:
+        return []
+    first = 0.38 * width
+    grid = [
+        ("GRID", (0, 0), (-1, -1), 0.4, GRID),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 2),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+        ("TOPPADDING", (0, 0), (-1, -1), 1),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
+    ]
+    title = "DR Decision" + (f" · {dr['category']}" if dr["category"] else "")
+    rows: list = [[_p(title, BAND_TEXT), ""]]
+    style = [("SPAN", (0, 0), (-1, 0)), ("BACKGROUND", (0, 0), (-1, 0), NAVY)]
+    if dr["note"]:
+        rows.append([_p(dr["note"], SMALL), ""])
+        style.append(("SPAN", (0, len(rows) - 1), (-1, len(rows) - 1)))
+    if dr["mtd"]:
+        rows.append([_p("MTD (Lampiran 8)", TINY_HEAD), _p(dr["mtd"])])
+    if dr["outcome"]:
+        rows.append([_p("Outcome", TINY_HEAD), Paragraph(f"<b>{escape(dr['outcome'])}</b>", TEXT)])
+        rows.append([_p("Reason", TINY_HEAD), _p(dr["reason"], SMALL)])
+    for label, value in dr["answers"]:
+        rows.append([_p(label, TINY_HEAD), _p(value, SMALL)])
+    if dr["suggested"]:
+        index = len(rows)
+        rows.append([_p(dr["suggested_title"], BOLD), ""])
+        style += [("SPAN", (0, index), (-1, index)), ("BACKGROUND", (0, index), (-1, index), LIGHT)]
+        rows += [[_p(label, TINY_HEAD), _p(value, SMALL)] for label, value in dr["suggested"]]
+    if dr["info"]:
+        index = len(rows)
+        rows.append([_p("Information (Lampiran 8)", BOLD), ""])
+        style += [("SPAN", (0, index), (-1, index)), ("BACKGROUND", (0, index), (-1, index), LIGHT)]
+        rows += [[_p(label, TINY_HEAD), _p(value, SMALL)] for label, value in dr["info"]]
+    table = Table(rows, colWidths=[first, width - first])
+    table.setStyle(TableStyle(grid + style))
+    return [table, Spacer(0, 2), _p(dr["footnote"], SMALL)]
 
 
 def _signoff_table(data: ReportData) -> Table:
