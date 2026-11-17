@@ -185,6 +185,7 @@ def test_menu_follows_permissions(app, client):
     assert [item["code"] for item in tree] == [
         "home",
         "scca",
+        "bianca",
         "ra",
         "ra_branch",
         "locations",
@@ -196,17 +197,22 @@ def test_menu_follows_permissions(app, client):
         "/scca/approval",
     ]
     assert [child["route"] for child in tree[2]["children"]] == [
+        "/bianca/monitoring",
+        "/bianca/manage",
+        "/bianca/approval",
+    ]
+    assert [child["route"] for child in tree[3]["children"]] == [
         "/ra/monitoring",
         "/ra/manage",
         "/ra/approval",
     ]
-    assert [child["route"] for child in tree[3]["children"]] == [
+    assert [child["route"] for child in tree[4]["children"]] == [
         "/ra-branch/monitoring",
         "/ra-branch/manage",
         "/ra-branch/approval",
     ]
     # Sites: the building map, then Disaster and Incident under it, each with its Guidebook.
-    sites = tree[4]
+    sites = tree[5]
     assert sites["label"] == "Sites"
     assert [child["code"] for child in sites["children"]] == [
         "locations.map",
@@ -239,6 +245,7 @@ def test_menu_follows_permissions(app, client):
     assert [item["code"] for item in tree] == [
         "home",
         "scca",
+        "bianca",
         "ra",
         "ra_branch",
         "locations",
@@ -246,8 +253,8 @@ def test_menu_follows_permissions(app, client):
         "admin",
     ]
     # Task Management is one page, across every module.
-    assert (tree[5]["route"], tree[5]["children"]) == ("/tasks", [])
-    assert [child["code"] for child in tree[6]["children"]] == [
+    assert (tree[6]["route"], tree[6]["children"]) == ("/tasks", [])
+    assert [child["code"] for child in tree[7]["children"]] == [
         "admin.users",
         "admin.roles",
         "admin.menus",

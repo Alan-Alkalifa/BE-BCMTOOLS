@@ -1,0 +1,286 @@
+"""BIANCA: one business impact analysis (BIA) of a Group, with its business functions.
+
+The workbook's sheets map to tables like this: Sign Off Page and RA Questionnaire are the
+assessment row; Part 1 (impact), Part 3 (recovery strategies) and Part 4 (critical timings) are
+columns of the business function row; Part 2a is `bianca_it_dependencies` (four rows per
+function) and Part 2b `bianca_dependencies` (four upstream/downstream rows per function). The
+application and office-location masters are the `applications` and `ra_locations` tables.
+"""
+
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from ...extensions import db
+
+Hours = Numeric(8, 2)
+
+
+class BiancaAssessment(db.Model):
+    __tablename__ = "bianca_assessments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ref_no: Mapped[str | None] = mapped_column(String(20), unique=True)
+
+    # Section A of the Sign Off Page. The organisation is the signed-in user's at creation
+    # (users.directorate / sub_directorate / org_group), kept as a copy on the BIA.
+    directorate: Mapped[str | None] = mapped_column(String(255), index=True)
+    sub_directorate: Mapped[str | None] = mapped_column(String(255), index=True)
+    org_group: Mapped[str | None] = mapped_column(String(255), index=True)
+    group_description: Mapped[str | None] = mapped_column(Text)
+    main_location_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ra_locations.id", ondelete="RESTRICT"), index=True
+    )
+    main_floor: Mapped[str | None] = mapped_column(String(64))
+    alt_location_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ra_locations.id", ondelete="RESTRICT"), index=True
+    )
+    alt_floor: Mapped[str | None] = mapped_column(String(64))
+    recovery_strategy: Mapped[str | None] = mapped_column(Text)
+
+    bcm_coordinator: Mapped[str | None] = mapped_column(String(255))
+    bcm_coordinator_nik: Mapped[str | None] = mapped_column(String(64))
+    bcm_coordinator_phone: Mapped[str | None] = mapped_column(String(64))
+    bcm_coordinator_email: Mapped[str | None] = mapped_column(String(255))
+    bcm_alternate: Mapped[str | None] = mapped_column(String(255))
+    bcm_alternate_nik: Mapped[str | None] = mapped_column(String(64))
+    bcm_alternate_phone: Mapped[str | None] = mapped_column(String(64))
+    bcm_alternate_email: Mapped[str | None] = mapped_column(String(255))
+
+    # Risk assessment questions of the Sign Off Page.
+    ra_considers_bc: Mapped[bool | None] = mapped_column(Boolean)
+    ra_tools: Mapped[str | None] = mapped_column(Text)
+    ra_controls_included: Mapped[bool | None] = mapped_column(Boolean)
+    ra_justification: Mapped[str | None] = mapped_column(Text)
+
+    # RA Questionnaire: head count per grade (the total is worked out) and whether the
+    # location's Business Continuity Risk Assessment is done.
+    staff_senior: Mapped[int | None] = mapped_column(Integer)
+    staff_middle: Mapped[int | None] = mapped_column(Integer)
+    staff_manager: Mapped[int | None] = mapped_column(Integer)
+    staff_non_staff: Mapped[int | None] = mapped_column(Integer)
+    staff_others: Mapped[int | None] = mapped_column(Integer)
+    staff_others_note: Mapped[str | None] = mapped_column(String(255))
+    ra_completed: Mapped[bool | None] = mapped_column(Boolean)
+
+    # Notes under the tables: Part 1 formula and the two rating justifications, Part 2a's
+    # RTO justification, Part 2b's planned capacity / MTD justification.
+    loss_formula: Mapped[str | None] = mapped_column(Text)
+    justification_regulatory: Mapped[str | None] = mapped_column(Text)
+    justification_customer: Mapped[str | None] = mapped_column(Text)
+    justification_rto: Mapped[str | None] = mapped_column(Text)
+    justification_dependency: Mapped[str | None] = mapped_column(Text)
+
+    status: Mapped[str] = mapped_column(
+        String(20), default="draft", server_default="draft", index=True
+    )
+    # The sign-off role the BIA waits on while in approval.
+    pending_role: Mapped[str | None] = mapped_column(String(40))
+    # 'web' or 'excel': how the content was last entered.
+    input_method: Mapped[str] = mapped_column(String(10), default="web", server_default="web")
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    finalised_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    main_location = relationship("RaLocation", foreign_keys=[main_location_id])
+    alt_location = relationship("RaLocation", foreign_keys=[alt_location_id])
+    created_by = relationship("User", foreign_keys=[created_by_id])
+    updated_by = relationship("User", foreign_keys=[updated_by_id])
+    functions: Mapped[list["BiancaFunction"]] = relationship(
+        order_by="BiancaFunction.seq", cascade="all, delete-orphan"
+    )
+    signoffs: Mapped[list["BiancaSignoff"]] = relationship(
+        order_by="BiancaSignoff.id", cascade="all, delete-orphan"
+    )
+    events: Mapped[list["BiancaApprovalEvent"]] = relationship(
+        order_by="BiancaApprovalEvent.id", cascade="all, delete-orphan"
+    )
+
+    @property
+    def in_revision(self) -> bool:
+        """A draft an approver rejected, not resubmitted yet."""
+        return self.status == "draft" and any(row.status == "rejected" for row in self.signoffs)
+
+
+class BiancaFunction(db.Model):
+    """One business function (a row of Part 1 to Part 4; at most 30 per BIA)."""
+
+    __tablename__ = "bianca_functions"
+    __table_args__ = (UniqueConstraint("assessment_id", "seq"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("bianca_assessments.id", ondelete="CASCADE"), index=True
+    )
+    seq: Mapped[int] = mapped_column(SmallInteger)
+    name: Mapped[str] = mapped_column(String(255))
+
+    # Part 1, over the eight periods (constants.PERIODS): cumulative loss in IDR and the
+    # regulatory (A) and customer service (B) scores 1-3. Lists of eight; None = left empty.
+    loss: Mapped[list | None] = mapped_column(JSON)
+    regulatory_scores: Mapped[list | None] = mapped_column(JSON)
+    customer_scores: Mapped[list | None] = mapped_column(JSON)
+    suggested_mtd: Mapped[str | None] = mapped_column(String(16))
+
+    # Part 2a: the Expected MTD (the category is looked up from it and stored for filtering).
+    expected_mtd: Mapped[str | None] = mapped_column(String(16))
+    category: Mapped[str | None] = mapped_column(String(32), index=True)
+
+    # Part 3.
+    planned_capacity: Mapped[str | None] = mapped_column(String(8))
+    total_staff: Mapped[int | None] = mapped_column(Integer)
+    staff_required: Mapped[int | None] = mapped_column(Integer)
+    recovery_level: Mapped[str | None] = mapped_column(String(8))
+    prioritization_strategy: Mapped[str | None] = mapped_column(Text)
+    outstanding_strategy: Mapped[str | None] = mapped_column(Text)
+    alt_site_strategy: Mapped[str | None] = mapped_column(String(128))
+    seats_current: Mapped[int | None] = mapped_column(Integer)
+    seats_required: Mapped[int | None] = mapped_column(Integer)
+    res_pc: Mapped[int | None] = mapped_column(Integer)
+    res_phone: Mapped[int | None] = mapped_column(Integer)
+    res_fax: Mapped[int | None] = mapped_column(Integer)
+    res_copier: Mapped[int | None] = mapped_column(Integer)
+    res_others: Mapped[str | None] = mapped_column(Text)
+    vital_record: Mapped[str | None] = mapped_column(Text)
+    vital_record_location: Mapped[str | None] = mapped_column(Text)
+
+    # Part 4.
+    description: Mapped[str | None] = mapped_column(Text)
+    frequency: Mapped[str | None] = mapped_column(String(64))
+    critical_timings: Mapped[str | None] = mapped_column(Text)
+    critical_activity: Mapped[str | None] = mapped_column(Text)
+
+    it_dependencies: Mapped[list["BiancaItDependency"]] = relationship(
+        order_by="BiancaItDependency.seq", cascade="all, delete-orphan"
+    )
+    dependencies: Mapped[list["BiancaDependency"]] = relationship(
+        order_by="BiancaDependency.seq", cascade="all, delete-orphan"
+    )
+
+
+class BiancaItDependency(db.Model):
+    """Part 2a: an IT application system a function depends on (up to four per function)."""
+
+    __tablename__ = "bianca_it_dependencies"
+    __table_args__ = (UniqueConstraint("function_id", "seq"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    function_id: Mapped[int] = mapped_column(
+        ForeignKey("bianca_functions.id", ondelete="CASCADE"), index=True
+    )
+    seq: Mapped[int] = mapped_column(SmallInteger)
+    # From the application master; RTO and RPO are copied when it is picked, as stored here
+    # even after the master changes. Left empty for an "Others" system (the user types it).
+    application_id: Mapped[int | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="RESTRICT"), index=True
+    )
+    application_name: Mapped[str | None] = mapped_column(String(255))
+    is_other: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # The text as the master (or the user, for Others) has it, e.g. "6-12 hrs".
+    rto: Mapped[str | None] = mapped_column(String(64))
+    rpo: Mapped[str | None] = mapped_column(String(64))
+    workaround: Mapped[str | None] = mapped_column(String(3))
+    backlog_hours: Mapped[Decimal | None] = mapped_column(Hours)
+    system_usage: Mapped[str | None] = mapped_column(String(32))
+    gaps: Mapped[str | None] = mapped_column(Text)
+    # Worked out by the app (services/bianca/calculator.daat), stored so it can be listed.
+    daat_hours: Mapped[Decimal | None] = mapped_column(Hours)
+
+    application = relationship("Application")
+
+
+class BiancaDependency(db.Model):
+    """Part 2b: one row of internal/external critical dependencies, with the upstream and the
+    downstream side by side (up to four rows per function)."""
+
+    __tablename__ = "bianca_dependencies"
+    __table_args__ = (UniqueConstraint("function_id", "seq"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    function_id: Mapped[int] = mapped_column(
+        ForeignKey("bianca_functions.id", ondelete="CASCADE"), index=True
+    )
+    seq: Mapped[int] = mapped_column(SmallInteger)
+    up_name: Mapped[str | None] = mapped_column(String(255))
+    up_capacity: Mapped[str | None] = mapped_column(String(8))
+    up_mtd: Mapped[str | None] = mapped_column(String(16))
+    up_sla: Mapped[str | None] = mapped_column(String(64))
+    up_outsourced: Mapped[str | None] = mapped_column(String(3))
+    up_material: Mapped[str | None] = mapped_column(String(3))
+    down_name: Mapped[str | None] = mapped_column(String(255))
+    down_capacity: Mapped[str | None] = mapped_column(String(8))
+    down_mtd: Mapped[str | None] = mapped_column(String(16))
+    down_sla: Mapped[str | None] = mapped_column(String(64))
+    down_outsourced: Mapped[str | None] = mapped_column(String(3))
+    down_material: Mapped[str | None] = mapped_column(String(3))
+
+
+class BiancaSignoff(db.Model):
+    """One signature box of the Sign Off Page (constants.SIGNOFF_ROLES)."""
+
+    __tablename__ = "bianca_signoffs"
+    __table_args__ = (UniqueConstraint("assessment_id", "role"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("bianca_assessments.id", ondelete="CASCADE")
+    )
+    role: Mapped[str] = mapped_column(String(40))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    # Snapshot of the user's profile when picked (shown on the report).
+    name: Mapped[str | None] = mapped_column(String(255))
+    designation: Mapped[str | None] = mapped_column(String(255))
+    status: Mapped[str | None] = mapped_column(String(10))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    # The reminder clock of a pending step.
+    pending_since: Mapped[datetime | None] = mapped_column(DateTime)
+    reminders_sent: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_reminded_at: Mapped[datetime | None] = mapped_column(DateTime)
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime)
+    on_behalf_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+    user = relationship("User", foreign_keys=[user_id])
+    on_behalf_by = relationship("User", foreign_keys=[on_behalf_by_id])
+
+
+class BiancaApprovalEvent(db.Model):
+    """Approval history: submitted, approved, rejected, reassigned, nudged, finalised."""
+
+    __tablename__ = "bianca_approval_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("bianca_assessments.id", ondelete="CASCADE"), index=True
+    )
+    action: Mapped[str] = mapped_column(String(24))
+    role: Mapped[str | None] = mapped_column(String(40))
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    note: Mapped[str | None] = mapped_column(Text)
+    from_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    to_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    actor = relationship("User", foreign_keys=[actor_id])
+    from_user = relationship("User", foreign_keys=[from_user_id])
+    to_user = relationship("User", foreign_keys=[to_user_id])
