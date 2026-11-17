@@ -9,7 +9,7 @@ from ...extensions import db
 from ...models import BiancaAssessment
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn
-from ...services.bianca import assessments, lookups, submit
+from ...services.bianca import assessments, config, lookups, submit
 from ...services.bianca import calculator as calc
 from .. import api_bp
 
@@ -32,6 +32,11 @@ def _get(bia_id: int, edit: bool = False) -> BiancaAssessment:
 
 def _detail(bia: BiancaAssessment) -> dict:
     return assessments.detail(bia, current_user(), current_permissions())
+
+
+def _configuration():
+    assessment_id = request.args.get("assessment_id", type=int)
+    return config.load(_get(assessment_id)) if assessment_id else config.load()
 
 
 @api_bp.get("/bianca/assessments")
@@ -116,38 +121,44 @@ def bianca_calculate():
     """What the workbook works out from what is typed so far, without saving: the form shows it
     live (category, DAAT with its warnings, total staff, loss totals)."""
     data = _body()
+    cfg = _configuration()
+    config.validate_content(data, cfg)
     out_functions = []
     for fn in data.functions or []:
         rows = []
         for row in fn.it_dependencies:
             app = lookups.application_by_id(row.application_id)
             rto = app.rto_hours if app else row.rto
-            result = calc.daat(fn.expected_mtd, rto, row.backlog_hours)
+            result = calc.daat(fn.expected_mtd, rto, row.backlog_hours, cfg)
             rows.append(
                 {
                     "daat_hours": result.hours,
                     "warnings": result.warnings,
-                    "rto_reaches_mtd": calc.rto_reaches_mtd(fn.expected_mtd, rto),
+                    "rto_reaches_mtd": calc.rto_reaches_mtd(fn.expected_mtd, rto, cfg),
                     "gaps_required": calc.workaround_gap_required(
-                        fn.expected_mtd, rto, row.workaround, row.system_usage
+                        fn.expected_mtd, rto, row.workaround, row.system_usage, cfg
                     ),
                 }
             )
         out_functions.append(
             {
-                "category": calc.category_for(fn.expected_mtd),
+                "category": calc.category_for(fn.expected_mtd, cfg),
                 "within_suggested_mtd": calc.mtd_within_suggested(
-                    fn.expected_mtd, fn.suggested_mtd
+                    fn.expected_mtd, fn.suggested_mtd, cfg
                 ),
                 "it_dependencies": rows,
             }
         )
-    totals = calc.loss_totals([fn.loss or [] for fn in data.functions or []])
+    totals = calc.loss_totals([fn.loss or [] for fn in data.functions or []], cfg)
     return jsonify(
         functions=out_functions,
-        total_staff=calc.total_staff({name: getattr(data, name) for name in c.STAFF_GRADES}),
+        total_staff=calc.total_staff(
+            data.personnel_counts
+            if data.personnel_counts is not None
+            else {name: getattr(data, name) for name in c.STAFF_GRADES}
+        ),
         loss_totals=totals,
-        loss_alerts=[calc.loss_alert(v) for v in totals],
+        loss_alerts=[calc.loss_alert(v, cfg) for v in totals],
     )
 
 
@@ -156,26 +167,19 @@ def bianca_calculate():
 def bianca_lookups():
     """The workbook's drop-down lists. Application systems and locations are separate
     endpoints: they come from the database."""
+    cfg = _configuration()
+    payload = dict(cfg.payload)
+    payload["staff_grades"] = cfg.STAFF_GRADES
+    signer_ids = [s["user_id"] for s in cfg.SIGNOFF_STEPS]
+    if assessment_id := request.args.get("assessment_id", type=int):
+        signer_ids.extend((_get(assessment_id).signoff_users or {}).values())
     return jsonify(
-        periods=c.PERIODS,
-        suggested_mtd=c.SUGGESTED_MTD,
-        expected_mtd=[
-            {"value": value, "category": c.BF_CATEGORY_BY_MTD[value]} for value in c.EXPECTED_MTD
-        ],
-        dependency_mtd=c.DEPENDENCY_MTD,
-        percentages=c.PERCENTAGES,
-        upstream_capacity=c.UPSTREAM_CAPACITY,
-        yes_no=c.YES_NO,
-        system_usage=c.SYSTEM_USAGE,
-        alt_site_strategies=c.ALT_SITE_STRATEGIES,
-        frequencies=c.FREQUENCIES,
-        staff_grades=c.STAFF_GRADES,
-        scores=c.SCORES,
-        max_functions=c.MAX_FUNCTIONS,
-        it_slots=c.IT_SLOTS,
-        dependency_slots=c.DEPENDENCY_SLOTS,
-        loss_alert_idr=c.LOSS_ALERT_IDR,
-        signoff_roles=[{"code": r, "title": c.ROLE_TITLES[r]} for r in c.SIGNOFF_ROLES],
+        **payload,
+        personnel_grades=cfg.GRADES,
+        config_version_id=cfg.version_id,
+        config_version=cfg.code,
+        signer_profiles=config.signer_profiles(signer_ids),
+        signoff_roles=[{"code": r, "title": cfg.ROLE_TITLES[r]} for r in cfg.SIGNOFF_ROLES],
         statuses=c.STATUSES,
         organisation={
             "directorate": current_user().directorate,

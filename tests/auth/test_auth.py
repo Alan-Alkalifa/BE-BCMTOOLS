@@ -197,9 +197,7 @@ def test_menu_follows_permissions(app, client):
         "/scca/approval",
     ]
     assert [child["route"] for child in tree[2]["children"]] == [
-        "/bianca/monitoring",
         "/bianca/manage",
-        "/bianca/approval",
     ]
     assert [child["route"] for child in tree[3]["children"]] == [
         "/ra/monitoring",
@@ -265,6 +263,7 @@ def test_menu_follows_permissions(app, client):
         "admin.scca_migration",
         "admin.ra_config",
         "admin.audit",
+        "admin.bianca-config",
     ]
 
 

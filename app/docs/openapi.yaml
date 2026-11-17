@@ -77,6 +77,130 @@ tags:
     description: Users, roles and permissions, menus, email settings and the audit log. Each needs its `admin.*` permission.
 
 paths:
+  /api/admin/bianca-config/versions:
+    get:
+      tags: [BIANCA]
+      summary: List BIA configuration versions
+      description: Needs bianca.config.view. Includes parameters, saved changes, usage and publication metadata.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Configuration versions, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/BiancaConfigVersion" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [BIANCA]
+      summary: Copy the active BIA configuration to a draft
+      description: Needs bianca.config.manage. At most one draft is allowed.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      responses:
+        "201":
+          description: Draft created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BiancaConfigVersion" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/admin/bianca-config/versions/{version_id}:
+    parameters:
+      - &biancaVersionId
+        name: version_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [BIANCA]
+      summary: Read a BIA configuration version
+      description: Needs bianca.config.view.
+      security: [{ sessionCookie: [] }]
+      responses: &biancaConfigResponses
+        "200":
+          description: Configuration version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BiancaConfigVersion" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    put:
+      tags: [BIANCA]
+      summary: Save the complete draft parameter payload
+      description: Needs bianca.config.manage. Requires the latest revision. Any edit withdraws a publication request. Published personnel codes must be retained (deactivate instead of delete).
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, name, payload]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+                name: { type: string, minLength: 1, maxLength: 255 }
+                notes: { type: string, nullable: true, maxLength: 20000 }
+                payload: { $ref: "#/components/schemas/BiancaConfigPayload" }
+      responses: *biancaConfigResponses
+    delete:
+      tags: [BIANCA]
+      summary: Discard an unrequested draft
+      description: Needs bianca.config.manage. Withdraw a pending request first.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody: &biancaRevisionBody
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses:
+        "204": { description: Draft discarded. }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/admin/bianca-config/versions/{version_id}/request-publish:
+    post:
+      tags: [BIANCA]
+      summary: Request BIA configuration publication
+      description: Needs bianca.config.manage. Validates parameters and assigned default/fixed signers.
+      security: [{ sessionCookie: [] }]
+      parameters: [*biancaVersionId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody: *biancaRevisionBody
+      responses: *biancaConfigResponses
+
+  /api/admin/bianca-config/versions/{version_id}/withdraw:
+    post:
+      tags: [BIANCA]
+      summary: Withdraw a publication request
+      description: Needs bianca.config.manage and the latest revision.
+      security: [{ sessionCookie: [] }]
+      parameters: [*biancaVersionId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody: *biancaRevisionBody
+      responses: *biancaConfigResponses
+
+  /api/admin/bianca-config/versions/{version_id}/publish:
+    post:
+      tags: [BIANCA]
+      summary: Approve and publish another person's BIA configuration
+      description: Needs bianca.config.publish. Self-approval is refused. The previous active version retires; existing assessments keep their version.
+      security: [{ sessionCookie: [] }]
+      parameters: [*biancaVersionId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody: *biancaRevisionBody
+      responses: *biancaConfigResponses
+
   /api/health:
     get:
       tags: [Health]
@@ -6743,6 +6867,9 @@ paths:
       description: |
         Creates a draft. Directorate, Sub Directorate and Group are the signed-in user's and can't be sent.
         Every field is optional; completeness is checked on submit. Needs `bianca.create`.
+        Uses the active configuration version. Personnel uses `personnel_counts` (stable grade code to
+        nonnegative integer or null) and `personnel_notes` (code to note). Legacy five staff fields
+        remain accepted for compatibility. `config_version_id`, when sent, must match the active version.
       security:
         - sessionCookie: []
       requestBody:
@@ -6764,7 +6891,9 @@ paths:
       summary: Get a BIA
       description: |
         The BIA with what the workbook works out: category, DAAT with its warnings, total staff, loss totals,
-        `problems` (what blocks submitting) and `warnings`. Needs `bianca.access`.
+        `problems` (content completeness), `approval_problems` (signer assignment) and `warnings`.
+        Includes `config_version_id`, dynamic personnel counts/notes, `signoff_users` and sign-off snapshots.
+        Needs `bianca.access`. Chosen/default signer overrides use `signoff_users` (role code to user id).
       security:
         - sessionCookie: []
       parameters:
@@ -7051,7 +7180,9 @@ paths:
       summary: Submit a BIA to approval
       description: |
         Only the creator, only a complete draft (`422` while a required value is empty). The BIA becomes
-        `in_approval`, the four sign-off boxes are made (the coordinator's signed) and it waits on `group_head`.
+        `in_approval`, the four sign-off boxes are made (the coordinator's signed) and it waits on the
+        first assigned approver in its version's template. Required signers must be assigned;
+        fixed/default signers come from that template. Assessment approve/reject execution is separate.
         Needs `bianca.access`.
       security:
         - sessionCookie: []
@@ -7082,6 +7213,87 @@ components:
 
 
   schemas:
+    BiancaConfigVersion:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        name: { type: string }
+        notes: { type: string, nullable: true }
+        status: { type: string, enum: [draft, active, retired] }
+        revision: { type: integer }
+        requested_by_id: { type: integer, nullable: true }
+        requested_at: { type: string, format: date-time, nullable: true }
+        published_at: { type: string, format: date-time, nullable: true }
+        used_by: { type: integer }
+        payload: { $ref: "#/components/schemas/BiancaConfigPayload" }
+        changes:
+          type: array
+          items:
+            type: object
+            properties:
+              part: { type: string }
+              before: { nullable: true }
+              after: { nullable: true }
+    BiancaConfigPayload:
+      type: object
+      description: Complete versioned configuration. Lists are nonempty and unique. Grade ranges cannot overlap; default/fixed signers must be active BIANCA users. Thresholds are parameters, not executable expressions.
+      additionalProperties: false
+      required: [periods, suggested_mtd, expected_mtd, dependency_mtd, percentages, upstream_capacity, yes_no, system_usage, alt_site_strategies, frequencies, scores, loss_alert_idr, score_alert, hours_per_day, days_per_week, max_functions, it_slots, dependency_slots, staff_grades, signoff_steps, guides]
+      properties:
+        periods: { type: array, minItems: 1, maxItems: 24, items: { type: string } }
+        suggested_mtd: { type: array, items: { type: string, example: 4 hours } }
+        expected_mtd:
+          type: array
+          items:
+            type: object
+            required: [value, category]
+            properties:
+              value: { type: string }
+              category: { type: string, enum: [Business Critical, Important, Others] }
+        dependency_mtd: { type: array, items: { type: string } }
+        percentages: { type: array, items: { type: string } }
+        upstream_capacity: { type: array, items: { type: string } }
+        yes_no: { type: array, items: { type: string, enum: [Yes, No] } }
+        system_usage: { type: array, items: { type: string } }
+        alt_site_strategies: { type: array, items: { type: string } }
+        frequencies: { type: array, items: { type: string } }
+        scores: { type: array, items: { type: integer, minimum: 1, maximum: 3 } }
+        loss_alert_idr: { type: number, minimum: 0, maximum: 1000000000000000 }
+        score_alert: { type: integer, minimum: 1, maximum: 3 }
+        hours_per_day: { type: number, maximum: 24 }
+        days_per_week: { type: number, maximum: 7 }
+        max_functions: { type: integer, minimum: 1, maximum: 30 }
+        it_slots: { type: integer, minimum: 1, maximum: 4 }
+        dependency_slots: { type: integer, minimum: 1, maximum: 4 }
+        staff_grades:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            required: [code, label]
+            properties:
+              code: { type: string, maxLength: 64 }
+              label: { type: string, maxLength: 255 }
+              min_level: { type: integer, nullable: true, minimum: 1, maximum: 99 }
+              max_level: { type: integer, nullable: true, minimum: 1, maximum: 99 }
+              active: { type: boolean }
+              requires_note: { type: boolean }
+        signoff_steps:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items:
+            type: object
+            required: [code, title, signer_mode]
+            properties:
+              code: { type: string, enum: [bcm_coordinator, group_head, head_of, bcm_head] }
+              title: { type: string }
+              required: { type: boolean }
+              signer_mode: { type: string, enum: [creator, chosen, default, fixed] }
+              user_id: { type: integer, nullable: true }
+        guides: { type: object, additionalProperties: { type: string, maxLength: 20000 } }
     SealedEnvelope:
       type: object
       description: |

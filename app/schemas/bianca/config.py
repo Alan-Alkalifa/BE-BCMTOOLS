@@ -1,0 +1,135 @@
+"""Typed, bounded BIA configuration; no executable formulas from user input."""
+
+import math
+import re
+from typing import Literal
+
+from pydantic import Field, model_validator
+
+from ...models.bianca import constants as c
+from ..common import Name, Schema, text
+
+Code = text(64)
+
+
+class GradeIn(Schema):
+    code: Code
+    label: Name
+    min_level: int | None = Field(default=None, ge=1, le=99)
+    max_level: int | None = Field(default=None, ge=1, le=99)
+    active: bool = True
+    requires_note: bool = False
+
+
+class MtdCategoryIn(Schema):
+    value: text(16)
+    category: Literal["Business Critical", "Important", "Others"]
+
+
+class StepIn(Schema):
+    code: Literal[c.SIGNOFF_ROLES]
+    title: Name
+    required: bool = True
+    signer_mode: Literal["creator", "chosen", "default", "fixed"]
+    user_id: int | None = Field(default=None, gt=0)
+
+
+class ConfigPayload(Schema):
+    periods: list[Name] = Field(min_length=1, max_length=24)
+    suggested_mtd: list[text(16)] = Field(min_length=1, max_length=64)
+    expected_mtd: list[MtdCategoryIn] = Field(min_length=1, max_length=64)
+    dependency_mtd: list[text(16)] = Field(min_length=1, max_length=66)
+    percentages: list[text(8)] = Field(min_length=1, max_length=101)
+    upstream_capacity: list[text(8)] = Field(min_length=1, max_length=103)
+    yes_no: list[str]
+    system_usage: list[text(32)] = Field(min_length=1, max_length=3)
+    alt_site_strategies: list[text(128)] = Field(min_length=1, max_length=50)
+    frequencies: list[text(64)] = Field(min_length=1, max_length=64)
+    scores: list[int] = Field(min_length=1, max_length=3)
+    loss_alert_idr: float = Field(ge=0, le=1e15, allow_inf_nan=False)
+    score_alert: int = Field(ge=1, le=3)
+    hours_per_day: float = Field(gt=0, le=24, allow_inf_nan=False)
+    days_per_week: float = Field(gt=0, le=7, allow_inf_nan=False)
+    max_functions: int = Field(ge=1, le=30)
+    it_slots: int = Field(ge=1, le=4)
+    dependency_slots: int = Field(ge=1, le=4)
+    staff_grades: list[GradeIn] = Field(min_length=1, max_length=50)
+    signoff_steps: list[StepIn] = Field(min_length=4, max_length=4)
+    guides: dict[Code, text(20_000)] = Field(max_length=30)
+
+    @model_validator(mode="after")
+    def valid_relationships(self):
+        lists = [
+            self.periods,
+            self.suggested_mtd,
+            self.dependency_mtd,
+            self.percentages,
+            self.upstream_capacity,
+            self.system_usage,
+            self.alt_site_strategies,
+            self.frequencies,
+            self.scores,
+            [x.value for x in self.expected_mtd],
+        ]
+        for items in lists:
+            if len(set(items)) != len(items) or any(x == "" for x in items):
+                raise ValueError("Choice lists need non-empty, unique values.")
+        if self.yes_no != ["Yes", "No"] or any(x not in c.SYSTEM_USAGE for x in self.system_usage):
+            raise ValueError("Keep the semantic Yes/No and dependency codes; edit guides instead.")
+        if any(x not in c.SCORES for x in self.scores) or self.score_alert not in self.scores:
+            raise ValueError("Scores must be 1–3 and include the alert score.")
+        for value in [
+            *self.suggested_mtd,
+            *(x.value for x in self.expected_mtd),
+            *(x for x in self.dependency_mtd if x not in {"NA", "SLA"}),
+        ]:
+            if not re.fullmatch(r"[1-9]\d*(?:\.\d+)? (?:hour|day|week)s?", value):
+                raise ValueError(f"Use a positive duration such as '4 hours': {value}.")
+        if any(not re.fullmatch(r"(?:100|[0-9]{1,2})%", x) for x in self.percentages):
+            raise ValueError("Percentages must be between 0% and 100%.")
+        if not set(self.upstream_capacity) <= set(self.percentages) | {"NA", "SLA"}:
+            raise ValueError("Dependency capacity must be a configured percent, NA or SLA.")
+        grades = self.staff_grades
+        if len({g.code for g in grades}) != len(grades) or not any(g.active for g in grades):
+            raise ValueError("Grade codes must be unique and at least one grade active.")
+        occupied = set()
+        for grade in grades:
+            if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", grade.code) or not grade.label:
+                raise ValueError("Use a stable lowercase grade code and a non-empty label.")
+            if (grade.min_level is None) != (grade.max_level is None):
+                raise ValueError("Set both U-level bounds, or leave both empty.")
+            if grade.min_level is not None:
+                if grade.min_level > grade.max_level:
+                    raise ValueError("The first U level must not exceed the last.")
+                levels = set(range(grade.min_level, grade.max_level + 1))
+                if grade.active and occupied & levels:
+                    raise ValueError("Active personnel categories cannot overlap U levels.")
+                if grade.active:
+                    occupied |= levels
+        steps = self.signoff_steps
+        if {s.code for s in steps} != set(c.SIGNOFF_ROLES):
+            raise ValueError("Keep the four signature roles of the BIA workbook.")
+        if steps[0].code != "bcm_coordinator" or steps[0].signer_mode != "creator":
+            raise ValueError("The coordinator prepares/submits and must be the first step.")
+        if not steps[0].required or any(s.signer_mode == "creator" for s in steps[1:]):
+            raise ValueError("Only the first, required coordinator step uses the creator.")
+        if not steps[-1].required:
+            raise ValueError("The final approval step must be required.")
+        if any(
+            not s.title or (s.signer_mode in {"default", "fixed"} and not s.user_id) for s in steps
+        ):
+            raise ValueError("Give each step a title and assign its default/fixed signer.")
+        if not math.isfinite(self.loss_alert_idr):
+            raise ValueError("The loss threshold must be finite.")
+        return self
+
+
+class ConfigUpdate(Schema):
+    revision: int = Field(ge=1)
+    name: Name = Field(min_length=1)
+    notes: text(20_000) | None = None
+    payload: ConfigPayload
+
+
+class RevisionIn(Schema):
+    revision: int = Field(ge=1)

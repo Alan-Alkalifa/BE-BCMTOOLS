@@ -35,6 +35,13 @@ class BiancaAssessment(db.Model):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     ref_no: Mapped[str | None] = mapped_column(String(20), unique=True)
+    config_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bianca_config_versions.id"), index=True
+    )
+    # Stable grade codes -> counts. NULL means the legacy five columns are the source.
+    personnel_counts: Mapped[dict | None] = mapped_column(JSON)
+    personnel_notes: Mapped[dict | None] = mapped_column(JSON)
+    signoff_users: Mapped[dict | None] = mapped_column(JSON)
 
     # Section A of the Sign Off Page. The organisation is the signed-in user's at creation
     # (users.directorate / sub_directorate / org_group), kept as a copy on the BIA.

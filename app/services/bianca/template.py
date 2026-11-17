@@ -22,9 +22,9 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from ...models import User
-from ...models.bianca import constants as c
+from . import config, lookups
 from . import layout as L
-from . import lookups
+from .layout import for_config
 
 MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 RED = "B0170F"
@@ -90,23 +90,24 @@ def _number_rule(ws, cells: str, kind: str = "whole") -> None:
     rule.add(cells)
 
 
-def build_template(user: User) -> bytes:
+def build_template(user: User, cfg=None) -> bytes:
+    cfg = cfg or config.load()
     apps = lookups.applications(limit=5000)
     places = lookups.locations(limit=5000)
     book = Workbook()
     book.remove(book.active)
     sheets = {name: book.create_sheet(name) for name in L.NEEDED_SHEETS}
 
-    sizes = _lists(sheets[L.LISTS], apps, places)
-    _category(sheets[L.CATEGORY])
+    sizes = _lists(sheets[L.LISTS], apps, places, cfg)
+    _category(sheets[L.CATEGORY], cfg)
     _sign(sheets[L.SIGN], user, sizes)
-    _ra(sheets[L.RA], sizes)
-    _part1(sheets[L.P1], sizes)
-    _part2a(sheets[L.P2A], sizes)
-    _part2b(sheets[L.P2B], sizes)
-    _one_row(sheets[L.P3], "Part 3 - Recovery strategies", L.P3_FIELDS, sizes)
-    _one_row(sheets[L.P4], "Part 4 - Critical timings", L.P4_FIELDS, sizes)
-    _meta(sheets[L.META], user)
+    _ra(sheets[L.RA], sizes, cfg)
+    _part1(sheets[L.P1], sizes, cfg)
+    _part2a(sheets[L.P2A], sizes, cfg)
+    _part2b(sheets[L.P2B], sizes, cfg)
+    _one_row(sheets[L.P3], "Part 3 - Recovery strategies", L.P3_FIELDS, sizes, cfg)
+    _one_row(sheets[L.P4], "Part 4 - Critical timings", L.P4_FIELDS, sizes, cfg)
+    _meta(sheets[L.META], user, cfg)
 
     for name in (L.CATEGORY, L.LISTS, L.META):
         sheets[name].sheet_state = "hidden"
@@ -124,7 +125,7 @@ def template_filename(user: User) -> str:
 # --- hidden sheets ------------------------------------------------------------------------
 
 
-def _lists(ws, apps, places) -> dict[str, int]:
+def _lists(ws, apps, places, c) -> dict[str, int]:
     labels = [L.SYSTEM_NA, L.SYSTEM_OTHERS] + [
         lookups.application_dict(row)["label"] for row in apps
     ]
@@ -159,14 +160,14 @@ def _lists(ws, apps, places) -> dict[str, int]:
     return sizes
 
 
-def _category(ws) -> None:
+def _category(ws, c) -> None:
     ws["A1"], ws["B1"] = "Expected MTD", "Business Function Category"
     for i, (mtd, category) in enumerate(c.BF_CATEGORY_BY_MTD.items(), 2):
         ws.cell(i, 1, mtd)
         ws.cell(i, 2, category)
 
 
-def _meta(ws, user: User) -> None:
+def _meta(ws, user: User, cfg) -> None:
     values = (
         L.TEMPLATE_ID,
         L.TEMPLATE_VERSION,
@@ -178,6 +179,10 @@ def _meta(ws, user: User) -> None:
     for i, (key, value) in enumerate(zip(L.META_ROWS, values, strict=True), 1):
         ws.cell(i, 1, key)
         ws.cell(i, 2, value)
+    ws.cell(7, 1, "config_version_id")
+    ws.cell(7, 2, cfg.version_id or 0)
+    ws.cell(8, 1, "config_version")
+    ws.cell(8, 2, cfg.code)
 
 
 # --- visible sheets -----------------------------------------------------------------------
@@ -215,7 +220,8 @@ def _sign(ws, user: User, sizes) -> None:
             _validation(ws, _range(L.LISTS_LOCATION_COL, sizes["places"]), f"D{row}")
 
 
-def _ra(ws, sizes) -> None:
+def _ra(ws, sizes, c) -> None:
+    layout = L.for_config(c)
     _title(ws, "RA Questionnaire", "Head count of the Group per grade; the total is calculated.")
     ws.column_dimensions["B"].width = 44
     ws.column_dimensions["D"].width = 18
@@ -224,24 +230,29 @@ def _ra(ws, sizes) -> None:
     _head(ws, 4, 4, "Head count")
     _head(ws, 4, 5, "Please specify (Others)")
     for field, label in c.STAFF_GRADES.items():
-        row = L.RA_GRADE_ROWS[field]
+        row = layout.RA_GRADE_ROWS[field]
         ws.cell(row, 2, label).border = BOX
         _input(ws, row, 4)
-    _number_rule(ws, f"D{L.RA_FIRST_ROW}:D{L.RA_TOTAL_ROW - 1}")
-    _input(ws, int(L.RA_OTHERS_NOTE[1:]), 5)
-    ws.cell(L.RA_TOTAL_ROW, 2, "Total staff").font = BOLD
-    total = _input(ws, L.RA_TOTAL_ROW, 4, locked=True)
-    total.value = f"=SUM(D{L.RA_FIRST_ROW}:D{L.RA_TOTAL_ROW - 1})"
+        grade = next(g for g in c.GRADES if g["code"] == field)
+        if grade["requires_note"]:
+            _input(ws, row, 5)
+    _number_rule(ws, f"D{layout.RA_FIRST_ROW}:D{layout.RA_TOTAL_ROW - 1}")
+    ws.cell(layout.RA_TOTAL_ROW, 2, "Total staff").font = BOLD
+    total = _input(ws, layout.RA_TOTAL_ROW, 4, locked=True)
+    total.value = f"=SUM(D{layout.RA_FIRST_ROW}:D{layout.RA_TOTAL_ROW - 1})"
     total.font = BOLD
     ws.cell(
-        L.RA_COMPLETED_ROW, 2, "Is the Business Continuity Risk Assessment of the location done?"
+        layout.RA_COMPLETED_ROW,
+        2,
+        "Is the Business Continuity Risk Assessment of the location done?",
     )
-    ws.cell(L.RA_COMPLETED_ROW, 2).alignment = WRAP
-    _input(ws, L.RA_COMPLETED_ROW, 4)
-    _validation(ws, _range(L.LISTS_FIXED["yes_no"], sizes["yes_no"]), f"D{L.RA_COMPLETED_ROW}")
+    ws.cell(layout.RA_COMPLETED_ROW, 2).alignment = WRAP
+    _input(ws, layout.RA_COMPLETED_ROW, 4)
+    _validation(ws, _range(L.LISTS_FIXED["yes_no"], sizes["yes_no"]), f"D{layout.RA_COMPLETED_ROW}")
 
 
-def _part1(ws, sizes) -> None:
+def _part1(ws, sizes, c) -> None:
+    L = for_config(c)
     _title(
         ws,
         "Part 1 - Impact assessment",
@@ -315,7 +326,8 @@ def _function_name(index: int) -> str:
     return f'=IF({ref}="","",{ref})'
 
 
-def _part2a(ws, sizes) -> None:
+def _part2a(ws, sizes, c) -> None:
+    L = for_config(c)
     _title(
         ws,
         "Part 2a - IT dependency",
@@ -365,7 +377,7 @@ def _part2a(ws, sizes) -> None:
         ws.cell(top, 1, index + 1)
         ws.cell(top, cols["name"]).value = _function_name(index)
         mtd = f"{L.col(cols['expected_mtd'])}{top}"
-        table = f"'{L.CATEGORY}'!$A$2:$B$16"
+        table = f"'{L.CATEGORY}'!$A$2:$B${len(c.EXPECTED_MTD) + 1}"
         lookup = f"VLOOKUP({mtd},{table},2,FALSE)"
         ws.cell(top, cols["category"]).value = f'=IF({mtd}="","",IFERROR({lookup},""))'
     last = L.block_row(c.MAX_FUNCTIONS - 1, c.IT_SLOTS - 1)
@@ -387,7 +399,9 @@ def _lookup(row: int, key_col: int, table: str, index: int) -> str:
     return f'=IF({key}="","",IFERROR(VLOOKUP({key},{table},{index},FALSE),""))'
 
 
-def _part2b(ws, sizes) -> None:
+def _part2b(ws, sizes, c) -> None:
+    L = for_config(c)
+    L.block_row = L.dependency_block_row
     _title(
         ws,
         "Part 2b - Non-IT dependency (internal and external)",
@@ -446,7 +460,8 @@ def _part2b(ws, sizes) -> None:
     ws.freeze_panes = ws.cell(L.BLOCK_FIRST_ROW, cols["planned_capacity"])
 
 
-def _one_row(ws, title: str, fields, sizes) -> None:
+def _one_row(ws, title: str, fields, sizes, c) -> None:
+    L = for_config(c)
     _title(ws, title, "One row per business function.")
     cols = L.one_row_cols(fields)
     ws.column_dimensions["A"].width = 5

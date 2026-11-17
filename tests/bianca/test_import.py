@@ -241,6 +241,13 @@ def test_submit_needs_a_complete_bia(client_a):
 
 def test_submit_sends_a_complete_bia_to_approval(client_a):
     bia = upload(client_a, fill(template(client_a))).json
+    signer = make_user(RINA, **GROUP)
+    client_a.put(
+        f"/api/bianca/assessments/{bia['id']}",
+        json={
+            "signoff_users": {role: signer.id for role in c.APPROVER_ROLES},
+        },
+    )
     response = client_a.post(f"/api/bianca/assessments/{bia['id']}/submit")
     assert response.status_code == 200, response.json
     assert (response.json["status"], response.json["pending_role"]) == ("in_approval", "group_head")

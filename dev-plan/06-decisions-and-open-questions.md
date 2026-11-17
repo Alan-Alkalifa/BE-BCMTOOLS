@@ -1,5 +1,7 @@
 # 06 — Decision log dan pertanyaan discovery
 
+**Update:** implementasi terkini dijelaskan pada [08](08-bia-implementation-and-operations.md). D01/D02 adalah konteks awal dan telah dipersempit oleh keputusan berikut.
+
 Dokumen kanonis keputusan lintas FE/BE. Tanggal awal: **17 November 2026**. Pertanyaan dapat dijawab bertahap memakai ID, contoh `Q01: ...`. Jangan menganggap opsi/rekomendasi sebagai jawaban pengguna.
 
 ## Jawaban yang sudah dikonfirmasi
@@ -13,6 +15,13 @@ Dokumen kanonis keputusan lintas FE/BE. Tanggal awal: **17 November 2026**. Pert
 | D05 | Sumber aplikasi/RTO/RPO BIA: **belum diputuskan** | Integrasi Applications/latest final SCCA masih usulan |
 | D06 | Approval: **ikuti empat peran Excel** | Coordinator/RTF, Group Head/IMT, Head of, BCM Head sebagai basis; tahap/urutan digital belum final |
 | D07 | Hubungan BIANCA: **belum diketahui** | Tidak mengasumsikan replacement/integration |
+| D08 | Tugas khusus **BIA**, tahap sekarang parameter dan template approval | Pengembangan penuh SCCA/RA berada di luar scope tugas |
+| D09 | Kategori personel dan rentang U dapat ditambah/dikurangi; nama mengikuti Excel **Executive–Manager U6–U9** | Kategori/rentang disimpan dinamis, kode published dipertahankan dan dapat dinonaktifkan |
+| D10 | Referensi seluruh parameter adalah workbook yang diberikan | Konfigurasi, guide dan pilihan mengacu workbook; batas semantik/format divalidasi |
+| D11 | Kedua approval diperkirakan dibutuhkan, otoritas organisasi belum diketahui | Approval publikasi dua-orang diimplementasikan mengikuti pola existing; grant role bisnis perlu keputusan |
+| D12 | Pengguna menyetujui eksekusi setelah analisis branch terbaru | Implementasi memakai namespace `bianca`, konfigurasi versioned dan kompatibilitas data existing |
+| D13 | Implementasi rekan membuat BIA per Group dari profil pembuat | Diikuti secara teknis; keputusan formal pemilik proses mengenai unit assessment masih perlu konfirmasi |
+| D14 | Graphify dievaluasi atas permintaan pengguna | Belum diperlukan untuk task saat ini; tidak diinstal |
 
 ## P0 — Jawab sebelum mengunci domain dan workflow
 
