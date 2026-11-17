@@ -8,7 +8,13 @@ annual review.
   picks, sees renewals of and generates for the locations an active rule opens to them. The
   default rule opens their own directorate's locations to D-1 and D-2.
 - New building picks a location without an RA, so it is not scoped.
-- A generated annual review's assessor (and so its LIC) is the user who generates it.
+- A generated annual review's assessor (and so its LIC) is the user who generates it. Its LICOM
+  (SCCA's contributor) is a user of a rule's contributor levels (D-2 by default), from any
+  directorate.
+- **Who opens an RA**, as SCCA's (services/scca/access.py): BCM of its side, its assessor (the
+  creator, who is its LIC), its LICOM and its signers. Users a rule covers also see a generated
+  annual review of a location the rule opens, read-only. Only the assessor and the LICOM edit a
+  draft.
 """
 
 from __future__ import annotations
@@ -128,6 +134,10 @@ def opens(
         return False
     if not _directorate_ok(rule, user, state.location):
         return False
+    if rule.risk_levels and (
+        state.final is None or state.final.highest_residual_level not in rule.risk_levels
+    ):
+        return False
     if reason == "annual_review" and rule.renewal_statuses:
         return state.status in rule.renewal_statuses
     return True
@@ -222,6 +232,137 @@ def check_pick(
         raise ValidationFailed({"location_id": OUT_OF_SCOPE.format(name=location.name)})
 
 
+def contributor_levels(rules: list[RaAccessRule] | None = None) -> list[str]:
+    """Levels a generated annual review's LICOM may have: those of the active rules."""
+    rules = active_rules() if rules is None else rules
+    levels = sorted({level for rule in rules for level in (rule.contributor_levels or [])})
+    return levels or ["D-2"]
+
+
+def contributor_problem(
+    user: User | None, kind: str, levels: list[str] | None = None
+) -> str | None:
+    """Why `user` can't be a generated annual review's LICOM, or None."""
+    if user is None:
+        return "Pick the LICOM."
+    levels = levels or contributor_levels()
+    if user.org_level not in levels:
+        return f"The LICOM must be a {' or '.join(levels)} user."
+    return access.signer_problem(user, kind)
+
+
+# --- who opens and edits an RA ----------------------------------------------------------------
+
+
+def is_editor(assessment: RaAssessment, user: User | None) -> bool:
+    """Its assessor (the creator, who is its LIC) or its LICOM, as SCCA's assessor and
+    contributor."""
+    return user is not None and user.id in {
+        assessment.created_by_id,
+        assessment.lic_user_id,
+        assessment.licom_user_id,
+    }
+
+
+def is_signer(assessment: RaAssessment, user: User | None) -> bool:
+    return user is not None and any(row.signer_id == user.id for row in assessment.signoffs)
+
+
+def _is_generated_draft(assessment: RaAssessment) -> bool:
+    return (
+        assessment.status == "draft"
+        and assessment.renewal_of_id is not None
+        and assessment.reason == "annual_review"
+    )
+
+
+def can_view_draft(assessment: RaAssessment, user: User | None) -> bool:
+    """Users a rule covers see a generated annual review of a location the rule opens, read
+    only (as SCCA's directorate view)."""
+    if user is None or not _is_generated_draft(assessment):
+        return False
+    rules = [rule for rule in active_rules() if applies_to(rule, user)]
+    if not rules:
+        return False
+    state = location_states([assessment.location_id]).get(assessment.location_id)
+    return state is not None and any(opens(rule, user, state, "annual_review") for rule in rules)
+
+
+def can_view(assessment: RaAssessment, user: User | None, permissions) -> bool:
+    """BCM of its side, its assessor, LICOM and signers, and the directorate view of a
+    generated annual review."""
+    if is_bcm(permissions, assessment.formula_version.kind):
+        return True
+    return (
+        is_editor(assessment, user)
+        or is_signer(assessment, user)
+        or can_view_draft(assessment, user)
+    )
+
+
+def viewable_draft_ids(user: User | None, kind: str) -> set[int]:
+    """The generated annual reviews of the side this user's rules open (the Manage list)."""
+    if user is None:
+        return set()
+    locations = scoped_location_ids(user, (), kind) or set()
+    if not locations:
+        return set()
+    return set(
+        db.session.scalars(
+            db.select(RaAssessment.id).where(
+                RaAssessment.status == "draft",
+                RaAssessment.reason == "annual_review",
+                RaAssessment.renewal_of_id.is_not(None),
+                RaAssessment.location_id.in_(locations),
+            )
+        )
+    )
+
+
+def _mine(user: User):
+    return or_(
+        RaAssessment.created_by_id == user.id,
+        RaAssessment.lic_user_id == user.id,
+        RaAssessment.licom_user_id == user.id,
+    )
+
+
+def visible_to(query, user: User | None, permissions, kind: str):
+    """Limit a SELECT of the side's RAs to the ones this user may open."""
+    if is_bcm(permissions, kind):
+        return query
+    if user is None:
+        return query.where(db.false())
+    signs = db.select(RaSignoff.assessment_id).where(RaSignoff.signer_id == user.id)
+    condition = _mine(user) | RaAssessment.id.in_(signs)
+    if drafts := viewable_draft_ids(user, kind):
+        condition = condition | RaAssessment.id.in_(drafts)
+    return query.where(condition)
+
+
+def mine(query, user: User | None, kind: str):
+    """Manage: the RAs this user is the assessor or LICOM of, and the generated annual reviews
+    their rules open."""
+    if user is None:
+        return query.where(db.false())
+    drafts = viewable_draft_ids(user, kind)
+    return query.where(_mine(user) | RaAssessment.id.in_(drafts or {0}))
+
+
+def my_role(assessment: RaAssessment, user: User | None, directorate: bool = False) -> str | None:
+    """assessor, licom or (Manage) `directorate` for a generated annual review the user's
+    access scope lets them see read-only."""
+    if user is None:
+        return None
+    if user.id in {assessment.created_by_id, assessment.lic_user_id}:
+        return "assessor"
+    if user.id == assessment.licom_user_id:
+        return "licom"
+    if directorate and can_view_draft(assessment, user):
+        return "directorate"
+    return None
+
+
 # --- what a user takes part in --------------------------------------------------------------
 
 
@@ -271,4 +412,5 @@ def check_user(user: User) -> dict:
         "can_generate": any(rule.can_generate for rule in matching),
         "reasons": reasons,
         "locations": locations,
+        "can_be_contributor": user.org_level in contributor_levels(rules),
     }

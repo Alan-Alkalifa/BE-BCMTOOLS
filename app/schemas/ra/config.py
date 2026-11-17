@@ -83,8 +83,9 @@ class MitigationExamplesIn(Schema):
 
 
 class StepIn(Schema):
-    """A sign-off step, like SCCA's: its box heading (label) and who signs (title), whether it
-    is required, who picks the signer, the roles that may sign and its box on the report."""
+    """A sign-off step, like SCCA's: its title (`label`, the box heading) and short name (`title`,
+    who signs it), whether it is required, who picks the signer, the roles that may sign and its
+    box on the report."""
 
     code: StepCode
     label: Label

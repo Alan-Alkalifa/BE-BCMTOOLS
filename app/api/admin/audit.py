@@ -30,7 +30,8 @@ RA_GROUPS = {
     "incidents": ("ra.incident_%",),
     "approvals": ("ra.approval_%",),
     "configuration": ("ra.config_%", "ra.division_%", "ra.settings_updated",
-                      "ra.signer_default_changed", "ra.guidebook_updated"),
+                      "ra.signer_default_changed", "ra.guidebook_updated",
+                      "ra.hazard_types_updated"),
 }  # fmt: skip
 
 

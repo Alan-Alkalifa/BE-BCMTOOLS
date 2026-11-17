@@ -12,18 +12,22 @@ from ...extensions import db
 from ...models import RaFormulaVersion
 from ...models.ra import BUILDING_PENDING_STEP, KIND_SIGNOFF_ROLES, SIGNER_MODES, STEP_CONDITIONS
 
-# Each default sign-off step's label (the heading of the sign-off box) and title (who signs it).
+# Each default sign-off step's title (`label`: the heading of the sign-off box) and short name
+# (`title`: who signs it), as SCCA's steps have a title and a short name.
 DEFAULT_ROLES: dict[str, dict[str, tuple[str, str]]] = {
     "head_office": {
-        "prepared_by": ("Prepared by", "Location Incident Coordinator (LIC)"),
-        "acknowledged_by_unit": ("Acknowledged by", "Unit Critical Business Function"),
-        "reviewed_by": ("Reviewed by", "Alternate Location Incident Commander"),
-        "acknowledged_by_bcm": ("Acknowledged by", "Business Continuity Management Head"),
+        "prepared_by": ("Prepared by Location Incident Coordinator (LIC)", "LIC"),
+        "acknowledged_by_unit": (
+            "Acknowledged by Unit Critical Business Function",
+            "Unit Critical Business Function",
+        ),
+        "reviewed_by": ("Reviewed by Alternate Location Incident Commander (LICOM)", "LICOM"),
+        "acknowledged_by_bcm": ("Acknowledged by Business Continuity Management Head", "BCM Head"),
     },
     "branch": {
-        "prepared_by": ("Prepared by", "BOSM"),
-        "approved_by": ("Approved by", "Branch Manager (BM)"),
-        "reviewed_by": ("Reviewed by", "NRSOH"),
+        "prepared_by": ("Prepared by BOSM", "BOSM"),
+        "approved_by": ("Approved by Branch Manager (BM)", "Branch Manager"),
+        "reviewed_by": ("Reviewed by NRSOH", "NRSOH"),
     },
 }
 
@@ -112,12 +116,14 @@ def texts(version: RaFormulaVersion) -> dict[str, str | None]:
 DEFAULT_MODES = {"prepared_by": "lic", "reviewed_by": "licom"}
 # The extra step of an RA on a new building waiting for approval: before the workbook's steps,
 # signed by BCM's default signer (or whoever the assessor picks). Not on the Excel report.
-PENDING_STEP = ("Building approved by", "Building approver (the building waits for approval)")
+PENDING_STEP = ("Building approved by Building Approver", "Building Approver")
 
 
 @dataclass(frozen=True)
 class Step:
-    """A sign-off step of a configuration version, in approval order."""
+    """A sign-off step of a configuration version, in approval order. `label` is its title (the
+    heading of the sign-off box) and `title` its short name (who signs it), as RA configuration
+    shows them."""
 
     code: str
     label: str
@@ -237,18 +243,19 @@ def _fallback(kind: str, role: str) -> tuple[str, str]:
 
 
 def role_title(version: RaFormulaVersion, role: str | None) -> str | None:
-    """Who signs the step (e.g. "Location Incident Coordinator (LIC)"), as monitoring shows it."""
+    """The step's title (e.g. "Prepared by Location Incident Coordinator (LIC)"), as monitoring
+    shows it, like SCCA's."""
     if role is None:
         return None
     found = step(version, role)
     if found is not None:
-        return found.title or found.label
-    label, title = _fallback(version.kind, role)
-    return title or label
+        return found.label
+    return _fallback(version.kind, role)[0]
 
 
 def role_label(version: RaFormulaVersion, role: str) -> tuple[str, str]:
-    """(label, title) of a step, e.g. ("Prepared by", "Location Incident Coordinator (LIC)")."""
+    """(title, short name) of a step, e.g. ("Prepared by Location Incident Coordinator (LIC)",
+    "LIC")."""
     found = step(version, role)
     if found is not None:
         return found.label, found.title

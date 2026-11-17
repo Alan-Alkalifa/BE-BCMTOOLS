@@ -7,7 +7,7 @@ from flask import jsonify, request, send_file
 
 from ...auth import current_user, require_permission
 from ...errors import ValidationFailed
-from ...services.bianca import imports, template
+from ...services.bianca import config, imports, template
 from .. import api_bp
 from .assessments import _detail, _get
 
@@ -34,8 +34,10 @@ def bianca_import_template():
     """The empty BIA workbook for the signed-in user's Group, with the application systems and
     office locations of the database in its drop-downs."""
     user = _user_with_group()
+    assessment_id = request.args.get("assessment_id", type=int)
+    cfg = config.load(_get(assessment_id)) if assessment_id else config.load()
     return send_file(
-        io.BytesIO(template.build_template(user)),
+        io.BytesIO(template.build_template(user, cfg)),
         mimetype=template.MIME_TYPE,
         as_attachment=True,
         download_name=template.template_filename(user),
@@ -64,8 +66,8 @@ def bianca_import_create():
 @api_bp.post("/bianca/assessments/<int:bia_id>/import/preview")
 @require_permission("bianca.access")
 def bianca_import_into_preview(bia_id: int):
-    _get(bia_id, edit=True)
-    return jsonify(imports.preview(_upload(), _user_with_group()))
+    bia = _get(bia_id, edit=True)
+    return jsonify(imports.preview(_upload(), _user_with_group(), bia))
 
 
 @api_bp.post("/bianca/assessments/<int:bia_id>/import")

@@ -9,6 +9,7 @@ from .auth.user import User
 from .bianca import (
     BiancaApprovalEvent,
     BiancaAssessment,
+    BiancaConfigVersion,
     BiancaDependency,
     BiancaFunction,
     BiancaItDependency,
@@ -28,6 +29,7 @@ from .ra import (
     RaFormulaVersion,
     RaHazard,
     RaHazardCategory,
+    RaHazardType,
     RaLocation,
     RaLocationCounter,
     RaMitigationExample,
@@ -72,6 +74,7 @@ from .scca import (
 )
 
 __all__ = [
+    "BiancaConfigVersion",
     "Application",
     "BiancaApprovalEvent",
     "BiancaAssessment",
@@ -93,6 +96,7 @@ __all__ = [
     "RaFormulaVersion",
     "RaHazard",
     "RaHazardCategory",
+    "RaHazardType",
     "RaLocation",
     "RaLocationCounter",
     "RaMitigationExample",

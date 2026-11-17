@@ -130,8 +130,20 @@ def test_user_list_filters(admin):
 
 
 def test_roles_crud_and_permission_changes_reach_holders(admin, app):
-    perms = [p["code"] for p in admin.get("/api/admin/permissions").json["items"]]
+    items = admin.get("/api/admin/permissions").json["items"]
+    perms = [p["code"] for p in items]
     assert "scca.view_all" in perms and "admin.audit.view" in perms
+    # The Sites group: its menu, Master building, declaring and approving.
+    sites = sorted(p["code"] for p in items if p["module"] == "location")
+    assert sites == [
+        "location.access",
+        "location.master",
+        "ra.disaster.declare",
+        "ra.disaster.update",
+        "ra.incident.declare",
+        "ra.incident.update",
+        "ra.location.approve",
+    ]
 
     created = admin.post(
         "/api/admin/roles", json={"name": "Auditor", "permissions": ["admin.audit.view"]}

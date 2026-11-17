@@ -3,7 +3,9 @@
 import pytest
 
 from app.extensions import db
+from app.models import AuditEvent
 from app.models.ra import RaCrisisEvent
+from app.services.ra import approvals
 from app.services.ra.crisis import distance_m
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import PLAYBOOK, sample_ratings_body, seed_playbook, seed_ra_formula
@@ -168,7 +170,7 @@ def test_declare_at_a_location_with_instructions(ra, places):
     crisis = declare(
         ra, location_id=places["griya"]["id"], radius_m=5000, description="Kali Pesanggrahan"
     )
-    assert crisis["ref_no"].startswith("CR-") and crisis["ref_no"].endswith("-0001")
+    assert crisis["ref_no"].startswith("DS-") and crisis["ref_no"].endswith("-0001")
     assert crisis["status"] == "open"
     assert (crisis["latitude"], crisis["longitude"]) == GRIYA
     assert crisis["hazard"]["short_name"] == "Banjir/ Banjir Bandang"
@@ -291,10 +293,16 @@ def test_permissions(ra, places):
     crisis = declare(ra, location_id=places["griya"]["id"])
     url = f"{CRISES}/{crisis['id']}"
 
+    point = {"latitude": -6.2, "longitude": 106.8}
+    sign_in(ra, RINA, roles=("viewer",))
+    assert ra.get("/api/ra/map").json["can_declare"] is False
+    assert ra.post(CRISES, json={"hazard_code": "H01", **point}).status_code == 403
+    # A BCM user declares (someone else approves), but doesn't update or close.
     sign_in(ra, RINA, roles=("bcm_user",))
     assert ra.get(url).json["can_manage"] is False
-    assert ra.get("/api/ra/map").json["can_declare"] is False
-    assert ra.post(CRISES, json={"hazard_code": "H01"}).status_code == 403
+    assert ra.get("/api/ra/map").json["can_declare"] is True
+    declared = ra.post(CRISES, json={"hazard_code": "H01", **point})
+    assert declared.status_code == 201 and declared.json["status"] == "pending"
     assert ra.put(url, json={"radius_m": 2000}).status_code == 403
     assert ra.post(f"{url}/close", json={}).status_code == 403
     assert ra.post(f"{url}/notes", json={"note": "Seen from the branch"}).status_code == 200
@@ -309,10 +317,10 @@ def test_permissions(ra, places):
     assert ra.delete(url).status_code == 204
     assert ra.get(url).status_code == 404
     # Soft delete: kept in the database, hidden from the list and the map.
-    row = db.session.scalars(db.select(RaCrisisEvent)).one()
+    row = db.session.get(RaCrisisEvent, crisis["id"])
     assert row.deleted_at is not None and row.deleted_by.email == RINA["email"]
-    assert ra.get(CRISES).json["items"] == []
-    assert ra.get("/api/ra/map").json["crises"] == []
+    assert crisis["id"] not in [item["id"] for item in ra.get(CRISES).json["items"]]
+    assert crisis["id"] not in [item["id"] for item in ra.get("/api/ra/map").json["crises"]]
 
 
 def test_a_declared_incident_waits_for_someone_elses_approval(ra, places):
@@ -361,6 +369,9 @@ def test_playbook(ra):
     assert [item["code"] for item in items["items"]] == [f"H{n:02d}" for n in range(1, 34)]
     quake = items["items"][2]
     assert quake["short_name"] == "Gempa Bumi" and quake["category"]["code"] == "NAT"
+    # Each hazard's type: Disaster › Guidebook and Incident › Guidebook show their own.
+    types = {item["code"]: item["type"] for item in items["items"]}
+    assert (types["H03"], types["H14"]) == ("disaster", "incident")
     assert quake["reviewed"] is False and quake["updated_by"] is None
 
     steps = [
@@ -387,3 +398,169 @@ def test_bcm_admin_approves_an_incident_they_declared(ra, places):
     assert crisis["approval_can"] == {"approve": True, "reject": True, "own": False}
     approved = ra.post(f"{CRISES}/{crisis['id']}/approve", json={}).json
     assert approved["status"] == "open" and approved["decided_by"] == ALAN["name"]
+
+
+@pytest.fixture
+def mails(monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        approvals.mail,
+        "send",
+        lambda to, subject, html, **kw: sent.append({"subject": subject, "html": html}) or True,
+    )
+    return sent
+
+
+def test_each_hazard_is_a_disaster_or_an_incident(ra, places, mails):
+    # Natural disasters (H01-H09) are disasters, the rest incidents, until BCM changes it.
+    types = ra.get("/api/ra/hazard-types").json
+    by_code = {item["code"]: item for item in types["items"]}
+    assert (by_code["H01"]["type"], by_code["H14"]["type"]) == ("disaster", "incident")
+    assert by_code["H09"]["default_type"] == "disaster"
+    assert types["updated_at"] is None and types["can_edit"] is True
+
+    flood = declare(ra, hazard_code="H01", location_id=places["griya"]["id"])
+    fire = declare(ra, approved=False, hazard_code="H14", location_id=places["griya"]["id"])
+    assert (flood["type"], fire["type"]) == ("disaster", "incident")
+    # Each type counts its own reference numbers: DS for disasters, IC for incidents.
+    year = flood["ref_no"].split("-")[1]
+    assert (flood["ref_no"], fire["ref_no"]) == (f"DS-{year}-0001", f"IC-{year}-0001")
+    # The incident's approval email and link say incident.
+    assert mails[-1]["subject"].startswith(f"Approve the incident: Incident {fire['ref_no']}")
+    assert f"/incidents/{fire['id']}" in mails[-1]["html"]
+
+    def refs(**query):
+        return [row["ref_no"] for row in ra.get(CRISES, query_string=query).json["items"]]
+
+    assert refs(type="disaster") == [flood["ref_no"]]
+    assert refs(type="incident") == [fire["ref_no"]]
+    assert refs(type="incident", status="pending") == [fire["ref_no"]]
+    assert refs(type="disaster", decided="1") == [flood["ref_no"]]
+    assert refs(type="incident", decided="1") == []
+
+    # Declared from a menu, the hazard must be of its type; an update keeps the type.
+    wrong = ra.post(
+        CRISES,
+        json={"hazard_code": "H14", "type": "disaster", "location_id": places["griya"]["id"]},
+    )
+    assert wrong.json["details"] == {"hazard_code": "Choose one of the disaster hazards."}
+    moved = ra.put(f"{CRISES}/{flood['id']}", json={"hazard_code": "H14", "note": "Fire now."})
+    assert moved.json["details"] == {"hazard_code": "Choose one of the disaster hazards."}
+    assert (
+        ra.put(
+            f"{CRISES}/{flood['id']}", json={"hazard_code": "H02", "note": "Landslide."}
+        ).status_code
+        == 200
+    )
+
+    # BCM makes fire a disaster: the fire moves to the Disaster menu, and it is audited.
+    saved = ra.put("/api/admin/ra-config/hazard-types", json={"types": {"H14": "disaster"}})
+    assert saved.status_code == 200, saved.json
+    assert saved.json["types"]["H14"] == "disaster"
+    assert refs(type="incident") == []
+    assert ra.get(f"{CRISES}/{fire['id']}").json["type"] == "disaster"
+    event = db.session.scalars(
+        db.select(AuditEvent).where(AuditEvent.event == "ra.hazard_types_updated")
+    ).one()
+    assert event.detail == {"changed": {"H14": {"from": "incident", "to": "disaster"}}}
+    assert ra.get("/api/ra/hazard-types").json["updated_by"] is not None
+
+    unknown = ra.put("/api/admin/ra-config/hazard-types", json={"types": {"H99": "incident"}})
+    assert unknown.json["details"] == {"types": "Unknown hazard: H99."}
+    sign_in(ra, RINA, roles=("bcm_management",))
+    assert (
+        ra.put("/api/admin/ra-config/hazard-types", json={"types": {"H14": "incident"}}).status_code
+        == 403
+    )
+    assert ra.get("/api/ra/hazard-types").json["can_edit"] is False
+
+
+def test_an_incident_says_incident(ra, places):
+    fire = declare(ra, hazard_code="H14", location_id=places["griya"]["id"])
+    ra.post(f"{CRISES}/{fire['id']}/close", json={})
+    closed = ra.put(f"{CRISES}/{fire['id']}", json={"radius_m": 2000, "note": "Bigger."})
+    assert closed.json["details"] == {"status": "This incident is closed. Reopen it to change it."}
+
+
+def test_monitoring_counts_the_crises_of_a_type(ra, places):
+    year = ra.get("/api/ra/crises/monitoring").json["year"]
+    declare(ra, hazard_code="H01", location_id=places["griya"]["id"], radius_m=3000)
+    declare(ra, approved=False, hazard_code="H03", location_id=places["bandung"]["id"])
+    declare(ra, hazard_code="H14", location_id=places["mid"]["id"])
+
+    data = ra.get("/api/ra/crises/monitoring", query_string={"type": "disaster"}).json
+    assert data["type"] == "disaster" and data["year"] == year and year in data["years"]
+    assert data["counts"] == {
+        "total": 2,
+        "pending": 1,
+        "open": 1,
+        "closed": 0,
+        "rejected": 0,
+        "open_now": 1,
+        "pending_now": 1,
+    }
+    # The open flood at Griya (3 km) reaches KCP Bintaro (2 km away) too.
+    assert data["affected_now"] == 2
+    assert sum(data["by_month"]) == 2
+    rows = {row["code"]: row for row in data["by_hazard"]}
+    assert set(rows) == {f"H0{n}" for n in range(1, 10)}
+    assert (rows["H01"]["open"], rows["H03"]["pending"], rows["H05"]["total"]) == (1, 1, 0)
+    assert rows["H01"]["hazard"]["short_name"]
+    assert [row["hazard_code"] for row in data["active"]] == ["H03", "H01"] or [
+        row["hazard_code"] for row in data["active"]
+    ] == ["H01", "H03"]
+
+    incidents = ra.get("/api/ra/crises/monitoring", query_string={"type": "incident"}).json
+    assert incidents["counts"]["total"] == 1 and incidents["affected_now"] == 1
+    assert {row["code"] for row in incidents["by_hazard"]} == {f"H{n}" for n in range(10, 34)}
+
+
+def _role(code: str, codes: tuple[str, ...]) -> None:
+    from app.models import Permission, Role
+
+    role = Role(code=code, name=code, description="")
+    role.permissions = list(
+        db.session.scalars(db.select(Permission).where(Permission.code.in_(codes)))
+    )
+    db.session.add(role)
+    db.session.commit()
+
+
+def test_disasters_and_incidents_are_declared_with_their_own_permission(ra):
+    """`ra.disaster.declare` declares disasters, `ra.incident.declare` incidents. Declaring
+    alone doesn't update, close or reopen: that is `ra.disaster.update` / `ra.incident.update`.
+    All four are in the Sites group."""
+    point = {"latitude": -6.2, "longitude": 106.8}
+    disaster = declare(ra, hazard_code="H01", **point)
+    incident = declare(ra, hazard_code="H14", **point)
+    _role("disaster_declarer", ("location.access", "ra.access", "ra.disaster.declare"))
+    sign_in(ra, RINA, roles=("disaster_declarer",))
+
+    assert ra.post(CRISES, json={"hazard_code": "H01", **point}).status_code == 201
+    refused = ra.post(CRISES, json={"hazard_code": "H14", **point})
+    assert refused.status_code == 403
+    assert refused.json["message"] == "You don't have permission to declare incidents."
+    assert ra.get("/api/ra/map").json["declare_types"] == ["disaster"]
+    monitoring = "/api/ra/crises/monitoring"
+    assert ra.get(f"{monitoring}?type=disaster").json["can_declare"] is True
+    assert ra.get(f"{monitoring}?type=incident").json["can_declare"] is False
+    # Declaring only: the disaster can't be updated, closed or reopened.
+    assert ra.get(f"{CRISES}/{disaster['id']}").json["can_manage"] is False
+    note = {"note": "Water is going down."}
+    assert ra.post(f"{CRISES}/{disaster['id']}/close", json=note).status_code == 403
+    assert ra.put(f"{CRISES}/{disaster['id']}", json=note).status_code == 403
+
+    _role("disaster_updater", ("location.access", "ra.access", "ra.disaster.update"))
+    sign_in(ra, RINA, roles=("disaster_updater",))
+    assert ra.get("/api/ra/map").json["can_declare"] is False
+    assert ra.post(CRISES, json={"hazard_code": "H01", **point}).status_code == 403
+    assert ra.get(f"{CRISES}/{disaster['id']}").json["can_manage"] is True
+    assert ra.get(f"{CRISES}/{incident['id']}").json["can_manage"] is False
+    assert ra.post(f"{CRISES}/{disaster['id']}/close", json=note).status_code == 200
+    assert ra.post(f"{CRISES}/{disaster['id']}/reopen", json=note).status_code == 200
+    closing = ra.post(f"{CRISES}/{incident['id']}/close", json=note)
+    assert closing.status_code == 403
+    assert closing.json["message"] == (
+        "You don't have permission to update, close or reopen incidents."
+    )
+    assert ra.put(f"{CRISES}/{incident['id']}", json=note).status_code == 403

@@ -26,10 +26,12 @@ from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn, FunctionIn, ItDependencyIn
 from ...services.sanitize import clean_text
 from . import calculator as calc
-from . import completeness, lookups
+from . import completeness, config, lookups
 
 VIEW_ALL = "bianca.view_all"
-HEADER_FIELDS = tuple(name for name in AssessmentIn.model_fields if name != "functions")
+HEADER_FIELDS = tuple(
+    name for name in AssessmentIn.model_fields if name not in {"functions", "config_version_id"}
+)
 SCALAR_FUNCTION_FIELDS = tuple(
     name
     for name in FunctionIn.model_fields
@@ -56,7 +58,8 @@ def same_group(bia: BiancaAssessment, user: User | None) -> bool:
 
 
 def can_view(bia: BiancaAssessment, user: User | None, roles: list[str]) -> bool:
-    return VIEW_ALL in roles or is_owner(bia, user) or same_group(bia, user)
+    signer = user is not None and any(s.user_id == user.id for s in bia.signoffs)
+    return VIEW_ALL in roles or is_owner(bia, user) or same_group(bia, user) or signer
 
 
 def can_edit(bia: BiancaAssessment, user: User | None) -> bool:
@@ -69,6 +72,17 @@ def visible_to(query, user: User | None, roles: list[str]):
     if user is None:
         return query.where(db.false())
     condition = BiancaAssessment.created_by_id == user.id
+    from ...models import BiancaSignoff
+
+    condition = (
+        condition
+        | db.select(BiancaSignoff.id)
+        .where(
+            BiancaSignoff.assessment_id == BiancaAssessment.id,
+            BiancaSignoff.user_id == user.id,
+        )
+        .exists()
+    )
     if user.org_group:
         condition = condition | (
             (BiancaAssessment.directorate == user.directorate)
@@ -93,12 +107,15 @@ def next_ref_no(on: date) -> str:
     return f"{prefix}{number:04d}"
 
 
-def create(data: AssessmentIn, user: User, input_method: str = "web") -> BiancaAssessment:
+def create(
+    data: AssessmentIn, user: User, input_method: str = "web", configuration=None
+) -> BiancaAssessment:
     if not user.org_group:
         raise ValidationFailed(
             {"org_group": "Your profile has no Group, so a BIA can't be created for you."}
         )
     bia = BiancaAssessment(
+        config_version_id=configuration.version_id if configuration else config.seed().id,
         ref_no=next_ref_no(date.today()),
         directorate=user.directorate,
         sub_directorate=user.sub_directorate,
@@ -129,12 +146,27 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
     """Copy what was sent onto the BIA. Fields left out are kept; `functions`, when sent,
     replaces the whole list."""
     sent = data.model_fields_set
+    cfg = config.load(bia)
+    if data.config_version_id is not None and data.config_version_id != cfg.version_id:
+        from werkzeug.exceptions import Conflict
+
+        raise Conflict("The BIA configuration changed. Reload the form before saving.")
+    config.validate_content(data, cfg)
     errors: dict[str, str] = {}
     for name in HEADER_FIELDS:
         if name not in sent:
             continue
         value = getattr(data, name)
+        if name == "personnel_notes" and value is not None:
+            value = {k: clean_text(v) if v else None for k, v in value.items()}
         setattr(bia, name, clean_text(value) if isinstance(value, str) else value)
+    if "personnel_counts" in sent and data.personnel_counts is not None:
+        for name in c.STAFF_GRADES:
+            setattr(bia, name, data.personnel_counts.get(name))
+    elif any(name in sent for name in c.STAFF_GRADES):
+        counts = dict(bia.personnel_counts or {})
+        counts.update({name: getattr(bia, name) for name in c.STAFF_GRADES if name in sent})
+        bia.personnel_counts = counts
     for field, label in (("main_location_id", "Main location"), ("alt_location_id", "Alternate")):
         value = getattr(bia, field)
         if value is not None and lookups.location_by_id(value) is None:
@@ -144,17 +176,17 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
     if "functions" in sent and data.functions is not None:
         bia.functions = []
         db.session.flush()  # free the old (assessment, seq) slots before reusing them
-        bia.functions = [_function(seq, item) for seq, item in enumerate(data.functions, 1)]
+        bia.functions = [_function(seq, item, cfg) for seq, item in enumerate(data.functions, 1)]
     _refresh(bia)
 
 
-def _function(seq: int, item: FunctionIn) -> BiancaFunction:
+def _function(seq: int, item: FunctionIn, cfg=None) -> BiancaFunction:
     fn = BiancaFunction(seq=seq)
     for name in SCALAR_FUNCTION_FIELDS:
         value = getattr(item, name)
         setattr(fn, name, clean_text(value) if isinstance(value, str) else value)
-    fn.category = calc.category_for(fn.expected_mtd)
-    fn.it_dependencies = [_it_row(i, row, fn) for i, row in enumerate(item.it_dependencies, 1)]
+    fn.category = calc.category_for(fn.expected_mtd, cfg)
+    fn.it_dependencies = [_it_row(i, row, fn, cfg) for i, row in enumerate(item.it_dependencies, 1)]
     fn.dependencies = [
         BiancaDependency(seq=i, **{f: _text(getattr(row, f)) for f in DEPENDENCY_FIELDS})
         for i, row in enumerate(item.dependencies, 1)
@@ -166,7 +198,7 @@ def _text(value):
     return clean_text(value) if isinstance(value, str) else value
 
 
-def _it_row(seq: int, row: ItDependencyIn, fn: BiancaFunction) -> BiancaItDependency:
+def _it_row(seq: int, row: ItDependencyIn, fn: BiancaFunction, cfg=None) -> BiancaItDependency:
     out = BiancaItDependency(
         seq=seq,
         workaround=row.workaround,
@@ -187,25 +219,26 @@ def _it_row(seq: int, row: ItDependencyIn, fn: BiancaFunction) -> BiancaItDepend
         out.application_name = _text(row.application_name)
         out.is_other = row.is_other
         out.rto, out.rpo = _text(row.rto), _text(row.rpo)
-    _set_daat(out, fn.expected_mtd)
+    _set_daat(out, fn.expected_mtd, cfg)
     return out
 
 
-def _set_daat(row: BiancaItDependency, expected_mtd) -> None:
+def _set_daat(row: BiancaItDependency, expected_mtd, cfg=None) -> None:
     name = (row.application_name or "").strip().upper()
     if name == "NA" and row.application_id is None:
         row.daat_hours = None
         return
-    value = calc.daat(expected_mtd, row.rto, row.backlog_hours).hours
+    value = calc.daat(expected_mtd, row.rto, row.backlog_hours, cfg).hours
     row.daat_hours = None if value is None else Decimal(str(value))
 
 
 def _refresh(bia: BiancaAssessment) -> None:
     """Keep what the workbook works out in step with what was entered."""
+    cfg = config.load(bia)
     for fn in bia.functions:
-        fn.category = calc.category_for(fn.expected_mtd)
+        fn.category = calc.category_for(fn.expected_mtd, cfg)
         for row in fn.it_dependencies:
-            _set_daat(row, fn.expected_mtd)
+            _set_daat(row, fn.expected_mtd, cfg)
 
 
 # --- Showing a BIA ------------------------------------------------------------------------
@@ -216,15 +249,19 @@ def _num(value):
 
 
 def staff_counts(bia: BiancaAssessment) -> dict:
-    return {name: getattr(bia, name) for name in c.STAFF_GRADES}
+    return (
+        dict(bia.personnel_counts)
+        if bia.personnel_counts is not None
+        else {name: getattr(bia, name) for name in c.STAFF_GRADES}
+    )
 
 
-def function_dict(fn: BiancaFunction) -> dict:
+def function_dict(fn: BiancaFunction, cfg=None) -> dict:
     data = {name: _num(getattr(fn, name)) for name in SCALAR_FUNCTION_FIELDS}
     data["id"] = fn.id
     data["seq"] = fn.seq
     data["category"] = fn.category
-    data["within_suggested_mtd"] = calc.mtd_within_suggested(fn.expected_mtd, fn.suggested_mtd)
+    data["within_suggested_mtd"] = calc.mtd_within_suggested(fn.expected_mtd, fn.suggested_mtd, cfg)
     data["it_dependencies"] = [
         {
             "application_id": row.application_id,
@@ -238,7 +275,7 @@ def function_dict(fn: BiancaFunction) -> dict:
             "system_usage": row.system_usage,
             "gaps": row.gaps,
             "daat_hours": _num(row.daat_hours),
-            "daat_warnings": calc.daat(fn.expected_mtd, row.rto, row.backlog_hours).warnings
+            "daat_warnings": calc.daat(fn.expected_mtd, row.rto, row.backlog_hours, cfg).warnings
             if (row.application_name or "").strip().upper() != "NA"
             else [],
         }
@@ -273,38 +310,6 @@ def summary(bia: BiancaAssessment) -> dict:
     }
 
 
-def _signoff_rows(bia: BiancaAssessment) -> list[dict]:
-    by_role = {row.role: row for row in bia.signoffs}
-    out = []
-    for role in c.SIGNOFF_ROLES:
-        row = by_role.get(role)
-        default_name = (
-            bia.bcm_coordinator or (bia.created_by.display_name if bia.created_by else None)
-            if role == c.SIGNOFF_ROLES[0]
-            else None
-        )
-        out.append(
-            {
-                "role": role,
-                "title": c.ROLE_TITLES.get(role, role),
-                "user_id": row.user_id if row else None,
-                "name": (row.name if row and row.name else default_name),
-                "designation": row.designation if row else None,
-                "status": row.status if row else None,
-                "decided_at": row.decided_at.isoformat() + "Z" if row and row.decided_at else None,
-                "decision_note": row.decision_note if row else None,
-                "pending_since": (
-                    row.pending_since.isoformat() + "Z" if row and row.pending_since else None
-                ),
-                "reminders_sent": row.reminders_sent if row else 0,
-                "escalated_at": (
-                    row.escalated_at.isoformat() + "Z" if row and row.escalated_at else None
-                ),
-            }
-        )
-    return out
-
-
 def _event_rows(bia: BiancaAssessment) -> list[dict]:
     return [
         {
@@ -321,20 +326,37 @@ def _event_rows(bia: BiancaAssessment) -> list[dict]:
 
 
 def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
+    cfg = config.load(bia)
     losses = [fn.loss or [] for fn in bia.functions]
-    totals = calc.loss_totals(losses)
+    totals = calc.loss_totals(losses, cfg)
     data = summary(bia)
     data.update({name: getattr(bia, name) for name in HEADER_FIELDS})
+    data["config_version_id"], data["config_version"] = cfg.version_id, cfg.code
+    data["personnel_counts"] = staff_counts(bia)
+    data["personnel_notes"] = bia.personnel_notes or {"staff_others": bia.staff_others_note}
+    data["signoff_users"] = bia.signoff_users or {}
+    data["signoffs"] = [
+        {
+            "role": s.role,
+            "name": s.name,
+            "user_id": s.user_id,
+            "status": s.status,
+            "decided_at": s.decided_at.isoformat() + "Z" if s.decided_at else None,
+        }
+        for s in bia.signoffs
+    ]
     data["main_location"] = _location(bia.main_location)
     data["alt_location"] = _location(bia.alt_location)
     data["total_staff"] = calc.total_staff(staff_counts(bia))
     data["loss_totals"] = totals
-    data["loss_alerts"] = [calc.loss_alert(value) for value in totals]
-    data["functions"] = [function_dict(fn) for fn in bia.functions]
-    data["signoffs"] = _signoff_rows(bia)
+    data["loss_alerts"] = [calc.loss_alert(value, cfg) for value in totals]
+    data["functions"] = [function_dict(fn, cfg) for fn in bia.functions]
     data["events"] = _event_rows(bia)
     data["problems"] = completeness.problems(bia)
     data["warnings"] = completeness.warnings(bia)
+    from .submit import assignments
+
+    data["approval_problems"] = assignments(bia, cfg)[1] if bia.status == "draft" else []
     data["can_edit"] = can_edit(bia, user)
     data["can_delete"] = can_edit(bia, user)
     return data

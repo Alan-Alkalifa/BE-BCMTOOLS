@@ -33,7 +33,7 @@ def step_problem(step: Step | None, user: User | None, kind: str) -> str | None:
         codes = {role.code for role in user.roles}
         if not codes & set(step.signer_roles):
             names = ", ".join(step.signer_roles)
-            return f"{step.label} ({step.title}) is signed by a user with the role {names}."
+            return f"{step.label} is signed by a user with the role {names}."
     return None
 
 

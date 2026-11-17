@@ -152,7 +152,11 @@ def test_head_office_workbook(griya):
     assert front["F13"].value == "Alan Alkalifa HP: 0812-1111-2222"
     assert front["M13"].value == "Budi HP: 0813-3333-4444"
     box = front["F17"].value
-    assert "Prepared by," in box and "Approved in BCM Tools" in box and "Comment: Checked." in box
+    assert (
+        "Prepared by Location Incident Coordinator (LIC)," in box
+        and "Approved in BCM Tools" in box
+        and "Comment: Checked." in box
+    )
     assert "Name: Alan Alkalifa" in box
     assert "Approved in BCM Tools" not in front["K17"].value  # reviewed by: not yet
     assert front["D21"].value == "Floor Warden 1\nWarden 1"
@@ -280,8 +284,8 @@ def test_branch_workbook(ra):
     assert book.sheetnames[:2] == ["LRP (front)", "LRP(rating)"]
     front = book["LRP (front)"]
     assert (front["F10"].value, front["F11"].value) == ("KCP Bogor Pajajaran", "Region Jabar")
-    assert front["F16"].value.splitlines()[1] == "Prepared by,"
-    assert front["G16"].value.splitlines()[1] == "Approved by,"
+    assert front["F16"].value.splitlines()[1] == "Prepared by BOSM,"
+    assert front["G16"].value.splitlines()[1] == "Approved by Branch Manager (BM),"
     rating = book["LRP(rating)"]
     # Row of hazard n is 15 + n within the first category (no. in column D).
     assert rating["D18"].value == 3 and rating["F18"].value

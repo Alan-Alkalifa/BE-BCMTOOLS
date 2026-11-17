@@ -195,7 +195,7 @@ def test_a_feed_that_fails_is_reported_and_the_others_still_count(ra, mails):
 
 def test_bcm_is_emailed_once_about_a_recent_earthquake_near_a_place(ra, mails):
     places(ra)
-    sign_in(ra, RINA, roles=("bcm_user",))  # can't declare: not emailed
+    sign_in(ra, RINA, roles=("bcm_user",))  # declares, but doesn't update: not emailed
     sign_in(ra, ALAN, roles=("bcm_admin",))
     data = feeds(near=stamp(1), felt_small=stamp(30), far=stamp(3), small=stamp(4))
     result = bmkg.poll(feeder(data))
@@ -311,7 +311,7 @@ def test_the_building_map_lists_recent_earthquakes_with_the_places_near(ra, mail
     assert found["branch"]["id"] in {row["location"]["id"] for row in item["nearby"]}
 
     # Anyone who reads the map sees the list; only who may declare gets the button.
-    sign_in(ra, RINA, roles=("bcm_user",))
+    sign_in(ra, RINA, roles=("viewer",))
     assert ra.get(QUAKES).json["can_declare"] is False
 
 

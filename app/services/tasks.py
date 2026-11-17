@@ -1,20 +1,24 @@
 """Task Management: what waits for someone, one tab per module, by role.
 
 The modules a user sees (`tabs`): SCCA with `scca.access`, RA HO with `ra.access`, RA Branch with
-`ra_branch.access`, and Location (buildings and disasters waiting for approval) for whoever
-approves them (`ra.location.approve` or a manage permission).
+`ra_branch.access`, and Sites (disasters and incidents waiting for approval) for whoever approves
+them (`ra.location.approve` or a manage permission). A building waiting for approval is in RA HO
+or RA Branch, by its type (buildings are added with their RA), only for who opens Administration
+> Master building (`location.master`), where it is reviewed.
 
 In each module the user sees, by role:
 - **BCM of the module** (`overseen`): every SCCA in approval and its renewals (`scca.monitor` or
   `scca.approval.manage`), every RA HO / RA Branch in sign-off and its renewals (`ra.manage` /
-  `ra_branch.manage`), every building and disaster waiting for approval.
+  `ra_branch.manage`), and for whoever approves them every building, disaster and incident
+  waiting for approval.
 - **Everyone else**: what waits for them: the SCCA approvals and RA sign-off steps they sign,
   and the renewals of the records they are responsible for (an SCCA they created; an RA where
   they are the LIC, the LICOM or its creator).
 
-Each task says its module (scca, ra, ra_branch, location), its type (signoff, renewal, building,
-disaster), how urgent it is (`level`: ok, reminder, escalated for waiting steps, overdue, due_30
-and due_90 for renewals), where it is acted on (`url`) and whether it waits for the user (`mine`).
+Each task says its module (scca, ra, ra_branch, sites), its type (signoff, renewal, building,
+disaster, incident), how urgent it is (`level`: ok, reminder, escalated for waiting steps,
+overdue, due_30 and due_90 for renewals), where it is acted on (`url`) and whether it waits for
+the user (`mine`).
 Task Management sends no reminders: the reminder rules and the Approval BCM board do. The Home
 overview counts each module at a glance (`summary`).
 """
@@ -27,14 +31,17 @@ from ..extensions import db
 from ..models import RaAssessment, SccaAssessment, User
 from .ra import approvals as ra_approvals
 from .ra import monitoring as ra_monitoring
-from .ra.access import APPROVE, is_manager
+from .ra.access import APPROVE, MASTER, is_manager
 from .ra.texts import role_title as ra_role_title
 from .scca import approvals as scca_approvals
 from .scca import monitoring as scca_monitoring
 from .scca.workdays import local_today, now_utc
 
-MODULES = ("scca", "ra", "ra_branch", "location")
-TYPES = ("signoff", "renewal", "building", "incident")
+MODULES = ("scca", "ra", "ra_branch", "sites")
+TYPES = ("signoff", "renewal", "building", "disaster", "incident")
+# Waiting for approval: decided by whoever approves (ra.location.approve or a manage permission).
+APPROVAL_TYPES = ("building", "disaster", "incident")
+CRISIS_TYPES = ("disaster", "incident")
 RA_MODULES = {"head_office": "ra", "branch": "ra_branch"}
 RA_PATHS = {"head_office": "/ra", "branch": "/ra-branch"}
 ACCESS = {"head_office": "ra.access", "branch": "ra_branch.access"}
@@ -62,9 +69,14 @@ def tabs(permissions) -> list[str]:
     """The modules whose tab the user sees in Task Management and at a glance on Home."""
     permissions = set(permissions or ())
     found = [module for module, code in TAB_ACCESS if code in permissions]
-    if APPROVE in permissions or is_manager(permissions):
-        found.append("location")
+    if _approver(permissions):
+        found.append("sites")
     return found
+
+
+def _approver(permissions) -> bool:
+    """Decides buildings, disasters and incidents waiting for approval."""
+    return APPROVE in permissions or is_manager(permissions)
 
 
 def overseen(permissions) -> list[str]:
@@ -76,8 +88,8 @@ def overseen(permissions) -> list[str]:
     for kind, module in RA_MODULES.items():
         if MANAGE[kind] in permissions:
             found.append(module)
-    if APPROVE in permissions or is_manager(permissions):
-        found.append("location")
+    if _approver(permissions):
+        found.append("sites")
     return found
 
 
@@ -184,7 +196,8 @@ def _ra_renewal(row: ra_monitoring.LocationRow, user: User) -> dict:
         days_left=row.days_left,
         level=row.bucket,
         mine=_responsible(approved, user),
-        url=f"/locations/{location.id}",
+        # Renewing it is a new RA of the building (its page is in Master building, for admins).
+        url=f"{RA_PATHS[location.kind]}/manage/new?location_id={location.id}",
     )
 
 
@@ -199,19 +212,23 @@ def _responsible(assessment: RaAssessment | None, user: User) -> bool:
     }
 
 
-def _location(task: ra_approvals.Task, user: User, permissions) -> dict:
+def _approval(task: ra_approvals.Task, user: User, permissions) -> dict:
+    """A building (in RA HO or RA Branch, by its type), disaster or incident (in Sites) waiting
+    for approval."""
     view = ra_approvals.view(task, user, permissions)
     record = task.record
     if task.type == "incident":
         detail = view["hazard"]
         module_kind = None
+        module, type_ = "sites", view["crisis_type"]
     else:
         detail = {"register": "New", "deactivate": "Make inactive"}.get(task.action)
         module_kind = record.kind
+        module, type_ = RA_MODULES[record.kind], "building"
     return _task(
         key=f"{task.type}-{record.id}",
-        module="location",
-        type=task.type,
+        module=module,
+        type=type_,
         id=record.id,
         title=view["title"],
         ref=view["ref"],
@@ -252,8 +269,17 @@ def collect(user: User, permissions, today: date | None = None) -> list:
     modules = set(overseen(permissions))
     items: dict[str, dict] = {}
 
+    approver = _approver(permissions)
+    master = MASTER in permissions
+
     def add(task: dict) -> None:
-        if task["mine"] or task["module"] in modules:
+        if task["type"] == "building" and not master:
+            return
+        if (
+            task["mine"]
+            or task["module"] in modules
+            or (approver and task["type"] in APPROVAL_TYPES)
+        ):
             items.setdefault(task["key"], task)
 
     # SCCA: approvals waiting for me (or every one), renewals of what I created (or every one).
@@ -283,10 +309,10 @@ def collect(user: User, permissions, today: date | None = None) -> list:
         for row in rows:
             add(_ra_renewal(row, user))
 
-    # Buildings and disasters waiting for approval.
-    if APPROVE in permissions or is_manager(permissions):
+    # Buildings, disasters and incidents waiting for approval.
+    if approver:
         for task in ra_approvals.tasks(now=now):
-            add(_location(task, user, permissions))
+            add(_approval(task, user, permissions))
 
     return sorted(items.values(), key=_urgency)
 
@@ -295,7 +321,7 @@ PRIORITY = {"escalated": 1, "overdue": 1, "reminder": 2, "ok": 3, "due_30": 4, "
 
 
 def _urgency(task: dict):
-    first = 0 if task["type"] == "incident" else PRIORITY.get(task["level"], 6)
+    first = 0 if task["type"] in CRISIS_TYPES else PRIORITY.get(task["level"], 6)
     waited = -(task["working_days_waiting"] or 0)
     left = task["days_left"] if task["days_left"] is not None else 0
     return (first, left, waited, task["title"] or "")
@@ -324,19 +350,21 @@ def matches(task: dict, module=None, type_=None, level=None, q=None) -> bool:
 def summary(user: User, permissions) -> dict:
     """The Home overview: each module the user sees, at a glance. A sign-off module counts what
     waits for the user and, for its BCM, every sign-off, the stuck ones and the renewals; the
-    others count their own renewals. Location counts the buildings and disasters waiting."""
+    others count their own renewals. RA HO and RA Branch also count their buildings waiting for
+    approval (`building`, only for who opens Master building); Sites counts the disasters and
+    incidents waiting."""
     rows = collect(user, permissions)
     watched = set(overseen(permissions))
+    master = MASTER in set(permissions or ())
     modules = []
     for module in tabs(permissions):
         own = [task for task in rows if task["module"] == module]
-        if module == "location":
+        if module == "sites":
             modules.append(
                 {
                     "module": module,
                     "oversees": True,
-                    "building": sum(task["type"] == "building" for task in own),
-                    "incident": sum(task["type"] == "incident" for task in own),
+                    **{type_: sum(task["type"] == type_ for task in own) for type_ in CRISIS_TYPES},
                 }
             )
             continue
@@ -351,6 +379,7 @@ def summary(user: User, permissions) -> dict:
                 "stuck": sum(task["level"] == "escalated" for task in signoffs),
                 "overdue_renewals": sum(task["level"] == "overdue" for task in renewals),
                 "due_renewals": sum(task["level"] in ("due_30", "due_90") for task in renewals),
+                **({"building": sum(task["type"] == "building" for task in own)} if master else {}),
             }
         )
     return {"modules": modules}

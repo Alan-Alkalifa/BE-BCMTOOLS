@@ -51,6 +51,9 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "Bring signed SCCA workbooks into BCM Tools (Administration > SCCA migration)",
     ),
     "bianca.access": ("bianca", "See the BIANCA menu and open the BIAs you take part in"),
+    "bianca.config.view": ("bianca", "Read BIA parameter and approval-template versions"),
+    "bianca.config.manage": ("bianca", "Edit draft BIA configurations and request publication"),
+    "bianca.config.publish": ("bianca", "Approve another person's BIA configuration publication"),
     "bianca.create": ("bianca", "Create a new BIA (on the web or by uploading the Excel template)"),
     "bianca.view_all": ("bianca", "Open and list every BIA"),
     "bianca.report.download": ("bianca", "Download the Excel and PDF of a BIA"),
@@ -64,8 +67,8 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "location.access": (
         "location",
-        "See the Location menu: every building and branch, the building map, disasters and the"
-        " disaster guidebook (read only; adding and editing need RA edit rights)",
+        "See the Sites menu: the building pages, the building map, the guidebook, disasters and"
+        " incidents (read only; adding and editing need RA edit rights)",
     ),
     "location.master": (
         "location",
@@ -84,7 +87,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "ra.manage": (
         "ra",
         "RA (head office): delete any building or assessment, change a signer, approve on a"
-        " signer's behalf, return or reopen an RA; edit the disaster guidebook",
+        " signer's behalf, return or reopen an RA; edit the disaster and incident guidebooks",
     ),
     "ra_branch.access": (
         "ra",
@@ -97,7 +100,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "ra_branch.manage": (
         "ra",
         "RA Branch: delete any branch or assessment, change a signer, approve on a signer's"
-        " behalf, return or reopen an RA; edit the disaster guidebook",
+        " behalf, return or reopen an RA; edit the disaster and incident guidebooks",
     ),
     "ra.monitor": (
         "ra",
@@ -109,10 +112,14 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "RA Branch: see every RA in Monitoring and work on any branch's annual review (without"
         " it, Monitoring shows the RAs you take part in and your access scope)",
     ),
-    "ra.crisis.declare": ("ra", "Declare, update and close disasters on the building map"),
+    "ra.disaster.declare": ("location", "Declare disasters"),
+    "ra.disaster.update": ("location", "Update, close and reopen disasters"),
+    "ra.incident.declare": ("location", "Declare incidents"),
+    "ra.incident.update": ("location", "Update, close and reopen incidents"),
     "ra.location.approve": (
-        "ra",
-        "Approve or reject new buildings, building deactivations and declared disasters"
+        "location",
+        "Approve or reject new buildings, building deactivations and declared disasters and"
+        " incidents"
         " requested by someone else",
     ),
     "ra.config.view": (
@@ -138,7 +145,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
 ADMINISTRATOR = "administrator"
 # RA permissions of the default roles (the Administrator holds every permission). The
 # migration that adds RA to an existing database grants the same. Every default role also sees
-# the Location module (location.access).
+# the Sites menu (location.access).
 # RA (head office) and RA Branch are granted separately (ra.* and ra_branch.*); these roles
 # hold both sides.
 RA_GRANTS: dict[str, tuple[str, ...]] = {
@@ -153,7 +160,10 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
         "ra_branch.manage",
         "ra.monitor",
         "ra_branch.monitor",
-        "ra.crisis.declare",
+        "ra.disaster.declare",
+        "ra.disaster.update",
+        "ra.incident.declare",
+        "ra.incident.update",
         "ra.location.approve",
         "ra.config.view",
         "ra.config.manage",
@@ -165,21 +175,40 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
         "ra_branch.access",
         "ra.monitor",
         "ra_branch.monitor",
-        "ra.crisis.declare",
+        "ra.disaster.declare",
+        "ra.disaster.update",
+        "ra.incident.declare",
+        "ra.incident.update",
         "ra.location.approve",
         "ra.config.view",
     ),
+    # Users who work on RAs may declare disasters and incidents (someone else approves them);
+    # updating and closing them is BCM's.
     "bcm_user": (
         "location.access",
         "ra.access",
         "ra.edit",
         "ra_branch.access",
         "ra_branch.edit",
+        "ra.disaster.declare",
+        "ra.incident.declare",
     ),
     "viewer": ("location.access", "ra.access", "ra_branch.access"),
     # One side only.
-    "ra_hq_user": ("location.access", "ra.access", "ra.edit"),
-    "ra_branch_user": ("location.access", "ra_branch.access", "ra_branch.edit"),
+    "ra_hq_user": (
+        "location.access",
+        "ra.access",
+        "ra.edit",
+        "ra.disaster.declare",
+        "ra.incident.declare",
+    ),
+    "ra_branch_user": (
+        "location.access",
+        "ra_branch.access",
+        "ra_branch.edit",
+        "ra.disaster.declare",
+        "ra.incident.declare",
+    ),
 }
 
 # BIANCA permissions of the default roles (the Administrator holds every permission). The
@@ -212,8 +241,8 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ),
     "bcm_admin": (
         "BCM Admin",
-        "Works on every SCCA and RA: monitoring, the approval board, the settings, disasters and"
-        " the disaster guidebook.",
+        "Works on every SCCA and RA: monitoring, the approval board, the settings, disasters,"
+        " incidents and their guidebooks.",
         (
             "scca.access",
             "scca.create",
@@ -312,7 +341,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/bianca/monitoring",
         "bianca",
         10,
-        "bianca.access",
+        "bianca.monitor",
     ),
     (
         "bianca.manage",
@@ -321,15 +350,6 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/bianca/manage",
         "bianca",
         20,
-        "bianca.access",
-    ),
-    (
-        "bianca.approval",
-        "Approval",
-        "i-lucide-badge-check",
-        "/bianca/approval",
-        "bianca",
-        30,
         "bianca.access",
     ),
     ("ra", "RA HO", "i-lucide-building-2", None, None, 30, None),
@@ -372,19 +392,12 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         30,
         "ra_branch.access",
     ),
-    # Places shared by RA and RA Branch: one register of buildings (head office buildings and
-    # branches), the map, crises and the crisis guidebook. Its own permission (location.access)
-    # opens them, whoever holds it.
-    ("locations", "Location", "i-lucide-map-pinned", None, None, 50, None),
-    (
-        "locations.register",
-        "Buildings",
-        "i-lucide-building",
-        "/locations",
-        "locations",
-        10,
-        "location.access",
-    ),
+    # Sites: the building map, shared by RA and RA Branch, and the crises by their hazard's type
+    # (Administration > RA configuration > Disaster or incident): Disaster and Incident, each
+    # with Monitoring, Manage, Approval and the Guidebook of its hazards. Its own permission
+    # (location.access) opens them, whoever holds it. A building's page opens from its RA and
+    # from Administration > Master building.
+    ("locations", "Sites", "i-lucide-map-pinned", None, None, 50, None),
     (
         "locations.map",
         "Building map",
@@ -394,21 +407,77 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         20,
         "location.access",
     ),
+    ("disaster", "Disaster", "i-lucide-siren", None, "locations", 50, None),
     (
-        "locations.crises",
-        "Disasters",
-        "i-lucide-siren",
+        "disaster.monitoring",
+        "Monitoring",
+        "i-lucide-chart-column",
+        "/disasters/monitoring",
+        "disaster",
+        10,
+        "location.access",
+    ),
+    (
+        "disaster.manage",
+        "Manage",
+        "i-lucide-list-checks",
         "/disasters",
-        "locations",
+        "disaster",
+        20,
+        "location.access",
+    ),
+    (
+        "disaster.approval",
+        "Approval",
+        "i-lucide-badge-check",
+        "/disasters/approval",
+        "disaster",
         30,
         "location.access",
     ),
     (
-        "locations.guidebook",
-        "Disaster guidebook",
+        "disaster.guidebook",
+        "Guidebook",
         "i-lucide-book-marked",
         "/disasters/guidebook",
-        "locations",
+        "disaster",
+        40,
+        "location.access",
+    ),
+    ("incident", "Incident", "i-lucide-triangle-alert", None, "locations", 60, None),
+    (
+        "incident.monitoring",
+        "Monitoring",
+        "i-lucide-chart-column",
+        "/incidents/monitoring",
+        "incident",
+        10,
+        "location.access",
+    ),
+    (
+        "incident.manage",
+        "Manage",
+        "i-lucide-list-checks",
+        "/incidents",
+        "incident",
+        20,
+        "location.access",
+    ),
+    (
+        "incident.approval",
+        "Approval",
+        "i-lucide-badge-check",
+        "/incidents/approval",
+        "incident",
+        30,
+        "location.access",
+    ),
+    (
+        "incident.guidebook",
+        "Guidebook",
+        "i-lucide-book-marked",
+        "/incidents/guidebook",
+        "incident",
         40,
         "location.access",
     ),
@@ -417,6 +486,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     # (SHARED_MENU_GROUPS).
     ("tasks", "Task Management", "i-lucide-list-todo", "/tasks", None, 60, "scca.access"),
     ("admin", "Administration", "i-lucide-settings", None, None, 90, None),
+    (
+        "admin.bianca-config",
+        "BIA configuration",
+        "i-lucide-file-cog",
+        "/admin/bianca-config",
+        "admin",
+        55,
+        "bianca.config.view",
+    ),
     ("admin.users", "Users", "i-lucide-users", "/admin/users", "admin", 10, "admin.users.manage"),
     (
         "admin.roles",
@@ -454,7 +532,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         50,
         "admin.audit.view",
     ),
-    # The master of buildings and branches (for now the Buildings register, in Administration).
+    # The master of buildings and branches: the Buildings register, in Administration.
     (
         "admin.buildings",
         "Master building",
@@ -568,8 +646,17 @@ class MenuNode:
         }
 
 
+# Menus that are gone. `sync` deletes them, so an older build that shares the database and adds
+# them back (its own DEFAULT_MENUS) doesn't keep them: Location > Disasters (d1f6b3a8e5c2) and
+# Location > Buildings, now Administration > Master building (e4b8d2f6a1c3), and Sites >
+# Guidebook, now one in Disaster and one in Incident (d9b2f5a7c3e1).
+RETIRED_MENUS = ("locations.crises", "locations.register", "locations.guidebook")
+# Groups that sit under another group (code -> parent). `sync` moves them back there when they
+# are found at the top level (e.g. added by an older build); a move inside the group is kept.
+NESTED_MENUS = {"disaster": "locations", "incident": "locations"}
+
 # Under these top-level groups a menu's permission also opens with the ones listed. (The
-# Location menus have their own permission, location.access.)
+# Sites menus have their own permission, location.access.)
 SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
     # Task Management spans every module: any module's access opens it.
     "tasks": {"scca.access": ("ra.access", "ra_branch.access")},
@@ -605,8 +692,9 @@ def menu_tree(permissions: list[str] | None) -> list[MenuNode]:
 
 
 def sync() -> dict[str, int]:
-    """Add missing permissions, default roles and menus. Keeps admin edits; the Administrator
-    role always holds every permission."""
+    """Add missing permissions, default roles and menus, delete the retired menus and put the
+    nested groups back under their group. Keeps admin edits; the Administrator role always holds
+    every permission."""
     added = {"permissions": 0, "roles": 0, "menus": 0}
     by_code = {p.code: p for p in db.session.scalars(db.select(Permission))}
     for code, (module, description) in PERMISSIONS.items():
@@ -638,6 +726,15 @@ def sync() -> dict[str, int]:
     db.session.flush()
 
     menus = {m.code: m for m in db.session.scalars(db.select(Menu))}
+    for code in RETIRED_MENUS:
+        if code in menus:
+            db.session.delete(menus.pop(code))
+    orders = {code: order for code, _l, _i, _r, _p, order, _perm in DEFAULT_MENUS}
+    for code, parent in NESTED_MENUS.items():
+        menu, group = menus.get(code), menus.get(parent)
+        if menu is not None and group is not None and menu.parent_id is None:
+            menu.parent_id, menu.sort_order = group.id, orders[code]
+    db.session.flush()
     for code, label, icon, route, parent, order, perm in DEFAULT_MENUS:
         if code in menus:
             continue

@@ -1,5 +1,5 @@
 """`flask` commands for operators: RBAC sync, admin accounts, SMTP settings, key rotation,
-and the SCCA reminder run."""
+and the SCCA / BIANCA operational jobs."""
 
 from __future__ import annotations
 
@@ -491,7 +491,10 @@ def ra_import_regions(path: str | None, sample: bool):
     click.echo(f"Region directory: {names} regions and {areas} areas.")
 
 
-@click.group("bianca", help="BIANCA reminders, escalation and renewal notices.")
+@click.group(
+    "bianca",
+    help="BIANCA config, reminders, escalation, renewal notices, and local demo data.",
+)
 def bianca_group():
     pass
 
@@ -518,3 +521,69 @@ def bianca_run_reminders(now_text: str | None, ignore_window: bool):
         f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
     )
 
+
+@bianca_group.command(
+    "seed-config", help="Create the baseline BIA configuration if missing; preserve edits."
+)
+def bianca_seed_config():
+    from .services.bianca import config
+
+    row = config.seed()
+    db.session.commit()
+    rbac.sync()
+    click.echo(f"Active BIA configuration: {row.code}. Existing configuration was preserved.")
+
+
+@bianca_group.command(
+    "seed-demo", help="Create one incomplete BIA demo draft for an existing Group owner."
+)
+@click.option(
+    "--owner", required=True, help="An existing account with a Group and BIANCA create access."
+)
+def bianca_seed_demo(owner):
+    from .errors import ValidationFailed
+    from .models import BiancaAssessment
+    from .schemas.bianca.assessment import AssessmentIn
+    from .services.bianca import assessments, config
+
+    _refuse_in_production("BIA demo data is not allowed in production.")
+    user = users.get_by_username(owner)
+    if user is None or not user.is_active or not user.org_group:
+        raise click.ClickException("Choose an active existing user whose profile has a Group.")
+    if "bianca.create" not in rbac.permission_codes(user):
+        raise click.ClickException("The owner needs bianca.create permission.")
+    label = "DEMO BIA: parameters and approval preview"
+    existing = db.session.scalar(
+        db.select(BiancaAssessment).where(
+            BiancaAssessment.created_by_id == user.id,
+            BiancaAssessment.group_description == label,
+        )
+    )
+    if existing:
+        click.echo(f"Demo already exists: {existing.ref_no} (/bianca/manage/{existing.id}).")
+        return
+    cfg = config.load()
+    data = AssessmentIn.model_validate(
+        {
+            "group_description": label,
+            "personnel_counts": {g["code"]: 0 for g in cfg.GRADES if g["active"]},
+            "functions": [
+                {
+                    "name": "DEMO Payment processing",
+                    "loss": [0] * len(cfg.PERIODS),
+                    "regulatory_scores": [cfg.SCORES[0]] * len(cfg.PERIODS),
+                    "customer_scores": [cfg.SCORES[0]] * len(cfg.PERIODS),
+                    "suggested_mtd": cfg.SUGGESTED_MTD[0],
+                    "expected_mtd": cfg.EXPECTED_MTD[0],
+                }
+            ],
+        }
+    )
+    try:
+        bia = assessments.create(data, user)
+        db.session.commit()
+    except ValidationFailed as error:
+        raise click.ClickException(str(error.details)) from error
+    click.echo(
+        f"Demo draft created: {bia.ref_no} (/bianca/manage/{bia.id}). No approval or email sent."
+    )

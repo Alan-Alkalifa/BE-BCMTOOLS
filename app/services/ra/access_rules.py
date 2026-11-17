@@ -10,7 +10,7 @@ from __future__ import annotations
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaAccessRule, User
-from ...models.ra import KINDS, RENEWAL_STATUSES, SCOPED_REASONS
+from ...models.ra import KINDS, LEVELS, RENEWAL_STATUSES, SCOPED_REASONS
 from ..admin import audit
 
 FIELDS = (
@@ -20,7 +20,9 @@ FIELDS = (
     "kinds",
     "reasons",
     "renewal_statuses",
+    "risk_levels",
     "can_generate",
+    "contributor_levels",
     "user_ids",
     "valid_from",
     "valid_until",
@@ -69,6 +71,10 @@ def _check(values: dict, rule: RaAccessRule | None) -> None:
         errors["reasons"] = f"Not a reason that picks a location with a final RA: {', '.join(bad)}."
     if bad := [code for code in values["renewal_statuses"] if code not in RENEWAL_STATUSES]:
         errors["renewal_statuses"] = f"Unknown renewal statuses: {', '.join(bad)}."
+    if bad := [code for code in values["risk_levels"] if code not in LEVELS]:
+        errors["risk_levels"] = f"Unknown risk levels: {', '.join(bad)}."
+    if not values["contributor_levels"]:
+        errors["contributor_levels"] = "Pick at least one level."
     if values["user_ids"]:
         found = set(db.session.scalars(db.select(User.id).where(User.id.in_(values["user_ids"]))))
         if missing := [uid for uid in values["user_ids"] if uid not in found]:

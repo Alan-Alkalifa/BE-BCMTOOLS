@@ -20,11 +20,10 @@ from pydantic import ValidationError
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BiancaAssessment, User
-from ...models.bianca import constants as c
+from ...models import BiancaAssessment, BiancaConfigVersion, User
 from ...schemas.bianca.assessment import AssessmentIn
 from ..scca.imports import MAX_BYTES, open_book
-from . import assessments, completeness, lookups
+from . import assessments, completeness, config, lookups
 from . import layout as L
 
 CODE_SUFFIX = re.compile(r"\(([^()]+)\)\s*$")
@@ -57,6 +56,8 @@ class Reading:
     payload: dict = field(default_factory=dict)
     problems: list[Problem] = field(default_factory=list)
     is_template: bool = False
+    cfg: config.Configuration | None = None
+    layout: object = None
 
     def error(self, message: str, sheet: str | None = None, cell: str | None = None) -> None:
         self.problems.append(Problem("error", message, sheet, cell))
@@ -82,7 +83,7 @@ def _value(sheet, ref: str):
 
 def _meta(book) -> dict[str, str | None]:
     sheet = book[L.META]
-    return {_text(sheet.cell(i, 1).value) or "": _text(sheet.cell(i, 2).value) for i in range(1, 7)}
+    return {_text(sheet.cell(i, 1).value) or "": _text(sheet.cell(i, 2).value) for i in range(1, 9)}
 
 
 def _template_problem(book, user: User) -> str | None:
@@ -92,7 +93,7 @@ def _template_problem(book, user: User) -> str | None:
     meta = _meta(book)
     if meta.get("template") != L.TEMPLATE_ID:
         return "This isn't the BIANCA template. Download it again from Manage BIA."
-    if meta.get("version") != L.TEMPLATE_VERSION:
+    if meta.get("version") not in {"1.0", L.TEMPLATE_VERSION}:
         return (
             f"This is version {meta.get('version')} of the template; "
             f"the current one is {L.TEMPLATE_VERSION}. Download it again."
@@ -154,6 +155,7 @@ def _location(reading: Reading, sheet, row: int, label: str | None) -> int | Non
 
 
 def _read_header(reading: Reading, book) -> None:
+    L = reading.layout
     sheet = book[L.SIGN]
     data: dict = {}
     for name, _, kind in L.SIGN_FIELDS:
@@ -170,8 +172,11 @@ def _read_header(reading: Reading, book) -> None:
         else:
             data[name] = raw
     ra = book[L.RA]
-    for name, row in L.RA_GRADE_ROWS.items():
-        data[name] = _clean(name, ra[f"{L.RA_VALUE_COL}{row}"].value)
+    data["personnel_counts"] = {
+        name: _clean("staff_count", ra[f"{L.RA_VALUE_COL}{row}"].value)
+        for name, row in L.RA_GRADE_ROWS.items()
+    }
+    data["personnel_notes"] = {name: _value(ra, f"E{row}") for name, row in L.RA_GRADE_ROWS.items()}
     data["staff_others_note"] = _value(ra, L.RA_OTHERS_NOTE)
     raw = _value(ra, f"{L.RA_VALUE_COL}{L.RA_COMPLETED_ROW}")
     data["ra_completed"] = _yes_no(raw)
@@ -181,6 +186,7 @@ def _read_header(reading: Reading, book) -> None:
 
 
 def _read_function(reading: Reading, book, index: int) -> dict | None:
+    L, c = reading.layout, reading.cfg
     p1 = book[L.P1]
     row = L.P1_FIRST_ROW + index
     name = _text(p1.cell(row, L.P1_NAME_COL).value)
@@ -210,6 +216,7 @@ def _read_function(reading: Reading, book, index: int) -> dict | None:
 
 
 def _read_part2a(reading: Reading, book, index: int) -> dict:
+    L, c = reading.layout, reading.cfg
     sheet, cols = book[L.P2A], L.P2A_COLS
     top = L.block_row(index)
     out: dict = {"expected_mtd": _text(sheet.cell(top, cols["expected_mtd"]).value)}
@@ -258,8 +265,9 @@ def _read_part2a(reading: Reading, book, index: int) -> dict:
 
 
 def _read_part2b(reading: Reading, book, index: int) -> dict:
+    L, c = reading.layout, reading.cfg
     sheet, cols = book[L.P2B], L.P2B_COLS
-    top = L.block_row(index)
+    top = L.dependency_block_row(index)
     out: dict = {
         "planned_capacity": _clean(
             "planned_capacity", sheet.cell(top, cols["planned_capacity"]).value
@@ -267,7 +275,7 @@ def _read_part2b(reading: Reading, book, index: int) -> dict:
     }
     rows = []
     for slot in range(c.DEPENDENCY_SLOTS):
-        r = L.block_row(index, slot)
+        r = L.dependency_block_row(index, slot)
         row = {
             key: _clean(key, sheet.cell(r, col).value)
             for key, col in cols.items()
@@ -282,6 +290,7 @@ def _read_part2b(reading: Reading, book, index: int) -> dict:
 
 def _check_orphans(reading: Reading, book, index: int) -> None:
     """Data on a function row whose name (Part 1, column B) is empty."""
+    L = reading.layout
     checks = (
         (L.P1, [L.P1_FIRST_ROW + index], range(L.P1_LOSS_COL, L.P1_SUGGESTED_COL + 1)),
         (L.P3, [L.ONE_ROW_FIRST + index], range(3, 3 + len(L.P3_FIELDS))),
@@ -306,8 +315,48 @@ def read_workbook(data: bytes, user: User) -> Reading:
         reading.error(message)
         return reading
     reading.is_template = True
+    meta = _meta(book)
+    version_id = meta.get("config_version_id")
+    if meta.get("version") == "1.0" or version_id in (None, "0"):
+        version = (
+            db.session.scalar(
+                db.select(BiancaConfigVersion).where(BiancaConfigVersion.code == "V1")
+            )
+            or config.seed()
+        )
+    else:
+        version = (
+            db.session.get(BiancaConfigVersion, int(version_id))
+            if version_id and version_id.isdigit()
+            else None
+        )
+    if version is None or version.status not in {"active", "retired"}:
+        reading.error("The workbook's published configuration version is unavailable.")
+        return reading
+    reading.cfg = config.Configuration(version.payload, version.id, version.code)
+    reading.layout = L.for_config(reading.cfg)
+    if meta.get("version") == L.TEMPLATE_VERSION:
+        if meta.get("config_version") != version.code:
+            reading.error("The workbook configuration code and ID do not match.")
+            return reading
+        for i, period in enumerate(reading.cfg.PERIODS):
+            for start in (
+                reading.layout.P1_LOSS_COL,
+                reading.layout.P1_REG_COL,
+                reading.layout.P1_CUST_COL,
+            ):
+                if _text(book[L.P1].cell(L.P1_HEADER_ROW, start + i).value) != period:
+                    reading.error("The impact headers do not match the workbook configuration.")
+                    return reading
+        for code, row in reading.layout.RA_GRADE_ROWS.items():
+            if _text(book[L.RA].cell(row, 2).value) != reading.cfg.STAFF_GRADES[code]:
+                reading.error("The personnel categories do not match the workbook configuration.")
+                return reading
+    reading.payload["config_version_id"] = version.id
     _read_header(reading, book)
-    functions = [fn for i in range(c.MAX_FUNCTIONS) if (fn := _read_function(reading, book, i))]
+    functions = [
+        fn for i in range(reading.cfg.MAX_FUNCTIONS) if (fn := _read_function(reading, book, i))
+    ]
     reading.payload["functions"] = functions
     return reading
 
@@ -336,7 +385,7 @@ def _build(data: bytes, user: User, bia: BiancaAssessment | None):
         return None, reading
     try:
         if bia is None:
-            bia = assessments.create(content, user, input_method="excel")
+            bia = assessments.create(content, user, input_method="excel", configuration=reading.cfg)
         else:
             assessments.update(bia, content, user)
             bia.input_method = "excel"
@@ -362,8 +411,8 @@ def summary(reading: Reading, bia: BiancaAssessment | None) -> dict:
     }
 
 
-def preview(data: bytes, user: User) -> dict:
-    bia, reading = _build(data, user, None)
+def preview(data: bytes, user: User, bia: BiancaAssessment | None = None) -> dict:
+    bia, reading = _build(data, user, bia)
     db.session.rollback()
     return summary(reading, bia)
 

@@ -154,8 +154,11 @@ def next_code(kind: str) -> str:
     return f"{LOCATION_CODE_PREFIXES[kind]}-{counter.last_number:04d}"
 
 
-def create(data: LocationCreate, user: User | None, notify: bool = True) -> RaLocation:
-    """`notify=False`: no email to the approvers (seeded dummy data, approved right away)."""
+def create(
+    data: LocationCreate, user: User | None, notify: bool = True, commit: bool = True
+) -> RaLocation:
+    """`notify=False`: no email to the approvers (seeded dummy data, approved right away).
+    `commit=False`: only flushed, and no email (the caller commits, then notifies)."""
     _check_name(data.kind, data.name)
     _check_pin(data.latitude, data.longitude)
     location = RaLocation(**data.model_dump(), created_by=user, updated_by=user)
@@ -166,6 +169,9 @@ def create(data: LocationCreate, user: User | None, notify: bool = True) -> RaLo
     _request(location, "register", user)
     db.session.add(location)
     _audit(location, "ra.building_approval_requested", user)
+    if not commit:
+        db.session.flush()
+        return location
     db.session.commit()
     if notify:
         approvals.building_requested(location)
@@ -348,7 +354,9 @@ def resubmit(location: RaLocation, user: User | None) -> RaLocation:
     return saved
 
 
-def set_contacts(location: RaLocation, items: list[ContactIn], user: User | None):
+def set_contacts(
+    location: RaLocation, items: list[ContactIn], user: User | None, commit: bool = True
+):
     errors = {}
     for index, item in enumerate(items):
         needed = ("group_name", "floor") if item.kind == "floor_warden" else ("address",)
@@ -364,10 +372,12 @@ def set_contacts(location: RaLocation, items: list[ContactIn], user: User | None
         rows.append(RaContact(seq=seq[item.kind], **item.model_dump()))
     _profile(location, "contacts", rows, user)
     location.contacts = rows
-    return _save(location, user)
+    return _save(location, user, commit)
 
 
-def set_occupants(location: RaLocation, items: list[OccupantIn], user: User | None):
+def set_occupants(
+    location: RaLocation, items: list[OccupantIn], user: User | None, commit: bool = True
+):
     errors = {}
     used = {row.division_id for row in location.occupants if row.division_id}
     rows = []
@@ -397,7 +407,7 @@ def set_occupants(location: RaLocation, items: list[OccupantIn], user: User | No
         raise ValidationFailed(errors)
     _profile(location, "occupants", rows, user)
     location.occupants = rows
-    return _save(location, user)
+    return _save(location, user, commit)
 
 
 def _filled(values: dict) -> dict:
@@ -408,17 +418,21 @@ def _filled(values: dict) -> dict:
     }
 
 
-def set_recovery_team(location: RaLocation, items: list[RecoveryTeamMemberIn], user: User | None):
+def set_recovery_team(
+    location: RaLocation, items: list[RecoveryTeamMemberIn], user: User | None, commit: bool = True
+):
     rows = [
         RaRecoveryTeamMember(seq=index + 1, **_filled(item.model_dump()))
         for index, item in enumerate(items)
     ]
     _profile(location, "recovery_team", rows, user)
     location.recovery_team = rows
-    return _save(location, user)
+    return _save(location, user, commit)
 
 
-def set_call_tree(location: RaLocation, items: list[CallTreeEntryIn], user: User | None):
+def set_call_tree(
+    location: RaLocation, items: list[CallTreeEntryIn], user: User | None, commit: bool = True
+):
     seq = Counter()
     rows = []
     for item in items:
@@ -426,7 +440,7 @@ def set_call_tree(location: RaLocation, items: list[CallTreeEntryIn], user: User
         rows.append(RaCallTreeEntry(seq=seq[item.level], **_filled(item.model_dump())))
     _profile(location, "call_tree", rows, user)
     location.call_tree = rows
-    return _save(location, user)
+    return _save(location, user, commit)
 
 
 PROFILE_FIELDS = {
@@ -496,9 +510,12 @@ def occupant_summary(location: RaLocation) -> dict:
     }
 
 
-def _save(location: RaLocation, user: User | None) -> RaLocation:
+def _save(location: RaLocation, user: User | None, commit: bool = True) -> RaLocation:
     location.updated_by = user
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     return location
 
 

@@ -6,6 +6,9 @@ inside the radius is affected; for each of them the crisis shows BCM's guidebook
 location's own RA data for that hazard, its contacts and call tree, and the nearest places
 outside the area to move to. Open crises show on the map for everyone until they are closed;
 every change is kept in the crisis history.
+
+Each hazard is a disaster or an incident (`hazard_types`, a live setting), so a crisis is a
+disaster or an incident by its hazard; each has its own menu (Monitoring, Manage, Approval).
 """
 
 from __future__ import annotations
@@ -25,22 +28,26 @@ from ...models import (
     RaCrisisUpdate,
     RaEarthquake,
     RaHazard,
+    RaHazardType,
     RaLocation,
     RaRating,
     User,
 )
-from ...models.ra import ALTERNATE_COUNT, KINDS
-from ...schemas.ra import CrisisCreate, CrisisUpdate
+from ...models.ra import ALTERNATE_COUNT, DISASTER_CATEGORY, KINDS
+from ...schemas.ra import CrisisCreate, CrisisUpdate, HazardTypesIn
+from ..admin import audit
 from ..common import next_ref_no
 from . import activity
 from .access import APPROVE, is_manager
 from .formula import active_version
 
 EARTH_RADIUS_M = 6_371_008.8
-LOCKED = "This disaster is closed. Reopen it to change it."
-PENDING = "This disaster is waiting for approval. It can be closed once it is approved."
-REJECTED = "This disaster was rejected, so it can't be updated."
+LOCKED = "This {noun} is closed. Reopen it to change it."
+PENDING = "This {noun} is waiting for approval. It can be closed once it is approved."
+REJECTED = "This {noun} was rejected, so it can't be updated."
 NOTE_REQUIRED = "Write the update: what is happening now, or why it changed."
+# Each type has its own reference numbers: DS-2026-0001 for disasters, IC-2026-0001 for incidents.
+REF_PREFIX = {"disaster": "DS", "incident": "IC"}
 
 
 def now() -> datetime:
@@ -72,6 +79,67 @@ def hazards() -> dict[str, RaHazard]:
     return dict(sorted(found.items(), key=lambda item: item[1].no))
 
 
+def default_type(hazard: RaHazard) -> str:
+    return "disaster" if hazard.category.code == DISASTER_CATEGORY else "incident"
+
+
+def hazard_types(known: dict[str, RaHazard] | None = None) -> dict[str, str]:
+    """Each hazard's type, disaster or incident, by code: the setting, else a hazard in Natural
+    disasters is a disaster and any other an incident."""
+    known = known if known is not None else hazards()
+    stored = dict(db.session.execute(db.select(RaHazardType.hazard_code, RaHazardType.type)).all())
+    return {code: stored.get(code) or default_type(hazard) for code, hazard in known.items()}
+
+
+def type_of(code: str, types: dict[str, str] | None = None) -> str:
+    """A hazard code's type; a code no workbook knows is an incident."""
+    return (types if types is not None else hazard_types()).get(code, "incident")
+
+
+def noun(event: RaCrisisEvent, types: dict[str, str] | None = None) -> str:
+    """ "disaster" or "incident", for messages and emails."""
+    return type_of(event.hazard_code, types)
+
+
+def _of_type(type_: str):
+    """The condition for the crises of `type_` (an unknown hazard code is an incident)."""
+    disasters = [code for code, value in hazard_types().items() if value == "disaster"]
+    column = RaCrisisEvent.hazard_code
+    return column.in_(disasters) if type_ == "disaster" else column.not_in(disasters)
+
+
+def set_hazard_types(data: HazardTypesIn, actor: User | None) -> dict[str, str]:
+    """Administration > RA configuration > Disaster or incident: the type of each hazard sent.
+    Audited with what changed."""
+    known = hazards()
+    unknown = sorted(set(data.types) - set(known))
+    if unknown:
+        raise ValidationFailed({"types": f"Unknown hazard: {', '.join(unknown)}."})
+    before = hazard_types(known)
+    rows = {row.hazard_code: row for row in db.session.scalars(db.select(RaHazardType))}
+    changed = {}
+    for code, value in data.types.items():
+        if before[code] != value:
+            changed[code] = {"from": before[code], "to": value}
+        row = rows.get(code)
+        if row is None:
+            db.session.add(RaHazardType(hazard_code=code, type=value, updated_by=actor))
+        elif row.type != value:
+            row.type, row.updated_by = value, actor
+    if changed:
+        audit.record("ra.hazard_types_updated", actor, detail={"changed": changed})
+    db.session.commit()
+    return hazard_types(known)
+
+
+def hazard_types_updated() -> tuple[datetime | None, User | None]:
+    """When the setting last changed, and by whom."""
+    row = db.session.scalars(
+        db.select(RaHazardType).order_by(RaHazardType.updated_at.desc(), RaHazardType.id.desc())
+    ).first()
+    return (row.updated_at, row.updated_by) if row else (None, None)
+
+
 def hazard_label(code: str, known: dict[str, RaHazard] | None = None) -> str:
     hazard = (known if known is not None else hazards()).get(code)
     return hazard.short_name if hazard else code
@@ -96,10 +164,22 @@ def pinned_locations(include_inactive: bool = False) -> list[RaLocation]:
     )
 
 
-def list_events(status: str | None, q: str | None, page: int, per_page: int):
+def list_events(
+    status: str | None,
+    q: str | None,
+    page: int,
+    per_page: int,
+    type_: str | None = None,
+    decided: bool = False,
+):
+    """`decided`: the ones approved or rejected (Approval > Decided), last decided first."""
     query = db.select(RaCrisisEvent).where(RaCrisisEvent.deleted_at.is_(None))
+    if type_:
+        query = query.where(_of_type(type_))
     if status:
         query = query.where(RaCrisisEvent.status == status)
+    if decided:
+        query = query.where(RaCrisisEvent.decided_at.is_not(None))
     if q:
         term = f"%{q}%"
         codes = [code for code, h in hazards().items() if q.lower() in h.short_name.lower()]
@@ -109,22 +189,76 @@ def list_events(status: str | None, q: str | None, page: int, per_page: int):
             | RaLocation.name.ilike(term)
             | RaCrisisEvent.hazard_code.in_(codes)
         )
-    query = query.order_by(RaCrisisEvent.started_at.desc(), RaCrisisEvent.id.desc())
+    order = (RaCrisisEvent.decided_at.desc(),) if decided else ()
+    query = query.order_by(*order, RaCrisisEvent.started_at.desc(), RaCrisisEvent.id.desc())
     return db.paginate(query, page=page, per_page=per_page, max_per_page=100, error_out=False)
 
 
-def open_events() -> list[RaCrisisEvent]:
-    """Open disasters and the ones waiting for approval (the map flags those)."""
+def open_events(type_: str | None = None) -> list[RaCrisisEvent]:
+    """Open disasters and incidents and the ones waiting for approval (the map flags those)."""
+    conditions = [_of_type(type_)] if type_ else []
     return list(
         db.session.scalars(
             db.select(RaCrisisEvent)
             .where(
                 RaCrisisEvent.status.in_(("pending", "open")),
                 RaCrisisEvent.deleted_at.is_(None),
+                *conditions,
             )
             .order_by(RaCrisisEvent.started_at.desc(), RaCrisisEvent.id.desc())
         )
     )
+
+
+def monitoring(type_: str, year: int, places: list[RaLocation] | None = None) -> dict:
+    """Disaster (or Incident) > Monitoring: the crises of `type_` started in `year` by status,
+    month and hazard (every hazard of the type, with zeros), the places affected now by the
+    open ones, and the years that have any."""
+    known = hazards()
+    types = hazard_types(known)
+    rows = list(
+        db.session.scalars(
+            db.select(RaCrisisEvent).where(RaCrisisEvent.deleted_at.is_(None), _of_type(type_))
+        )
+    )
+    in_year = [row for row in rows if row.started_at.year == year]
+    statuses = ("pending", "open", "closed", "rejected")
+    by_hazard = {
+        code: dict.fromkeys(("total", *statuses), 0)
+        for code, value in types.items()
+        if value == type_
+    }
+    for row in in_year:
+        counts = by_hazard.setdefault(row.hazard_code, dict.fromkeys(("total", *statuses), 0))
+        counts["total"] += 1
+        counts[row.status] += 1
+    by_month = [0] * 12
+    for row in in_year:
+        by_month[row.started_at.month - 1] += 1
+    places = places if places is not None else pinned_locations()
+    affected_now = {
+        item.location.id for row in rows if row.status == "open" for item in affected(row, places)
+    }
+    return {
+        "type": type_,
+        "year": year,
+        "years": sorted({row.started_at.year for row in rows} | {year}, reverse=True),
+        "counts": {
+            "total": len(in_year),
+            **{status: sum(row.status == status for row in in_year) for status in statuses},
+            # Now, whenever they started.
+            "open_now": sum(row.status == "open" for row in rows),
+            "pending_now": sum(row.status == "pending" for row in rows),
+        },
+        "affected_now": len(affected_now),
+        "by_month": by_month,
+        "by_hazard": [
+            {"code": code, **counts}
+            for code, counts in sorted(
+                by_hazard.items(), key=lambda item: known[item[0]].no if item[0] in known else 99
+            )
+        ],
+    }
 
 
 def _check_hazard(code: str) -> None:
@@ -174,13 +308,21 @@ def _log(event: RaCrisisEvent, action: str, note: str | None, user: User | None)
     event.updates.append(RaCrisisUpdate(action=action, note=note, user=user, created_at=now()))
 
 
+def _check_type(code: str, type_: str) -> None:
+    if type_of(code) != type_:
+        raise ValidationFailed({"hazard_code": f"Choose one of the {type_} hazards."})
+
+
 def create(data: CrisisCreate, user: User | None) -> RaCrisisEvent:
+    """`data.type` (declared from the Disaster or Incident menu): the hazard must be of it."""
     _check_hazard(data.hazard_code)
+    if data.type is not None:
+        _check_type(data.hazard_code, data.type)
     if data.earthquake_id is not None and db.session.get(RaEarthquake, data.earthquake_id) is None:
         raise ValidationFailed({"earthquake_id": "This earthquake is not in BCM Tools."})
     if data.earthquake_id is not None:
         _check_quake_hazard(data.hazard_code)
-    fields = (data.model_fields_set - {"earthquake_id"}) | {"location_id"}
+    fields = (data.model_fields_set - {"earthquake_id", "type"}) | {"location_id"}
     event = RaCrisisEvent(
         hazard_code=data.hazard_code,
         radius_m=data.radius_m,
@@ -195,7 +337,8 @@ def create(data: CrisisCreate, user: User | None) -> RaCrisisEvent:
     with db.session.no_autoflush:
         _resolve_point(event, data, fields)
     started = event.started_at
-    event.ref_no = next_ref_no(RaCrisisEvent.ref_no, f"CR-{started.year}-")
+    prefix = REF_PREFIX[type_of(event.hazard_code)]
+    event.ref_no = next_ref_no(RaCrisisEvent.ref_no, f"{prefix}-{started.year}-")
     _log(event, "declared", data.note, user)
     db.session.add(event)
     activity.record(
@@ -241,7 +384,7 @@ def _check_decider(event: RaCrisisEvent, user: User | None, permissions) -> None
     """The Administrator and BCM admin (ra.manage) may decide on a disaster they declared
     themselves; anyone else needs a second person."""
     if event.status != "pending":
-        raise Conflict("This disaster is not waiting for approval.")
+        raise Conflict(f"This {noun(event)} is not waiting for approval.")
     if user is not None and event.declared_by_id == user.id and not is_manager(permissions):
         raise Forbidden("This request requires approval by another user with approval rights.")
 
@@ -278,9 +421,9 @@ def update(event: RaCrisisEvent, data: CrisisUpdate, user: User | None) -> RaCri
     itself (`note`, required: what is happening now, or why it changed), kept in the history
     with what changed. A closed disaster is reopened first; a rejected one stays as it was."""
     if event.status == "rejected":
-        raise ValidationFailed({"status": REJECTED})
+        raise ValidationFailed({"status": REJECTED.format(noun=noun(event))})
     if event.status not in {"open", "pending"}:
-        raise ValidationFailed({"status": LOCKED})
+        raise ValidationFailed({"status": LOCKED.format(noun=noun(event))})
     if not (data.note or "").strip():
         raise ValidationFailed({"note": NOTE_REQUIRED})
     fields = data.model_fields_set
@@ -290,6 +433,8 @@ def update(event: RaCrisisEvent, data: CrisisUpdate, user: User | None) -> RaCri
         _check_hazard(data.hazard_code)
         if event.earthquake_id is not None:
             _check_quake_hazard(data.hazard_code)
+        # A disaster stays a disaster, an incident an incident.
+        _check_type(data.hazard_code, noun(event))
         changes.append(
             f"Hazard: {hazard_label(event.hazard_code, known)} → "
             f"{hazard_label(data.hazard_code, known)}"
@@ -329,9 +474,9 @@ def add_note(event: RaCrisisEvent, note: str, user: User | None) -> RaCrisisEven
 
 def close(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisisEvent:
     if event.status == "pending":
-        raise ValidationFailed({"status": PENDING})
+        raise ValidationFailed({"status": PENDING.format(noun=noun(event))})
     if event.status != "open":
-        raise ValidationFailed({"status": "This disaster is already closed."})
+        raise ValidationFailed({"status": f"This {noun(event)} is already closed."})
     event.status = "closed"
     event.closed_at = now()
     event.closed_by = user
@@ -345,7 +490,7 @@ def close(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisis
 
 def reopen(event: RaCrisisEvent, note: str | None, user: User | None) -> RaCrisisEvent:
     if event.status != "closed":
-        raise ValidationFailed({"status": "This disaster is open."})
+        raise ValidationFailed({"status": f"This {noun(event)} is open."})
     event.status = "open"
     event.closed_at = event.closed_by = event.closing_note = None
     event.updated_by = user

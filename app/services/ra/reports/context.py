@@ -376,8 +376,7 @@ def _snapshot_time(snapshot: dict | None) -> datetime | None:
 def _role_text(version, role: str | None) -> str:
     if role is None:
         return ""
-    heading, title = role_label(version, role)
-    return f"{heading} ({title})" if title else heading
+    return role_label(version, role)[0]
 
 
 def _blank_result(kind: str) -> HazardResult:

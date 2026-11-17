@@ -43,6 +43,10 @@ class RaAssessment(db.Model):
     reason: Mapped[str | None] = mapped_column(String(20))
     assessment_date: Mapped[date | None] = mapped_column(Date)
     due_date: Mapped[date | None] = mapped_column(Date)
+    # An Annual review renews this final RA (the building's last one when it was made).
+    renewal_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ra_assessments.id", ondelete="SET NULL"), index=True
+    )
     # The location incident team: BCM Tools users, with their names copied for the reports.
     lic_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     lic_name: Mapped[str | None] = mapped_column(String(255))
@@ -99,6 +103,7 @@ class RaAssessment(db.Model):
     revision_accepted_by = relationship("User", foreign_keys=[revision_accepted_by_id])
     lic_user = relationship("User", foreign_keys=[lic_user_id])
     licom_user = relationship("User", foreign_keys=[licom_user_id])
+    renewal_of = relationship("RaAssessment", remote_side=[id], foreign_keys=[renewal_of_id])
     ratings: Mapped[list[RaRating]] = relationship(cascade="all, delete-orphan")
     signoffs: Mapped[list[RaSignoff]] = relationship(cascade="all, delete-orphan")
     signoff_events: Mapped[list[RaSignoffEvent]] = relationship(

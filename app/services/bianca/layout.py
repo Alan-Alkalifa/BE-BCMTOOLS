@@ -12,7 +12,7 @@ from openpyxl.utils import get_column_letter as letter
 from ...models.bianca import constants as c
 
 TEMPLATE_ID = "BIANCA-BIA-TEMPLATE"
-TEMPLATE_VERSION = "1.0"
+TEMPLATE_VERSION = "1.1"
 
 SIGN = "Sign Off Page"
 RA = "RA Questionnaire"
@@ -179,3 +179,30 @@ LISTS_FIXED = {  # name -> column; the values are written from row 2
     "scores": "P",
 }
 SYSTEM_OTHERS, SYSTEM_NA = "Others", "NA"
+
+
+def for_config(cfg):
+    """Request-local layout; never mutate module globals across concurrent uploads."""
+    from types import SimpleNamespace
+
+    values = {k: v for k, v in globals().items() if k.isupper()}
+    values.update(col=col, sign_row=sign_row, one_row_cols=one_row_cols)
+    grades = [g for g in cfg.GRADES if g["active"]]
+    rows = {g["code"]: RA_FIRST_ROW + i for i, g in enumerate(grades)}
+    count = len(cfg.PERIODS)
+    values.update(
+        RA_GRADE_ROWS=rows,
+        RA_TOTAL_ROW=RA_FIRST_ROW + len(grades),
+        RA_COMPLETED_ROW=RA_FIRST_ROW + len(grades) + 1,
+        RA_OTHERS_NOTE=f"E{rows.get('staff_others', RA_FIRST_ROW)}",
+        P1_LAST_ROW=P1_FIRST_ROW + cfg.MAX_FUNCTIONS - 1,
+        P1_TOTAL_ROW=P1_FIRST_ROW + cfg.MAX_FUNCTIONS,
+        P1_REG_COL=P1_LOSS_COL + count,
+        P1_CUST_COL=P1_LOSS_COL + 2 * count,
+        P1_SUGGESTED_COL=P1_LOSS_COL + 3 * count,
+        block_row=lambda index, slot=0: BLOCK_FIRST_ROW + index * cfg.IT_SLOTS + slot,
+        dependency_block_row=lambda index, slot=0: (
+            BLOCK_FIRST_ROW + index * cfg.DEPENDENCY_SLOTS + slot
+        ),
+    )
+    return SimpleNamespace(**values)
