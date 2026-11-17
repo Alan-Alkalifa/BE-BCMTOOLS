@@ -24,6 +24,8 @@ tags:
   - name: Auth
     description: Sign-in with ID and password, password change and reset.
   - name: Users
+  - name: BIANCA
+    description: Business impact analysis (BIA) from the BIA workbook.
   - name: SCCA
     description: |
       Every SCCA endpoint needs `scca.access`; creating and the application search need
@@ -6458,6 +6460,357 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/ValidationFailed"
+  /api/bianca/assessments:
+    get:
+      tags: [BIANCA]
+      summary: List BIAs
+      description: |
+        The BIAs the user may open: their own and those of their Group; `bianca.view_all` opens all.
+        Filters: `status` (draft, in_approval, final), `mine`, `q`, `page`, `per_page`. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [BIANCA]
+      summary: Create a BIA draft
+      description: |
+        Creates a draft. Directorate, Sub Directorate and Group are the signed-in user's and can't be sent.
+        Every field is optional; completeness is checked on submit. Needs `bianca.create`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "201":
+          description: The BIA with its calculated values, `problems` and `warnings`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}:
+    get:
+      tags: [BIANCA]
+      summary: Get a BIA
+      description: |
+        The BIA with what the workbook works out: category, DAAT with its warnings, total staff, loss totals,
+        `problems` (what blocks submitting) and `warnings`. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [BIANCA]
+      summary: Update a BIA draft
+      description: |
+        Only the fields sent change; `functions`, when sent, replaces the whole list. Only the creator edits,
+        and only a draft (`409` otherwise). Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [BIANCA]
+      summary: Delete a BIA draft
+      description: |
+        Only the creator deletes, and only a draft (`409` otherwise). Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/bianca/calculate:
+    post:
+      tags: [BIANCA]
+      summary: Preview what is worked out
+      description: |
+        Category, DAAT (with warnings), total staff and loss totals from what is typed so far, without saving.
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/lookups:
+    get:
+      tags: [BIANCA]
+      summary: Drop-down lists
+      description: |
+        The workbook's lists (MTD, percentages, usage, strategies, frequencies), limits, sign-off roles and the
+        signed-in user's organisation. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/applications:
+    get:
+      tags: [BIANCA]
+      summary: Application systems
+      description: |
+        Active applications from the `applications` table. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/locations:
+    get:
+      tags: [BIANCA]
+      summary: Office locations
+      description: |
+        Active, approved, non-deleted locations from the `ra_locations` table. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/imports/template:
+    get:
+      tags: [BIANCA]
+      summary: Download the BIA upload template
+      description: |
+        The BIA workbook for the signed-in user's Group, with the application systems and locations of the
+        database in its drop-downs. Needs `bianca.create`; `422` when the user has no Group.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: "The workbook, `BIANCA_BIA-template_<group>.xlsx`."
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/imports/preview:
+    post:
+      tags: [BIANCA]
+      summary: Read a filled BIA template without saving
+      description: |
+        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of the user's own Group, recognised
+        by its content whatever it is called. Every required cell must be filled.
+        Returns `can_import` and `problems` (level, message, sheet, cell). Needs `bianca.create`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/imports:
+    post:
+      tags: [BIANCA]
+      summary: Make a BIA draft from a filled template
+      description: |
+        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of the user's own Group, recognised
+        by its content whatever it is called. Every required cell must be filled.
+        `422` with `problems` while anything is missing or wrong; nothing is saved then. Needs `bianca.create`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/import/preview:
+    post:
+      tags: [BIANCA]
+      summary: Read a filled template for an open draft
+      description: |
+        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of the user's own Group, recognised
+        by its content whatever it is called. Every required cell must be filled.
+        Needs `bianca.access`; only the creator, only a draft.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/import:
+    post:
+      tags: [BIANCA]
+      summary: Replace an open draft's content from a filled template
+      description: |
+        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of the user's own Group, recognised
+        by its content whatever it is called. Every required cell must be filled.
+        Needs `bianca.access`; only the creator, only a draft.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/submit:
+    post:
+      tags: [BIANCA]
+      summary: Submit a BIA to approval
+      description: |
+        Only the creator, only a complete draft (`422` while a required value is empty). The BIA becomes
+        `in_approval`, the four sign-off boxes are made (the coordinator's signed) and it waits on `group_head`.
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
 components:
   securitySchemes:

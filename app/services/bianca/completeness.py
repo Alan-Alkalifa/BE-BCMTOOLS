@@ -1,0 +1,173 @@
+"""Is a BIA complete? The same check serves the web form's Submit and the Excel upload.
+
+`problems()` lists what is missing or wrong (blocking); `warnings()` lists what the workbook's
+notes ask to look at but doesn't stop a BIA (DAAT that can't be trusted, an Expected MTD longer
+than the Suggested one). Both name the place like the workbook does: "Function 3 (Payments) >
+Part 2a > IT system 1 > Workaround".
+"""
+
+from __future__ import annotations
+
+from ...models.bianca import constants as c
+from . import calculator as calc
+
+HEADER_REQUIRED = {
+    "group_description": "Group description",
+    "main_location_id": "Main location",
+    "main_floor": "Main location floor",
+    "alt_location_id": "Alternate location",
+    "alt_floor": "Alternate location floor",
+    "recovery_strategy": "Recovery strategy",
+    "bcm_coordinator": "BCM Coordinator name",
+    "bcm_coordinator_nik": "BCM Coordinator NIK",
+    "bcm_coordinator_phone": "BCM Coordinator phone",
+    "bcm_coordinator_email": "BCM Coordinator email",
+    "bcm_alternate": "Alternate BCM Coordinator name",
+    "bcm_alternate_nik": "Alternate BCM Coordinator NIK",
+    "bcm_alternate_phone": "Alternate BCM Coordinator phone",
+    "bcm_alternate_email": "Alternate BCM Coordinator email",
+    "ra_considers_bc": "Risk assessment considers business continuity",
+    "ra_controls_included": "Risk assessment controls included",
+    "staff_senior": "Senior Management head count",
+    "staff_middle": "Middle Management head count",
+    "staff_manager": "Executive - Manager head count",
+    "staff_non_staff": "Non Staff - Staff head count",
+    "staff_others": "Others head count",
+    "ra_completed": "RA questionnaire completed",
+    "loss_formula": "Financial loss formula",
+}
+FUNCTION_REQUIRED = {
+    "suggested_mtd": "Suggested MTD",
+    "expected_mtd": "Expected MTD",
+    "planned_capacity": "Planned capacity",
+    "total_staff": "Total staff",
+    "staff_required": "Staff required",
+    "recovery_level": "Recovery level",
+    "prioritization_strategy": "Prioritization strategy",
+    "outstanding_strategy": "Outstanding strategy",
+    "alt_site_strategy": "Alternate site strategy",
+    "seats_current": "Current seats",
+    "seats_required": "Seats required",
+    "res_pc": "PC",
+    "res_phone": "Phone",
+    "res_fax": "Fax",
+    "res_copier": "Copier",
+    "vital_record": "Vital records",
+    "vital_record_location": "Vital records location",
+    "description": "Function description",
+    "frequency": "Frequency",
+    "critical_timings": "Critical timings",
+    "critical_activity": "Critical activity",
+}
+
+
+def _blank(value) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def problems(bia) -> list[str]:
+    found: list[str] = []
+    for field, label in HEADER_REQUIRED.items():
+        if _blank(getattr(bia, field)):
+            found.append(f"Sign Off / RA Questionnaire > {label} is required.")
+    if (bia.staff_others or 0) > 0 and _blank(bia.staff_others_note):
+        found.append("RA Questionnaire > Please specify the Others grade.")
+    if bia.ra_considers_bc is False and bia.ra_controls_included is False:
+        if _blank(bia.ra_justification):
+            found.append("Sign Off Page > Risk assessment justification is required.")
+    elif bia.ra_considers_bc and _blank(bia.ra_tools):
+        found.append("Sign Off Page > Risk assessment tools are required.")
+    if not bia.functions:
+        found.append("Add at least one business function.")
+
+    rto_note = dependency_note = False
+    for number, fn in enumerate(bia.functions, 1):
+        where = f"Function {number} ({fn.name})"
+        for field, label in FUNCTION_REQUIRED.items():
+            if _blank(getattr(fn, field)):
+                found.append(f"{where} > {label} is required.")
+        for label, values in (
+            ("Cumulative loss", fn.loss),
+            ("Regulatory score", fn.regulatory_scores),
+            ("Customer score", fn.customer_scores),
+        ):
+            padded = list(values or []) + [None] * len(c.PERIODS)
+            gaps = [name for name, value in zip(c.PERIODS, padded, strict=False) if value is None]
+            if gaps:
+                found.append(f"{where} > Part 1 > {label} is empty for {', '.join(gaps)}.")
+        if not fn.it_dependencies:
+            found.append(f"{where} > Part 2a > Add an IT system (or NA).")
+        for slot, row in enumerate(fn.it_dependencies, 1):
+            here = f"{where} > Part 2a > IT system {slot}"
+            if _blank(row.application_name):
+                found.append(f"{here} > System is required.")
+                continue
+            if row.application_name.strip().upper() == "NA" and row.application_id is None:
+                continue
+            for field, label in (
+                ("rto", "RTO"),
+                ("rpo", "RPO"),
+                ("workaround", "Workaround"),
+                ("backlog_hours", "Time to clear backlog"),
+                ("system_usage", "System usage"),
+            ):
+                if _blank(getattr(row, field)):
+                    found.append(f"{here} > {label} is required.")
+            if calc.workaround_gap_required(
+                fn.expected_mtd, row.rto, row.workaround, row.system_usage
+            ) and _blank(row.gaps):
+                found.append(
+                    f"{here} > Workaround critical gaps are required "
+                    "(RTO > MTD, no workaround, full dependency)."
+                )
+            rto_note = rto_note or bool(calc.rto_reaches_mtd(fn.expected_mtd, row.rto))
+        if not fn.dependencies:
+            found.append(f"{where} > Part 2b > Add an upstream/downstream row (or NA).")
+        for slot, row in enumerate(fn.dependencies, 1):
+            here = f"{where} > Part 2b > Row {slot}"
+            for side, label in (("up", "Upstream"), ("down", "Downstream")):
+                if _blank(getattr(row, f"{side}_name")):
+                    found.append(f"{here} > {label} name is required.")
+                    continue
+                if getattr(row, f"{side}_name").strip().upper() == "NA":
+                    continue
+                for field, text in (
+                    ("capacity", "planned capacity"),
+                    ("mtd", "MTD"),
+                    ("sla", "SLA"),
+                    ("outsourced", "outsourced"),
+                    ("material", "material"),
+                ):
+                    if _blank(getattr(row, f"{side}_{field}")):
+                        found.append(f"{here} > {label} {text} is required.")
+                if calc.dependency_needs_justification(
+                    fn.planned_capacity,
+                    fn.expected_mtd,
+                    getattr(row, f"{side}_capacity"),
+                    getattr(row, f"{side}_mtd"),
+                ):
+                    dependency_note = True
+    if rto_note and _blank(bia.justification_rto):
+        found.append(
+            "Part 2a note > RTO justification is required (an RTO reaches the Expected MTD)."
+        )
+    if dependency_note and _blank(bia.justification_dependency):
+        found.append(
+            "Part 2b note > Justification is required (a capacity is lower or an MTD longer "
+            "than the function's)."
+        )
+    return found
+
+
+def warnings(bia) -> list[str]:
+    found: list[str] = []
+    for number, fn in enumerate(bia.functions, 1):
+        where = f"Function {number} ({fn.name})"
+        if calc.mtd_within_suggested(fn.expected_mtd, fn.suggested_mtd) is False:
+            found.append(f"{where} > Expected MTD is longer than the Suggested MTD.")
+        for slot, row in enumerate(fn.it_dependencies, 1):
+            if row.application_name and row.application_name.strip().upper() == "NA":
+                continue
+            for message in calc.daat(fn.expected_mtd, row.rto, row.backlog_hours).warnings:
+                found.append(f"{where} > IT system {slot} > {message}")
+    return found

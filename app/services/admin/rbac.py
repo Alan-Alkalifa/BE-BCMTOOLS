@@ -50,6 +50,18 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "scca",
         "Bring signed SCCA workbooks into BCM Tools (Administration > SCCA migration)",
     ),
+    "bianca.access": ("bianca", "See the BIANCA menu and open the BIAs you take part in"),
+    "bianca.create": ("bianca", "Create a new BIA (on the web or by uploading the Excel template)"),
+    "bianca.view_all": ("bianca", "Open and list every BIA"),
+    "bianca.report.download": ("bianca", "Download the Excel and PDF of a BIA"),
+    "bianca.monitor": (
+        "bianca",
+        "See BIANCA Monitoring: KPIs, the register of BIAs, bottlenecks and exports",
+    ),
+    "bianca.approval.manage": (
+        "bianca",
+        "Use the BCM approval board: nudge, reassign a step, approve on behalf",
+    ),
     "location.access": (
         "location",
         "See the Location menu: every building and branch, the building map, disasters and the"
@@ -170,6 +182,27 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
     "ra_branch_user": ("location.access", "ra_branch.access", "ra_branch.edit"),
 }
 
+# BIANCA permissions of the default roles (the Administrator holds every permission). The
+# migration that adds BIANCA to an existing database grants the same.
+BIANCA_GRANTS: dict[str, tuple[str, ...]] = {
+    "bcm_admin": (
+        "bianca.access",
+        "bianca.create",
+        "bianca.view_all",
+        "bianca.report.download",
+        "bianca.monitor",
+        "bianca.approval.manage",
+    ),
+    "bcm_management": (
+        "bianca.access",
+        "bianca.view_all",
+        "bianca.report.download",
+        "bianca.monitor",
+    ),
+    "bcm_user": ("bianca.access", "bianca.create", "bianca.report.download"),
+    "viewer": ("bianca.access",),
+}
+
 DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ADMINISTRATOR: (
         "Administrator",
@@ -196,6 +229,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.application.manage",
             "scca.migrate",
             *RA_GRANTS["bcm_admin"],
+            *BIANCA_GRANTS["bcm_admin"],
         ),
         False,
     ),
@@ -211,19 +245,26 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.config.view",
             "scca.application.view",
             *RA_GRANTS["bcm_management"],
+            *BIANCA_GRANTS["bcm_management"],
         ),
         False,
     ),
     "bcm_user": (
         "BCM User",
         "Creates SCCAs and RAs and works on the ones they take part in.",
-        ("scca.access", "scca.create", "scca.report.download", *RA_GRANTS["bcm_user"]),
+        (
+            "scca.access",
+            "scca.create",
+            "scca.report.download",
+            *RA_GRANTS["bcm_user"],
+            *BIANCA_GRANTS["bcm_user"],
+        ),
         False,
     ),
     "viewer": (
         "Viewer",
         "Opens the SCCAs and RAs they sign off; cannot create.",
-        ("scca.access", *RA_GRANTS["viewer"]),
+        ("scca.access", *RA_GRANTS["viewer"], *BIANCA_GRANTS["viewer"]),
         False,
     ),
     "ra_hq_user": (
@@ -262,6 +303,34 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "scca",
         30,
         "scca.access",
+    ),
+    ("bianca", "BIANCA", "i-lucide-file-spreadsheet", None, None, 25, None),
+    (
+        "bianca.monitoring",
+        "Monitoring",
+        "i-lucide-chart-column",
+        "/bianca/monitoring",
+        "bianca",
+        10,
+        "bianca.access",
+    ),
+    (
+        "bianca.manage",
+        "Manage",
+        "i-lucide-list-checks",
+        "/bianca/manage",
+        "bianca",
+        20,
+        "bianca.access",
+    ),
+    (
+        "bianca.approval",
+        "Approval",
+        "i-lucide-badge-check",
+        "/bianca/approval",
+        "bianca",
+        30,
+        "bianca.access",
     ),
     ("ra", "RA HO", "i-lucide-building-2", None, None, 30, None),
     (

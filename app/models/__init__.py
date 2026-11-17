@@ -6,6 +6,14 @@ from .admin.mail import EmailOutbox, SmtpProvider
 from .admin.rbac import Menu, Permission, Role, UserRole, role_permissions
 from .auth.passwords import PasswordHistory, PasswordResetToken
 from .auth.user import User
+from .bianca import (
+    BiancaApprovalEvent,
+    BiancaAssessment,
+    BiancaDependency,
+    BiancaFunction,
+    BiancaItDependency,
+    BiancaSignoff,
+)
 from .ra import (
     RaAccessRule,
     RaAssessment,
@@ -65,6 +73,12 @@ from .scca import (
 
 __all__ = [
     "Application",
+    "BiancaApprovalEvent",
+    "BiancaAssessment",
+    "BiancaDependency",
+    "BiancaFunction",
+    "BiancaItDependency",
+    "BiancaSignoff",
     "RaAccessRule",
     "RaAssessment",
     "RaAttachment",
