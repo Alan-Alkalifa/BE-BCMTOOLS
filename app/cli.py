@@ -31,6 +31,7 @@ def register_commands(app: Flask) -> None:
     app.cli.add_command(settings_group)
     app.cli.add_command(scca_group)
     app.cli.add_command(ra_group)
+    app.cli.add_command(bianca_group)
 
 
 @click.group("rbac", help="Roles, permissions and menus.")
@@ -488,3 +489,32 @@ def ra_import_regions(path: str | None, sample: bool):
     areas = sum(1 for row in rows if row["group_name"])
     names = len({row["sub_directorate"] for row in rows})
     click.echo(f"Region directory: {names} regions and {areas} areas.")
+
+
+@click.group("bianca", help="BIANCA reminders, escalation and renewal notices.")
+def bianca_group():
+    pass
+
+
+@bianca_group.command(
+    "run-reminders",
+    help="Send the BIANCA approval reminders, escalations and renewal notices that are due. "
+    "Safe to run often (every 30 minutes): nothing is sent twice.",
+)
+@click.option("--now", "now_text", default=None, help="Pretend it is this UTC time (testing).")
+@click.option("--ignore-window", is_flag=True, help="Send outside the weekday sending window.")
+def bianca_run_reminders(now_text: str | None, ignore_window: bool):
+    from datetime import datetime
+
+    from .services.bianca import reminders
+
+    now = datetime.fromisoformat(now_text) if now_text else None
+    result = reminders.run(now, ignore_window=ignore_window)
+    if result.skipped:
+        click.echo(f"Nothing sent: {result.skipped}")
+        return
+    click.echo(
+        f"{result.reminded} reminders, {result.escalated} escalations, "
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+    )
+

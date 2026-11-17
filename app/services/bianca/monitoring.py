@@ -1,0 +1,1110 @@
+"""BIANCA Monitoring: KPIs, renewals, the group register, approval bottlenecks and detail view.
+
+Reads directly from the existing BIANCA tables (`bianca_assessments`, `bianca_functions`,
+`bianca_it_dependencies`, `bianca_dependencies`, `bianca_signoffs`, `bianca_approval_events`)
+and organisation masters (`users`, `ra_locations`) without adding any new tables.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, timedelta
+from io import BytesIO
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+
+from ...extensions import db
+from ...models import (
+    BiancaAssessment,
+    BiancaDependency,
+    BiancaFunction,
+    BiancaItDependency,
+    BiancaSignoff,
+    User,
+)
+from ...models.bianca import constants as c
+from ..sanitize import append_safe
+from ..scca.workdays import local_today, now_utc, working_days_between
+from . import assessments
+from . import calculator as calc
+from . import settings as bianca_settings
+
+RENEWAL_HORIZON_DAYS = 90
+REMINDER_DAYS = 3
+ESCALATION_DAYS = 5
+
+SIGNOFF_LABELS = {
+    "bcm_coordinator": "Prepared by",
+    "group_head": "Acknowledged by",
+    "head_of": "Approved by",
+    "bcm_head": "Received by",
+}
+
+SIGNOFF_SHORT_TITLES = {
+    "bcm_coordinator": "BCM Coordinator / RTF",
+    "group_head": "Group Head / IMT",
+    "head_of": "Head of Sub-Directorate / Directorate",
+    "bcm_head": "Business Continuity Management Head",
+}
+
+
+@dataclass
+class Filters:
+    q: str | None = None
+    category: str | None = None
+    state: str | None = None
+    reason: str | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    directorate: str | None = None
+    sub_directorate: str | None = None
+    org_group: str | None = None
+    bucket: str | None = None
+    user: User | None = None
+    permissions: list[str] | None = None
+
+
+def _can_monitor_all(permissions: list[str] | None) -> bool:
+    if permissions is None:
+        return True
+    return "bianca.monitor" in permissions or "bianca.view_all" in permissions
+
+
+def _group_id(name: str) -> int:
+    """Deterministic positive integer ID from a group name so URLs and modals stay stable."""
+    digest = hashlib.sha256(name.strip().lower().encode("utf-8")).hexdigest()[:7]
+    return int(digest, 16) % 900_000 + 1
+
+
+def _group_code(name: str, seq: int) -> str:
+    words = [w for w in name.replace("&", " ").replace("/", " ").split() if w.isalpha()]
+    initials = "".join(w[0].upper() for w in words[:4]) or "GRP"
+    return f"GRP-{initials}-{seq:02d}"
+
+
+def _status_ui(bia: BiancaAssessment) -> str:
+    """Map DB status ('draft' | 'in_approval' | 'final') to the UI status scale."""
+    if bia.status == "final":
+        return "approved"
+    if bia.status == "in_approval":
+        return "in_signoff"
+    return "draft"
+
+
+def _assessment_date(bia: BiancaAssessment) -> date | None:
+    dt = bia.finalised_at or bia.submitted_at or bia.created_at
+    return dt.date() if dt else None
+
+
+def _approved_date(bia: BiancaAssessment) -> date | None:
+    if bia.status != "final":
+        return None
+    dt = bia.finalised_at or bia.updated_at or bia.created_at
+    return dt.date() if dt else None
+
+
+def _add_one_year(d: date) -> date:
+    try:
+        return d.replace(year=d.year + 1)
+    except ValueError:
+        return d + timedelta(days=365)
+
+
+def _renewal_bucket(days_left: int | None) -> str | None:
+    if days_left is None:
+        return None
+    if days_left < 0:
+        return "overdue"
+    if days_left <= 30:
+        return "due_30"
+    if days_left <= RENEWAL_HORIZON_DAYS:
+        return "due_90"
+    return "later"
+
+
+def _location_building(bia: BiancaAssessment, which: str) -> str:
+    loc = bia.main_location if which == "main" else bia.alt_location
+    floor = bia.main_floor if which == "main" else bia.alt_floor
+    if not loc:
+        return floor or "—"
+    return f"{loc.name} ({floor})" if floor else loc.name
+
+
+def _location_address(bia: BiancaAssessment, which: str) -> str:
+    loc = bia.main_location if which == "main" else bia.alt_location
+    if not loc:
+        return "—"
+    parts = [p for p in (loc.address, loc.city, loc.province) if p]
+    return ", ".join(parts) if parts else loc.name
+
+
+def _ref_dict(bia: BiancaAssessment, reason: str) -> dict:
+    a_date = _assessment_date(bia)
+    f_date = _approved_date(bia)
+    in_rev = bia.in_revision
+    role = bia.pending_role if bia.status == "in_approval" else None
+    return {
+        "id": bia.id,
+        "ref_no": bia.ref_no,
+        "period_year": a_date.year if a_date else local_today().year,
+        "assessment_date": a_date.isoformat() if a_date else None,
+        "reason": reason,
+        "status": _status_ui(bia),
+        "is_returned": in_rev,
+        "revision_state": "in_revision" if in_rev else None,
+        "current_signoff_role": role,
+        "current_step_title": SIGNOFF_SHORT_TITLES.get(role, role) if role else None,
+        "highest_category": calc.highest_category([fn.category for fn in bia.functions]),
+        "shortest_mtd": calc.shortest_mtd([fn.expected_mtd for fn in bia.functions]),
+        "function_count": len(bia.functions),
+        "approved_at": f_date.isoformat() if f_date else None,
+    }
+
+
+def _load_group_rows(filters: Filters) -> list[dict]:
+    """Read visible BIAs and active user groups, grouping them into one monitoring row per Group."""
+    query = db.select(BiancaAssessment)
+    if not _can_monitor_all(filters.permissions):
+        query = assessments.visible_to(query, filters.user, filters.permissions or [])
+    bias = db.session.scalars(
+        query.order_by(BiancaAssessment.created_at.desc(), BiancaAssessment.id.desc())
+    ).all()
+
+    by_group: dict[str, list[BiancaAssessment]] = defaultdict(list)
+    org_meta: dict[str, tuple[str, str]] = {}
+    for bia in bias:
+        g_name = (bia.org_group or "Unassigned Group").strip()
+        by_group[g_name].append(bia)
+        if g_name not in org_meta:
+            org_meta[g_name] = (
+                (bia.directorate or "—").strip(),
+                (bia.sub_directorate or "—").strip(),
+            )
+
+    # Include active user groups that have no BIA yet when the user can monitor all.
+    if _can_monitor_all(filters.permissions):
+        user_orgs = db.session.execute(
+            db.select(User.directorate, User.sub_directorate, User.org_group)
+            .where(User.is_active.is_(True), User.org_group.is_not(None))
+            .distinct()
+        ).all()
+        for d_name, s_name, g_name in user_orgs:
+            clean_g = (g_name or "").strip()
+            if clean_g and clean_g not in by_group:
+                by_group[clean_g] = []
+                org_meta[clean_g] = ((d_name or "—").strip(), (s_name or "—").strip())
+
+    today = local_today()
+    rows: list[dict] = []
+    for seq, g_name in enumerate(sorted(by_group.keys()), 1):
+        group_bias = by_group[g_name]
+        # Chronological order to assign 'new_group' to the first BIA and 'annual_review' after.
+        chrono = list(reversed(group_bias))
+        reasons: dict[int, str] = {}
+        for idx, b in enumerate(chrono):
+            reasons[b.id] = "new_group" if idx == 0 else "annual_review"
+
+        approved_bia = next((b for b in group_bias if b.status == "final"), None)
+        open_bia = next((b for b in group_bias if b.status in ("draft", "in_approval")), None)
+        latest_bia = group_bias[0] if group_bias else None
+
+        directorate, sub_directorate = org_meta.get(g_name, ("—", "—"))
+        group_info = {
+            "id": _group_id(g_name),
+            "code": _group_code(g_name, seq),
+            "name": g_name,
+            "directorate": directorate,
+            "sub_directorate": sub_directorate,
+            "main_building": _location_building(latest_bia, "main") if latest_bia else "—",
+            "alt_building": _location_building(latest_bia, "alt") if latest_bia else "—",
+        }
+
+        approved_ref = _ref_dict(approved_bia, reasons[approved_bia.id]) if approved_bia else None
+        open_ref = _ref_dict(open_bia, reasons[open_bia.id]) if open_bia else None
+        history_refs = [_ref_dict(b, reasons[b.id]) for b in group_bias]
+
+        f_date = _approved_date(approved_bia) if approved_bia else None
+        r_date = _add_one_year(f_date) if f_date else None
+        days_left = (r_date - today).days if r_date else None
+        bucket = _renewal_bucket(days_left)
+
+        assessor = None
+        alt_coord = None
+        if latest_bia:
+            assessor = latest_bia.bcm_coordinator or (
+                latest_bia.created_by.display_name if latest_bia.created_by else None
+            )
+            alt_coord = latest_bia.bcm_alternate
+
+        rows.append(
+            {
+                "group": group_info,
+                "approved": approved_ref,
+                "open": open_ref,
+                "assessment_count": len(group_bias),
+                "renewal_date": r_date.isoformat() if r_date else None,
+                "days_left": days_left,
+                "bucket": bucket,
+                "assessor": assessor,
+                "alt_coordinator": alt_coord,
+                "can_generate": bool(approved_ref and open_ref is None),
+                "history": history_refs,
+            }
+        )
+
+    return rows
+
+
+def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
+    g = row["group"]
+    if filters.directorate and g["directorate"] != filters.directorate:
+        return False
+    if filters.sub_directorate and g["sub_directorate"] != filters.sub_directorate:
+        return False
+    if filters.org_group and g["name"] != filters.org_group:
+        return False
+
+    if filters.q:
+        q = filters.q.lower().strip()
+        hay = " ".join(
+            str(x)
+            for x in (
+                g["name"],
+                g["code"],
+                g["directorate"],
+                g["sub_directorate"],
+                (row["approved"] or {}).get("ref_no"),
+                (row["open"] or {}).get("ref_no"),
+            )
+            if x
+        ).lower()
+        if q not in hay:
+            return False
+
+    if filters.category:
+        cat = (row["approved"] or row["open"] or {}).get("highest_category")
+        if filters.category == "none" and cat is not None:
+            return False
+        if filters.category != "none" and cat != filters.category:
+            return False
+
+    if filters.reason:
+        reasons = {
+            r.get("reason") for r in (row["approved"], row["open"]) if r and r.get("reason")
+        }
+        if filters.reason not in reasons:
+            return False
+
+    if not renewals_only and filters.state:
+        st = filters.state
+        open_row = row["open"]
+        if st in ("approved", "final") and not row["approved"]:
+            return False
+        if st == "none" and row["approved"] is not None:
+            return False
+        if st in ("in_signoff", "in_approval") and (
+            not open_row or open_row["status"] != "in_signoff"
+        ):
+            return False
+        if st == "draft" and (
+            not open_row or open_row["status"] != "draft" or open_row.get("is_returned")
+        ):
+            return False
+        if st in ("need_revision", "in_revision", "returned") and (
+            not open_row or not open_row.get("is_returned")
+        ):
+            return False
+
+    if not renewals_only and (filters.date_from or filters.date_to):
+        dated = [
+            r["assessment_date"]
+            for r in (row["approved"], row["open"])
+            if r and r.get("assessment_date")
+        ]
+        if not dated:
+            return False
+        ok = False
+        for d_str in dated:
+            d_val = date.fromisoformat(d_str)
+            if filters.date_from and d_val < filters.date_from:
+                continue
+            if filters.date_to and d_val > filters.date_to:
+                continue
+            ok = True
+            break
+        if not ok:
+            return False
+
+    return True
+
+
+def _paginate(items: list, page: int = 1, per_page: int = 20) -> dict:
+    p = max(1, page or 1)
+    pp = min(max(1, per_page or 20), 100)
+    total = len(items)
+    start = (p - 1) * pp
+    return {
+        "items": items[start : start + pp],
+        "page": p,
+        "per_page": pp,
+        "total": total,
+        "pages": max(1, (total + pp - 1) // pp) if total else 0,
+    }
+
+
+def org_values(filters: Filters) -> dict:
+    rows = _load_group_rows(filters)
+    directorates = sorted({r["group"]["directorate"] for r in rows if r["group"]["directorate"]})
+    sub_dirs = sorted(
+        {
+            r["group"]["sub_directorate"]
+            for r in rows
+            if r["group"]["sub_directorate"]
+            and (not filters.directorate or r["group"]["directorate"] == filters.directorate)
+        }
+    )
+    groups = sorted(
+        {
+            r["group"]["name"]
+            for r in rows
+            if r["group"]["name"]
+            and (not filters.directorate or r["group"]["directorate"] == filters.directorate)
+            and (
+                not filters.sub_directorate
+                or r["group"]["sub_directorate"] == filters.sub_directorate
+            )
+        }
+    )
+    return {
+        "directorates": directorates,
+        "sub_directorates": sub_dirs,
+        "groups": groups,
+    }
+
+
+def _build_bottlenecks(filters: Filters, allowed_group_ids: set[int]) -> list[dict]:
+    now = now_utc()
+    cfg = bianca_settings.get()
+    reminder_days = int(cfg.get("reminder_after_days", REMINDER_DAYS))
+    escalation_days = int(cfg.get("escalate_after_days", ESCALATION_DAYS))
+    rows = db.session.scalars(
+        db.select(BiancaAssessment)
+        .where(BiancaAssessment.status == "in_approval")
+        .order_by(BiancaAssessment.submitted_at.asc(), BiancaAssessment.id.asc())
+    ).all()
+
+    items: list[dict] = []
+    for seq, bia in enumerate(rows, 1):
+        g_name = (bia.org_group or "Unassigned Group").strip()
+        gid = _group_id(g_name)
+        if gid not in allowed_group_ids:
+            continue
+        pending_role = bia.pending_role or "group_head"
+        signoff = next((s for s in bia.signoffs if s.role == pending_role), None)
+        wait_since_dt = (
+            (signoff.pending_since if signoff and signoff.pending_since else None)
+            or bia.submitted_at
+            or bia.updated_at
+            or now
+        )
+        sub_dt = bia.submitted_at or wait_since_dt
+        wait_days = max(0, working_days_between(wait_since_dt, now))
+        total_days = max(0, working_days_between(sub_dt, now))
+        reminders = signoff.reminders_sent if signoff else 0
+        escalated_at = (
+            signoff.escalated_at.date().isoformat()
+            if signoff and signoff.escalated_at
+            else None
+        )
+        if escalated_at or wait_days >= escalation_days:
+            level = "escalated"
+        elif reminders > 0 or wait_days >= reminder_days:
+            level = "reminder"
+        else:
+            level = "ok"
+
+        signer_name = signoff.name if signoff and signoff.name else None
+        signer_title = (
+            signoff.designation
+            if signoff and signoff.designation
+            else SIGNOFF_SHORT_TITLES.get(pending_role, pending_role)
+        )
+        items.append(
+            {
+                "id": bia.id,
+                "ref_no": bia.ref_no,
+                "group": {
+                    "id": gid,
+                    "code": _group_code(g_name, seq),
+                    "name": g_name,
+                    "directorate": bia.directorate or "—",
+                    "sub_directorate": bia.sub_directorate or "—",
+                    "main_building": _location_building(bia, "main"),
+                    "alt_building": _location_building(bia, "alt"),
+                },
+                "step": pending_role,
+                "step_title": SIGNOFF_SHORT_TITLES.get(pending_role, pending_role),
+                "signer": (
+                    {"name": signer_name, "job_title": signer_title} if signer_name else None
+                ),
+                "waiting_since": wait_since_dt.date().isoformat(),
+                "working_days_waiting": wait_days,
+                "working_days_in_signoff": total_days,
+                "reminders_sent": reminders,
+                "escalated_at": escalated_at,
+                "level": level,
+            }
+        )
+    items.sort(key=lambda x: (-x["working_days_waiting"], x["id"]))
+    return items
+
+
+def overview(filters: Filters) -> dict:
+    all_rows = _load_group_rows(filters)
+    rows = [r for r in all_rows if _matches(r, filters)]
+
+    drafts = 0
+    need_revision = 0
+    in_revision = 0
+    in_signoff = 0
+    for r in rows:
+        op = r["open"]
+        if not op:
+            continue
+        if op.get("is_returned"):
+            in_revision += 1
+        elif op["status"] == "draft":
+            drafts += 1
+        elif op["status"] == "in_signoff":
+            in_signoff += 1
+
+    by_category_map: dict[str, int] = {
+        "Business Critical": 0,
+        "Important": 0,
+        "Others": 0,
+        "none": 0,
+    }
+    for r in rows:
+        if r["approved"]:
+            cat = r["approved"].get("highest_category") or "none"
+            by_category_map[cat if cat in by_category_map else "none"] += 1
+
+    allowed_ids = {r["group"]["id"] for r in rows}
+    b_rows = _build_bottlenecks(filters, allowed_ids)
+    stuck = sum(1 for b in b_rows if b["level"] == "escalated")
+
+    # Monthly approvals over the last 12 months.
+    today = local_today()
+    months: list[str] = []
+    y, m = today.year, today.month
+    for _ in range(12):
+        months.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            m = 12
+            y -= 1
+    months.reverse()
+    month_counts = {k: 0 for k in months}
+    for r in rows:
+        for h in r["history"]:
+            app_at = h.get("approved_at")
+            if app_at and app_at[:7] in month_counts:
+                month_counts[app_at[:7]] += 1
+
+    return {
+        "cards": {
+            "groups": len(rows),
+            "assessed": sum(1 for r in rows if r["approved"] is not None),
+            "not_assessed": sum(1 for r in rows if r["approved"] is None),
+            "drafts": drafts,
+            "need_revision": need_revision,
+            "in_revision": in_revision,
+            "returned": need_revision + in_revision,
+            "in_signoff": in_signoff,
+            "overdue_renewals": sum(1 for r in rows if r["bucket"] == "overdue"),
+            "due_in_90_days": sum(
+                1 for r in rows if r["bucket"] in ("due_30", "due_90")
+            ),
+            "business_critical": by_category_map["Business Critical"],
+            "stuck_approvals": stuck,
+        },
+        "by_category": [
+            {"category": cat, "groups": by_category_map[cat]}
+            for cat in ("Business Critical", "Important", "Others", "none")
+        ],
+        "approved_per_month": [
+            {"month": k, "assessments": month_counts[k]} for k in months
+        ],
+    }
+
+
+def renewals(filters: Filters, page: int = 1, per_page: int = 20) -> dict:
+    all_rows = _load_group_rows(filters)
+    matching = [
+        r
+        for r in all_rows
+        if r["approved"]
+        and r["bucket"] in ("overdue", "due_30", "due_90")
+        and _matches(r, filters, renewals_only=True)
+    ]
+    matching.sort(key=lambda r: r["renewal_date"] or "9999-12-31")
+    counts = {
+        "overdue": sum(1 for r in matching if r["bucket"] == "overdue"),
+        "due_30": sum(1 for r in matching if r["bucket"] == "due_30"),
+        "due_90": sum(1 for r in matching if r["bucket"] == "due_90"),
+    }
+    bucket_rows = (
+        [r for r in matching if r["bucket"] == filters.bucket]
+        if filters.bucket in ("overdue", "due_30", "due_90")
+        else matching
+    )
+    out = _paginate(bucket_rows, page, per_page)
+    out["counts"] = counts
+    return out
+
+
+def register(filters: Filters, page: int = 1, per_page: int = 20) -> dict:
+    all_rows = _load_group_rows(filters)
+    rows = [r for r in all_rows if _matches(r, filters)]
+    return _paginate(rows, page, per_page)
+
+
+def group_history(group_id: int, filters: Filters, page: int = 1, per_page: int = 20) -> dict:
+    all_rows = _load_group_rows(filters)
+    row = next((r for r in all_rows if r["group"]["id"] == group_id), None)
+    if not row:
+        return _paginate([], page, per_page)
+    latest_final_id = row["approved"]["id"] if row["approved"] else None
+    items = [
+        {
+            "id": h["id"],
+            "ref_no": h["ref_no"],
+            "reason": h["reason"],
+            "status": h["status"],
+            "is_returned": h.get("is_returned", False),
+            "revision_state": h.get("revision_state"),
+            "assessment_date": h["assessment_date"],
+            "approved_at": h["approved_at"],
+            "highest_category": h["highest_category"],
+            "shortest_mtd": h["shortest_mtd"],
+            "function_count": h["function_count"],
+            "assessor": row["assessor"],
+            "alt_coordinator": row["alt_coordinator"],
+            "mark": (
+                "current"
+                if h["status"] == "approved" and h["id"] == latest_final_id
+                else ("replaced" if h["status"] == "approved" else None)
+            ),
+        }
+        for h in row["history"]
+    ]
+    return _paginate(items, page, per_page)
+
+
+def bottlenecks(filters: Filters, page: int = 1, per_page: int = 20) -> dict:
+    all_rows = _load_group_rows(filters)
+    allowed_ids = {
+        r["group"]["id"] for r in all_rows if _matches(r, filters, renewals_only=True)
+    }
+    items = _build_bottlenecks(filters, allowed_ids)
+    return _paginate(items, page, per_page)
+
+
+def step_averages(filters: Filters) -> dict:
+    all_rows = _load_group_rows(filters)
+    allowed_ids = {
+        r["group"]["id"] for r in all_rows if _matches(r, filters, renewals_only=True)
+    }
+    b_rows = _build_bottlenecks(filters, allowed_ids)
+    by_role: dict[str, list[int]] = defaultdict(list)
+    for b in b_rows:
+        by_role[b["step"]].append(b["working_days_waiting"])
+
+    # Also include completed signoff durations from approved signoffs on visible BIAs.
+    signoff_rows = db.session.scalars(
+        db.select(BiancaSignoff).where(BiancaSignoff.status == "approved")
+    ).all()
+    for s in signoff_rows:
+        if s.pending_since and s.decided_at:
+            days = max(0, working_days_between(s.pending_since, s.decided_at))
+            by_role[s.role].append(days)
+
+    items = []
+    for role in c.APPROVER_ROLES:
+        waits = by_role.get(role, [])
+        avg = round(sum(waits) / len(waits), 1) if waits else None
+        items.append(
+            {
+                "step": role,
+                "step_title": SIGNOFF_SHORT_TITLES.get(role, role),
+                "approvals": len(waits),
+                "average_working_days": avg,
+            }
+        )
+    return {"items": items}
+
+
+def generate_renewals(source_ids: list[int], actor: User) -> dict:
+    """Clone each selected final BIA into a new draft BIA for annual review."""
+    created = []
+    skipped = []
+    refused = []
+    today = local_today()
+
+    for source_id in source_ids:
+        src = db.session.get(BiancaAssessment, source_id)
+        if src is None:
+            refused.append({"id": source_id, "ref_no": None, "reason": "BIA not found."})
+            continue
+        if src.status != "final":
+            refused.append(
+                {
+                    "id": src.id,
+                    "ref_no": src.ref_no,
+                    "group": src.org_group,
+                    "reason": "Only a final BIA can be renewed.",
+                }
+            )
+            continue
+
+        open_existing = db.session.scalar(
+            db.select(BiancaAssessment).where(
+                BiancaAssessment.org_group == src.org_group,
+                BiancaAssessment.status.in_(("draft", "in_approval")),
+            )
+        )
+        if open_existing is not None:
+            ref_label = open_existing.ref_no or "A BIA"
+            skipped.append(
+                {
+                    "id": src.id,
+                    "ref_no": src.ref_no,
+                    "group": src.org_group or "—",
+                    "reason": f"{ref_label} is already open for {src.org_group}.",
+                }
+            )
+            continue
+
+        draft = BiancaAssessment(
+            ref_no=assessments.next_ref_no(today),
+            directorate=src.directorate,
+            sub_directorate=src.sub_directorate,
+            org_group=src.org_group,
+            group_description=src.group_description,
+            main_location_id=src.main_location_id,
+            main_floor=src.main_floor,
+            alt_location_id=src.alt_location_id,
+            alt_floor=src.alt_floor,
+            recovery_strategy=src.recovery_strategy,
+            bcm_coordinator=actor.display_name or src.bcm_coordinator,
+            bcm_coordinator_nik=actor.employee_id or src.bcm_coordinator_nik,
+            bcm_coordinator_phone=src.bcm_coordinator_phone,
+            bcm_coordinator_email=actor.email or src.bcm_coordinator_email,
+            bcm_alternate=src.bcm_alternate,
+            bcm_alternate_nik=src.bcm_alternate_nik,
+            bcm_alternate_phone=src.bcm_alternate_phone,
+            bcm_alternate_email=src.bcm_alternate_email,
+            ra_considers_bc=src.ra_considers_bc,
+            ra_tools=src.ra_tools,
+            ra_controls_included=src.ra_controls_included,
+            ra_justification=src.ra_justification,
+            staff_senior=src.staff_senior,
+            staff_middle=src.staff_middle,
+            staff_manager=src.staff_manager,
+            staff_non_staff=src.staff_non_staff,
+            staff_others=src.staff_others,
+            staff_others_note=src.staff_others_note,
+            ra_completed=src.ra_completed,
+            loss_formula=src.loss_formula,
+            justification_regulatory=src.justification_regulatory,
+            justification_customer=src.justification_customer,
+            justification_rto=src.justification_rto,
+            justification_dependency=src.justification_dependency,
+            status="draft",
+            input_method="web",
+            created_by_id=actor.id,
+            updated_by_id=actor.id,
+        )
+        db.session.add(draft)
+        db.session.flush()
+
+        for fn in src.functions:
+            new_fn = BiancaFunction(
+                assessment_id=draft.id,
+                seq=fn.seq,
+                name=fn.name,
+                loss=list(fn.loss) if fn.loss else None,
+                regulatory_scores=list(fn.regulatory_scores) if fn.regulatory_scores else None,
+                customer_scores=list(fn.customer_scores) if fn.customer_scores else None,
+                suggested_mtd=fn.suggested_mtd,
+                expected_mtd=fn.expected_mtd,
+                category=fn.category,
+                planned_capacity=fn.planned_capacity,
+                total_staff=fn.total_staff,
+                staff_required=fn.staff_required,
+                recovery_level=fn.recovery_level,
+                prioritization_strategy=fn.prioritization_strategy,
+                outstanding_strategy=fn.outstanding_strategy,
+                alt_site_strategy=fn.alt_site_strategy,
+                seats_current=fn.seats_current,
+                seats_required=fn.seats_required,
+                res_pc=fn.res_pc,
+                res_phone=fn.res_phone,
+                res_fax=fn.res_fax,
+                res_copier=fn.res_copier,
+                res_others=fn.res_others,
+                vital_record=fn.vital_record,
+                vital_record_location=fn.vital_record_location,
+                description=fn.description,
+                frequency=fn.frequency,
+                critical_timings=fn.critical_timings,
+                critical_activity=fn.critical_activity,
+            )
+            db.session.add(new_fn)
+            db.session.flush()
+            for it in fn.it_dependencies:
+                db.session.add(
+                    BiancaItDependency(
+                        function_id=new_fn.id,
+                        seq=it.seq,
+                        application_id=it.application_id,
+                        application_name=it.application_name,
+                        is_other=it.is_other,
+                        rto=it.rto,
+                        rpo=it.rpo,
+                        workaround=it.workaround,
+                        backlog_hours=it.backlog_hours,
+                        system_usage=it.system_usage,
+                        gaps=it.gaps,
+                        daat_hours=it.daat_hours,
+                    )
+                )
+            for dep in fn.dependencies:
+                db.session.add(
+                    BiancaDependency(
+                        function_id=new_fn.id,
+                        seq=dep.seq,
+                        up_name=dep.up_name,
+                        up_capacity=dep.up_capacity,
+                        up_mtd=dep.up_mtd,
+                        up_sla=dep.up_sla,
+                        up_outsourced=dep.up_outsourced,
+                        up_material=dep.up_material,
+                        down_name=dep.down_name,
+                        down_capacity=dep.down_capacity,
+                        down_mtd=dep.down_mtd,
+                        down_sla=dep.down_sla,
+                        down_outsourced=dep.down_outsourced,
+                        down_material=dep.down_material,
+                    )
+                )
+
+        db.session.flush()
+        created.append(
+            {
+                "id": draft.id,
+                "ref_no": draft.ref_no,
+                "renews": src.ref_no,
+                "group": src.org_group or "—",
+            }
+        )
+
+    db.session.commit()
+    return {"created": created, "skipped": skipped, "refused": refused}
+
+
+def _fmt_hours(val) -> str:
+    if val is None:
+        return "—"
+    num = float(val)
+    text = str(int(num)) if num.is_integer() else f"{num:g}"
+    return f"{text} hours" if abs(num) != 1 else f"{text} hour"
+
+
+def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
+    """Serialize a BiancaAssessment in the rich 6-tab monitoring detail format."""
+    g_name = (bia.org_group or "Unassigned Group").strip()
+    a_date = _assessment_date(bia) or local_today()
+    f_date = _approved_date(bia)
+    r_date = _add_one_year(f_date) if f_date else None
+
+    # Check if there is an older BIA for the same group to infer reason.
+    older_exists = db.session.scalar(
+        db.select(BiancaAssessment.id)
+        .where(
+            BiancaAssessment.org_group == bia.org_group,
+            BiancaAssessment.id < bia.id,
+        )
+        .limit(1)
+    )
+    reason = "annual_review" if older_exists else "new_group"
+
+    fn_items = []
+    for fn in bia.functions:
+        losses = fn.loss or [0] * 8
+        reg_scores = [s for s in (fn.regulatory_scores or []) if s is not None]
+        cust_scores = [s for s in (fn.customer_scores or []) if s is not None]
+
+        it_deps = []
+        for idx, it in enumerate(fn.it_dependencies, 1):
+            app_code = (
+                it.application.application_code
+                if it.application and it.application.application_code
+                else f"APP-{idx:02d}"
+            )
+            daat_res = (
+                calc.daat(fn.expected_mtd, it.rto, it.backlog_hours)
+                if (it.application_name or "").strip().upper() != "NA"
+                else calc.Daat(None, [])
+            )
+            it_deps.append(
+                {
+                    "app_code": app_code,
+                    "app_name": it.application_name or "NA",
+                    "rto": it.rto or "—",
+                    "rpo": calc.normalize_rpo(it.rpo) or it.rpo or "—",
+                    "workaround": it.workaround or "No",
+                    "backlog_time": _fmt_hours(it.backlog_hours),
+                    "daat": _fmt_hours(it.daat_hours),
+                    "daat_negative": it.daat_hours is not None and float(it.daat_hours) < 0,
+                    "daat_warnings": daat_res.warnings,
+                    "system_usage": it.system_usage or "Full Dependency",
+                    "critical_gap": it.gaps,
+                }
+            )
+
+        non_it_deps = []
+        for dep in fn.dependencies:
+            if dep.up_name and dep.up_name.strip().upper() != "NA":
+                non_it_deps.append(
+                    {
+                        "direction": "Upstream",
+                        "party_name": dep.up_name,
+                        "planned_capacity": dep.up_capacity or "100%",
+                        "expected_mtd": dep.up_mtd or "—",
+                        "sla": dep.up_sla or "—",
+                        "is_outsourcing": dep.up_outsourced or "No",
+                        "is_material": dep.up_material or "No",
+                    }
+                )
+            if dep.down_name and dep.down_name.strip().upper() != "NA":
+                non_it_deps.append(
+                    {
+                        "direction": "Downstream",
+                        "party_name": dep.down_name,
+                        "planned_capacity": dep.down_capacity or "100%",
+                        "expected_mtd": dep.down_mtd or "—",
+                        "sla": dep.down_sla or "—",
+                        "is_outsourcing": dep.down_outsourced or "No",
+                        "is_material": dep.down_material or "No",
+                    }
+                )
+
+        fn_items.append(
+            {
+                "seq_no": fn.seq,
+                "name": fn.name,
+                "suggested_mtd": fn.suggested_mtd or "—",
+                "expected_mtd": fn.expected_mtd or "—",
+                "category": fn.category or "Others",
+                "planned_capacity": fn.planned_capacity or "100%",
+                "fin_loss_4h": float(losses[0] or 0) if len(losses) > 0 else 0,
+                "fin_loss_d1": float(losses[1] or 0) if len(losses) > 1 else 0,
+                "fin_loss_w1": float(losses[4] or 0) if len(losses) > 4 else 0,
+                "fin_loss_w4": float(losses[7] or 0) if len(losses) > 7 else 0,
+                "reg_score_max": max(reg_scores) if reg_scores else 1,
+                "cust_score_max": max(cust_scores) if cust_scores else 1,
+                "total_staff": fn.total_staff or 0,
+                "required_staff": fn.staff_required or 0,
+                "recovery_level": fn.recovery_level or "100%",
+                "alt_site_strategy": fn.alt_site_strategy or "—",
+                "bcp_seats_current": fn.seats_current or 0,
+                "bcp_seats_required": fn.seats_required or 0,
+                "vital_record": fn.vital_record or "—",
+                "vital_record_location": fn.vital_record_location or "—",
+                "frequency": fn.frequency or "—",
+                "critical_timing": fn.critical_timings or "—",
+                "critical_activity": fn.critical_activity or "—",
+                "it_dependencies": it_deps,
+                "non_it_dependencies": non_it_deps,
+            }
+        )
+
+    by_role = {s.role: s for s in bia.signoffs}
+    signoffs = []
+    for role in c.SIGNOFF_ROLES:
+        s = by_role.get(role)
+        default_name = (
+            bia.bcm_coordinator or (bia.created_by.display_name if bia.created_by else "—")
+            if role == "bcm_coordinator"
+            else "—"
+        )
+        status = s.status if s and s.status in ("approved", "pending", "rejected") else "pending"
+        if bia.status == "final":
+            status = "approved"
+        signoffs.append(
+            {
+                "role": role,
+                "label": SIGNOFF_LABELS.get(role, role),
+                "title": SIGNOFF_SHORT_TITLES.get(role, role),
+                "signer_name": (s.name if s and s.name else default_name) or "—",
+                "signer_title": (
+                    s.designation
+                    if s and s.designation
+                    else SIGNOFF_SHORT_TITLES.get(role, role)
+                ),
+                "status": status,
+                "signed_at": (
+                    s.decided_at.isoformat() + "Z" if s and s.decided_at else None
+                ),
+                "decision_note": s.decision_note if s else None,
+            }
+        )
+
+    staff_counts = assessments.staff_counts(bia)
+    loss_totals = calc.loss_totals([fn.loss or [] for fn in bia.functions])
+    role = bia.pending_role if bia.status == "in_approval" else None
+    return {
+        "id": bia.id,
+        "ref_no": bia.ref_no or f"BIA-{bia.id}",
+        "period_year": a_date.year,
+        "assessment_date": a_date.isoformat(),
+        "approved_at": f_date.isoformat() if f_date else None,
+        "renewal_date": r_date.isoformat() if r_date else None,
+        "reason": reason,
+        "status": _status_ui(bia),
+        "is_returned": bia.in_revision,
+        "revision_state": "in_revision" if bia.in_revision else None,
+        "can_edit": assessments.can_edit(bia, user),
+        "current_signoff_role": role,
+        "current_step_title": SIGNOFF_SHORT_TITLES.get(role, role) if role else None,
+        "highest_category": calc.highest_category([fn.category for fn in bia.functions]),
+        "shortest_mtd": calc.shortest_mtd([fn.expected_mtd for fn in bia.functions]),
+        "loss_totals": {
+            "fin_loss_4h": loss_totals[0],
+            "fin_loss_d1": loss_totals[1],
+            "fin_loss_w1": loss_totals[4],
+            "fin_loss_w4": loss_totals[7],
+        },
+        "notes": {
+            "ra_justification": bia.ra_justification,
+            "loss_formula": bia.loss_formula,
+            "justification_regulatory": bia.justification_regulatory,
+            "justification_customer": bia.justification_customer,
+            "justification_rto": bia.justification_rto,
+            "justification_dependency": bia.justification_dependency,
+        },
+        "group": {
+            "id": _group_id(g_name),
+            "code": _group_code(g_name, 1),
+            "name": g_name,
+            "directorate": bia.directorate or "—",
+            "sub_directorate": bia.sub_directorate or "—",
+            "main_building": _location_building(bia, "main"),
+            "alt_building": _location_building(bia, "alt"),
+            "description": bia.group_description or "—",
+            "main_address": _location_address(bia, "main"),
+            "alt_address": _location_address(bia, "alt"),
+            "recovery_strategy": bia.recovery_strategy or "—",
+        },
+        "coordinator": {
+            "name": bia.bcm_coordinator or "—",
+            "nik": bia.bcm_coordinator_nik or "—",
+            "email": bia.bcm_coordinator_email or "—",
+            "phone": bia.bcm_coordinator_phone or "—",
+        },
+        "alt_coordinator": {
+            "name": bia.bcm_alternate or "—",
+            "nik": bia.bcm_alternate_nik or "—",
+            "email": bia.bcm_alternate_email or "—",
+            "phone": bia.bcm_alternate_phone or "—",
+        },
+        "ra_questionnaire": {
+            "considered_bc": "Yes" if bia.ra_considers_bc else "No",
+            "tools_used": bia.ra_tools or "—",
+            "controls_included": "Yes" if bia.ra_controls_included else "No",
+            "location_ra_completed": "Yes" if bia.ra_completed else "No",
+            "senior_mgmt": bia.staff_senior or 0,
+            "middle_mgmt": bia.staff_middle or 0,
+            "executive_mgr": bia.staff_manager or 0,
+            "staff": bia.staff_non_staff or 0,
+            "others": bia.staff_others or 0,
+            "total_staff": calc.total_staff(staff_counts),
+        },
+        "functions": fn_items,
+        "signoffs": signoffs,
+    }
+
+
+def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) -> bytes:
+    """Export the BIA Monitoring group register as an Excel workbook."""
+    all_rows = _load_group_rows(filters)
+    rows = [
+        r
+        for r in all_rows
+        if _matches(r, filters) and (not group_ids or r["group"]["id"] in group_ids)
+    ]
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "BIA Monitoring Register"
+
+    headers = [
+        "Group",
+        "Group ID",
+        "Directorate",
+        "Sub Directorate",
+        "Functions",
+        "Highest Category",
+        "Shortest MTD",
+        "Last Final BIA",
+        "Last Final Date",
+        "Renewal Date",
+        "Open BIA",
+        "Open Status",
+        "Waiting For",
+        "BCM Coordinator",
+        "Alternate Coordinator",
+        "Total BIA(s)",
+    ]
+    append_safe(ws, headers)
+    header_fill = PatternFill("solid", fgColor="1E293B")
+    header_font = Font(bold=True, color="FFFFFF")
+    for cell in ws[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(vertical="center")
+
+    for r in rows:
+        g = r["group"]
+        app = r["approved"] or {}
+        op = r["open"] or {}
+        rec = r["approved"] or r["open"] or {}
+        append_safe(
+            ws,
+            [
+                g["name"],
+                g["code"],
+                g["directorate"],
+                g["sub_directorate"],
+                rec.get("function_count", 0),
+                app.get("highest_category") or "Not rated",
+                app.get("shortest_mtd") or "—",
+                app.get("ref_no") or "—",
+                app.get("approved_at") or "—",
+                r["renewal_date"] or "—",
+                op.get("ref_no") or "—",
+                op.get("status") or "—",
+                op.get("current_step_title") or "—",
+                r["assessor"] or "—",
+                r["alt_coordinator"] or "—",
+                r["assessment_count"],
+            ],
+        )
+
+    out = BytesIO()
+    wb.save(out)
+    return out.getvalue()

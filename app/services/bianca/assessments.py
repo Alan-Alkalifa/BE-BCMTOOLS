@@ -263,9 +263,61 @@ def summary(bia: BiancaAssessment) -> dict:
         "in_revision": bia.in_revision,
         "input_method": bia.input_method,
         "functions": len(bia.functions),
+        "highest_category": calc.highest_category([fn.category for fn in bia.functions]),
+        "shortest_mtd": calc.shortest_mtd([fn.expected_mtd for fn in bia.functions]),
+        "created_at": bia.created_at.isoformat() + "Z" if bia.created_at else None,
+        "submitted_at": bia.submitted_at.isoformat() + "Z" if bia.submitted_at else None,
+        "finalised_at": bia.finalised_at.isoformat() + "Z" if bia.finalised_at else None,
         "updated_at": bia.updated_at.isoformat() + "Z" if bia.updated_at else None,
         "created_by": bia.created_by.display_name if bia.created_by else None,
     }
+
+
+def _signoff_rows(bia: BiancaAssessment) -> list[dict]:
+    by_role = {row.role: row for row in bia.signoffs}
+    out = []
+    for role in c.SIGNOFF_ROLES:
+        row = by_role.get(role)
+        default_name = (
+            bia.bcm_coordinator or (bia.created_by.display_name if bia.created_by else None)
+            if role == c.SIGNOFF_ROLES[0]
+            else None
+        )
+        out.append(
+            {
+                "role": role,
+                "title": c.ROLE_TITLES.get(role, role),
+                "user_id": row.user_id if row else None,
+                "name": (row.name if row and row.name else default_name),
+                "designation": row.designation if row else None,
+                "status": row.status if row else None,
+                "decided_at": row.decided_at.isoformat() + "Z" if row and row.decided_at else None,
+                "decision_note": row.decision_note if row else None,
+                "pending_since": (
+                    row.pending_since.isoformat() + "Z" if row and row.pending_since else None
+                ),
+                "reminders_sent": row.reminders_sent if row else 0,
+                "escalated_at": (
+                    row.escalated_at.isoformat() + "Z" if row and row.escalated_at else None
+                ),
+            }
+        )
+    return out
+
+
+def _event_rows(bia: BiancaAssessment) -> list[dict]:
+    return [
+        {
+            "id": ev.id,
+            "action": ev.action,
+            "role": ev.role,
+            "role_title": c.ROLE_TITLES.get(ev.role, ev.role) if ev.role else None,
+            "actor": ev.actor.display_name if ev.actor else None,
+            "note": ev.note,
+            "created_at": ev.created_at.isoformat() + "Z" if ev.created_at else None,
+        }
+        for ev in bia.events
+    ]
 
 
 def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
@@ -279,6 +331,8 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     data["loss_totals"] = totals
     data["loss_alerts"] = [calc.loss_alert(value) for value in totals]
     data["functions"] = [function_dict(fn) for fn in bia.functions]
+    data["signoffs"] = _signoff_rows(bia)
+    data["events"] = _event_rows(bia)
     data["problems"] = completeness.problems(bia)
     data["warnings"] = completeness.warnings(bia)
     data["can_edit"] = can_edit(bia, user)
