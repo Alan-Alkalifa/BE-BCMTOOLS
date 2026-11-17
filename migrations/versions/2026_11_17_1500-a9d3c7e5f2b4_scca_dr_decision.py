@@ -7,7 +7,7 @@
   before the DR decision shows "Not assessed".
 
 Revision ID: a9d3c7e5f2b4
-Revises: e2c8b4f1a7d3
+Revises: a7d2e9c4b6f1, b4c7e2a9d1f6
 Create Date: 2026-11-17 15:00:00.000000
 
 MySQL commits DDL immediately, so every step checks what is already there.
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "a9d3c7e5f2b4"
-down_revision = "e2c8b4f1a7d3"
+down_revision = ("a7d2e9c4b6f1", "b4c7e2a9d1f6")
 branch_labels = None
 depends_on = None
 
