@@ -225,6 +225,21 @@ def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
     assert xlsx.status_code == 200
     assert xlsx.mimetype == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
+    from io import BytesIO
+
+    import openpyxl
+
+    wb = openpyxl.load_workbook(BytesIO(xlsx.data))
+    ws = wb.active
+    assert ws["A1"].value == "BIANCA Monitoring Register"
+    assert ws["A5"].value == "Group"
+    assert ws.freeze_panes == "A6"
+    assert ws.auto_filter.ref is not None
+    assert ws.column_dimensions["A"].width >= 15
+    statuses = [ws.cell(r, 12).value for r in range(6, ws.max_row + 1)]
+    assert "In approval" in statuses
+    assert "in_signoff" not in statuses
+
 
 def test_bianca_reminder_settings_get_and_save(client, monitoring_setup):
     initial = client.get("/api/bianca/settings").json

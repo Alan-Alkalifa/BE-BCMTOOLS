@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from io import BytesIO
 
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 from ...extensions import db
 from ...models import (
@@ -65,6 +65,33 @@ class Filters:
     bucket: str | None = None
     user: User | None = None
     permissions: list[str] | None = None
+
+    def describe(self, selected_count: int | None = None) -> str:
+        parts = []
+        if self.q:
+            parts.append(f"search '{self.q}'")
+        if self.category:
+            parts.append(f"category: {self.category}")
+        if self.state:
+            parts.append(f"state: {self.state}")
+        if self.reason:
+            parts.append(f"reason: {self.reason}")
+        if self.directorate:
+            parts.append(f"directorate: {self.directorate}")
+        if self.sub_directorate:
+            parts.append(f"sub directorate: {self.sub_directorate}")
+        if self.org_group:
+            parts.append(f"group: {self.org_group}")
+        if self.bucket:
+            parts.append(f"bucket: {self.bucket}")
+        if self.date_from or self.date_to:
+            parts.append(
+                f"date: {self.date_from.isoformat() if self.date_from else '…'}"
+                f" – {self.date_to.isoformat() if self.date_to else '…'}"
+            )
+        if selected_count:
+            parts.append(f"{selected_count} selected group(s)")
+        return ", ".join(parts) if parts else "All visible groups"
 
 
 def _can_monitor_all(permissions: list[str] | None) -> bool:
@@ -1039,6 +1066,31 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
     }
 
 
+EXPORT_STATUS_LABELS = {
+    "draft": "Draft",
+    "in_signoff": "In approval",
+    "approved": "Final",
+}
+
+
+def _open_status_label(op: dict) -> str | None:
+    if not op:
+        return None
+    if op.get("is_returned"):
+        return "Returned for revision"
+    status = op.get("status")
+    return EXPORT_STATUS_LABELS.get(status, status)
+
+
+def _iso_date(value: str | None) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
 def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) -> bytes:
     """Export the BIA Monitoring group register as an Excel workbook."""
     all_rows = _load_group_rows(filters)
@@ -1051,59 +1103,116 @@ def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
     wb = Workbook()
     ws = wb.active
     ws.title = "BIA Monitoring Register"
+    ws.views.sheetView[0].showGridLines = True
 
-    headers = [
-        "Group",
-        "Group ID",
-        "Directorate",
-        "Sub Directorate",
-        "Functions",
-        "Highest Category",
-        "Shortest MTD",
-        "Last Final BIA",
-        "Last Final Date",
-        "Renewal Date",
-        "Open BIA",
-        "Open Status",
-        "Waiting For",
-        "BCM Coordinator",
-        "Alternate Coordinator",
-        "Total BIA(s)",
+    selected_count = len(group_ids) if group_ids else None
+    ws.append(["BIANCA Monitoring Register"])
+    ws["A1"].font = Font(bold=True, size=13, color="790008")
+    ws.append([f"Filters: {filters.describe(selected_count)}"])
+    ws["A2"].font = Font(size=10, color="475569")
+    ws.append([f"Exported {local_today().strftime('%d %b %Y')} · {len(rows)} groups"])
+    ws["A3"].font = Font(size=10, color="475569")
+    ws.append([])
+
+    columns = [
+        ("Group", "text"),
+        ("Group ID", "text"),
+        ("Directorate", "text"),
+        ("Sub Directorate", "text"),
+        ("Functions", "int"),
+        ("Highest Category", "text"),
+        ("Shortest MTD", "text"),
+        ("Last Final BIA", "text"),
+        ("Last Final Date", "date"),
+        ("Renewal Date", "date"),
+        ("Open BIA", "text"),
+        ("Open Status", "text"),
+        ("Waiting For", "text"),
+        ("BCM Coordinator", "text"),
+        ("Alternate Coordinator", "text"),
+        ("Total BIA(s)", "int"),
     ]
-    append_safe(ws, headers)
-    header_fill = PatternFill("solid", fgColor="1E293B")
+    append_safe(ws, [name for name, _ in columns])
+    header_row = ws.max_row
+    ws.row_dimensions[header_row].height = 24
+
+    thin_side = Side(style="thin", color="E2E8F0")
+    header_side = Side(style="thin", color="5C0006")
+    cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+    header_border = Border(
+        left=header_side, right=header_side, top=header_side, bottom=header_side
+    )
+    header_fill = PatternFill("solid", fgColor="790008")
     header_font = Font(bold=True, color="FFFFFF")
-    for cell in ws[1]:
+    zebra_fill = PatternFill("solid", fgColor="F8FAFC")
+
+    for col_idx, cell in enumerate(ws[header_row], start=1):
+        kind = columns[col_idx - 1][1]
         cell.fill = header_fill
         cell.font = header_font
-        cell.alignment = Alignment(vertical="center")
+        cell.border = header_border
+        cell.alignment = Alignment(
+            horizontal="right" if kind == "int" else "left",
+            vertical="center",
+        )
 
-    for r in rows:
+    for row_idx, r in enumerate(rows):
         g = r["group"]
         app = r["approved"] or {}
         op = r["open"] or {}
         rec = r["approved"] or r["open"] or {}
-        append_safe(
-            ws,
-            [
-                g["name"],
-                g["code"],
-                g["directorate"],
-                g["sub_directorate"],
-                rec.get("function_count", 0),
-                app.get("highest_category") or "Not rated",
-                app.get("shortest_mtd") or "—",
-                app.get("ref_no") or "—",
-                app.get("approved_at") or "—",
-                r["renewal_date"] or "—",
-                op.get("ref_no") or "—",
-                op.get("status") or "—",
-                op.get("current_step_title") or "—",
-                r["assessor"] or "—",
-                r["alt_coordinator"] or "—",
-                r["assessment_count"],
-            ],
-        )
+        values = [
+            g["name"],
+            g["code"],
+            g["directorate"] if g["directorate"] != "—" else None,
+            g["sub_directorate"] if g["sub_directorate"] != "—" else None,
+            rec.get("function_count", 0),
+            app.get("highest_category"),
+            app.get("shortest_mtd"),
+            app.get("ref_no"),
+            _iso_date(app.get("approved_at")),
+            _iso_date(r["renewal_date"]),
+            op.get("ref_no"),
+            _open_status_label(op),
+            op.get("current_step_title"),
+            r["assessor"],
+            r["alt_coordinator"],
+            r["assessment_count"],
+        ]
+        append_safe(ws, values)
+        excel_row = ws.max_row
+        ws.row_dimensions[excel_row].height = 20
+        for col_idx, (_, kind) in enumerate(columns, start=1):
+            cell = ws.cell(excel_row, col_idx)
+            cell.border = cell_border
+            if row_idx % 2 == 1:
+                cell.fill = zebra_fill
+            if kind == "date":
+                if cell.value is not None:
+                    cell.number_format = "d mmm yyyy"
+                cell.alignment = Alignment(horizontal="left", vertical="center")
+            elif kind == "int":
+                cell.number_format = "#,##0"
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            else:
+                cell.alignment = Alignment(horizontal="left", vertical="center")
+
+    ws.freeze_panes = ws.cell(row=header_row + 1, column=1)
+    last_col = ws.cell(header_row, len(columns)).column_letter
+    ws.auto_filter.ref = f"A{header_row}:{last_col}{ws.max_row}"
+
+    for col_idx, (name, kind) in enumerate(columns, start=1):
+        max_len = len(name)
+        for r_idx in range(header_row + 1, ws.max_row + 1):
+            val = ws.cell(r_idx, col_idx).value
+            if val is None:
+                continue
+            text = val.strftime("%d %b %Y") if isinstance(val, date) else str(val)
+            if len(text) > max_len:
+                max_len = len(text)
+        min_width = 16 if kind == "date" else 12 if kind == "int" else len(name) + 3
+        col_letter = ws.cell(header_row, col_idx).column_letter
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, min_width), 48)
 
     out = BytesIO()
     wb.save(out)
