@@ -3233,6 +3233,248 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/ra-config/dibi:
+    get:
+      tags: [Administration]
+      summary: Past disasters from BNPB's DIBI
+      description: |
+        RA configuration > Past disasters. The scheduled read (on or off, every `every_days`
+        days, the last `years` years), the last read and error, the rows kept, and every DIBI
+        category with the RA hazard it counts for. DIBI (dibi.bnpb.go.id) has no official API.
+        It is read the way its dashboard reads it (`flask ra sync-dibi`, and `flask ra
+        run-reminders` when due). Needs `ra.config.view`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDibiStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the DIBI settings and the hazard of each DIBI category
+      description: "Logged as `ra.dibi_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                every_days: { type: integer, minimum: 1, maximum: 90, default: 7 }
+                years: { type: integer, minimum: 1, maximum: 30, default: 10 }
+                hazards: { type: object, additionalProperties: { type: string, nullable: true }, description: "DIBI category to RA hazard code, null for none." }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDibiStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/dibi/import:
+    post:
+      tags: [Administration]
+      summary: Import a DIBI download
+      description: |
+        Keeps the records of a DIBI download (the Tabular tab's Excel or CSV from
+        dibi.bnpb.go.id), for when the server can't read DIBI itself. Its display names
+        ("Tanggal / Waktu Kejadian", "Kabupaten", "Jenis Bencana") are read as DIBI's columns. A
+        record already kept is replaced by id and nothing else is removed. Rows without an id or a
+        date are skipped. Logged as `ra.dibi_imported`. `flask ra sync-dibi --file` does the same.
+        Needs `ra.config.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary, description: "Excel (.xlsx) or CSV." }
+      responses:
+        "200":
+          description: What was kept.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  read: { type: integer }
+                  kept: { type: integer }
+                  skipped: { type: integer }
+                  years: { type: array, items: { type: integer } }
+                  status: { $ref: "#/components/schemas/RaDibiStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/dibi/read:
+    post:
+      tags: [Administration]
+      summary: Read DIBI at the scheduler's next run
+      description: "Clears the last read, so the next `flask ra run-reminders` (within 30 minutes) reads DIBI whatever the interval. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDibiStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/outbreaks:
+    get:
+      tags: [Administration]
+      summary: Disease outbreak news from WHO
+      description: |
+        RA configuration > Past disasters. WHO's Disease Outbreak News about the country
+        (www.who.int/api/news/diseaseoutbreaknews, `WHO_DON_COUNTRY_ID` or the country's name in
+        the title), read daily by `flask ra run-reminders` and counted for one RA hazard (H11 by
+        default). Needs `ra.config.view`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaOutbreakStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the WHO settings
+      description: "Logged as `ra.outbreak_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                hazard_code: { type: string, default: H11, description: The RA hazard the news counts for. }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaOutbreakStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/outbreaks/read:
+    post:
+      tags: [Administration]
+      summary: Read WHO's outbreak news now
+      description: "Reads it right away (`flask ra sync-outbreaks` does the same). A failure keeps what was read before and shows in `error`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaOutbreakStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/air-quality:
+    get:
+      tags: [Administration]
+      summary: Air quality from OpenAQ
+      description: |
+        RA configuration > Past disasters. PM2.5 at the OpenAQ station nearest to each building
+        with coordinates (api.openaq.org v3, needs `OPENAQ_API_KEY`). The days whose average is
+        above `threshold` count for one RA hazard (H10 by default). `flask ra run-reminders` reads
+        up to `per_run` buildings a run, each again after `every_days` days. Needs
+        `ra.config.view`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAirQualityStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the OpenAQ settings
+      description: "With a new threshold every building is read again. Logged as `ra.air_quality_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                hazard_code: { type: string, default: H10 }
+                threshold: { type: number, minimum: 1, maximum: 500, default: 55.4, description: "Daily PM2.5 average in µg/m³ above which a day counts (ISPU's Tidak sehat)." }
+                every_days: { type: integer, minimum: 1, maximum: 90, default: 7 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAirQualityStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/air-quality/read:
+    post:
+      tags: [Administration]
+      summary: Read every building again
+      description: "Every building is read again over the scheduler's next runs. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAirQualityStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/admin/ra-config/hazard-types:
     put:
       tags: [Administration]
@@ -4923,6 +5165,92 @@ paths:
               schema: { $ref: "#/components/schemas/RaLocationDetail" }
         "409":
           description: Not rejected.
+  /api/ra/locations/{location_id}/past-disasters:
+    get:
+      tags: [RA locations]
+      summary: Past disasters of the building's regency (BNPB DIBI), WHO outbreak news and OpenAQ air quality
+      description: |
+        The disasters BNPB's DIBI recorded in the building's regency over the window (the last
+        `years` years, 10 by default like the workbook's Historical of occurrence scale), counted
+        per RA hazard by RA configuration > Past disasters, with the suggested rating of that
+        scale (once 1, 2 to 5 times 2, 6 to 9 times 3, 10 to 14 times 4, 15 or more 5). The
+        building's city is matched to DIBI's kabupaten ("Jakarta Selatan" also matches "Kota Adm.
+        Jakarta Selatan"). `regency` is null when nothing matches.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: location_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  synced_at: { type: string, format: date-time, nullable: true }
+                  city: { type: string, nullable: true }
+                  years: { type: integer }
+                  from: { type: string, format: date }
+                  to: { type: string, format: date }
+                  regency: { type: string, nullable: true }
+                  province: { type: string, nullable: true }
+                  hazards:
+                    type: object
+                    description: By hazard code (H01).
+                    additionalProperties:
+                      type: object
+                      properties:
+                        events: { type: integer }
+                        rating: { type: integer, nullable: true, minimum: 1, maximum: 5 }
+                        last: { type: string, format: date-time, nullable: true }
+                        kinds: { type: array, items: { type: string } }
+                  outbreaks:
+                    type: object
+                    description: WHO's outbreak news about the country in the window, for `hazard_code`.
+                    properties:
+                      hazard_code: { type: string, example: H11 }
+                      enabled: { type: boolean }
+                      synced_at: { type: string, format: date-time, nullable: true }
+                      country: { type: string, example: Indonesia }
+                      years: { type: integer }
+                      from: { type: string, format: date }
+                      to: { type: string, format: date }
+                      events: { type: integer }
+                      rating: { type: integer, nullable: true, minimum: 1, maximum: 5 }
+                      items:
+                        type: array
+                        description: The latest five.
+                        items:
+                          type: object
+                          properties:
+                            title: { type: string }
+                            "on": { type: string, format: date }
+                            url: { type: string }
+                  air:
+                    type: object
+                    description: PM2.5 at the nearest OpenAQ station, for `hazard_code`. Each day above `threshold` counts once.
+                    properties:
+                      hazard_code: { type: string, example: H10 }
+                      enabled: { type: boolean }
+                      configured: { type: boolean, description: An OpenAQ API key is set. }
+                      has_coordinates: { type: boolean }
+                      read_at: { type: string, format: date-time, nullable: true }
+                      station: { type: string, nullable: true }
+                      distance_km: { type: number, nullable: true }
+                      threshold: { type: number }
+                      days: { type: integer, description: Days with an average in the window. }
+                      unhealthy_days: { type: integer }
+                      rating: { type: integer, nullable: true, minimum: 1, maximum: 5 }
+                      from: { type: string, format: date, nullable: true }
+                      to: { type: string, format: date, nullable: true }
+                      worst: { type: object, nullable: true, properties: { value: { type: number }, "on": { type: string, format: date } } }
+                      latest: { type: object, nullable: true, properties: { value: { type: number }, "on": { type: string, format: date } } }
+                      error: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: No such building. }
   /api/ra/locations/{location_id}/contacts:
     parameters:
       - $ref: "#/components/parameters/LocationId"
@@ -6211,6 +6539,97 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /api/ra/outbreaks:
+    get:
+      tags: [RA locations]
+      summary: WHO's latest outbreak news about the country (building map)
+      description: |
+        The building map's WHO tab. The country's latest 20 Disease Outbreak News items, newest
+        first, as read daily (services/ra/outbreaks.py). WHO is credited as the source.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  synced_at: { type: string, format: date-time, nullable: true }
+                  error: { type: string, nullable: true }
+                  country: { type: string, example: Indonesia }
+                  hazard_code: { type: string, example: H11 }
+                  total: { type: integer, description: Items kept. }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, description: WHO's UrlName. }
+                        don_id: { type: string, nullable: true }
+                        title: { type: string }
+                        "on": { type: string, format: date, description: The date the item is about. }
+                        url: { type: string }
+                  source: { type: string, example: WHO Disease Outbreak News }
+                  source_url: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/ra/air-quality:
+    get:
+      tags: [RA locations]
+      summary: Latest PM2.5 near each pinned place (building map)
+      description: |
+        The building map's OpenAQ tab. Each pinned place read so far, with its nearest station,
+        the latest daily PM2.5 average and its ISPU band (baik up to 15.5, sedang up to 55.4,
+        tidak_sehat up to 150.4, sangat_tidak_sehat up to 250.4, berbahaya above), the worst day
+        and the days above the threshold, the worst latest value first. The places come with
+        `GET /api/ra/map`, so only their ids are sent.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  configured: { type: boolean, description: An OpenAQ API key is set. }
+                  threshold: { type: number, example: 55.4 }
+                  hazard_code: { type: string, example: H10 }
+                  places: { type: integer, description: Pinned places. }
+                  tried_at: { type: string, format: date-time, nullable: true }
+                  error: { type: string, nullable: true }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        location_id: { type: integer }
+                        station: { type: string, nullable: true }
+                        distance_km: { type: number, nullable: true }
+                        latest:
+                          type: object
+                          nullable: true
+                          properties:
+                            value: { type: number }
+                            "on": { type: string, format: date }
+                            band: { type: string, enum: [baik, sedang, tidak_sehat, sangat_tidak_sehat, berbahaya] }
+                        worst: { type: object, nullable: true, properties: { value: { type: number }, "on": { type: string, format: date } } }
+                        threshold: { type: number }
+                        days: { type: integer }
+                        unhealthy_days: { type: integer }
+                        rating: { type: integer, nullable: true }
+                        from: { type: string, format: date, nullable: true }
+                        read_at: { type: string, format: date-time, nullable: true }
+                        error: { type: string, nullable: true }
+                  source: { type: string, example: OpenAQ }
+                  source_url: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/ra/earthquakes:
     get:
       tags: [RA location map]
@@ -8408,6 +8827,58 @@ components:
         description: { type: string, nullable: true }
         note: { type: string, nullable: true, description: Kept in the history. }
         earthquake_id: { type: integer, nullable: true, description: "Declaring only: the BMKG earthquake it is declared from (`GET /api/ra/earthquakes`)." }
+    RaDibiStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        every_days: { type: integer }
+        years: { type: integer }
+        synced_at: { type: string, format: date-time, nullable: true, description: The last read that worked. }
+        tried_at: { type: string, format: date-time, nullable: true }
+        error: { type: string, nullable: true, description: "The years the last read couldn't read, and why." }
+        rows: { type: integer }
+        first: { type: string, format: date-time, nullable: true }
+        last: { type: string, format: date-time, nullable: true }
+        source: { type: string, example: "https://dibi.bnpb.go.id" }
+        categories:
+          type: array
+          items:
+            type: object
+            properties:
+              category: { type: string }
+              rows: { type: integer }
+              hazard_code: { type: string, nullable: true }
+
+    RaOutbreakStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        hazard_code: { type: string, example: H11 }
+        country: { type: string, example: Indonesia }
+        synced_at: { type: string, format: date-time, nullable: true }
+        tried_at: { type: string, format: date-time, nullable: true }
+        error: { type: string, nullable: true }
+        rows: { type: integer }
+        first: { type: string, format: date, nullable: true }
+        last: { type: string, format: date, nullable: true }
+        source: { type: string }
+    RaAirQualityStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        configured: { type: boolean, description: An OpenAQ API key is set. }
+        hazard_code: { type: string, example: H10 }
+        threshold: { type: number, example: 55.4 }
+        every_days: { type: integer }
+        tried_at: { type: string, format: date-time, nullable: true }
+        error: { type: string, nullable: true }
+        locations: { type: integer, description: Active buildings with coordinates. }
+        read: { type: integer, description: Read within the interval with the current threshold. }
+        with_station: { type: integer }
+        last_read_at: { type: string, format: date-time, nullable: true }
+        per_run: { type: integer }
+        source: { type: string }
+
     RaBmkgStatus:
       type: object
       properties:

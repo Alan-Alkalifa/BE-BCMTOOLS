@@ -375,17 +375,42 @@ def ra_group():
 @ra_group.command(
     "run-reminders",
     help="Send the RA sign-off reminders, escalations and renewal notices, and the reminders "
-    "for buildings and disasters waiting for approval, that are due. Safe to run often (every "
-    "30 minutes): nothing is sent twice.",
+    "for buildings and disasters waiting for approval, that are due, and read BNPB's past "
+    "disasters (DIBI), WHO's outbreak news and OpenAQ's air quality when due. Safe to run "
+    "often (every 30 minutes): nothing is sent twice.",
 )
 @click.option("--now", "now_text", default=None, help="Pretend it is this UTC time (testing).")
 @click.option("--ignore-window", is_flag=True, help="Send outside the weekday sending window.")
 def ra_run_reminders(now_text: str | None, ignore_window: bool):
     from datetime import datetime
 
-    from .services.ra import reminders
+    from .services.ra import air_quality, dibi, outbreaks, reminders
 
     now = datetime.fromisoformat(now_text) if now_text else None
+    # The scheduled reads of BNPB's past disasters, WHO's outbreak news and OpenAQ's air quality
+    # ride on this run (every 30 minutes); each reads only when due, and a failure never stops
+    # the reminders.
+    try:
+        synced = dibi.sync_if_due(at=now)
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"DIBI not read: {error}", err=True)
+    else:
+        if synced is not None:
+            click.echo(f"Read {synced.rows} DIBI records ({len(synced.errors)} years not read).")
+    try:
+        kept = outbreaks.sync_if_due(at=now)
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"WHO not read: {error}", err=True)
+    else:
+        if kept is not None:
+            click.echo(f"Kept {kept} WHO outbreak news items.")
+    try:
+        air = air_quality.sync_if_due(at=now)
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"OpenAQ not read: {error}", err=True)
+    else:
+        if air is not None:
+            click.echo(f"Read {air.read} buildings from OpenAQ ({len(air.errors)} not read).")
     result = reminders.run(now, ignore_window=ignore_window)
     waiting = (
         f"{result.approvals_reminded} approval reminders, "
@@ -511,6 +536,89 @@ def ra_poll_bmkg(folder: str | None):
     )
     for error in result.errors:
         click.echo(f"Not read: {error}", err=True)
+
+
+@ra_group.command(
+    "sync-dibi",
+    help="Read BNPB's past disasters from DIBI (dibi.bnpb.go.id) now: the current and the "
+    "previous year, and the years of the window not read yet. `flask ra run-reminders` also "
+    "reads them when due (RA configuration > Past disasters).",
+)
+@click.option(
+    "--from",
+    "folder",
+    type=click.Path(exists=True, file_okay=False),
+    default=None,
+    help="Read <year>.json from this folder instead of DIBI (tests, offline).",
+)
+@click.option("--year", "years", type=int, multiple=True, help="Read only this year (repeatable).")
+@click.option(
+    "--file",
+    "file",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="Keep the records of a DIBI download (Excel or CSV) instead of reading DIBI.",
+)
+def ra_sync_dibi(folder: str | None, years: tuple[int, ...], file: str | None):
+    from pathlib import Path
+
+    from .services.ra import dibi
+
+    if file:
+        path = Path(file)
+        kept = dibi.import_records(dibi.read_file(path.name, path.read_bytes()))
+        click.echo(
+            f"Kept {kept['kept']} of {kept['read']} records from {path.name} "
+            f"({kept['skipped']} skipped), years {', '.join(map(str, kept['years']))}."
+        )
+        return
+    result = dibi.sync(dibi.folder_feeder(folder) if folder else None, years=list(years) or None)
+    click.echo(f"Read {result.rows} DIBI records for {', '.join(map(str, result.years))}.")
+    for error in result.errors:
+        click.echo(f"Not read: {error}", err=True)
+
+
+@ra_group.command(
+    "sync-outbreaks",
+    help="Read WHO's Disease Outbreak News about the country (who.int) now. `flask ra "
+    "run-reminders` also reads it once a day (RA configuration > Past disasters).",
+)
+def ra_sync_outbreaks():
+    from .services.ra import outbreaks
+
+    try:
+        kept = outbreaks.sync()
+    except Exception as error:  # noqa: BLE001
+        raise click.ClickException(f"WHO not read: {error}") from None
+    click.echo(f"Kept {kept} WHO outbreak news items.")
+
+
+@ra_group.command(
+    "sync-air-quality",
+    help="Read OpenAQ's PM2.5 near the buildings now: those due (never read or read more than "
+    "the interval ago), or the one given. Needs OPENAQ_API_KEY. `flask ra run-reminders` also "
+    "reads up to 10 buildings a run (RA configuration > Past disasters).",
+)
+@click.option("--location-id", type=int, default=None, help="Read only this building.")
+@click.option("--limit", type=int, default=None, help="Read at most this many buildings.")
+def ra_sync_air_quality(location_id: int | None, limit: int | None):
+    from .extensions import db
+    from .models import RaLocation
+    from .services.ra import air_quality
+
+    locations = None
+    if location_id is not None:
+        location = db.session.get(RaLocation, location_id)
+        if location is None or location.latitude is None or location.longitude is None:
+            raise click.ClickException("No building with coordinates has that id.")
+        locations = [location]
+    result = air_quality.sync(locations=locations, limit=limit or air_quality.PER_RUN)
+    click.echo(f"Read {result.read} buildings from OpenAQ.")
+    for error in result.errors:
+        click.echo(f"Not read: {error}", err=True)
+    settings_error = air_quality.status_view()["error"]
+    if settings_error and not result.errors:
+        raise click.ClickException(settings_error)
 
 
 @ra_group.command(
