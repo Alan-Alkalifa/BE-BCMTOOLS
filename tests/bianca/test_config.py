@@ -185,6 +185,78 @@ def test_new_version_changes_new_bias_and_preserves_old_bias(admin):
     )
 
 
+def test_structured_lists_round_trip_and_project_active_choices(admin):
+    client, _ = admin
+    version = draft(client)
+    items = version["list_items"]["frequencies"]
+    daily = next(item for item in items if item["code"] == "Daily")
+    assert daily == {"code": "Daily", "label": "Daily", "text": None, "active": True}
+
+    items = [
+        {"code": "Weekly", "label": "Every week", "text": "Once per week", "active": True},
+        {**daily, "active": False},
+        {"code": "Monthly", "label": "Monthly", "text": None, "active": True},
+    ]
+    payload = {**version["payload"], "frequencies": ["Weekly", "Monthly"]}
+    response = client.put(
+        f"{BASE}/{version['id']}",
+        json={
+            "revision": version["revision"],
+            "name": version["name"],
+            "payload": payload,
+            "list_items": {"frequencies": items},
+        },
+    )
+    assert response.status_code == 200, response.json
+    saved = client.get(f"{BASE}/{version['id']}").json
+    assert saved["list_items"]["frequencies"] == items
+    assert saved["payload"]["frequencies"] == ["Weekly", "Monthly"]
+    assert saved["changes"] == [
+        {
+            "part": "frequencies",
+            "before": version["list_items"]["frequencies"],
+            "after": items,
+        }
+    ]
+    assert (
+        client.get("/api/bianca/lookups").json["list_items"]["frequencies"]
+        == version["list_items"]["frequencies"]
+    )
+
+    # A client that only sends the old payload can still save without losing metadata.
+    saved = save(client, saved).json
+    assert saved["list_items"]["frequencies"] == items
+    publish(client, saved)
+    lookups = client.get("/api/bianca/lookups").json
+    assert lookups["frequencies"] == ["Weekly", "Monthly"]
+    assert lookups["list_items"]["frequencies"] == [items[0], items[2]]
+
+
+@pytest.mark.parametrize("issue", ["duplicates", "different_codes", "inactive_fixed_code"])
+def test_structured_lists_reject_invalid_changes(admin, issue):
+    client, _ = admin
+    version = draft(client)
+    key = "yes_no" if issue == "inactive_fixed_code" else "frequencies"
+    items = deepcopy(version["list_items"][key])
+    if issue == "duplicates":
+        items.append(dict(items[0]))
+    elif issue == "different_codes":
+        items.reverse()
+    else:
+        items.append({"code": "Maybe", "label": "Maybe", "text": None, "active": False})
+    response = client.put(
+        f"{BASE}/{version['id']}",
+        json={
+            "revision": version["revision"],
+            "name": version["name"],
+            "payload": version["payload"],
+            "list_items": {key: items},
+        },
+    )
+    assert response.status_code == 422, response.json
+    assert config.get(version["id"]).revision == version["revision"]
+
+
 def test_unknown_grade_and_fixed_signer_checks(admin):
     client, _ = admin
     assert (

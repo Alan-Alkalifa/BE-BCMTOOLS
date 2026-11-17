@@ -2,7 +2,7 @@
 
 import math
 import re
-from typing import Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import Field, model_validator
 
@@ -10,6 +10,29 @@ from ...models.bianca import constants as c
 from ..common import Name, Schema, text
 
 Code = text(64)
+ListKey = Literal[
+    "periods",
+    "suggested_mtd",
+    "dependency_mtd",
+    "percentages",
+    "upstream_capacity",
+    "yes_no",
+    "system_usage",
+    "alt_site_strategies",
+    "frequencies",
+]
+LIST_KEYS = get_args(ListKey)
+FIXED_LIST_KEYS = ("yes_no", "system_usage")
+
+
+class ListItem(Schema):
+    code: Name = Field(min_length=1)
+    label: Name = Field(min_length=1)
+    text: Name | None = None
+    active: bool = True
+
+
+ListItems = dict[ListKey, Annotated[list[ListItem], Field(max_length=256)]]
 
 
 class GradeIn(Schema):
@@ -129,6 +152,17 @@ class ConfigUpdate(Schema):
     name: Name = Field(min_length=1)
     notes: text(20_000) | None = None
     payload: ConfigPayload
+    list_items: ListItems = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_list_items(self):
+        for key, items in self.list_items.items():
+            codes = [item.code for item in items]
+            if len(set(codes)) != len(codes):
+                raise ValueError(f"{key}: each list item must have a unique code.")
+            if [item.code for item in items if item.active] != getattr(self.payload, key):
+                raise ValueError(f"{key}: active codes must match the choice list in order.")
+        return self
 
 
 class RevisionIn(Schema):

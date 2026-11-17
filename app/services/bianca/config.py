@@ -8,7 +8,7 @@ from werkzeug.exceptions import Conflict, Forbidden, NotFound
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaAssessment, BiancaConfigVersion, User
-from ...schemas.bianca.config import ConfigPayload
+from ...schemas.bianca.config import FIXED_LIST_KEYS, LIST_KEYS, ConfigPayload
 from ..admin import audit, rbac
 from ..scca.workdays import now_utc
 from .defaults import default_payload
@@ -28,6 +28,40 @@ class Configuration(SimpleNamespace):
         self.SIGNOFF_ROLES = tuple(x["code"] for x in self.SIGNOFF_STEPS)
         self.ROLE_TITLES = {x["code"]: x["title"] for x in self.SIGNOFF_STEPS}
         self.FULL_DEPENDENCY = "Full Dependency"
+
+
+def default_list_item(code: str) -> dict:
+    return {"code": code, "label": code, "text": None, "active": True}
+
+
+def list_items(payload: dict) -> dict:
+    stored = payload.get("list_items", {})
+    return {
+        key: stored[key] if key in stored else [default_list_item(code) for code in payload[key]]
+        for key in LIST_KEYS
+    }
+
+
+def updated_list_items(before: dict, payload: dict, changes: dict) -> dict:
+    items = list_items(before)
+    for key, updated in changes.items():
+        if key in FIXED_LIST_KEYS and (
+            [item["code"] for item in updated] != before[key]
+            or any(not item["active"] for item in updated)
+        ):
+            raise ValidationFailed({key: "Keep these semantic codes active and in order."})
+        items[key] = updated
+    for key in LIST_KEYS:
+        if key in changes or payload[key] == before[key]:
+            continue
+        # Legacy clients still edit the code arrays. Keep metadata for retained codes.
+        previous = {item["code"]: item for item in items[key]}
+        chosen = set(payload[key])
+        items[key] = [
+            {**(previous.get(code) or default_list_item(code)), "active": True}
+            for code in payload[key]
+        ] + [item for code, item in previous.items() if not item["active"] and code not in chosen]
+    return items
 
 
 def grade_label(grade: dict) -> str:
@@ -168,7 +202,13 @@ def validate_content(data, cfg: Configuration) -> None:
 
 def view(row: BiancaConfigVersion) -> dict:
     base = db.session.get(BiancaConfigVersion, row.based_on_id) if row.based_on_id else None
-    before = base.payload if base else {}
+    payload = deepcopy(row.payload)
+    rows = list_items(payload)
+    payload.pop("list_items", None)
+    before = {}
+    after = {**payload, **rows}
+    if base:
+        before = {**base.payload, **list_items(base.payload)}
     return {
         "id": row.id,
         "code": row.code,
@@ -179,7 +219,8 @@ def view(row: BiancaConfigVersion) -> dict:
         "requested_by_id": row.requested_by_id,
         "requested_at": row.requested_at.isoformat() + "Z" if row.requested_at else None,
         "published_at": row.published_at.isoformat() + "Z" if row.published_at else None,
-        "payload": deepcopy(row.payload),
+        "payload": payload,
+        "list_items": rows,
         "signer_profiles": signer_profiles(s["user_id"] for s in row.payload["signoff_steps"]),
         "used_by": db.session.scalar(
             db.select(db.func.count(BiancaAssessment.id)).where(
@@ -187,9 +228,9 @@ def view(row: BiancaConfigVersion) -> dict:
             )
         ),
         "changes": [
-            {"part": k, "before": before.get(k), "after": row.payload.get(k)}
-            for k in row.payload
-            if base and before.get(k) != row.payload.get(k)
+            {"part": k, "before": before.get(k), "after": value}
+            for k, value in after.items()
+            if base and before.get(k) != value
         ],
     }
 
@@ -248,6 +289,9 @@ def start(actor: User) -> BiancaConfigVersion:
 def update(version_id: int, data, actor: User) -> BiancaConfigVersion:
     row = editable(version_id, data.revision)
     payload = data.payload.model_dump()
+    payload["list_items"] = updated_list_items(
+        row.payload, payload, data.model_dump(include={"list_items"})["list_items"]
+    )
     base = db.session.get(BiancaConfigVersion, row.based_on_id)
     if base:
         missing = {g["code"] for g in base.payload["staff_grades"]} - {
@@ -282,7 +326,7 @@ def action(version_id: int, revision: int, operation: str, actor: User):
     current = active_version(lock=True)
     row = editable(version_id, revision)
     if operation in {"request", "publish"}:
-        ConfigPayload.model_validate(row.payload)
+        ConfigPayload.model_validate({k: v for k, v in row.payload.items() if k != "list_items"})
         for step in row.payload["signoff_steps"]:
             if step["user_id"] and (problem := signer_problem(step["user_id"])):
                 raise ValidationFailed({"signoff_steps": problem})
