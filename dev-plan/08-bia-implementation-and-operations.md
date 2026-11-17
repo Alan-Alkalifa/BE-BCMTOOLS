@@ -48,6 +48,14 @@ Pengelola dapat mengatur kategori/U levels/keaktifan/urutan/note requirement, ho
 - Vital record/location wajib untuk Business Critical, mengikuti heading workbook.
 - Review guide teks saat threshold diubah; deskripsi guide tidak otomatis ditulis ulang dari angka.
 
+### Mengambil data Lists
+
+- GET /api/admin/bianca-config/versions/{id} mengembalikan semua baris per list pada `list_items`, termasuk baris nonaktif. GET daftar versi menyediakan field yang sama pada setiap versi.
+- GET /api/bianca/lookups mengembalikan baris aktif dari versi published yang digunakan. Gunakan `assessment_id` pada query untuk mengikuti versi asesmen yang sudah tersimpan.
+- Setiap baris memiliki code, label, text (opsional), dan active. Urutan berasal dari posisi baris dalam array. Code tetap menjadi nilai yang dipakai validasi BIA dan Excel.
+
+Versi lama otomatis mendapat baris awal dengan Label sama seperti Code. Penyimpanan draft memakai `revision` dan tetap mempertahankan array kode untuk pemakai API yang sudah ada.
+
 ## Approval template versus assessment approval
 
 Empat kode tetap: `bcm_coordinator`, `group_head`, `head_of`, `bcm_head`. Coordinator creator/submission; tiga role berikut dapat diurutkan dan memakai chosen/default/fixed signer. Signer wajib aktif dan memiliki `bianca.access`.

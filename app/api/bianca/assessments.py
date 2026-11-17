@@ -170,6 +170,10 @@ def bianca_lookups():
     cfg = _configuration()
     payload = dict(cfg.payload)
     payload["staff_grades"] = cfg.STAFF_GRADES
+    payload["list_items"] = {
+        key: [item for item in items if item["active"]]
+        for key, items in config.list_items(payload).items()
+    }
     signer_ids = [s["user_id"] for s in cfg.SIGNOFF_STEPS]
     if assessment_id := request.args.get("assessment_id", type=int):
         signer_ids.extend((_get(assessment_id).signoff_users or {}).values())
