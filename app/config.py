@@ -92,4 +92,22 @@ def load_config() -> dict:
             "/"
         ),
         "BMKG_TIMEOUT_SECONDS": int(os.getenv("BMKG_TIMEOUT_SECONDS", "10")),
+        # BNPB's DIBI, read for the RA's past disasters (flask ra sync-dibi).
+        "DIBI_BASE_URL": os.getenv("DIBI_BASE_URL", "https://dibi.bnpb.go.id").rstrip("/"),
+        "DIBI_TIMEOUT_SECONDS": int(os.getenv("DIBI_TIMEOUT_SECONDS", "180")),
+        # `flask ra run-reminders` reads it when due (RA configuration > Past disasters).
+        "DIBI_SCHEDULED": os.getenv("DIBI_SCHEDULED", "true").lower() in ("1", "true", "yes"),
+        # WHO's Disease Outbreak News, for the epidemic hazard (services/ra/outbreaks.py). The
+        # country is WHO's id for it (Indonesia), items naming WHO_DON_COUNTRY count too.
+        "WHO_DON_BASE_URL": os.getenv("WHO_DON_BASE_URL", "https://www.who.int").rstrip("/"),
+        "WHO_DON_COUNTRY": os.getenv("WHO_DON_COUNTRY", "Indonesia"),
+        "WHO_DON_COUNTRY_ID": os.getenv(
+            "WHO_DON_COUNTRY_ID", "07b6ab29-8e22-4822-90ba-550907430f0d"
+        ),
+        "WHO_DON_SCHEDULED": os.getenv("WHO_DON_SCHEDULED", "true").lower() in ("1", "true", "yes"),
+        # OpenAQ's air quality, for the air quality hazard (services/ra/air_quality.py). Needs a
+        # free key (explore.openaq.org > Account). Without one nothing is read.
+        "OPENAQ_BASE_URL": os.getenv("OPENAQ_BASE_URL", "https://api.openaq.org").rstrip("/"),
+        "OPENAQ_API_KEY": os.getenv("OPENAQ_API_KEY", ""),
+        "OPENAQ_SCHEDULED": os.getenv("OPENAQ_SCHEDULED", "true").lower() in ("1", "true", "yes"),
     }

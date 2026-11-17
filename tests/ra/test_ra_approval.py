@@ -271,7 +271,7 @@ def test_the_building_approvers_signature_approves_the_building(ra):
     approved = ra.get(f"{LOCATIONS}/{building['id']}").json
     assert approved["approval"]["status"] == "approved"
     assert approved["approval"]["decided_by"] == RINA["name"]
-    assert approved["approval"]["note"].endswith(": Building approved by Building Approver.")
+    assert approved["approval"]["note"].endswith(": Building approved by BCM Administrator.")
     assert (approved["is_active"], approved["in_service"]) == (True, True)
     event = db.session.scalars(
         db.select(AuditEvent).where(AuditEvent.event == "ra.building_approved")
