@@ -59,6 +59,14 @@ class SccaAssessment(db.Model):
 
     override_type: Mapped[str | None] = mapped_column(String(10))
     override_category: Mapped[str | None] = mapped_column(String(32))
+    # The DR Decision Tree (Lampiran 9): the two answers, and the stored outcome (a copy of the
+    # catalogue row and characteristics used, so a later configuration change doesn't alter it).
+    dr_alt_process: Mapped[bool | None] = mapped_column(Boolean)
+    dr_alt_process_note: Mapped[str | None] = mapped_column(Text)
+    dr_business_accepts: Mapped[bool | None] = mapped_column(Boolean)
+    dr_accept_note: Mapped[str | None] = mapped_column(Text)
+    dr_accepted_by: Mapped[str | None] = mapped_column(String(255))
+    dr_decision: Mapped[dict | None] = mapped_column(JSON)
     justification: Mapped[str | None] = mapped_column(Text)
     cim_ref_no: Mapped[str | None] = mapped_column(String(64))
 

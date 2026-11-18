@@ -75,10 +75,13 @@ from .constants import (
     TEAM_SIGNER_MODES,
 )
 from .crisis import (
+    RaAirQuality,
     RaCrisisEvent,
     RaCrisisUpdate,
     RaEarthquake,
     RaHazardType,
+    RaOutbreakNews,
+    RaPastDisaster,
     RaPlaybook,
     RaPlaybookStep,
 )
@@ -97,6 +100,7 @@ __all__ = [
     "RENEWAL_STATUSES",
     "SCOPED_REASONS",
     "RaAccessRule",
+    "RaAirQuality",
     "ALTERNATE_COUNT",
     "CALL_TREE_FIELDS",
     "CALL_TREE_LEVELS",
@@ -141,6 +145,8 @@ __all__ = [
     "RaCrisisEvent",
     "RaCrisisUpdate",
     "RaEarthquake",
+    "RaOutbreakNews",
+    "RaPastDisaster",
     "RaHazardType",
     "RaDivision",
     "RaFormulaVersion",

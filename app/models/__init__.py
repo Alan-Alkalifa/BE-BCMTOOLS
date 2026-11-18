@@ -17,6 +17,7 @@ from .bianca import (
 )
 from .ra import (
     RaAccessRule,
+    RaAirQuality,
     RaAssessment,
     RaAttachment,
     RaCallTreeEntry,
@@ -36,6 +37,8 @@ from .ra import (
     RaNetworkUnit,
     RaNotice,
     RaOccupantUnit,
+    RaOutbreakNews,
+    RaPastDisaster,
     RaPlaybook,
     RaPlaybookStep,
     RaRating,
@@ -83,6 +86,7 @@ __all__ = [
     "BiancaItDependency",
     "BiancaSignoff",
     "RaAccessRule",
+    "RaAirQuality",
     "RaAssessment",
     "RaAttachment",
     "RaCallTreeEntry",
@@ -91,6 +95,8 @@ __all__ = [
     "RaCrisisUpdate",
     "RaDiagram",
     "RaEarthquake",
+    "RaOutbreakNews",
+    "RaPastDisaster",
     "RaDivision",
     "RaNetworkUnit",
     "RaFormulaVersion",

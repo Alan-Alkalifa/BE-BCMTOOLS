@@ -26,7 +26,7 @@ from ...schemas.scca.assessment import (
     SignoffIn,
 )
 from ..admin import applications
-from . import access, activity, signers
+from . import access, activity, dr, signers
 from . import config as scca_config
 from .calculator import FormulaConfig, calculate, validate_ratings
 from .formula import load_config
@@ -783,6 +783,7 @@ def _recompute(assessment: SccaAssessment, config: FormulaConfig) -> None:
     )
     if assessment.status in (None, "draft"):  # None: being created
         apply_cimbn_standard(assessment)
+        dr.apply_to(assessment)
 
 
 # The CIMBN recovery architecture standard block follows the configuration (read-only on the

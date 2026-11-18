@@ -87,3 +87,33 @@ class PlaybookStepIn(Schema):
 
 class PlaybookIn(Schema):
     steps: Annotated[list[PlaybookStepIn], Field(max_length=60)]
+
+
+class DibiSettingsIn(Schema):
+    """RA configuration > Past disasters: BNPB's DIBI read on schedule or not, every how many
+    days, the last how many years, and the RA hazard each DIBI category counts for (None: no
+    hazard)."""
+
+    enabled: bool = True
+    every_days: int = 7
+    years: int = 10
+    hazards: dict[str, str | None] = Field(default_factory=dict, max_length=100)
+
+
+class OutbreakSettingsIn(Schema):
+    """RA configuration > Past disasters: WHO's outbreak news read daily or not, and the RA
+    hazard it counts for."""
+
+    enabled: bool = True
+    hazard_code: text(8, min_length=1) = "H11"
+
+
+class AirQualitySettingsIn(Schema):
+    """RA configuration > Past disasters: OpenAQ read or not, the RA hazard its unhealthy days
+    count for, the daily PM2.5 average above which a day counts, and every how many days a
+    building is read again."""
+
+    enabled: bool = True
+    hazard_code: text(8, min_length=1) = "H10"
+    threshold: float = 55.4
+    every_days: int = 7

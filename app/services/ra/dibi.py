@@ -1,0 +1,670 @@
+"""Past disasters from BNPB's DIBI (Data Informasi Bencana Indonesia, dibi.bnpb.go.id), to suggest
+an RA hazard's Historical of occurrence rating.
+
+DIBI is an Apache Superset dashboard open to anonymous users, without an official API. Its
+Tabular tab (dashboard 2, chart 51, "Tabel dampak kejadian bencana") lists one row per disaster.
+This reads it the way the dashboard does, POST /api/v1/chart/data with a query naming the
+dashboard and the chart, one year at a time (the chart answers at most 50 000 rows).
+
+- `flask ra sync-dibi` reads it now. `flask ra run-reminders` (every 30 minutes) also calls
+  `sync_if_due`, which reads it every RaSettings.dibi_every_days days (7 by default) and, after a
+  failure, tries again after RETRY_AFTER.
+- A sync reads the current and the previous year, and every year of the window (the last
+  RaSettings.dibi_years years, 10 like the workbook's scale) not read yet. Each year read
+  replaces that year's rows (ra_past_disasters).
+- `history(location)` counts a building's disasters per hazard over the window. The building's
+  city is matched to DIBI's kabupaten (regency_key). A DIBI category counts for the hazard
+  RaSettings.dibi_hazards maps it to (DEFAULT_HAZARDS until BCM changes it in RA configuration >
+  Past disasters). The count gives the rating of the workbook's Historical of occurrence scale
+  (historical_rating).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from http.cookiejar import CookieJar
+from pathlib import Path
+
+from flask import current_app
+
+from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import RaLocation, RaPastDisaster, User
+from ..admin import audit
+from . import admin_config
+
+DEFAULT_BASE_URL = "https://dibi.bnpb.go.id"
+DASHBOARD_ID = 2
+CHART_ID = 51
+ROW_LIMIT = 50000
+RETRY_AFTER = timedelta(hours=6)
+TIMEOUT = 180
+USER_AGENT = "BCM Tools (RA past disasters)"
+# The chart's columns this keeps (DIBI name -> RaPastDisaster field).
+FIELDS = {
+    "id": "id",
+    "dt": "occurred_at",
+    "provinsi": "province",
+    "kabupaten": "regency",
+    "id_kab_bps": "regency_code",
+    "jenis_bencana": "kind",
+    "kategori_bencana": "category",
+    "is_bencana": "is_disaster",
+    "jumlah_kejadian": "events",
+    "meninggal": "deaths",
+    "hilang": "missing",
+    "luka_sakit": "injured",
+    "menderita_mengungsi": "displaced",
+}
+HOUSE_COLUMNS = ("rumah_rusak_berat", "rumah_rusak_sedang", "rumah_rusak_ringan")
+# DIBI's display names, as its downloads (and possibly its API) label the columns.
+LABELS = {
+    "tanggal / waktu kejadian": "dt",
+    "kode kabupaten": "id_kab_bps",
+    "nama kejadian": "jenis_bencana",
+    "jenis bencana": "kategori_bencana",
+    "jumlah kejadian": "jumlah_kejadian",
+    "luka / sakit": "luka_sakit",
+    "rumah rusak berat": "rumah_rusak_berat",
+    "rumah rusak sedang": "rumah_rusak_sedang",
+    "rumah rusak ringan": "rumah_rusak_ringan",
+}
+IMPORT_CHUNK = 1000
+# Which DIBI category counts for which RA hazard, until BCM sets it (by category_key). The
+# others (forest and land fires, tidal waves and abrasion, drought) count for none.
+DEFAULT_HAZARDS = {
+    "banjir": "H01",
+    "banjir bandang": "H01",
+    "longsor": "H02",
+    "tanah longsor": "H02",
+    "gempa bumi": "H03",
+    "gempabumi": "H03",
+    "tsunami": "H04",
+    "puting beliung": "H05",
+    "cuaca ekstrem": "H06",
+    "erupsi gunung api": "H08",
+    "letusan gunung api": "H08",
+}
+# The workbook's Historical of occurrence scale (RA configuration > Guides), times in the past
+# 10 years: once 1, 2 to 5 times 2, 6 to 9 times 3, 10 to 14 times 4, 15 or more 5.
+HISTORICAL_SCALE = ((15, 5), (10, 4), (6, 3), (2, 2), (1, 1))
+
+# One year's rows, as DIBI's table chart returns them.
+Feeder = Callable[[int], list[dict]]
+
+
+@dataclass
+class SyncResult:
+    years: list[int] = field(default_factory=list)
+    rows: int = 0
+    errors: list[str] = field(default_factory=list)
+
+
+def now() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+# --- names -----------------------------------------------------------------------------------
+
+
+def category_key(name: str | None) -> str:
+    return " ".join((name or "").lower().split())
+
+
+def regency_key(name: str | None) -> str:
+    """A regency or city name as buildings and DIBI are matched. "Kota Adm. Jakarta Selatan",
+    "KOTA ADMINISTRASI JAKARTA SELATAN" and "Kota Jakarta Selatan" are one city, "Kabupaten
+    Bogor", "Kab. Bogor" and "Bogor" one regency (and "Kota Bogor" another)."""
+    text = " ".join(re.sub(r"[^\w\s]", " ", (name or "").lower()).split())
+    text = re.sub(r"^(kabupaten|kab)\s+", "", text)
+    text = re.sub(r"^kota\s+(administrasi|adm)\s+", "kota ", text)
+    return text
+
+
+# --- reading DIBI ----------------------------------------------------------------------------
+
+
+def _base_url() -> str:
+    return (current_app.config.get("DIBI_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+
+
+def http_feeder(base_url: str | None = None, timeout: int | None = None) -> Feeder:
+    """Reads DIBI's table chart as the dashboard does: the dashboard page (session cookie), a
+    CSRF token when Superset hands one out, then POST /api/v1/chart/data per year."""
+    base = (base_url or _base_url()).rstrip("/")
+    seconds = timeout or current_app.config.get("DIBI_TIMEOUT_SECONDS", TIMEOUT)
+    if not base.startswith("https://"):
+        raise ValueError("DIBI_BASE_URL must be an https:// address.")
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Referer": f"{base}/superset/dashboard/{DASHBOARD_ID}/",
+        "Accept": "application/json",
+    }
+    state: dict = {}
+
+    def call(path: str, payload: dict | None = None) -> dict | None:
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        request = urllib.request.Request(  # noqa: S310 (https only, checked above)
+            f"{base}{path}",
+            data=data,
+            headers={**headers, **({"Content-Type": "application/json"} if data else {})},
+            method="POST" if data else "GET",
+        )
+        try:
+            with opener.open(request, timeout=seconds) as response:
+                body = response.read().decode("utf-8")
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", "replace")[:300]
+            raise RuntimeError(f"HTTP {error.code} on {path}. {detail}") from None
+        return json.loads(body) if body.strip().startswith(("{", "[")) else None
+
+    def setup() -> None:
+        call(f"/superset/dashboard/{DASHBOARD_ID}/")
+        try:
+            token = call("/api/v1/security/csrf_token/") or {}
+            if token.get("result"):
+                headers["X-CSRFToken"] = token["result"]
+        except RuntimeError:
+            pass  # anonymous visitors may get none
+        charts = call(f"/api/v1/dashboard/{DASHBOARD_ID}/charts") or {}
+        chart = next(row for row in charts.get("result", []) if row["id"] == CHART_ID)
+        form = chart.get("form_data") or {}
+        ds_id, ds_type = str(form.get("datasource", "1__table")).split("__")
+        state["datasource"] = {"id": int(ds_id), "type": ds_type}
+        state["columns"], state["names"] = chart_columns(form.get("all_columns"))
+
+    def read(year: int) -> list[dict]:
+        if not state:
+            setup()
+        window = f"{year}-01-01 : {year + 1}-01-01"
+        datasource = state["datasource"]
+        payload = {
+            "datasource": datasource,
+            "force": False,
+            "queries": [
+                {
+                    "columns": state["columns"],
+                    "filters": [{"col": "dt", "op": "TEMPORAL_RANGE", "val": window}],
+                    "extras": {"having": "", "where": ""},
+                    "orderby": [["dt", True]],
+                    "row_limit": ROW_LIMIT,
+                    "row_offset": 0,
+                    "url_params": {},
+                    "custom_params": {},
+                    "custom_form_data": {},
+                }
+            ],
+            "form_data": {
+                "datasource": f"{datasource['id']}__{datasource['type']}",
+                "viz_type": "table",
+                "query_mode": "raw",
+                "slice_id": CHART_ID,
+                "dashboardId": DASHBOARD_ID,
+                "all_columns": state["columns"],
+                "row_limit": ROW_LIMIT,
+                "time_range": window,
+            },
+            "result_format": "json",
+            "result_type": "full",
+        }
+        answer = call("/api/v1/chart/data", payload) or {}
+        rows = answer["result"][0].get("data") or []
+        return [rename(row, state["names"]) for row in rows]
+
+    return read
+
+
+def chart_columns(offered) -> tuple[list, dict[str, str]]:
+    """The columns to ask for, as the chart itself lists them, and its labels' column names.
+
+    DIBI's table chart names most of its columns with a display label, as SQL columns
+    ({"label": "Kabupaten", "sqlExpression": "kabupaten", ...}), and the others by name. Asking
+    only for plain names gets those few (id, is_bencana, menderita_mengungsi), so every column
+    is asked for as the chart has it, and the answer's labels are renamed back."""
+    if not offered:
+        return [*FIELDS, *HOUSE_COLUMNS], {}
+    columns, names = [], {}
+    for item in offered:
+        columns.append(item)
+        if isinstance(item, dict):
+            label = str(item.get("label") or "").strip()
+            expression = str(item.get("sqlExpression") or item.get("column_name") or "").strip()
+            if label and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", expression):
+                names[label] = expression.lower()
+    return columns, names
+
+
+def rename(row: dict, names: dict[str, str]) -> dict:
+    """A row with the chart's labels renamed to their columns (normalise reads the rest)."""
+    return {names.get(key, key): value for key, value in row.items()}
+
+
+def folder_feeder(folder: str | Path) -> Feeder:
+    """Reads `<year>.json` from a folder (tests, offline): a list of rows, or DIBI's answer."""
+    root = Path(folder)
+
+    def read(year: int) -> list[dict]:
+        path = root / f"{year}.json"
+        if not path.exists():
+            return []
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data = data["result"][0].get("data") or []
+        return data
+
+    return read
+
+
+def _number(value) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(round(float(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _moment(value) -> datetime | None:
+    """Superset sends a time as epoch milliseconds or as text, a download as a date cell."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=None, microsecond=0)
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day)
+    if isinstance(value, int | float):
+        return datetime.fromtimestamp(value / 1000, UTC).replace(tzinfo=None)
+    text = str(value).strip().replace("T", " ").rstrip("Z")
+    for pattern in (
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d",
+        "%d/%m/%Y %H:%M",
+        "%d/%m/%Y",
+    ):
+        try:
+            return datetime.strptime(text[: len(pattern) + 2], pattern)
+        except ValueError:
+            continue
+    return None
+
+
+def _flag(value) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes")
+    return bool(value) if value is not None else True
+
+
+def normalise(record: dict) -> dict:
+    """DIBI's column names whether it sends them or its display names ("Kabupaten",
+    "Tanggal / Waktu Kejadian")."""
+    named = {}
+    for key, value in record.items():
+        text = str(key or "").strip()
+        named[LABELS.get(text.lower(), text.lower())] = value
+    return named
+
+
+def to_row(record: dict, at: datetime) -> RaPastDisaster | None:
+    """A DIBI record as a row, or None without an id or a date."""
+    record = normalise(record)
+    occurred = _moment(record.get("dt"))
+    if not record.get("id") or occurred is None:
+        return None
+    houses = [_number(record.get(name)) for name in HOUSE_COLUMNS]
+    regency = record.get("kabupaten")
+    code = record.get("id_kab_bps")
+    return RaPastDisaster(
+        id=str(record["id"])[:64],
+        occurred_at=occurred,
+        year=occurred.year,
+        province=record.get("provinsi"),
+        regency=regency,
+        regency_code=str(code)[:16] if code not in (None, "") else None,
+        regency_key=regency_key(regency) or None,
+        kind=record.get("jenis_bencana"),
+        category=record.get("kategori_bencana"),
+        is_disaster=_flag(record.get("is_bencana")),
+        # One row is one occurrence in the regency: BNPB splits a disaster over several
+        # regencies into fractions (0.5, 0.25) for its national totals.
+        events=max(1, _number(record.get("jumlah_kejadian")) or 0),
+        deaths=_number(record.get("meninggal")),
+        missing=_number(record.get("hilang")),
+        injured=_number(record.get("luka_sakit")),
+        displaced=_number(record.get("menderita_mengungsi")),
+        houses_damaged=sum(value for value in houses if value) if any(houses) else None,
+        synced_at=at,
+    )
+
+
+# --- sync ------------------------------------------------------------------------------------
+
+
+def _years_to_read(window: int, today: date) -> list[int]:
+    """The current and the previous year, and the window's years without a row yet."""
+    first = today.year - window + 1
+    held = set(
+        db.session.scalars(
+            db.select(RaPastDisaster.year).where(RaPastDisaster.year >= first).distinct()
+        )
+    )
+    years = {today.year, today.year - 1} | {
+        year for year in range(first, today.year) if year not in held
+    }
+    return sorted(year for year in years if year >= first)
+
+
+def _replace_year(year: int, records: list[dict], at: datetime) -> int:
+    rows = {}
+    for record in records:
+        row = to_row(record, at)
+        if row is not None and row.year == year:
+            rows[row.id] = row
+    if records and not rows:
+        # Something came back, but not in a shape this reads: say so rather than keep nothing.
+        columns = ", ".join(sorted(str(key) for key in records[0])[:15])
+        raise RuntimeError(
+            f"{len(records)} records came back but none could be read (columns {columns})."
+        )
+    db.session.execute(db.delete(RaPastDisaster).where(RaPastDisaster.year == year))
+    db.session.add_all(rows.values())
+    db.session.commit()
+    return len(rows)
+
+
+def sync(
+    feeder: Feeder | None = None, at: datetime | None = None, years: list[int] | None = None
+) -> SyncResult:
+    """Read DIBI (every year to read, or `years`) and keep it. A year that can't be read keeps
+    what was read before."""
+    at = at or now()
+    settings = admin_config.settings()
+    feeder = feeder or http_feeder()
+    result = SyncResult(years=years or _years_to_read(settings.dibi_years, at.date()))
+    read = 0
+    for index, year in enumerate(result.years):
+        try:
+            result.rows += _replace_year(year, feeder(year), at)
+            read += 1
+        except Exception as error:  # noqa: BLE001 (any failure is reported, the others go on)
+            db.session.rollback()
+            result.errors.append(f"{year}: {str(error)[:300]}")
+            if not read:
+                # DIBI is down or refuses: don't wait on it once per year.
+                rest = result.years[index + 1 :]
+                if rest:
+                    result.errors.append(f"{', '.join(map(str, rest))}: not tried.")
+                break
+    settings = admin_config.settings()
+    settings.dibi_tried_at = at
+    settings.dibi_error = "\n".join(result.errors) or None
+    if read:
+        settings.dibi_synced_at = at
+    db.session.commit()
+    return result
+
+
+def read_file(name: str, content: bytes) -> list[dict]:
+    """The records of a DIBI download (Excel, its first sheet, or CSV) as dicts by header."""
+    if name.lower().endswith((".xlsx", ".xlsm")):
+        from io import BytesIO
+
+        import openpyxl
+
+        book = openpyxl.load_workbook(BytesIO(content), read_only=True, data_only=True)
+        rows = book.worksheets[0].iter_rows(values_only=True)
+        header = [str(cell or "").strip() for cell in next(rows, ())]
+        return [
+            dict(zip(header, row, strict=False))
+            for row in rows
+            if any(cell is not None for cell in row)
+        ]
+    if name.lower().endswith(".csv"):
+        import csv
+        from io import StringIO
+
+        text = content.decode("utf-8-sig", errors="replace")
+        dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
+        return list(csv.DictReader(StringIO(text), dialect=dialect))
+    raise ValidationFailed({"file": "Upload DIBI's download as an Excel (.xlsx) or CSV file."})
+
+
+def import_records(
+    records: list[dict], actor: User | None = None, at: datetime | None = None
+) -> dict:
+    """Keep a DIBI download's records (RA configuration > Past disasters > Import), by id: a
+    record already kept is replaced, and nothing else is removed (a download can be partial)."""
+    at = at or now()
+    rows = {}
+    for record in records:
+        row = to_row(record, at)
+        if row is not None:
+            rows[row.id] = row
+    if records and not rows:
+        columns = ", ".join(sorted(str(key) for key in records[0])[:15])
+        raise ValidationFailed(
+            {"file": f"No DIBI record could be read. Its columns are {columns}."}
+        )
+    ids = list(rows)
+    table = RaPastDisaster.__table__
+    names = [column.name for column in table.columns]
+    for start in range(0, len(ids), IMPORT_CHUNK):
+        chunk = ids[start : start + IMPORT_CHUNK]
+        db.session.execute(db.delete(RaPastDisaster).where(RaPastDisaster.id.in_(chunk)))
+        db.session.execute(
+            table.insert(), [{name: getattr(rows[key], name) for name in names} for key in chunk]
+        )
+    settings = admin_config.settings()
+    settings.dibi_synced_at = settings.dibi_synced_at or at
+    years = sorted({row.year for row in rows.values()})
+    result = {
+        "read": len(records),
+        "kept": len(rows),
+        "skipped": len(records) - len(rows),
+        "years": years,
+    }
+    audit.record("ra.dibi_imported", actor, target=settings, detail=result)
+    db.session.commit()
+    return result
+
+
+def is_due(settings, at: datetime) -> bool:
+    if not settings.dibi_enabled:
+        return False
+    if settings.dibi_tried_at and at - settings.dibi_tried_at < RETRY_AFTER:
+        return False
+    synced = settings.dibi_synced_at
+    return synced is None or at - synced >= timedelta(days=settings.dibi_every_days)
+
+
+def sync_if_due(feeder: Feeder | None = None, at: datetime | None = None) -> SyncResult | None:
+    """The scheduled read: only when DIBI is switched on and a read is due (and DIBI_SCHEDULED,
+    off in tests)."""
+    at = at or now()
+    if feeder is None and not current_app.config.get("DIBI_SCHEDULED", True):
+        return None
+    if not is_due(admin_config.settings(), at):
+        return None
+    return sync(feeder, at)
+
+
+# --- the hazard page's suggestion --------------------------------------------------------------
+
+
+def hazard_map(settings=None) -> dict[str, str]:
+    """DIBI category (category_key) -> RA hazard code."""
+    settings = settings or admin_config.settings()
+    stored = settings.dibi_hazards
+    if stored is None:
+        return dict(DEFAULT_HAZARDS)
+    return {category_key(name): code for name, code in stored.items() if code}
+
+
+def historical_rating(times: int) -> int | None:
+    """The workbook's Historical of occurrence rating for so many times in the past 10 years,
+    None when it never happened."""
+    return next((rating for least, rating in HISTORICAL_SCALE if times >= least), None)
+
+
+def match(location: RaLocation) -> str | None:
+    """The DIBI regency (regency_key) the building's city is, or None. "Jakarta Selatan" also
+    matches DIBI's "Kota Adm. Jakarta Selatan"."""
+    key = regency_key(location.city)
+    if not key:
+        return None
+    for candidate in (key, f"kota {key}"):
+        found = db.session.scalar(
+            db.select(RaPastDisaster.regency_key)
+            .where(RaPastDisaster.regency_key == candidate)
+            .limit(1)
+        )
+        if found:
+            return found
+    return None
+
+
+def history(location: RaLocation, at: datetime | None = None) -> dict:
+    """The building's disasters per hazard in the window, with the suggested rating."""
+    at = at or now()
+    settings = admin_config.settings()
+    years = settings.dibi_years
+    start = at - timedelta(days=round(365.25 * years))
+    key = match(location)
+    view = {
+        "enabled": bool(settings.dibi_enabled),
+        "synced_at": _iso(settings.dibi_synced_at),
+        "city": location.city,
+        "years": years,
+        "from": start.date().isoformat(),
+        "to": at.date().isoformat(),
+        "regency": None,
+        "province": None,
+        "hazards": {},
+    }
+    if key is None:
+        return view
+    rows = db.session.scalars(
+        db.select(RaPastDisaster).where(
+            RaPastDisaster.regency_key == key,
+            RaPastDisaster.is_disaster.is_(True),
+            RaPastDisaster.occurred_at >= start,
+            RaPastDisaster.occurred_at <= at,
+        )
+    ).all()
+    sample = db.session.scalars(
+        db.select(RaPastDisaster).where(RaPastDisaster.regency_key == key).limit(1)
+    ).first()
+    view["regency"], view["province"] = sample.regency, sample.province
+    hazards = hazard_map(settings)
+    counted: dict[str, dict] = {}
+    for row in rows:
+        code = hazards.get(category_key(row.category))
+        if code is None:
+            continue
+        item = counted.setdefault(code, {"events": 0, "last": None, "kinds": set()})
+        item["events"] += row.events or 1
+        item["last"] = max(item["last"] or row.occurred_at, row.occurred_at)
+        if row.kind:
+            item["kinds"].add(row.kind)
+    view["hazards"] = {
+        code: {
+            "events": item["events"],
+            "rating": historical_rating(item["events"]),
+            "last": _iso(item["last"]),
+            "kinds": sorted(item["kinds"]),
+        }
+        for code, item in counted.items()
+    }
+    return view
+
+
+# --- RA configuration > Past disasters --------------------------------------------------------
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return f"{moment.isoformat()}Z" if moment else None
+
+
+def status_view(settings=None) -> dict:
+    settings = settings or admin_config.settings()
+    hazards = hazard_map(settings)
+    categories = db.session.execute(
+        db.select(RaPastDisaster.category, db.func.count(RaPastDisaster.id))
+        .group_by(RaPastDisaster.category)
+        .order_by(RaPastDisaster.category)
+    ).all()
+    first, last = db.session.execute(
+        db.select(db.func.min(RaPastDisaster.occurred_at), db.func.max(RaPastDisaster.occurred_at))
+    ).one()
+    seen = {category_key(name) for name, _count in categories}
+    return {
+        "enabled": bool(settings.dibi_enabled),
+        "every_days": settings.dibi_every_days,
+        "years": settings.dibi_years,
+        "synced_at": _iso(settings.dibi_synced_at),
+        "tried_at": _iso(settings.dibi_tried_at),
+        "error": settings.dibi_error,
+        "rows": sum(count for _name, count in categories),
+        "first": _iso(first),
+        "last": _iso(last),
+        # Every DIBI category read, and those of the mapping not read (yet), with their hazard.
+        "categories": [
+            {"category": name, "rows": count, "hazard_code": hazards.get(category_key(name))}
+            for name, count in categories
+            if name
+        ]
+        + [
+            {"category": name, "rows": 0, "hazard_code": code}
+            for name, code in sorted(hazards.items())
+            if name not in seen
+        ],
+        "source": _base_url(),
+    }
+
+
+def set_settings(data, actor: User | None, known_codes: set[str]) -> dict:
+    """Switch the scheduled read on or off, how often, how many years, and the hazard of each
+    DIBI category (None: counts for no hazard)."""
+    errors = {}
+    if not 1 <= data.every_days <= 90:
+        errors["every_days"] = "Use 1 to 90 days."
+    if not 1 <= data.years <= 30:
+        errors["years"] = "Use 1 to 30 years."
+    bad = sorted({code for code in data.hazards.values() if code and code not in known_codes})
+    if bad:
+        errors["hazards"] = f"Not RA hazards: {', '.join(bad)}."
+    if errors:
+        raise ValidationFailed(errors)
+    row = admin_config.settings()
+    before = status_view(row)
+    row.dibi_enabled = data.enabled
+    row.dibi_every_days = data.every_days
+    row.dibi_years = data.years
+    row.dibi_hazards = {category_key(name): code for name, code in data.hazards.items()}
+    row.updated_by = actor
+    db.session.flush()
+    after = status_view(row)
+    changed = {
+        key: {"from": before[key], "to": after[key]}
+        for key in ("enabled", "every_days", "years")
+        if before[key] != after[key]
+    }
+    mapping_before = {item["category"]: item["hazard_code"] for item in before["categories"]}
+    mapping_after = {item["category"]: item["hazard_code"] for item in after["categories"]}
+    if mapping_before != mapping_after:
+        changed["hazards"] = {
+            name: {"from": mapping_before.get(name), "to": mapping_after.get(name)}
+            for name in sorted(set(mapping_before) | set(mapping_after))
+            if mapping_before.get(name) != mapping_after.get(name)
+        }
+    if changed:
+        audit.record("ra.dibi_settings_updated", actor, target=row, detail={"changed": changed})
+    db.session.commit()
+    return after

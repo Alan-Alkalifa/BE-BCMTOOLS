@@ -38,7 +38,7 @@ from ...models.scca import (
     RECOVERY_KIND_LABELS,
 )
 from ..admin import applications
-from . import access, activity, assessments, notifications, signers
+from . import access, activity, assessments, dr, notifications, signers
 from . import config as scca_config
 from .workdays import local
 
@@ -137,6 +137,9 @@ def submit_problems(assessment: SccaAssessment) -> dict[str, str]:
             + "; ".join(missing_recovery)
             + "."
         )
+    dr_problem = dr.submit_problem(assessment)
+    if dr_problem:
+        problems["dr_decision"] = dr_problem
     cfg = scca_config.for_assessment(assessment)
     assigned = {row.role for row in assessment.signoffs if row.user_id}
     missing = [
@@ -199,6 +202,7 @@ def submit(assessment: SccaAssessment, actor: User | None, roles: list[str]) -> 
     problems = submit_problems(assessment)
     if problems:
         raise ValidationFailed(problems)
+    dr.apply_to(assessment)  # the decision is frozen with the submission
 
     cfg = scca_config.for_assessment(assessment)
     signers.apply_fixed(assessment, cfg)

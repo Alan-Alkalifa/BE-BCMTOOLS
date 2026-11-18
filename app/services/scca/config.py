@@ -13,6 +13,7 @@ from flask import g, has_app_context
 
 from ...extensions import db
 from ...models import SccaFormulaVersion
+from . import dr
 
 LIST_LABELS = {
     "assessment_reason": "Reason for assessment",
@@ -326,4 +327,5 @@ def payload(version: SccaFormulaVersion) -> dict:
             for step in cfg.steps
         ],
         "rating_notes": cfg.notes,
+        "dr": dr.config_of(version),
     }

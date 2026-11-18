@@ -5,6 +5,7 @@ import pytest
 DEMO_COMMANDS = [
     ["scca", "seed-demo", "--signer", "a@example.com", "--password", ""],
     ["scca", "reset-demo"],
+    ["scca", "seed-dr"],
     ["ra", "seed-demo", "--signer", "a@example.com", "--password", ""],
     ["ra", "reset-demo"],
 ]
