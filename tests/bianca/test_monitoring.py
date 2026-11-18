@@ -272,7 +272,7 @@ def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
     assert "in_signoff" not in statuses
     group_statuses = [ws.cell(r, group_status_col).value for r in range(6, ws.max_row + 1)]
     assert "Overdue" in group_statuses
-    assert "In approval" in group_statuses
+    assert "No final BIA" in group_statuses
     all_users = [ws.cell(r, group_users_col).value for r in range(6, ws.max_row + 1)]
     assert ALAN["name"] in all_users
 

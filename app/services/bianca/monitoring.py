@@ -1277,7 +1277,9 @@ def _export_group_status(row: dict) -> str | None:
         if row.get("bucket") in bucket_labels:
             return bucket_labels[row["bucket"]]
         return GROUP_STATUS_LABELS["approved"]
-    return row.get("group_status_label")
+    if row["open"]:
+        return "No final BIA"
+    return GROUP_STATUS_LABELS["not_started"]
 
 
 def _open_status_label(op: dict) -> str | None:
