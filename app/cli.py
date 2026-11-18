@@ -690,55 +690,60 @@ def bianca_seed_config():
 
 
 @bianca_group.command(
-    "seed-demo", help="Create one incomplete BIA demo draft for an existing Group owner."
+    "seed-demo",
+    help="Seed demo BIAs: one draft for --owner, or every active Group without a BIA yet.",
 )
 @click.option(
-    "--owner", required=True, help="An existing account with a Group and BIANCA create access."
+    "--owner",
+    default=None,
+    help="Existing active account. When given without --all-groups, seeds one draft for that user.",
 )
-def bianca_seed_demo(owner):
+@click.option(
+    "--all-groups",
+    is_flag=True,
+    help="Seed one realistic demo BIA for every active org_group lacking any BIA yet.",
+)
+def bianca_seed_demo(owner: str | None, all_groups: bool):
     from .errors import ValidationFailed
-    from .models import BiancaAssessment
-    from .schemas.bianca.assessment import AssessmentIn
-    from .services.bianca import assessments, config
+    from .services.bianca import demo
 
     _refuse_in_production("BIA demo data is not allowed in production.")
+    if all_groups or not owner:
+        try:
+            result = demo.seed_all_groups(fallback_owner=owner)
+        except (ValueError, ValidationFailed) as error:
+            detail = error.details if isinstance(error, ValidationFailed) else str(error)
+            raise click.ClickException(str(detail)) from error
+        click.echo(
+            f"BIANCA demo: {len(result['created'])} group(s) seeded, "
+            f"{len(result['skipped'])} skipped (already had BIA), "
+            f"out of {result['total_groups']} active group(s)."
+        )
+        return
+
     user = users.get_by_username(owner)
     if user is None or not user.is_active or not user.org_group:
         raise click.ClickException("Choose an active existing user whose profile has a Group.")
     if "bianca.create" not in rbac.permission_codes(user):
         raise click.ClickException("The owner needs bianca.create permission.")
-    label = "DEMO BIA: parameters and approval preview"
-    existing = db.session.scalar(
-        db.select(BiancaAssessment).where(
-            BiancaAssessment.created_by_id == user.id,
-            BiancaAssessment.group_description == label,
-        )
-    )
-    if existing:
-        click.echo(f"Demo already exists: {existing.ref_no} (/bianca/manage/{existing.id}).")
-        return
-    cfg = config.load()
-    data = AssessmentIn.model_validate(
-        {
-            "group_description": label,
-            "personnel_counts": {g["code"]: 0 for g in cfg.GRADES if g["active"]},
-            "functions": [
-                {
-                    "name": "DEMO Payment processing",
-                    "loss": [0] * len(cfg.PERIODS),
-                    "regulatory_scores": [cfg.SCORES[0]] * len(cfg.PERIODS),
-                    "customer_scores": [cfg.SCORES[0]] * len(cfg.PERIODS),
-                    "suggested_mtd": cfg.SUGGESTED_MTD[0],
-                    "expected_mtd": cfg.EXPECTED_MTD[0],
-                }
-            ],
-        }
-    )
     try:
-        bia = assessments.create(data, user)
-        db.session.commit()
+        bia, created = demo.seed_single(owner)
     except ValidationFailed as error:
         raise click.ClickException(str(error.details)) from error
+    if not created:
+        click.echo(f"Demo already exists: {bia.ref_no} (/bianca/manage/{bia.id}).")
+        return
     click.echo(
         f"Demo draft created: {bia.ref_no} (/bianca/manage/{bia.id}). No approval or email sent."
     )
+
+
+@bianca_group.command(
+    "reset-demo", help="Delete the DEMO BIA assessments created by `flask bianca seed-demo`."
+)
+def bianca_reset_demo():
+    from .services.bianca import demo
+
+    _refuse_in_production("There is no demo data in production.")
+    removed = demo.reset()
+    click.echo(f"Removed {removed} demo BIA assessment(s).")

@@ -418,4 +418,29 @@ def test_monitoring_reflects_versioned_bianca_config(client, monitoring_setup, o
     assert "Division Head Custom" in outbox[-1].get_body(("html",)).get_content()
 
 
+def test_seed_demo_all_groups_gives_every_group_a_bia(app, client, monitoring_setup):
+    from app.services.bianca import demo
+
+    make_user(
+        RINA,
+        roles=("bcm_user",),
+        directorate="Risk Management",
+        sub_directorate="Enterprise Risk",
+        org_group="Enterprise Risk Management",
+    )
+    res = app.test_cli_runner().invoke(args=["bianca", "seed-demo", "--all-groups"])
+    assert res.exit_code == 0, res.output
+    reg = client.get("/api/bianca/monitoring/register").json
+    er_row = next(
+        r for r in reg["items"] if r["group"]["name"] == "Enterprise Risk Management"
+    )
+    assert er_row["assessment_count"] == 1
+    assert er_row["group_status"] != "not_started"
+    # Second run is idempotent.
+    second = demo.seed_all_groups()
+    assert second["created"] == []
+    # Reset removes only seeded demo BIAs.
+    assert demo.reset() == 1
+
+
 
