@@ -174,8 +174,14 @@ def test_monitoring_register_and_history(client, monitoring_setup):
     reg = client.get("/api/bianca/monitoring/register").json
     assert reg["total"] == 2
     core_row = next(r for r in reg["items"] if r["group"]["name"] == "Core Banking Operations")
+    assert core_row["group_status"] == "approved"
+    assert core_row["group_status_label"] == "Final"
+    assert core_row["group_users"][0]["name"] == ALAN["name"]
     assert core_row["approved"]["highest_category"] == "Business Critical"
     assert core_row["approved"]["shortest_mtd"] == "2 hours"
+    pending_row = next(r for r in reg["items"] if r["group"]["name"] == "Digital Channels Group")
+    assert pending_row["group_status"] == "in_signoff"
+    assert pending_row["group_status_label"] == "In approval"
 
     hist = client.get(f"/api/bianca/monitoring/history?group_id={core_row['group']['id']}").json
     assert hist["total"] == 1
@@ -209,6 +215,7 @@ def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
     assert bot["total"] == 1
     assert bot["items"][0]["ref_no"] == "BIA-2026-0002"
     assert bot["items"][0]["step"] == "group_head"
+    assert bot["items"][0]["coordinator"] == "Alan Alkalifa"
 
     steps = client.get("/api/bianca/monitoring/step-averages").json
     assert len(steps["items"]) == 3
@@ -217,6 +224,8 @@ def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
         f"/api/bianca/monitoring/assessments/{monitoring_setup['final_id']}"
     ).json
     assert detail["ref_no"] == "BIA-2025-0001"
+    assert detail["created_by"] == ALAN["name"]
+    assert detail["group_users"][0]["name"] == ALAN["name"]
     assert detail["highest_category"] == "Business Critical"
     assert detail["ra_questionnaire"]["total_staff"] == 24
     assert detail["functions"][0]["it_dependencies"][0]["daat"] == "-3 hours"
@@ -235,10 +244,19 @@ def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
     assert ws["A5"].value == "Group"
     assert ws.freeze_panes == "A6"
     assert ws.auto_filter.ref is not None
+    headers = [ws.cell(5, col).value for col in range(1, ws.max_column + 1)]
+    open_status_col = headers.index("Open Status") + 1
+    group_status_col = headers.index("Status") + 1
+    group_users_col = headers.index("BIA Users (Group)") + 1
     assert ws.column_dimensions["A"].width >= 15
-    statuses = [ws.cell(r, 12).value for r in range(6, ws.max_row + 1)]
+    statuses = [ws.cell(r, open_status_col).value for r in range(6, ws.max_row + 1)]
     assert "In approval" in statuses
     assert "in_signoff" not in statuses
+    group_statuses = [ws.cell(r, group_status_col).value for r in range(6, ws.max_row + 1)]
+    assert "Final" in group_statuses
+    assert "In approval" in group_statuses
+    all_users = [ws.cell(r, group_users_col).value for r in range(6, ws.max_row + 1)]
+    assert ALAN["name"] in all_users
 
 
 def test_bianca_reminder_settings_get_and_save(client, monitoring_setup):

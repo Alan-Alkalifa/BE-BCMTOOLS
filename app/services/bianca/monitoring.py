@@ -15,6 +15,7 @@ from io import BytesIO
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from sqlalchemy.orm import selectinload
 
 from ...extensions import db
 from ...models import (
@@ -26,6 +27,7 @@ from ...models import (
     User,
 )
 from ...models.bianca import constants as c
+from ..admin import rbac
 from ..sanitize import append_safe
 from ..scca.workdays import local_today, now_utc, working_days_between
 from . import assessments, config
@@ -201,6 +203,61 @@ def _ref_dict(bia: BiancaAssessment, reason: str) -> dict:
     }
 
 
+GROUP_STATUS_LABELS = {
+    "approved": "Final",
+    "in_signoff": "In approval",
+    "need_revision": "Need revision",
+    "in_revision": "In revision",
+    "draft": "Draft",
+    "not_started": "Not started",
+}
+
+
+def _group_status(approved_ref: dict | None, open_ref: dict | None) -> tuple[str, str]:
+    if open_ref is not None:
+        if open_ref.get("revision_state") in ("need_revision", "in_revision"):
+            code = open_ref["revision_state"]
+        elif open_ref.get("is_returned"):
+            code = "in_revision"
+        elif open_ref.get("status") == "in_signoff":
+            code = "in_signoff"
+        else:
+            code = "draft"
+        return code, GROUP_STATUS_LABELS[code]
+    if approved_ref is not None:
+        return "approved", GROUP_STATUS_LABELS["approved"]
+    return "not_started", GROUP_STATUS_LABELS["not_started"]
+
+
+def _group_users_by_org(allowed_groups: set[str] | None = None) -> dict[str, list[dict]]:
+    """Active users holding `bianca.access`, grouped by trimmed `org_group`."""
+    stmt = (
+        db.select(User)
+        .options(selectinload(User.roles))
+        .where(
+            User.is_active.is_(True),
+            User.org_group.is_not(None),
+            User.id.in_(rbac.users_with("bianca.access")),
+        )
+        .order_by(User.display_name, User.id)
+    )
+    by_org: dict[str, list[dict]] = defaultdict(list)
+    for u in db.session.scalars(stmt):
+        clean_g = (u.org_group or "").strip()
+        if not clean_g or (allowed_groups is not None and clean_g not in allowed_groups):
+            continue
+        by_org[clean_g].append(
+            {
+                "id": u.id,
+                "name": u.display_name or u.username,
+                "job_title": u.job_title,
+                "email": u.email,
+                "roles": [r.name for r in u.roles],
+            }
+        )
+    return by_org
+
+
 def _load_group_rows(filters: Filters) -> list[dict]:
     """Read visible BIAs and active user groups, grouping them into one monitoring row per Group."""
     query = db.select(BiancaAssessment)
@@ -234,6 +291,9 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                 by_group[clean_g] = []
                 org_meta[clean_g] = ((d_name or "—").strip(), (s_name or "—").strip())
 
+    allowed_org_users = None if _can_monitor_all(filters.permissions) else set(by_group.keys())
+    users_by_org = _group_users_by_org(allowed_org_users)
+
     today = local_today()
     rows: list[dict] = []
     for seq, g_name in enumerate(sorted(by_group.keys()), 1):
@@ -262,6 +322,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
         approved_ref = _ref_dict(approved_bia, reasons[approved_bia.id]) if approved_bia else None
         open_ref = _ref_dict(open_bia, reasons[open_bia.id]) if open_bia else None
         history_refs = [_ref_dict(b, reasons[b.id]) for b in group_bias]
+        g_status, g_status_label = _group_status(approved_ref, open_ref)
 
         f_date = _approved_date(approved_bia) if approved_bia else None
         r_date = _add_one_year(f_date) if f_date else None
@@ -279,6 +340,8 @@ def _load_group_rows(filters: Filters) -> list[dict]:
         rows.append(
             {
                 "group": group_info,
+                "group_status": g_status,
+                "group_status_label": g_status_label,
                 "approved": approved_ref,
                 "open": open_ref,
                 "assessment_count": len(group_bias),
@@ -287,6 +350,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                 "bucket": bucket,
                 "assessor": assessor,
                 "alt_coordinator": alt_coord,
+                "group_users": users_by_org.get(g_name, []),
                 "can_generate": bool(approved_ref and open_ref is None),
                 "history": history_refs,
             }
@@ -315,6 +379,9 @@ def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
                 g["sub_directorate"],
                 (row["approved"] or {}).get("ref_no"),
                 (row["open"] or {}).get("ref_no"),
+                row.get("assessor"),
+                row.get("alt_coordinator"),
+                *(u["name"] for u in row.get("group_users") or ()),
             )
             if x
         ).lower()
@@ -486,6 +553,8 @@ def _build_bottlenecks(filters: Filters, allowed_group_ids: set[int]) -> list[di
                 },
                 "step": pending_role,
                 "step_title": step_title,
+                "coordinator": bia.bcm_coordinator
+                or (bia.created_by.display_name if bia.created_by else None),
                 "signer": (
                     {"name": signer_name, "job_title": signer_title} if signer_name else None
                 ),
@@ -1042,11 +1111,14 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
     others_note = (bia.personnel_notes or {}).get("staff_others") or bia.staff_others_note
     loss_totals = calc.loss_totals([fn.loss or [] for fn in bia.functions], cfg)
     role = bia.pending_role if bia.status == "in_approval" else None
+    group_users = _group_users_by_org({g_name}).get(g_name, [])
     return {
         "id": bia.id,
         "ref_no": bia.ref_no or f"BIA-{bia.id}",
         "config_version_id": cfg.version_id,
         "config_version": cfg.code,
+        "created_by": bia.created_by.display_name if bia.created_by else None,
+        "group_users": group_users,
         "period_year": a_date.year,
         "assessment_date": a_date.isoformat(),
         "approved_at": f_date.isoformat() if f_date else None,
@@ -1169,6 +1241,8 @@ def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
     columns = [
         ("Group", "text"),
         ("Group ID", "text"),
+        ("Status", "text"),
+        ("BIA Users (Group)", "text"),
         ("Directorate", "text"),
         ("Sub Directorate", "text"),
         ("Functions", "int"),
@@ -1213,9 +1287,12 @@ def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
         app = r["approved"] or {}
         op = r["open"] or {}
         rec = r["approved"] or r["open"] or {}
+        group_user_names = ", ".join(u["name"] for u in r.get("group_users") or ()) or None
         values = [
             g["name"],
             g["code"],
+            r.get("group_status_label"),
+            group_user_names,
             g["directorate"] if g["directorate"] != "—" else None,
             g["sub_directorate"] if g["sub_directorate"] != "—" else None,
             rec.get("function_count", 0),
