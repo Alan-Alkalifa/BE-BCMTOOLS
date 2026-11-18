@@ -12,11 +12,18 @@ from ...schemas.bianca.config import FIXED_LIST_KEYS, LIST_KEYS, ConfigPayload
 from ..admin import audit, rbac
 from ..scca.workdays import now_utc
 from .defaults import default_payload
+from .reference import (
+    ATTESTATION,
+    REFERENCE_GUIDES,
+    item_identity,
+    reference_list_items,
+    supplementary_payload,
+)
 
 
 class Configuration(SimpleNamespace):
     def __init__(self, payload: dict, version_id: int | None = None, code: str = "V1"):
-        self.payload = deepcopy(payload)
+        self.payload = supplementary_payload(payload)
         self.version_id, self.code = version_id, code
         for name, value in self.payload.items():
             setattr(self, name.upper(), value)
@@ -35,14 +42,19 @@ def default_list_item(code: str) -> dict:
 
 
 def list_items(payload: dict) -> dict:
+    payload = supplementary_payload(payload)
     stored = payload.get("list_items", {})
-    return {
-        key: stored[key] if key in stored else [default_list_item(code) for code in payload[key]]
-        for key in LIST_KEYS
-    }
+    rows = {}
+    for key in LIST_KEYS:
+        source = stored.get(key)
+        if source is None:
+            source = [default_list_item(code) for code in payload[key]]
+        rows[key] = [{**item, **item_identity(key, item["code"])} for item in source]
+    return rows
 
 
 def updated_list_items(before: dict, payload: dict, changes: dict) -> dict:
+    before = supplementary_payload(before)
     items = list_items(before)
     for key, updated in changes.items():
         if key in FIXED_LIST_KEYS and (
@@ -167,7 +179,10 @@ def validate_content(data, cfg: Configuration) -> None:
         for j, row in enumerate(fn.dependencies):
             for side in ("up", "down"):
                 for field, allowed in (
-                    ("capacity", cfg.UPSTREAM_CAPACITY),
+                    (
+                        "capacity",
+                        cfg.UPSTREAM_CAPACITY if side == "up" else cfg.DOWNSTREAM_CAPACITY,
+                    ),
                     ("mtd", cfg.DEPENDENCY_MTD),
                     ("outsourced", cfg.YES_NO),
                     ("material", cfg.YES_NO),
@@ -202,13 +217,14 @@ def validate_content(data, cfg: Configuration) -> None:
 
 def view(row: BiancaConfigVersion) -> dict:
     base = db.session.get(BiancaConfigVersion, row.based_on_id) if row.based_on_id else None
-    payload = deepcopy(row.payload)
+    payload = supplementary_payload(row.payload)
     rows = list_items(payload)
     payload.pop("list_items", None)
     before = {}
     after = {**payload, **rows}
     if base:
-        before = {**base.payload, **list_items(base.payload)}
+        before = {**supplementary_payload(base.payload), **list_items(base.payload)}
+        before.pop("list_items", None)
     return {
         "id": row.id,
         "code": row.code,
@@ -220,7 +236,11 @@ def view(row: BiancaConfigVersion) -> dict:
         "requested_at": row.requested_at.isoformat() + "Z" if row.requested_at else None,
         "published_at": row.published_at.isoformat() + "Z" if row.published_at else None,
         "payload": payload,
+        "previous_version": base.code if base else None,
+        "current_version": row.code,
+        "reference_guides": {**REFERENCE_GUIDES, "attestation": ATTESTATION},
         "list_items": rows,
+        "reference_lists": reference_list_items(payload),
         "signer_profiles": signer_profiles(s["user_id"] for s in row.payload["signoff_steps"]),
         "used_by": db.session.scalar(
             db.select(db.func.count(BiancaAssessment.id)).where(
@@ -228,7 +248,15 @@ def view(row: BiancaConfigVersion) -> dict:
             )
         ),
         "changes": [
-            {"part": k, "before": before.get(k), "after": value}
+            {
+                "part": k,
+                "before": before.get(k),
+                "after": value,
+                "previous_version": base.code,
+                "previous_value": before.get(k),
+                "current_version": row.code,
+                "current_value": value,
+            }
             for k, value in after.items()
             if base and before.get(k) != value
         ],
@@ -275,11 +303,15 @@ def start(actor: User) -> BiancaConfigVersion:
         status="draft",
         slot="draft",
         revision=1,
-        payload=deepcopy(base.payload),
+        payload=supplementary_payload(base.payload),
         based_on_id=base.id,
         created_by_id=actor.id,
     )
     db.session.add(row)
+    # Complete workbook guidance on new drafts; published assessments retain their text.
+    row.payload["guides"] = {**REFERENCE_GUIDES, **row.payload["guides"]}
+    if row.payload["guides"].get("attestation") == default_payload()["guides"]["attestation"]:
+        row.payload["guides"]["attestation"] = ATTESTATION
     db.session.flush()
     audit.record("admin.bianca_config.created", actor, target=row)
     db.session.commit()

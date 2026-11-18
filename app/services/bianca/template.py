@@ -145,6 +145,7 @@ def _lists(ws, apps, places, c) -> dict[str, int]:
         "dependency_mtd": c.DEPENDENCY_MTD,
         "percentages": c.PERCENTAGES,
         "capacity": c.UPSTREAM_CAPACITY,
+        "downstream_capacity": c.DOWNSTREAM_CAPACITY,
         "system_usage": c.SYSTEM_USAGE,
         "alt_site": c.ALT_SITE_STRATEGIES,
         "frequency": c.FREQUENCIES,
@@ -445,8 +446,9 @@ def _part2b(ws, sizes, c) -> None:
         ws, _range(L.LISTS_FIXED["percentages"], sizes["percentages"]), span("planned_capacity")
     )
     for side in ("up", "down"):
+        capacity = "capacity" if side == "up" else "downstream_capacity"
         _validation(
-            ws, _range(L.LISTS_FIXED["capacity"], sizes["capacity"]), span(f"{side}_capacity")
+            ws, _range(L.LISTS_FIXED[capacity], sizes[capacity]), span(f"{side}_capacity")
         )
         _validation(
             ws,

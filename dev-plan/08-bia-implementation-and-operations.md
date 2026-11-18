@@ -2,6 +2,22 @@
 
 Status: **EXISTING**, 17 November 2026. Dokumen ini menjadi acuan terbaru untuk pekerjaan parameter dan template approval BIA, menggantikan asumsi awal bahwa modul BIA belum tersedia.
 
+## Revisi BIA Configuration — 18 November 2026
+
+Acuan tambahan: `../../docs/BIA_terisi.xlsx`, dibandingkan dengan template kosong, termasuk gambar matriks impact. Perubahan tetap pada konfigurasi BIA; SCCA digunakan sebagai referensi pola UI/versioning.
+
+- Export personel: `GET /api/admin/bianca-config/versions/{id}/personnel.xlsx`, permission `bianca.config.view`. Mengambil **data tersimpan** versi yang dipilih, termasuk kategori nonaktif. Builder `app/services/bianca/config_export.py` memberi header, lebar kolom, wrap/tinggi baris, filter, freeze panes, dan print landscape. Label pengguna ditulis sebagai text Excel, bukan formula.
+- `reference.py` melengkapi payload lama pada salinan, tanpa menulis ulang JSON published atau seed migration V1. Tidak ada perubahan schema database/migration.
+- Lists kini mencakup `generic_values`, `downstream_capacity`, dan `expected_support_capacity`; kapasitas per fungsi/recovery tetap `percentages`. Support capacity adalah master referensi karena belum ada field assessment terpisah. Downstream memakai parameternya sendiri pada validasi, form dan template Excel aplikasi.
+- Metadata list menampilkan `id`, `value`, `data_type`, di samping `code`, `label`, `text`, `active`. Value adalah kode yang tersimpan; pilihan durasi/persen/Yes-No tetap string. ID Yes/No = `1`/`0`; master lain mengikuti nomor baris workbook yang dinormalisasi, ID pilihan baru deterministik dan tidak bergantung urutan. Skor impact tetap integer 1–3. Request legacy tanpa metadata tetap diterima.
+- `financial_bands` memuat lima deskripsi band loss; `impact_matrix` memuat definisi regulatory/customer score 1–3. Keduanya panduan, bukan aturan interval otomatis. Highlight tetap memakai `loss_alert_idr` dan `score_alert`.
+- Expected MTD tetap 15 durasi dengan kategori. NA/SLA pada master Expected MTD tidak mempunyai kategori di Excel: ditampilkan sebagai referensi dan tidak diaktifkan sebagai Expected MTD assessment. Dependency MTD tetap dapat memakai NA/SLA.
+- Panduan tambahan mencakup Expected MTD, IT/non-IT, alternate site, RA dan critical timings. Draft baru dengan attestation baseline memperoleh lima pernyataan lengkap dari workbook. Teks custom tetap dipertahankan; reference text juga tersedia bagi editor.
+- Changes mengembalikan `previous_version`, `previous_value`, `current_version`, `current_value`; `before`/`after` dipertahankan untuk kompatibilitas. Perbandingan terhadap versi asal memakai normalisasi yang sama agar field tambahan default tidak menjadi diff palsu.
+- Master aplikasi, lokasi dan group tetap pada sumber existing; data assessment contoh terisi tidak disalin menjadi parameter.
+
+Verifikasi sesi ini: pemeriksaan schema nyata untuk seluruh 12 list (termasuk penolakan ID/value salah dan matrix/capacity invalid), kecocokan pilihan master terhadap workbook terisi, seed frozen, serta pembacaan ulang XLSX dengan openpyxl lulus. OpenAPI YAML berhasil diparse dan 1.246 internal reference terselesaikan. Regression API baru ditambahkan di `tests/bianca/test_config.py`. **Pytest/ruff backend penuh belum dijalankan**: Docker API ditolak lingkungan, dependency tidak tersedia dan instalasi terhalang DNS. Hasil baseline 17 November di bawah adalah catatan sesi sebelumnya.
+
 ## Cakupan dan struktur
 
 Modul assessment rekan memakai namespace `bianca`. Fitur baru berada pada:
@@ -91,7 +107,7 @@ docker compose exec -T backend flask db check
 
 Seed konfigurasi berbeda dari seed assessment. Demo dibuat incomplete agar pengguna dapat memeriksa parameter/required fields; tidak submit, tidak mengirim email, tidak mengubah profil/hak user, idempotent per owner, dan ditolak pada production.
 
-## Verifikasi
+## Verifikasi baseline (17 November 2026)
 
 - Regression BIA/auth/admin/docs/CLI: **155 passed, 1 skipped** pada pemeriksaan terakhir.
 - `flask db check`: tidak ada perbedaan model/migration.

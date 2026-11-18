@@ -22,6 +22,9 @@ Dokumen kanonis keputusan lintas FE/BE. Tanggal awal: **17 November 2026**. Pert
 | D12 | Pengguna menyetujui eksekusi setelah analisis branch terbaru | Implementasi memakai namespace `bianca`, konfigurasi versioned dan kompatibilitas data existing |
 | D13 | Implementasi rekan membuat BIA per Group dari profil pembuat | Diikuti secara teknis; keputusan formal pemilik proses mengenai unit assessment masih perlu konfirmasi |
 | D14 | Graphify dievaluasi atas permintaan pengguna | Belum diperlukan untuk task saat ini; tidak diinstal |
+| D15 | 18 November: revisi enam area BIA Configuration; workbook terisi menjadi referensi pelengkap, SCCA menjadi contoh UI/logika | Export personnel, kelengkapan lists/impact, ID-value-type, panduan terbaca, dan perbandingan versi eksplisit |
+
+Interpretasi implementasi D15: **value** adalah nilai pilihan yang disimpan; **data type** adalah tipe nilai tersebut. Pengguna belum mengonfirmasi istilah dari atasannya, sehingga keduanya ditampilkan terpisah. Q10 (customer tepat 20%) dan ketidakjelasan boundary band loss tetap OPEN. Workbook terisi telah tersedia (Q15), tetapi keberadaan file tidak menyatakan persetujuan aturan batas yang belum dijelaskan.
 
 ## P0 — Jawab sebelum mengunci domain dan workflow
 

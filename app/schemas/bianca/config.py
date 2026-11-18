@@ -7,6 +7,7 @@ from typing import Annotated, Literal, get_args
 from pydantic import Field, model_validator
 
 from ...models.bianca import constants as c
+from ...services.bianca.reference import item_identity, supplementary_payload
 from ..common import Name, Schema, text
 
 Code = text(64)
@@ -20,6 +21,9 @@ ListKey = Literal[
     "system_usage",
     "alt_site_strategies",
     "frequencies",
+    "generic_values",
+    "downstream_capacity",
+    "expected_support_capacity",
 ]
 LIST_KEYS = get_args(ListKey)
 FIXED_LIST_KEYS = ("yes_no", "system_usage")
@@ -30,6 +34,9 @@ class ListItem(Schema):
     label: Name = Field(min_length=1)
     text: Name | None = None
     active: bool = True
+    id: Name | None = None
+    value: Name | None = None
+    data_type: Literal["string"] = "string"
 
 
 ListItems = dict[ListKey, Annotated[list[ListItem], Field(max_length=256)]]
@@ -57,13 +64,35 @@ class StepIn(Schema):
     user_id: int | None = Field(default=None, gt=0)
 
 
+class FinancialBand(Schema):
+    code: Code
+    label: Name
+    description: text(2000)
+
+
+class ImpactScore(Schema):
+    score: int = Field(ge=1, le=3)
+    regulatory: text(2000)
+    customer: text(2000)
+
+
 class ConfigPayload(Schema):
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_reference_defaults(cls, value):
+        return supplementary_payload(value) if isinstance(value, dict) else value
+
     periods: list[Name] = Field(min_length=1, max_length=24)
     suggested_mtd: list[text(16)] = Field(min_length=1, max_length=64)
     expected_mtd: list[MtdCategoryIn] = Field(min_length=1, max_length=64)
     dependency_mtd: list[text(16)] = Field(min_length=1, max_length=66)
     percentages: list[text(8)] = Field(min_length=1, max_length=101)
     upstream_capacity: list[text(8)] = Field(min_length=1, max_length=103)
+    generic_values: list[text(8)] = Field(min_length=1, max_length=103)
+    downstream_capacity: list[text(8)] = Field(min_length=1, max_length=103)
+    expected_support_capacity: list[text(8)] = Field(min_length=1, max_length=103)
+    financial_bands: list[FinancialBand] = Field(min_length=5, max_length=5)
+    impact_matrix: list[ImpactScore] = Field(min_length=3, max_length=3)
     yes_no: list[str]
     system_usage: list[text(32)] = Field(min_length=1, max_length=3)
     alt_site_strategies: list[text(128)] = Field(min_length=1, max_length=50)
@@ -78,7 +107,7 @@ class ConfigPayload(Schema):
     dependency_slots: int = Field(ge=1, le=4)
     staff_grades: list[GradeIn] = Field(min_length=1, max_length=50)
     signoff_steps: list[StepIn] = Field(min_length=4, max_length=4)
-    guides: dict[Code, text(20_000)] = Field(max_length=30)
+    guides: dict[Code, text(20_000)] = Field(max_length=64)
 
     @model_validator(mode="after")
     def valid_relationships(self):
@@ -88,6 +117,9 @@ class ConfigPayload(Schema):
             self.dependency_mtd,
             self.percentages,
             self.upstream_capacity,
+            self.generic_values,
+            self.downstream_capacity,
+            self.expected_support_capacity,
             self.system_usage,
             self.alt_site_strategies,
             self.frequencies,
@@ -110,8 +142,24 @@ class ConfigPayload(Schema):
                 raise ValueError(f"Use a positive duration such as '4 hours': {value}.")
         if any(not re.fullmatch(r"(?:100|[0-9]{1,2})%", x) for x in self.percentages):
             raise ValueError("Percentages must be between 0% and 100%.")
-        if not set(self.upstream_capacity) <= set(self.percentages) | {"NA", "SLA"}:
-            raise ValueError("Dependency capacity must be a configured percent, NA or SLA.")
+        for values in (
+            self.upstream_capacity,
+            self.downstream_capacity,
+            self.expected_support_capacity,
+            self.generic_values,
+        ):
+            if not set(values) <= set(self.percentages) | {"NA", "SLA"}:
+                raise ValueError("Capacity must be a configured percent, NA or SLA.")
+        if {x.code for x in self.financial_bands} != {
+            "very_high",
+            "high",
+            "medium",
+            "low",
+            "very_low",
+        }:
+            raise ValueError("Keep the five financial risk band codes.")
+        if {x.score for x in self.impact_matrix} != {1, 2, 3}:
+            raise ValueError("Define regulatory and customer guidance for scores 1, 2 and 3.")
         grades = self.staff_grades
         if len({g.code for g in grades}) != len(grades) or not any(g.active for g in grades):
             raise ValueError("Grade codes must be unique and at least one grade active.")
@@ -162,6 +210,12 @@ class ConfigUpdate(Schema):
                 raise ValueError(f"{key}: each list item must have a unique code.")
             if [item.code for item in items if item.active] != getattr(self.payload, key):
                 raise ValueError(f"{key}: active codes must match the choice list in order.")
+            for item in items:
+                identity = item_identity(key, item.code)
+                if item.id is not None and item.id != identity["id"]:
+                    raise ValueError(f"{key}: item ID must match its code.")
+                if item.value is not None and item.value != item.code:
+                    raise ValueError(f"{key}: value must match the stored code.")
         return self
 
 
