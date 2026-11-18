@@ -28,7 +28,7 @@ from ...models import (
 from ...models.bianca import constants as c
 from ..sanitize import append_safe
 from ..scca.workdays import local_today, now_utc, working_days_between
-from . import assessments
+from . import assessments, config
 from . import calculator as calc
 from . import settings as bianca_settings
 
@@ -168,7 +168,16 @@ def _location_address(bia: BiancaAssessment, which: str) -> str:
     return ", ".join(parts) if parts else loc.name
 
 
+def _step_title(role: str | None, cfg=None) -> str | None:
+    if not role:
+        return None
+    if cfg is not None and role in getattr(cfg, "ROLE_TITLES", {}):
+        return cfg.ROLE_TITLES[role]
+    return SIGNOFF_SHORT_TITLES.get(role, role)
+
+
 def _ref_dict(bia: BiancaAssessment, reason: str) -> dict:
+    cfg = config.load(bia)
     a_date = _assessment_date(bia)
     f_date = _approved_date(bia)
     in_rev = bia.in_revision
@@ -176,6 +185,7 @@ def _ref_dict(bia: BiancaAssessment, reason: str) -> dict:
     return {
         "id": bia.id,
         "ref_no": bia.ref_no,
+        "config_version": cfg.code,
         "period_year": a_date.year if a_date else local_today().year,
         "assessment_date": a_date.isoformat() if a_date else None,
         "reason": reason,
@@ -183,9 +193,9 @@ def _ref_dict(bia: BiancaAssessment, reason: str) -> dict:
         "is_returned": in_rev,
         "revision_state": "in_revision" if in_rev else None,
         "current_signoff_role": role,
-        "current_step_title": SIGNOFF_SHORT_TITLES.get(role, role) if role else None,
-        "highest_category": calc.highest_category([fn.category for fn in bia.functions]),
-        "shortest_mtd": calc.shortest_mtd([fn.expected_mtd for fn in bia.functions]),
+        "current_step_title": _step_title(role, cfg),
+        "highest_category": calc.highest_category([fn.category for fn in bia.functions], cfg),
+        "shortest_mtd": calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], cfg),
         "function_count": len(bia.functions),
         "approved_at": f_date.isoformat() if f_date else None,
     }
@@ -453,11 +463,13 @@ def _build_bottlenecks(filters: Filters, allowed_group_ids: set[int]) -> list[di
         else:
             level = "ok"
 
+        bia_cfg = config.load(bia)
         signer_name = signoff.name if signoff and signoff.name else None
+        step_title = _step_title(pending_role, bia_cfg) or pending_role
         signer_title = (
             signoff.designation
             if signoff and signoff.designation
-            else SIGNOFF_SHORT_TITLES.get(pending_role, pending_role)
+            else step_title
         )
         items.append(
             {
@@ -473,7 +485,7 @@ def _build_bottlenecks(filters: Filters, allowed_group_ids: set[int]) -> list[di
                     "alt_building": _location_building(bia, "alt"),
                 },
                 "step": pending_role,
-                "step_title": SIGNOFF_SHORT_TITLES.get(pending_role, pending_role),
+                "step_title": step_title,
                 "signer": (
                     {"name": signer_name, "job_title": signer_title} if signer_name else None
                 ),
@@ -659,14 +671,21 @@ def step_averages(filters: Filters) -> dict:
             days = max(0, working_days_between(s.pending_since, s.decided_at))
             by_role[s.role].append(days)
 
+    active_cfg = config.load()
+    approver_roles = [
+        step["code"]
+        for step in getattr(active_cfg, "SIGNOFF_STEPS", ())
+        if step["code"] != "bcm_coordinator"
+        and (step.get("required", True) or step["code"] in by_role)
+    ] or list(c.APPROVER_ROLES)
     items = []
-    for role in c.APPROVER_ROLES:
+    for role in approver_roles:
         waits = by_role.get(role, [])
         avg = round(sum(waits) / len(waits), 1) if waits else None
         items.append(
             {
                 "step": role,
-                "step_title": SIGNOFF_SHORT_TITLES.get(role, role),
+                "step_title": _step_title(role, active_cfg) or role,
                 "approvals": len(waits),
                 "average_working_days": avg,
             }
@@ -744,6 +763,16 @@ def generate_renewals(source_ids: list[int], actor: User) -> dict:
             staff_non_staff=src.staff_non_staff,
             staff_others=src.staff_others,
             staff_others_note=src.staff_others_note,
+            config_version_id=(
+                config.active_version().id if config.active_version() else src.config_version_id
+            ),
+            personnel_counts=assessments.staff_counts(src),
+            personnel_notes=(
+                dict(src.personnel_notes)
+                if src.personnel_notes is not None
+                else ({"staff_others": src.staff_others_note} if src.staff_others_note else {})
+            ),
+            signoff_users=dict(src.signoff_users) if src.signoff_users else None,
             ra_completed=src.ra_completed,
             loss_formula=src.loss_formula,
             justification_regulatory=src.justification_regulatory,
@@ -853,6 +882,7 @@ def _fmt_hours(val) -> str:
 
 def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
     """Serialize a BiancaAssessment in the rich 6-tab monitoring detail format."""
+    cfg = config.load(bia)
     g_name = (bia.org_group or "Unassigned Group").strip()
     a_date = _assessment_date(bia) or local_today()
     f_date = _approved_date(bia)
@@ -883,9 +913,12 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 else f"APP-{idx:02d}"
             )
             daat_res = (
-                calc.daat(fn.expected_mtd, it.rto, it.backlog_hours)
+                calc.daat(fn.expected_mtd, it.rto, it.backlog_hours, cfg)
                 if (it.application_name or "").strip().upper() != "NA"
                 else calc.Daat(None, [])
+            )
+            daat_hours = (
+                daat_res.hours if daat_res.hours is not None else it.daat_hours
             )
             it_deps.append(
                 {
@@ -895,8 +928,8 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                     "rpo": calc.normalize_rpo(it.rpo) or it.rpo or "—",
                     "workaround": it.workaround or "No",
                     "backlog_time": _fmt_hours(it.backlog_hours),
-                    "daat": _fmt_hours(it.daat_hours),
-                    "daat_negative": it.daat_hours is not None and float(it.daat_hours) < 0,
+                    "daat": _fmt_hours(daat_hours),
+                    "daat_negative": daat_hours is not None and float(daat_hours) < 0,
                     "daat_warnings": daat_res.warnings,
                     "system_usage": it.system_usage or "Full Dependency",
                     "critical_gap": it.gaps,
@@ -961,8 +994,13 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         )
 
     by_role = {s.role: s for s in bia.signoffs}
+    configured_roles = [
+        step["code"]
+        for step in getattr(cfg, "SIGNOFF_STEPS", ())
+        if step.get("required", True) or step["code"] in by_role
+    ] or list(c.SIGNOFF_ROLES)
     signoffs = []
-    for role in c.SIGNOFF_ROLES:
+    for role in configured_roles:
         s = by_role.get(role)
         default_name = (
             bia.bcm_coordinator or (bia.created_by.display_name if bia.created_by else "—")
@@ -972,16 +1010,17 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         status = s.status if s and s.status in ("approved", "pending", "rejected") else "pending"
         if bia.status == "final":
             status = "approved"
+        step_title = _step_title(role, cfg) or role
         signoffs.append(
             {
                 "role": role,
                 "label": SIGNOFF_LABELS.get(role, role),
-                "title": SIGNOFF_SHORT_TITLES.get(role, role),
+                "title": step_title,
                 "signer_name": (s.name if s and s.name else default_name) or "—",
                 "signer_title": (
                     s.designation
                     if s and s.designation
-                    else SIGNOFF_SHORT_TITLES.get(role, role)
+                    else step_title
                 ),
                 "status": status,
                 "signed_at": (
@@ -992,11 +1031,22 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         )
 
     staff_counts = assessments.staff_counts(bia)
-    loss_totals = calc.loss_totals([fn.loss or [] for fn in bia.functions])
+    personnel_breakdown = [
+        {
+            "code": code,
+            "label": label,
+            "count": int(staff_counts.get(code) or 0),
+        }
+        for code, label in cfg.STAFF_GRADES.items()
+    ]
+    others_note = (bia.personnel_notes or {}).get("staff_others") or bia.staff_others_note
+    loss_totals = calc.loss_totals([fn.loss or [] for fn in bia.functions], cfg)
     role = bia.pending_role if bia.status == "in_approval" else None
     return {
         "id": bia.id,
         "ref_no": bia.ref_no or f"BIA-{bia.id}",
+        "config_version_id": cfg.version_id,
+        "config_version": cfg.code,
         "period_year": a_date.year,
         "assessment_date": a_date.isoformat(),
         "approved_at": f_date.isoformat() if f_date else None,
@@ -1007,14 +1057,14 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         "revision_state": "in_revision" if bia.in_revision else None,
         "can_edit": assessments.can_edit(bia, user),
         "current_signoff_role": role,
-        "current_step_title": SIGNOFF_SHORT_TITLES.get(role, role) if role else None,
-        "highest_category": calc.highest_category([fn.category for fn in bia.functions]),
-        "shortest_mtd": calc.shortest_mtd([fn.expected_mtd for fn in bia.functions]),
+        "current_step_title": _step_title(role, cfg),
+        "highest_category": calc.highest_category([fn.category for fn in bia.functions], cfg),
+        "shortest_mtd": calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], cfg),
         "loss_totals": {
-            "fin_loss_4h": loss_totals[0],
-            "fin_loss_d1": loss_totals[1],
-            "fin_loss_w1": loss_totals[4],
-            "fin_loss_w4": loss_totals[7],
+            "fin_loss_4h": loss_totals[0] if len(loss_totals) > 0 else 0,
+            "fin_loss_d1": loss_totals[1] if len(loss_totals) > 1 else 0,
+            "fin_loss_w1": loss_totals[4] if len(loss_totals) > 4 else 0,
+            "fin_loss_w4": loss_totals[7] if len(loss_totals) > 7 else 0,
         },
         "notes": {
             "ra_justification": bia.ra_justification,
@@ -1054,11 +1104,13 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             "tools_used": bia.ra_tools or "—",
             "controls_included": "Yes" if bia.ra_controls_included else "No",
             "location_ra_completed": "Yes" if bia.ra_completed else "No",
-            "senior_mgmt": bia.staff_senior or 0,
-            "middle_mgmt": bia.staff_middle or 0,
-            "executive_mgr": bia.staff_manager or 0,
-            "staff": bia.staff_non_staff or 0,
-            "others": bia.staff_others or 0,
+            "senior_mgmt": int(staff_counts.get("staff_senior", bia.staff_senior) or 0),
+            "middle_mgmt": int(staff_counts.get("staff_middle", bia.staff_middle) or 0),
+            "executive_mgr": int(staff_counts.get("staff_manager", bia.staff_manager) or 0),
+            "staff": int(staff_counts.get("staff_non_staff", bia.staff_non_staff) or 0),
+            "others": int(staff_counts.get("staff_others", bia.staff_others) or 0),
+            "others_note": others_note,
+            "personnel_breakdown": personnel_breakdown,
             "total_staff": calc.total_staff(staff_counts),
         },
         "functions": fn_items,

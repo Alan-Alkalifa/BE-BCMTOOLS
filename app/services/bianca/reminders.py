@@ -21,7 +21,7 @@ from ...models.bianca import constants as c
 from ..admin import audit, mail, rbac
 from ..scca.workdays import in_window, local, local_today, now_utc, working_days_between
 from . import calculator as calc
-from . import monitoring
+from . import config, monitoring
 from . import settings as bianca_settings
 
 logger = logging.getLogger(__name__)
@@ -80,10 +80,13 @@ def _title(bia: BiancaAssessment) -> str:
     return f"{ref} – {bia.org_group or 'Group'}"
 
 
-def _body(bia: BiancaAssessment, lines: list[str]) -> str:
+def _body(bia: BiancaAssessment, lines: list[str], bia_cfg=None) -> str:
+    bia_cfg = bia_cfg or config.load(bia)
     paragraphs = "".join(f"<p>{line}</p>" for line in lines)
-    cat = escape(calc.highest_category([fn.category for fn in bia.functions]) or "Not rated")
-    mtd = escape(calc.shortest_mtd([fn.expected_mtd for fn in bia.functions]) or "—")
+    cat = escape(
+        calc.highest_category([fn.category for fn in bia.functions], bia_cfg) or "Not rated"
+    )
+    mtd = escape(calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], bia_cfg) or "—")
     details = (
         f"{paragraphs}"
         f"<p><b>Group:</b> {escape(bia.org_group or '—')}<br>"
@@ -130,9 +133,12 @@ def _approvals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> 
         step = next((s for s in bia.signoffs if s.role == pending_role), None)
         if step is None:
             continue
+        bia_cfg = config.load(bia)
         since = step.pending_since or bia.submitted_at or bia.created_at or now
         days = max(0, working_days_between(since, now))
-        role_label = escape(c.ROLE_TITLES.get(pending_role, pending_role))
+        role_label = escape(
+            bia_cfg.ROLE_TITLES.get(pending_role, c.ROLE_TITLES.get(pending_role, pending_role))
+        )
 
         # 1. Check escalation
         if days >= escalate_after and step.escalated_at is None:
@@ -152,6 +158,7 @@ def _approvals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> 
                         f"<b>{role_label}</b> ({escape(step.name or 'Unassigned')}).",
                         "It has passed the escalation threshold configured in BIA reminders.",
                     ],
+                    bia_cfg,
                 ),
                 related=bia,
             )
@@ -196,6 +203,7 @@ def _approvals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> 
                     f"at step <b>{role_label}</b>.",
                     "Please review it in BCM Tools.",
                 ],
+                bia_cfg,
             ),
             related=bia,
         )
@@ -330,9 +338,12 @@ def remind_approvals_manual(ids: list[int], actor: User | None) -> dict:
             )
             continue
 
+        bia_cfg = config.load(bia)
         since = step.pending_since or bia.submitted_at or bia.created_at or now
         days = max(0, working_days_between(since, now))
-        role_label = escape(c.ROLE_TITLES.get(pending_role, pending_role))
+        role_label = escape(
+            bia_cfg.ROLE_TITLES.get(pending_role, c.ROLE_TITLES.get(pending_role, pending_role))
+        )
         sender_name = escape(
             (actor.display_name or actor.email) if actor else "BCM Administration"
         )
@@ -353,6 +364,7 @@ def remind_approvals_manual(ids: list[int], actor: User | None) -> dict:
                     f"<b>{days} working days</b> at step <b>{role_label}</b>.",
                     "Please review it in BCM Tools.",
                 ],
+                bia_cfg,
             ),
             related=bia,
         )

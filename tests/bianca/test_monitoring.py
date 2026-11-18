@@ -303,4 +303,101 @@ def test_bianca_reminder_settings_get_and_save(client, monitoring_setup):
     )
 
 
+def test_monitoring_reflects_versioned_bianca_config(client, monitoring_setup, outbox):
+    from app.models import BiancaConfigVersion
+    from app.services.bianca.defaults import default_payload
+
+    payload = default_payload()
+    payload["hours_per_day"] = 8
+    payload["staff_grades"].append(
+        {
+            "code": "specialists",
+            "label": "Specialist Support",
+            "min_level": 12,
+            "max_level": 13,
+            "active": True,
+            "requires_note": False,
+        }
+    )
+    payload["signoff_steps"] = [
+        step for step in payload["signoff_steps"] if step["code"] != "head_of"
+    ]
+    for step in payload["signoff_steps"]:
+        if step["code"] == "group_head":
+            step["title"] = "Division Head Custom"
+
+    custom = BiancaConfigVersion(
+        code="V2",
+        name="Custom hours & personnel",
+        status="active",
+        slot=None,
+        revision=1,
+        payload=payload,
+    )
+    db.session.add(custom)
+    db.session.flush()
+
+    pending = db.session.get(BiancaAssessment, monitoring_setup["pending_id"])
+    pending.config_version_id = custom.id
+    pending.bcm_coordinator_email = ALAN["email"]
+    pending.personnel_counts = {
+        "staff_senior": 2,
+        "staff_middle": 4,
+        "staff_manager": 6,
+        "staff_non_staff": 10,
+        "staff_others": 2,
+        "specialists": 5,
+    }
+    pending.personnel_notes = {"staff_others": "Outsourced ops"}
+    fn = BiancaFunction(
+        assessment_id=pending.id,
+        seq=1,
+        name="Custom MTD Function",
+        loss=[0] * 8,
+        regulatory_scores=[1] * 8,
+        customer_scores=[1] * 8,
+        suggested_mtd="1 day",
+        expected_mtd="1 day",  # 8 hours under V2 instead of 24 hours
+        category="Important",
+    )
+    db.session.add(fn)
+    db.session.flush()
+    db.session.add(
+        BiancaItDependency(
+            function_id=fn.id,
+            seq=1,
+            application_name="Core Payment",
+            rto="6 hours",
+            rpo="LST",
+            workaround="No",
+            backlog_hours=0,
+            system_usage="Full Dependency",
+        )
+    )
+    db.session.commit()
+
+    detail = client.get(f"/api/bianca/monitoring/assessments/{pending.id}").json
+    assert detail["config_version"] == "V2"
+    assert detail["current_step_title"] == "Division Head Custom"
+    assert detail["functions"][0]["it_dependencies"][0]["daat"] == "2 hours"
+    breakdown = {g["code"]: g for g in detail["ra_questionnaire"]["personnel_breakdown"]}
+    assert breakdown["specialists"]["label"] == "Specialist Support (U12–U13)"
+    assert breakdown["specialists"]["count"] == 5
+    assert detail["ra_questionnaire"]["total_staff"] == 29
+    assert detail["ra_questionnaire"]["others_note"] == "Outsourced ops"
+    assert [s["role"] for s in detail["signoffs"]] == ["bcm_coordinator", "group_head", "bcm_head"]
+    assert detail["signoffs"][1]["title"] == "Division Head Custom"
+
+    bot = client.get("/api/bianca/monitoring/bottlenecks").json
+    assert bot["items"][0]["step_title"] == "Division Head Custom"
+
+    # Reminder emails should also carry the configured custom step title.
+    manual_app = client.post(
+        "/api/bianca/monitoring/bottlenecks/remind",
+        json={"ids": [pending.id]},
+    )
+    assert manual_app.status_code == 200
+    assert "Division Head Custom" in outbox[-1].get_body(("html",)).get_content()
+
+
 
