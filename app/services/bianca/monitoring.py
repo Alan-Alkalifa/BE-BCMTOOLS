@@ -229,33 +229,72 @@ def _group_status(approved_ref: dict | None, open_ref: dict | None) -> tuple[str
     return "not_started", GROUP_STATUS_LABELS["not_started"]
 
 
-def _group_users_by_org(allowed_groups: set[str] | None = None) -> dict[str, list[dict]]:
-    """Active users holding `bianca.access`, grouped by trimmed `org_group`."""
+def _serialize_user(u: User) -> dict:
+    return {
+        "id": u.id,
+        "name": u.display_name or u.username,
+        "job_title": u.job_title,
+        "email": u.email,
+        "org_level": u.org_level,
+        "directorate": u.directorate,
+        "sub_directorate": u.sub_directorate,
+        "org_group": u.org_group,
+        "roles": [r.name for r in u.roles],
+    }
+
+
+def _load_user_directory():
+    """Load active `bianca.access` users indexed by group, D-1 directorate, and D-2 sub."""
     stmt = (
         db.select(User)
         .options(selectinload(User.roles))
         .where(
             User.is_active.is_(True),
-            User.org_group.is_not(None),
             User.id.in_(rbac.users_with("bianca.access")),
         )
         .order_by(User.display_name, User.id)
     )
-    by_org: dict[str, list[dict]] = defaultdict(list)
+    by_group: dict[str, list[dict]] = defaultdict(list)
+    by_dir: dict[str, list[dict]] = defaultdict(list)
+    by_sub: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for u in db.session.scalars(stmt):
+        item = _serialize_user(u)
         clean_g = (u.org_group or "").strip()
-        if not clean_g or (allowed_groups is not None and clean_g not in allowed_groups):
+        clean_d = (u.directorate or "").strip()
+        clean_s = (u.sub_directorate or "").strip()
+        lvl = (u.org_level or "").strip().upper()
+        if clean_g:
+            by_group[clean_g].append(item)
+        if lvl == "D-1" and clean_d:
+            by_dir[clean_d].append(item)
+        elif lvl == "D-2" and clean_s:
+            by_sub[(clean_d, clean_s)].append(item)
+    return by_group, by_dir, by_sub
+
+
+def _directorate_users_for(
+    directorate: str | None,
+    sub_directorate: str | None,
+    org_group: str,
+    by_group: dict[str, list[dict]],
+    by_dir: dict[str, list[dict]],
+    by_sub: dict[tuple[str, str], list[dict]],
+) -> list[dict]:
+    clean_d = (directorate or "").strip()
+    clean_s = (sub_directorate or "").strip()
+    if not clean_d or clean_d == "—":
+        return []
+    existing_ids = {u["id"] for u in by_group.get(org_group, ())}
+    out: list[dict] = []
+    for candidate in (
+        *(by_dir.get(clean_d, ()) if clean_d else ()),
+        *(by_sub.get((clean_d, clean_s), ()) if clean_s and clean_s != "—" else ()),
+    ):
+        if candidate["id"] in existing_ids:
             continue
-        by_org[clean_g].append(
-            {
-                "id": u.id,
-                "name": u.display_name or u.username,
-                "job_title": u.job_title,
-                "email": u.email,
-                "roles": [r.name for r in u.roles],
-            }
-        )
-    return by_org
+        existing_ids.add(candidate["id"])
+        out.append(candidate)
+    return out
 
 
 def _load_group_rows(filters: Filters) -> list[dict]:
@@ -291,8 +330,9 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                 by_group[clean_g] = []
                 org_meta[clean_g] = ((d_name or "—").strip(), (s_name or "—").strip())
 
-    allowed_org_users = None if _can_monitor_all(filters.permissions) else set(by_group.keys())
-    users_by_org = _group_users_by_org(allowed_org_users)
+    can_all = _can_monitor_all(filters.permissions)
+    users_by_org, dir_leaders, sub_leaders = _load_user_directory()
+    allowed_org_users = None if can_all else set(by_group.keys())
 
     today = local_today()
     rows: list[dict] = []
@@ -337,6 +377,24 @@ def _load_group_rows(filters: Filters) -> list[dict]:
             )
             alt_coord = latest_bia.bcm_alternate
 
+        group_users = (
+            users_by_org.get(g_name, [])
+            if (allowed_org_users is None or g_name in allowed_org_users)
+            else []
+        )
+        directorate_users = (
+            _directorate_users_for(
+                directorate,
+                sub_directorate,
+                g_name,
+                users_by_org,
+                dir_leaders,
+                sub_leaders,
+            )
+            if (allowed_org_users is None or g_name in allowed_org_users)
+            else []
+        )
+
         rows.append(
             {
                 "group": group_info,
@@ -350,7 +408,8 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                 "bucket": bucket,
                 "assessor": assessor,
                 "alt_coordinator": alt_coord,
-                "group_users": users_by_org.get(g_name, []),
+                "group_users": group_users,
+                "directorate_users": directorate_users,
                 "can_generate": bool(approved_ref and open_ref is None),
                 "history": history_refs,
             }
@@ -382,6 +441,7 @@ def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
                 row.get("assessor"),
                 row.get("alt_coordinator"),
                 *(u["name"] for u in row.get("group_users") or ()),
+                *(u["name"] for u in row.get("directorate_users") or ()),
             )
             if x
         ).lower()
@@ -1111,7 +1171,16 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
     others_note = (bia.personnel_notes or {}).get("staff_others") or bia.staff_others_note
     loss_totals = calc.loss_totals([fn.loss or [] for fn in bia.functions], cfg)
     role = bia.pending_role if bia.status == "in_approval" else None
-    group_users = _group_users_by_org({g_name}).get(g_name, [])
+    users_by_org, dir_leaders, sub_leaders = _load_user_directory()
+    group_users = users_by_org.get(g_name, [])
+    directorate_users = _directorate_users_for(
+        bia.directorate,
+        bia.sub_directorate,
+        g_name,
+        users_by_org,
+        dir_leaders,
+        sub_leaders,
+    )
     return {
         "id": bia.id,
         "ref_no": bia.ref_no or f"BIA-{bia.id}",
@@ -1119,6 +1188,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         "config_version": cfg.code,
         "created_by": bia.created_by.display_name if bia.created_by else None,
         "group_users": group_users,
+        "directorate_users": directorate_users,
         "period_year": a_date.year,
         "assessment_date": a_date.isoformat(),
         "approved_at": f_date.isoformat() if f_date else None,

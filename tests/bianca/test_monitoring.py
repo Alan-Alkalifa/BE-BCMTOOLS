@@ -177,6 +177,24 @@ def test_monitoring_register_and_history(client, monitoring_setup):
     assert core_row["group_status"] == "approved"
     assert core_row["group_status_label"] == "Final"
     assert core_row["group_users"][0]["name"] == ALAN["name"]
+    assert core_row["group_users"][0]["directorate"] == GROUP_A["directorate"]
+    assert core_row["group_users"][0]["sub_directorate"] == GROUP_A["sub_directorate"]
+
+    # Directorate-level D-1 user in a separate unit should still surface in `directorate_users`.
+    dir_head = make_user(
+        {"email": "dir.ops@example.com", "name": "Darma Director"},
+        roles=("bcm_user",),
+        directorate=GROUP_A["directorate"],
+        sub_directorate="OTAAI Office Sub",
+        org_group="OTAAI Office",
+    )
+    dir_head.org_level = "D-1"
+    db.session.commit()
+    reg_with_dir = client.get("/api/bianca/monitoring/register").json
+    core_row_2 = next(
+        r for r in reg_with_dir["items"] if r["group"]["name"] == "Core Banking Operations"
+    )
+    assert any(u["name"] == "Darma Director" for u in core_row_2["directorate_users"])
     assert core_row["approved"]["highest_category"] == "Business Critical"
     assert core_row["approved"]["shortest_mtd"] == "2 hours"
     pending_row = next(r for r in reg["items"] if r["group"]["name"] == "Digital Channels Group")
