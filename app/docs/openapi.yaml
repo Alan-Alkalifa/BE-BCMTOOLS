@@ -1983,12 +1983,13 @@ paths:
       summary: Generate annual review (one row or the selected rows)
       description: |
         Needs `scca.create`. For each last final SCCA, a draft Annual review that copies it: the
-        caller becomes the assessor, with the one contributor picked (a user of the access rules'
-        contributor levels, not the caller). Allowed for BCM, for users an access rule lets
+        caller becomes the assessor, with the one contributor picked, if any (a user of the access
+        rules' contributor levels, not the caller). The contributor is optional: without one the
+        drafts have none until it is set in Manage. Allowed for BCM, for users an access rule lets
         generate for the application, and for the last final's assessor or contributor. An
         application with an open SCCA is skipped; a source that is not the latest final, or is
-        outside the caller's scope, is refused. The contributor is emailed and each draft is
-        logged as `scca.renewal_generated`.
+        outside the caller's scope, is refused. The assessor and the contributor, if any, are
+        emailed, and each draft is logged as `scca.renewal_generated`.
       security:
         - sessionCookie: []
       parameters:
@@ -1999,10 +2000,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [assessment_ids, contributor_id]
+              required: [assessment_ids]
               properties:
                 assessment_ids: { type: array, items: { type: integer }, minItems: 1, maxItems: 200, description: "The last final SCCAs." }
-                contributor_id: { type: integer }
+                contributor_id: { type: integer, nullable: true, description: "Optional. Left out, the drafts have no contributor yet." }
       responses:
         "200":
           description: Created n, skipped m (and refused rows).

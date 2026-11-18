@@ -871,7 +871,6 @@ REQUIRED_HEADER_LABELS = {
     "assessment_reason": "reason",
     "assessment_date": "assessment date",
     "application_owner": "application owner",
-    "contributor_id": "contributor (IT support)",
     "country": "country",
     "vendor_name": "vendor",
     "business_stakeholders": "business stakeholder",
@@ -912,7 +911,7 @@ def _apply_due_date(
             "assessment_reason": assessment.assessment_reason,
             "assessment_date": assessment.assessment_date,
             "application_owner": assessment.application_owner,
-            # IT support follows the contributor, required at Submit.
+            # IT support follows the contributor (optional).
             "business_stakeholders": assessment.business_stakeholders,
             "country": assessment.country,
             "vendor_name": assessment.vendor_name,

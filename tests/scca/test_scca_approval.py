@@ -369,7 +369,8 @@ def test_other_tabs_save_even_if_the_application_tab_is_incomplete(signed_in, ma
 
     draft = ready(signed_in)
     row = db.session.get(SccaAssessment, draft["id"])
-    row.contributor, row.it_support = None, None
+    row.contributor, row.it_support = None, None  # optional: not a gap
+    row.vendor_name = None
     row.override_type, row.override_category, row.cim_ref_no = "downgrade", "Important", None
     row.justification = "Legacy"
     db.session.commit()
@@ -385,7 +386,7 @@ def test_other_tabs_save_even_if_the_application_tab_is_incomplete(signed_in, ma
     assert response.status_code == 422
     assert (
         response.json["details"]["application"]
-        == "Complete the Application tab: contributor (IT support)."
+        == "Complete the Application tab: vendor."
     )
     assert "CIM / MKK / RA" not in response.json["details"]["override"]
     assert "Required for an upgrade or downgrade." in response.json["details"]["override"]
