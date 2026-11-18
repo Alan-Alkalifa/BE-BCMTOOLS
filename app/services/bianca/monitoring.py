@@ -1267,6 +1267,18 @@ EXPORT_STATUS_LABELS = {
 }
 
 
+def _export_group_status(row: dict) -> str | None:
+    if not row["open"] and row["approved"]:
+        bucket_labels = {
+            "overdue": "Overdue",
+            "due_30": "Due soon",
+            "due_90": "Renewal due",
+        }
+        if row.get("bucket") in bucket_labels:
+            return bucket_labels[row["bucket"]]
+    return row.get("group_status_label")
+
+
 def _open_status_label(op: dict) -> str | None:
     if not op:
         return None
@@ -1361,7 +1373,7 @@ def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
         values = [
             g["name"],
             g["code"],
-            r.get("group_status_label"),
+            _export_group_status(r),
             group_user_names,
             g["directorate"] if g["directorate"] != "—" else None,
             g["sub_directorate"] if g["sub_directorate"] != "—" else None,
