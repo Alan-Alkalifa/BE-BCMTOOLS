@@ -48,6 +48,27 @@ def _check_tree(
     return None
 
 
+def _free_code(label: str, parent_id: int | None) -> str:
+    """The code of a new menu, made from its label. The same label is natural in different
+    groups (Monitoring, Manage, Approval), so a taken code gets the parent's code in front of
+    it, then a number, instead of refusing the menu."""
+    base = _slug(label).replace("_", ".")
+    parent = db.session.get(Menu, parent_id) if parent_id is not None else None
+    taken = set(db.session.scalars(db.select(Menu.code)))
+    candidates = [base] + ([f"{parent.code}.{base}"] if parent else [])
+    for code in candidates:
+        if code[:64] not in taken:
+            return code[:64]
+    stem = candidates[-1]
+    number = 2
+    while True:
+        suffix = f".{number}"
+        code = stem[: 64 - len(suffix)] + suffix
+        if code not in taken:
+            return code
+        number += 1
+
+
 def _menu(menu: Menu) -> dict:
     return {
         "id": menu.id,
@@ -100,7 +121,7 @@ def admin_list_menus():
 @require_permission("admin.menus.manage")
 def admin_create_menu():
     data = _body(MenuIn)
-    code = data.code or _slug(data.label).replace("_", ".")
+    code = data.code or _free_code(data.label, data.parent_id)
     if db.session.scalars(db.select(Menu).filter_by(code=code)).first():
         raise ValidationFailed({"code": "A menu with this code already exists."})
     menu = Menu(code=code)

@@ -105,7 +105,7 @@ def test_only_the_bcm_tools_template_of_the_current_version_is_taken(signed_in, 
     plain = post(signed_in, PREVIEW, edit(workbook, drop=("SCCA details",)))
     assert plain.status_code == 422
     assert "isn't the BCM Tools SCCA template" in plain.json["details"]["file"]
-    other = edit(workbook, {("SCCA details", "B5"): "V3.0"})
+    other = edit(workbook, {("SCCA details", "B8"): "V3.0"})
     assert "for configuration V3.0" in post(signed_in, PREVIEW, other).json["details"]["file"]
     moved = edit(workbook, {("SCC_Rating", "B12"): "X1"})
     assert "layout was changed" in post(signed_in, PREVIEW, moved).json["details"]["file"]

@@ -54,7 +54,7 @@ from ...schemas.scca.assessment import (
 )
 from ..admin import rbac
 from ..auth import users as user_service
-from . import approval, assessments, notifications, renewals
+from . import approval, assessments, dr, notifications, renewals
 from . import config as scca_config
 from . import signers as signer_rules
 from .assessments import _add_months
@@ -660,6 +660,15 @@ def _approve_until(ctx: Context, row: SccaAssessment, stop_before: str | None = 
     """Submit, then approve each step in order until `stop_before` (None: to final).
     `special` maps a step to "on_behalf" or ("reassign", user_key)."""
     assessor = row.created_by
+    if (dr.current(row) or {}).get("status") == "needs_answer":
+        assessments.update(
+            row,
+            AssessmentUpdate(
+                dr_alt_process=True, dr_alt_process_note="Manual process (demo data)."
+            ),
+            assessor,
+            _perms(assessor),
+        )
     approval.submit(row, assessor, _perms(assessor))
     while row.status == "in_approval" and row.pending_role != stop_before:
         role = row.pending_role

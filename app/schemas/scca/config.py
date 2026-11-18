@@ -134,6 +134,14 @@ class NotesIn(Schema):
     notes: list[NoteIn] = Field(max_length=50)
 
 
+class DrIn(Schema):
+    """The DR decision tab: any part may be sent; the service checks the merged result."""
+
+    settings: dict | None = None
+    catalogue: list[dict] | None = Field(default=None, max_length=20)
+    characteristics: dict | None = None
+
+
 class CalculateDraftIn(Schema):
     ratings: dict[str, int]
 

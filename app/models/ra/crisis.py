@@ -2,10 +2,21 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ...extensions import db
@@ -175,3 +186,75 @@ class RaEarthquake(db.Model):
     alerted_location_ids: Mapped[list | None] = mapped_column(JSON)
 
     incidents: Mapped[list[RaCrisisEvent]] = relationship(back_populates="earthquake")
+
+
+class RaPastDisaster(db.Model):
+    """A disaster BNPB recorded in DIBI (Data Informasi Bencana Indonesia, dibi.bnpb.go.id), read
+    by `flask ra sync-dibi` (services/ra/dibi.py). One row per DIBI record, by its id. The RA's
+    hazard page counts them per regency to suggest the Historical of occurrence rating."""
+
+    __tablename__ = "ra_past_disasters"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    year: Mapped[int] = mapped_column(Integer, index=True)
+    province: Mapped[str | None] = mapped_column(String(255))
+    # DIBI's kabupaten (a regency or city, "Cianjur", "Kota Adm. Jakarta Selatan"), its BPS code,
+    # and the name as buildings are matched to it (scope.regency_key).
+    regency: Mapped[str | None] = mapped_column(String(255))
+    regency_code: Mapped[str | None] = mapped_column(String(16))
+    regency_key: Mapped[str | None] = mapped_column(String(255), index=True)
+    # DIBI's jenis_bencana and kategori_bencana ("Banjir", "Kebakaran hutan dan lahan").
+    kind: Mapped[str | None] = mapped_column(String(255))
+    category: Mapped[str | None] = mapped_column(String(255), index=True)
+    is_disaster: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    events: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    deaths: Mapped[int | None] = mapped_column(Integer)
+    missing: Mapped[int | None] = mapped_column(Integer)
+    injured: Mapped[int | None] = mapped_column(Integer)
+    displaced: Mapped[int | None] = mapped_column(Integer)
+    houses_damaged: Mapped[int | None] = mapped_column(Integer)
+    synced_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RaOutbreakNews(db.Model):
+    """A WHO Disease Outbreak News item about the country (who.int, services/ra/outbreaks.py), one
+    row per item by its UrlName. Counted to suggest the epidemic hazard's Historical of occurrence
+    rating. `occurred_on` is the date the item is about: WHO republished its older items in 2024,
+    so their publication date is not when they happened."""
+
+    __tablename__ = "ra_outbreak_news"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    don_id: Mapped[str | None] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(String(500))
+    occurred_on: Mapped[date] = mapped_column(Date, index=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime)
+    synced_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RaAirQuality(db.Model):
+    """PM2.5 at the OpenAQ station nearest to a building (services/ra/air_quality.py): over the
+    window, the days with a daily average, those above the threshold, the worst and the latest
+    day. Re-read every RaSettings.openaq_every_days days. Without a station within 25 km,
+    `station_id` is empty and `error` says so."""
+
+    __tablename__ = "ra_air_quality"
+
+    location_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_locations.id", ondelete="CASCADE"), primary_key=True
+    )
+    station_id: Mapped[int | None] = mapped_column(Integer)
+    station_name: Mapped[str | None] = mapped_column(String(255))
+    sensor_id: Mapped[int | None] = mapped_column(Integer)
+    distance_m: Mapped[int | None] = mapped_column(Integer)
+    threshold: Mapped[Decimal | None] = mapped_column(Numeric(6, 1))
+    days: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    unhealthy_days: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    first_on: Mapped[date | None] = mapped_column(Date)
+    last_on: Mapped[date | None] = mapped_column(Date)
+    worst_value: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    worst_on: Mapped[date | None] = mapped_column(Date)
+    latest_value: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    error: Mapped[str | None] = mapped_column(Text)

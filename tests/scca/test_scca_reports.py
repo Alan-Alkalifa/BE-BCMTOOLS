@@ -178,8 +178,8 @@ def test_excel_report_fills_the_workbook(signed_in):
     assert a3["B62"].value is None  # sample rows from the template are cleared
     assert "RTO 6 h" in a3["J60"].value
 
-    # What the form has no cell for goes on the last sheet; never the review notes.
-    assert book.sheetnames[-1] == "SCCA details"
+    # What the form has no cell for goes on the first working sheet; never the review notes.
+    assert book.sheetnames.index("SCCA details") == book.sheetnames.index("SCC_Rating") - 1
     details = {row[0]: row[1] for row in book["SCCA details"].iter_rows(values_only=True) if row[0]}
     assert details["SCCA ref. no."] == "SCCA-2026-0001"
     assert details["Application code"] == "CCOMNI"

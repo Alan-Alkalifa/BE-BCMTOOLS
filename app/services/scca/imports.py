@@ -135,6 +135,8 @@ class Workbook:
     application_code: str | None = None
     assessment_reason: str | None = None
     due_date: date | None = None
+    # The DR Decision Tree answers of the SCCA details sheet (the outcome is never read).
+    dr: dict = field(default_factory=dict)
     answers: list[dict] = field(default_factory=list)
     interdependencies: list[dict] = field(default_factory=list)
     recovery: list[dict] = field(default_factory=list)
@@ -289,6 +291,33 @@ def _details(book) -> dict[str, object]:
     return rows
 
 
+DR_LABELS = {
+    "dr_alt_process": "dr: alternate business process (yes/no)",
+    "dr_alt_process_note": "dr: alternate business process, description",
+    "dr_business_accepts": "dr: business accepts running without dr (yes/no)",
+    "dr_accept_note": "dr: acceptance justification",
+    "dr_accepted_by": "dr: accepted by (business owner)",
+}
+
+
+def _dr_answers(details: dict) -> dict:
+    """The two DR questions and their texts; a blank or unclear answer stays unanswered."""
+    values: dict = {}
+    for name, label in DR_LABELS.items():
+        text = _text(details.get(label))
+        if text is None:
+            continue
+        if name in {"dr_alt_process", "dr_business_accepts"}:
+            lowered = text.lower()
+            if lowered in YES:
+                values[name] = True
+            elif lowered in NO:
+                values[name] = False
+        else:
+            values[name] = text[:2000]
+    return values
+
+
 def _rating_rows(sheet) -> dict[str, int]:
     rows = {}
     for row in range(1, min(sheet.max_row, 200) + 1):
@@ -326,6 +355,7 @@ def read_workbook(data: bytes, version: SccaFormulaVersion) -> Workbook:
             found = _item(cfg, "assessment_reason", reason)
             result.assessment_reason = found.code if found else None
         result.due_date = _date(details.get("renewal (due) date"))
+        result.dr = _dr_answers(details)
     result.layout_problem = _layout_problem(book, version)
     result.layout_ok = result.layout_problem is None
     if excel.RATING in book.sheetnames:
@@ -905,6 +935,10 @@ def header_values(result: Workbook) -> dict:
     return {name: result.header.get(name) for name in names if result.header.get(name) is not None}
 
 
+def dr_values(result: Workbook) -> dict:
+    return dict(result.dr)
+
+
 def override_values(result: Workbook) -> dict:
     values = {}
     if result.override_type:
@@ -940,6 +974,7 @@ def run_import(
     fields = {
         **header_values(result),
         **override_values(result),
+        **dr_values(result),
         "application_id": application.id if application else None,
         "application_code": (
             application.application_code
@@ -984,6 +1019,7 @@ def apply_to_draft(
         lambda: AssessmentUpdate(
             **header_values(result),
             **override_values(result),
+            **dr_values(result),
             recovery_values=recovery_items(result),
         )
     )
