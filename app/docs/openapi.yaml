@@ -7725,10 +7725,13 @@ components:
         payload: { $ref: "#/components/schemas/BiancaConfigPayload" }
         changes:
           type: array
+          description: Net field-level differences from the source version. Only changed fields are returned. Arrays match items by code, value or score; @order identifies an explicit order change. An added or removed row carries only that row's snapshot.
           items:
             type: object
             properties:
               part: { type: string }
+              path: { type: array, items: { type: string }, example: [guides, recovery] }
+              change: { type: string, enum: [added, removed, changed] }
               before: { nullable: true }
               after: { nullable: true }
               previous_version: { type: string, nullable: true }

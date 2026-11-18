@@ -12,11 +12,23 @@ Acuan tambahan: `../../docs/BIA_terisi.xlsx`, dibandingkan dengan template koson
 - Metadata list menampilkan `id`, `value`, `data_type`, di samping `code`, `label`, `text`, `active`. Value adalah kode yang tersimpan; pilihan durasi/persen/Yes-No tetap string. ID Yes/No = `1`/`0`; master lain mengikuti nomor baris workbook yang dinormalisasi, ID pilihan baru deterministik dan tidak bergantung urutan. Skor impact tetap integer 1–3. Request legacy tanpa metadata tetap diterima.
 - `financial_bands` memuat lima deskripsi band loss; `impact_matrix` memuat definisi regulatory/customer score 1–3. Keduanya panduan, bukan aturan interval otomatis. Highlight tetap memakai `loss_alert_idr` dan `score_alert`.
 - Expected MTD tetap 15 durasi dengan kategori. NA/SLA pada master Expected MTD tidak mempunyai kategori di Excel: ditampilkan sebagai referensi dan tidak diaktifkan sebagai Expected MTD assessment. Dependency MTD tetap dapat memakai NA/SLA.
-- Panduan tambahan mencakup Expected MTD, IT/non-IT, alternate site, RA dan critical timings. Draft baru dengan attestation baseline memperoleh lima pernyataan lengkap dari workbook. Teks custom tetap dipertahankan; reference text juga tersedia bagi editor.
+- Panduan tambahan mencakup Expected MTD, IT/non-IT, alternate site, RA dan critical timings. Attestation lima pernyataan lengkap tersedia sebagai reference text dan dapat diterapkan eksplisit melalui editor. Draft baru mempertahankan attestation versi asal.
 - Changes mengembalikan `previous_version`, `previous_value`, `current_version`, `current_value`; `before`/`after` dipertahankan untuk kompatibilitas. Perbandingan terhadap versi asal memakai normalisasi yang sama agar field tambahan default tidak menjadi diff palsu.
 - Master aplikasi, lokasi dan group tetap pada sumber existing; data assessment contoh terisi tidak disalin menjadi parameter.
 
 Verifikasi sesi ini: pemeriksaan schema nyata untuk seluruh 12 list (termasuk penolakan ID/value salah dan matrix/capacity invalid), kecocokan pilihan master terhadap workbook terisi, seed frozen, serta pembacaan ulang XLSX dengan openpyxl lulus. OpenAPI YAML berhasil diparse dan 1.246 internal reference terselesaikan. Regression API baru ditambahkan di `tests/bianca/test_config.py`. **Pytest/ruff backend penuh belum dijalankan**: Docker API ditolak lingkungan, dependency tidak tersedia dan instalasi terhalang DNS. Hasil baseline 17 November di bawah adalah catatan sesi sebelumnya.
+
+### Koreksi Changes per field (18 November 2026)
+
+`config_diff.py` membandingkan nilai hingga field yang berubah. Contoh: edit Recovery menghasilkan `path: [guides, recovery]` dengan nilai Recovery saja. Arrays memakai identitas `code` (personel, list metadata, sign-off, financial band), `value` (Expected MTD), atau `score` (impact matrix). Tambah/hapus item menampilkan snapshot item tersebut saja, edit field menampilkan field tersebut saja, dan reorder menampilkan posisi lama/baru pada `@order` tanpa menyalin isi item. Penambahan/penghapusan tidak membuat laporan reorder palsu untuk item yang hanya bergeser.
+
+Response tetap memuat previous/current version/value serta alias before/after. `part` adalah kelompok utama; `path` membedakan baris di dalam kelompok; `change` menentukan added/removed/changed secara eksplisit, termasuk nilai sebelumnya null. Changes merupakan **selisih bersih terhadap versi asal**, bukan riwayat setiap kali Save.
+
+Penggantian attestation otomatis saat start draft telah dihapus. Draft baru mempertahankan teks versi asal; mengganti dengan workbook text menjadi aksi editor yang eksplisit. Nilai attestation yang sudah berubah pada draft lama tidak disembunyikan atau ditimpa: tetap muncul sebagai perubahan tersendiri.
+
+Regression mencakup semua 12 list, guides, personnel, Expected MTD, matriks, signers, tambah/hapus/reorder, null/false/zero, serta edit yang dikembalikan ke nilai asal. Pemeriksaan pure diff dapat dijalankan tanpa database; test API recovery-only dan start-draft invariance ada pada `tests/bianca/test_config.py`.
+
+Verifikasi koreksi: **12 test pure diff lulus**, 11 skenario UI berbasis API mock lulus, frontend typecheck/ESLint/build lulus, Python compilation dan OpenAPI parse/reference checks lulus. Test API/database penuh belum dijalankan karena keterbatasan dependency/Docker yang dicatat di atas.
 
 ## Cakupan dan struktur
 

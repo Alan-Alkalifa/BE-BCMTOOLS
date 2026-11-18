@@ -11,6 +11,7 @@ from ...models import BiancaAssessment, BiancaConfigVersion, User
 from ...schemas.bianca.config import FIXED_LIST_KEYS, LIST_KEYS, ConfigPayload
 from ..admin import audit, rbac
 from ..scca.workdays import now_utc
+from .config_diff import parameter_changes
 from .defaults import default_payload
 from .reference import (
     ATTESTATION,
@@ -247,19 +248,7 @@ def view(row: BiancaConfigVersion) -> dict:
                 BiancaAssessment.config_version_id == row.id
             )
         ),
-        "changes": [
-            {
-                "part": k,
-                "before": before.get(k),
-                "after": value,
-                "previous_version": base.code,
-                "previous_value": before.get(k),
-                "current_version": row.code,
-                "current_value": value,
-            }
-            for k, value in after.items()
-            if base and before.get(k) != value
-        ],
+        "changes": parameter_changes(before, after, base.code, row.code) if base else [],
     }
 
 
@@ -308,10 +297,7 @@ def start(actor: User) -> BiancaConfigVersion:
         created_by_id=actor.id,
     )
     db.session.add(row)
-    # Complete workbook guidance on new drafts; published assessments retain their text.
-    row.payload["guides"] = {**REFERENCE_GUIDES, **row.payload["guides"]}
-    if row.payload["guides"].get("attestation") == default_payload()["guides"]["attestation"]:
-        row.payload["guides"]["attestation"] = ATTESTATION
+    # Preserve inherited text. Workbook replacements are explicit edits in the guide editor.
     db.session.flush()
     audit.record("admin.bianca_config.created", actor, target=row)
     db.session.commit()

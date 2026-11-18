@@ -214,15 +214,13 @@ def test_structured_lists_round_trip_and_project_active_choices(admin):
     saved = client.get(f"{BASE}/{version['id']}").json
     assert saved["list_items"]["frequencies"] == items
     assert saved["payload"]["frequencies"] == ["Weekly", "Monthly"]
-    assert [item for item in saved["changes"] if item["part"] == "frequencies"] == [
-        {
-            "part": "frequencies",
-            "before": version["list_items"]["frequencies"],
-            "after": items,
-            "previous_version": "V1", "previous_value": version["list_items"]["frequencies"],
-            "current_version": version["code"], "current_value": items,
-        }
-    ]
+    changes = [item for item in saved["changes"] if item["part"] == "frequencies"]
+    weekly = [item for item in changes if item["path"][:2] == ["frequencies", "Weekly"]]
+    assert {item["path"][-1] for item in weekly} == {"label", "text", "@order"}
+    assert all(len(item["path"]) >= 2 for item in changes)
+    assert next(item for item in changes if item["path"] == ["frequencies", "Daily", "active"])[
+        "current_value"
+    ] is False
     assert (
         client.get("/api/bianca/lookups").json["list_items"]["frequencies"]
         == version["list_items"]["frequencies"]
@@ -277,8 +275,27 @@ def test_completed_workbook_references_and_stable_typed_ids(admin):
     assert version["list_items"]["yes_no"][0]["data_type"] == "string"
     assert active.payload == original
     new = draft(client)
-    assert "5." in new["payload"]["guides"]["attestation"]
+    assert new["payload"]["guides"]["attestation"] == original["guides"]["attestation"]
+    assert new["changes"] == []
     assert "it_dependency" in new["payload"]["guides"]
+
+
+def test_editing_recovery_does_not_change_other_guides_or_attestation(admin):
+    client, _ = admin
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    original = payload["guides"]["recovery"]
+    payload["guides"]["recovery"] += " tes tes"
+    response = save(client, version, payload)
+    assert response.status_code == 200, response.json
+    changes = response.json["changes"]
+    assert len(changes) == 1
+    assert changes[0]["path"] == ["guides", "recovery"]
+    assert changes[0]["previous_value"] == original
+    assert changes[0]["current_value"] == original + " tes tes"
+    assert response.json["payload"]["guides"]["attestation"] == version["payload"]["guides"][
+        "attestation"
+    ]
 
 
 def test_personnel_export_is_styled_versioned_and_permission_checked(admin):
