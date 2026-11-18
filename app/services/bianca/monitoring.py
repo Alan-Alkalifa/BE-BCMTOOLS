@@ -1268,7 +1268,7 @@ EXPORT_STATUS_LABELS = {
 
 
 def _export_group_status(row: dict) -> str | None:
-    if not row["open"] and row["approved"]:
+    if row["approved"]:
         bucket_labels = {
             "overdue": "Overdue",
             "due_30": "Due soon",
@@ -1276,6 +1276,7 @@ def _export_group_status(row: dict) -> str | None:
         }
         if row.get("bucket") in bucket_labels:
             return bucket_labels[row["bucket"]]
+        return GROUP_STATUS_LABELS["approved"]
     return row.get("group_status_label")
 
 
