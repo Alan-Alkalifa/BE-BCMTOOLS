@@ -384,10 +384,7 @@ def test_other_tabs_save_even_if_the_application_tab_is_incomplete(signed_in, ma
 
     response = signed_in.post(url(draft, "submit"))
     assert response.status_code == 422
-    assert (
-        response.json["details"]["application"]
-        == "Complete the Application tab: vendor."
-    )
+    assert response.json["details"]["application"] == "Complete the Application tab: vendor."
     assert "CIM / MKK / RA" not in response.json["details"]["override"]
     assert "Required for an upgrade or downgrade." in response.json["details"]["override"]
 

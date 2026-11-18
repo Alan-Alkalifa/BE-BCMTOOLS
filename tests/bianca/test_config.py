@@ -191,8 +191,13 @@ def test_structured_lists_round_trip_and_project_active_choices(admin):
     version = draft(client)
     items = version["list_items"]["frequencies"]
     daily = next(item for item in items if item["code"] == "Daily")
-    assert daily == {"code": "Daily", "label": "Daily", "text": None, "active": True,
-                     **item_identity("frequencies", "Daily")}
+    assert daily == {
+        "code": "Daily",
+        "label": "Daily",
+        "text": None,
+        "active": True,
+        **item_identity("frequencies", "Daily"),
+    }
 
     items = [
         {"code": "Weekly", "label": "Every week", "text": "Once per week", "active": True},
@@ -218,9 +223,12 @@ def test_structured_lists_round_trip_and_project_active_choices(admin):
     weekly = [item for item in changes if item["path"][:2] == ["frequencies", "Weekly"]]
     assert {item["path"][-1] for item in weekly} == {"label", "text", "@order"}
     assert all(len(item["path"]) >= 2 for item in changes)
-    assert next(item for item in changes if item["path"] == ["frequencies", "Daily", "active"])[
-        "current_value"
-    ] is False
+    assert (
+        next(item for item in changes if item["path"] == ["frequencies", "Daily", "active"])[
+            "current_value"
+        ]
+        is False
+    )
     assert (
         client.get("/api/bianca/lookups").json["list_items"]["frequencies"]
         == version["list_items"]["frequencies"]
@@ -293,9 +301,10 @@ def test_editing_recovery_does_not_change_other_guides_or_attestation(admin):
     assert changes[0]["path"] == ["guides", "recovery"]
     assert changes[0]["previous_value"] == original
     assert changes[0]["current_value"] == original + " tes tes"
-    assert response.json["payload"]["guides"]["attestation"] == version["payload"]["guides"][
-        "attestation"
-    ]
+    assert (
+        response.json["payload"]["guides"]["attestation"]
+        == version["payload"]["guides"]["attestation"]
+    )
 
 
 def test_personnel_export_is_styled_versioned_and_permission_checked(admin):
@@ -327,8 +336,12 @@ def test_personnel_export_is_styled_versioned_and_permission_checked(admin):
 def test_reference_metadata_cannot_change_choice_meaning(admin, issue):
     client, _ = admin
     version = draft(client)
-    body = {"name": version["name"], "revision": version["revision"],
-            "payload": deepcopy(version["payload"]), "list_items": deepcopy(version["list_items"])}
+    body = {
+        "name": version["name"],
+        "revision": version["revision"],
+        "payload": deepcopy(version["payload"]),
+        "list_items": deepcopy(version["list_items"]),
+    }
     if issue == "missing_score":
         body["payload"]["impact_matrix"][0]["score"] = 1
     else:

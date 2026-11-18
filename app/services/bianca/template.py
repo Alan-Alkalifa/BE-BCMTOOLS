@@ -447,9 +447,7 @@ def _part2b(ws, sizes, c) -> None:
     )
     for side in ("up", "down"):
         capacity = "capacity" if side == "up" else "downstream_capacity"
-        _validation(
-            ws, _range(L.LISTS_FIXED[capacity], sizes[capacity]), span(f"{side}_capacity")
-        )
+        _validation(ws, _range(L.LISTS_FIXED[capacity], sizes[capacity]), span(f"{side}_capacity"))
         _validation(
             ws,
             _range(L.LISTS_FIXED["dependency_mtd"], sizes["dependency_mtd"]),
