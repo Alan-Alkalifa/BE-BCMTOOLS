@@ -1,10 +1,11 @@
 """Monitoring > Renewals > Generate annual review (one row or the selected rows).
 
 For each last final SCCA: the user who generates becomes the new draft's assessor, with the
-contributor they picked (a user of the access rules' contributor levels, D-2 by default, from
-any directorate). Allowed for BCM (`scca.approval.manage`), the users an access rule lets
-generate for the application's directorate, and the last final's assessor and contributor.
-An application with an open draft or approval is skipped.
+contributor they picked if any (a user of the access rules' contributor levels, D-2 by default,
+from any directorate). The contributor is optional here; it can be set in the draft.
+Allowed for BCM (`scca.approval.manage`), the users an access rule lets generate for the
+application's directorate, and the last final's assessor and contributor. An application with
+an open draft or approval is skipped.
 """
 
 from __future__ import annotations
@@ -23,10 +24,15 @@ def generate(
 ) -> dict:
     from ...errors import ValidationFailed
 
+    # The contributor is optional: the drafts can be given one later, in Manage.
     contributor = db.session.get(User, contributor_id) if contributor_id else None
-    problem = scope.contributor_problem(contributor)
-    if problem is None and actor is not None and contributor.id == actor.id:
-        problem = "Pick someone else: you are the assessor."
+    problem = None
+    if contributor_id and contributor is None:
+        problem = "Unknown user."
+    elif contributor is not None:
+        problem = scope.contributor_problem(contributor)
+        if problem is None and actor is not None and contributor.id == actor.id:
+            problem = "Pick someone else: you are the assessor."
     if problem:
         raise ValidationFailed({"contributor_id": problem})
     rules = scope.active_rules()
