@@ -8,4 +8,3 @@ __pycache__/
 # PROD on one PC: local production override and the ngrok policy with the edge key
 compose.override.yaml
 policy.yaml
-dev-plan
