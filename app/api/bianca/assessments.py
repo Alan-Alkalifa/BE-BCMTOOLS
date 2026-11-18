@@ -1,0 +1,207 @@
+"""BIANCA Manage: the list, and create / read / edit / delete of a BIA draft, plus the
+masters the form picks from (application systems and office locations, from the database)."""
+
+from flask import abort, jsonify, request
+from werkzeug.exceptions import Conflict
+
+from ...auth import current_permissions, current_user, require_permission
+from ...extensions import db
+from ...models import BiancaAssessment
+from ...models.bianca import constants as c
+from ...schemas.bianca.assessment import AssessmentIn
+from ...services.bianca import assessments, config, lookups, submit
+from ...services.bianca import calculator as calc
+from .. import api_bp
+
+
+def _body():
+    return AssessmentIn.model_validate(request.get_json(silent=True) or {})
+
+
+def _get(bia_id: int, edit: bool = False) -> BiancaAssessment:
+    bia = db.session.get(BiancaAssessment, bia_id)
+    if bia is None or not assessments.can_view(bia, current_user(), current_permissions()):
+        abort(404)
+    if edit:
+        if not assessments.can_edit(bia, current_user()):
+            if assessments.is_owner(bia, current_user()) and bia.status != "draft":
+                raise Conflict("Only a draft can be changed.")
+            abort(403)
+    return bia
+
+
+def _detail(bia: BiancaAssessment) -> dict:
+    return assessments.detail(bia, current_user(), current_permissions())
+
+
+def _configuration():
+    assessment_id = request.args.get("assessment_id", type=int)
+    return config.load(_get(assessment_id)) if assessment_id else config.load()
+
+
+@api_bp.get("/bianca/assessments")
+@require_permission("bianca.access")
+def bianca_list_assessments():
+    query = assessments.visible_to(
+        db.select(BiancaAssessment), current_user(), current_permissions()
+    )
+    status = request.args.get("status")
+    if status in c.STATUSES:
+        query = query.where(BiancaAssessment.status == status)
+    if request.args.get("mine") in {"1", "true"}:
+        query = query.where(BiancaAssessment.created_by_id == current_user().id)
+    if q := request.args.get("q", "").strip():
+        term = f"%{q}%"
+        query = query.where(
+            BiancaAssessment.ref_no.ilike(term)
+            | BiancaAssessment.org_group.ilike(term)
+            | BiancaAssessment.sub_directorate.ilike(term)
+            | BiancaAssessment.directorate.ilike(term)
+        )
+    page = db.paginate(
+        query.order_by(BiancaAssessment.updated_at.desc(), BiancaAssessment.id.desc()),
+        page=request.args.get("page", 1, type=int),
+        per_page=min(request.args.get("per_page", 20, type=int), 100),
+        error_out=False,
+    )
+    return jsonify(
+        items=[assessments.summary(row) for row in page.items],
+        page=page.page,
+        per_page=page.per_page,
+        total=page.total,
+        pages=page.pages,
+    )
+
+
+@api_bp.post("/bianca/assessments")
+@require_permission("bianca.create")
+def bianca_create_assessment():
+    bia = assessments.create(_body(), current_user())
+    db.session.commit()
+    return jsonify(_detail(bia)), 201
+
+
+@api_bp.get("/bianca/assessments/<int:bia_id>")
+@require_permission("bianca.access")
+def bianca_get_assessment(bia_id: int):
+    return jsonify(_detail(_get(bia_id)))
+
+
+@api_bp.put("/bianca/assessments/<int:bia_id>")
+@require_permission("bianca.access")
+def bianca_update_assessment(bia_id: int):
+    bia = _get(bia_id, edit=True)
+    assessments.update(bia, _body(), current_user())
+    db.session.commit()
+    return jsonify(_detail(bia))
+
+
+@api_bp.delete("/bianca/assessments/<int:bia_id>")
+@require_permission("bianca.access")
+def bianca_delete_assessment(bia_id: int):
+    bia = _get(bia_id, edit=True)
+    assessments.delete(bia)
+    db.session.commit()
+    return "", 204
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/submit")
+@require_permission("bianca.access")
+def bianca_submit_assessment(bia_id: int):
+    """Sends a complete draft to approval (422 while anything required is empty)."""
+    bia = _get(bia_id)
+    submit.submit(bia, current_user())
+    db.session.commit()
+    return jsonify(_detail(bia))
+
+
+@api_bp.post("/bianca/calculate")
+@require_permission("bianca.access")
+def bianca_calculate():
+    """What the workbook works out from what is typed so far, without saving: the form shows it
+    live (category, DAAT with its warnings, total staff, loss totals)."""
+    data = _body()
+    cfg = _configuration()
+    config.validate_content(data, cfg)
+    out_functions = []
+    for fn in data.functions or []:
+        rows = []
+        for row in fn.it_dependencies:
+            app = lookups.application_by_id(row.application_id)
+            rto = app.rto_hours if app else row.rto
+            result = calc.daat(fn.expected_mtd, rto, row.backlog_hours, cfg)
+            rows.append(
+                {
+                    "daat_hours": result.hours,
+                    "warnings": result.warnings,
+                    "rto_reaches_mtd": calc.rto_reaches_mtd(fn.expected_mtd, rto, cfg),
+                    "gaps_required": calc.workaround_gap_required(
+                        fn.expected_mtd, rto, row.workaround, row.system_usage, cfg
+                    ),
+                }
+            )
+        out_functions.append(
+            {
+                "category": calc.category_for(fn.expected_mtd, cfg),
+                "within_suggested_mtd": calc.mtd_within_suggested(
+                    fn.expected_mtd, fn.suggested_mtd, cfg
+                ),
+                "it_dependencies": rows,
+            }
+        )
+    totals = calc.loss_totals([fn.loss or [] for fn in data.functions or []], cfg)
+    return jsonify(
+        functions=out_functions,
+        total_staff=calc.total_staff(
+            data.personnel_counts
+            if data.personnel_counts is not None
+            else {name: getattr(data, name) for name in c.STAFF_GRADES}
+        ),
+        loss_totals=totals,
+        loss_alerts=[calc.loss_alert(v, cfg) for v in totals],
+    )
+
+
+@api_bp.get("/bianca/lookups")
+@require_permission("bianca.access")
+def bianca_lookups():
+    """The workbook's drop-down lists. Application systems and locations are separate
+    endpoints: they come from the database."""
+    cfg = _configuration()
+    payload = dict(cfg.payload)
+    payload["staff_grades"] = cfg.STAFF_GRADES
+    payload["list_items"] = {
+        key: [item for item in items if item["active"]]
+        for key, items in config.list_items(payload).items()
+    }
+    signer_ids = [s["user_id"] for s in cfg.SIGNOFF_STEPS]
+    if assessment_id := request.args.get("assessment_id", type=int):
+        signer_ids.extend((_get(assessment_id).signoff_users or {}).values())
+    return jsonify(
+        **payload,
+        personnel_grades=cfg.GRADES,
+        config_version_id=cfg.version_id,
+        config_version=cfg.code,
+        signer_profiles=config.signer_profiles(signer_ids),
+        signoff_roles=[{"code": r, "title": cfg.ROLE_TITLES[r]} for r in cfg.SIGNOFF_ROLES],
+        statuses=c.STATUSES,
+        organisation={
+            "directorate": current_user().directorate,
+            "sub_directorate": current_user().sub_directorate,
+            "org_group": current_user().org_group,
+        },
+    )
+
+
+@api_bp.get("/bianca/applications")
+@require_permission("bianca.access")
+def bianca_applications():
+    rows = lookups.applications(request.args.get("q"))
+    return jsonify(items=[lookups.application_dict(row) for row in rows])
+
+
+@api_bp.get("/bianca/locations")
+@require_permission("bianca.access")
+def bianca_locations():
+    rows = lookups.locations(request.args.get("q"))
+    return jsonify(items=[lookups.location_dict(row) for row in rows])

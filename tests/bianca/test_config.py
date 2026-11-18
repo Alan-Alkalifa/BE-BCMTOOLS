@@ -1,0 +1,498 @@
+"""BIA configuration, persistence compatibility, publication and workbook consumers."""
+
+import io
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import openpyxl
+import pytest
+
+from app.extensions import db
+from app.models import Permission, Role
+from app.services.bianca import config, imports, layout, template
+from app.services.bianca.defaults import default_payload
+from app.services.bianca.reference import item_identity
+from tests.conftest import ALAN, RINA, make_user, sign_in
+
+BASE = "/api/admin/bianca-config/versions"
+GROUP = {"directorate": "Dir", "sub_directorate": "Sub", "org_group": "Group"}
+
+
+@pytest.fixture
+def admin(client):
+    config.seed()
+    db.session.commit()
+    sign_in(client, ALAN, roles=("administrator",))
+    user = make_user(ALAN, roles=("administrator",), **GROUP)
+    return client, user
+
+
+def draft(client):
+    response = client.post(BASE)
+    assert response.status_code == 201, response.json
+    return response.json
+
+
+def save(client, version, payload=None):
+    return client.put(
+        f"{BASE}/{version['id']}",
+        json={
+            "revision": version["revision"],
+            "name": version["name"],
+            "notes": None,
+            "payload": payload or version["payload"],
+        },
+    )
+
+
+def publish(client, version):
+    url = f"{BASE}/{version['id']}"
+    response = client.post(url + "/request-publish", json={"revision": version["revision"]})
+    assert response.status_code == 200, response.json
+    requested = response.json
+    assert (
+        client.post(url + "/publish", json={"revision": requested["revision"]}).status_code == 403
+    )
+    sign_in(client, RINA, roles=("administrator",))
+    result = client.post(url + "/publish", json={"revision": requested["revision"]})
+    assert result.status_code == 200, result.json
+    return result.json
+
+
+def extra_grade(payload):
+    payload["staff_grades"].append(
+        {
+            "code": "specialists",
+            "label": "Specialists",
+            "min_level": 12,
+            "max_level": 13,
+            "active": True,
+            "requires_note": False,
+        }
+    )
+    return payload
+
+
+def test_seed_is_frozen_and_idempotent(admin):
+    before = config.seed()
+    assert config.seed().id == before.id
+    frozen = json.loads(
+        (Path(__file__).parents[2] / "migrations/data/bianca_config_v1.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert before.payload == frozen == default_payload()
+
+
+def test_requires_config_permissions_and_csrf(admin):
+    client, _ = admin
+    assert client.get(BASE).status_code == 200
+    assert client.post(BASE, headers={"X-CSRF-Token": "bad"}).status_code == 403
+    sign_in(client, RINA)
+    assert client.get(BASE).status_code == 403
+    assert client.post(BASE).status_code == 403
+
+
+def test_published_configuration_is_immutable_and_single_draft(admin):
+    client, _ = admin
+    active = client.get(BASE).json["items"][0]
+    assert save(client, active).status_code == 409
+    version = draft(client)
+    assert client.post(BASE).status_code == 409
+    assert version["payload"] == active["payload"]
+
+
+@pytest.mark.parametrize(
+    "kind", ["overlap", "reversed", "duplicate", "missing_bound", "bad_capacity", "bad_step"]
+)
+def test_invalid_parameter_relationships_are_rejected(admin, kind):
+    client, _ = admin
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    if kind == "overlap":
+        payload["staff_grades"][1]["min_level"] = 3
+    elif kind == "reversed":
+        payload["staff_grades"][0]["min_level"] = 4
+    elif kind == "duplicate":
+        payload["staff_grades"][1]["code"] = "staff_senior"
+    elif kind == "missing_bound":
+        payload["staff_grades"][0]["max_level"] = None
+    elif kind == "bad_capacity":
+        payload["upstream_capacity"].append("123%")
+    else:
+        payload["signoff_steps"][0]["signer_mode"] = "chosen"
+    assert save(client, version, payload).status_code == 422
+    assert config.get(version["id"]).revision == 1
+
+
+def test_cannot_delete_a_published_grade(admin):
+    client, _ = admin
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    payload["staff_grades"].pop()
+    assert save(client, version, payload).status_code == 422
+
+
+def test_revision_conflict_and_edit_withdraws_publication(admin):
+    client, _ = admin
+    version = draft(client)
+    updated = save(client, version).json
+    assert save(client, version).status_code == 409
+    requested = client.post(
+        f"{BASE}/{updated['id']}/request-publish", json={"revision": updated["revision"]}
+    ).json
+    edited = save(client, requested).json
+    assert edited["requested_by_id"] is None
+    assert (
+        client.post(
+            f"{BASE}/{edited['id']}/publish", json={"revision": edited["revision"]}
+        ).status_code
+        == 409
+    )
+
+
+def test_new_version_changes_new_bias_and_preserves_old_bias(admin):
+    client, _ = admin
+    old = client.post("/api/bianca/assessments", json={"staff_senior": 2}).json
+    version = draft(client)
+    payload = extra_grade(deepcopy(version["payload"]))
+    payload["loss_alert_idr"] = 100
+    payload["frequencies"] = ["Weekly"]
+    updated = save(client, version, payload).json
+    active = publish(client, updated)
+    make_user(RINA, roles=("administrator",), **GROUP)
+    new = client.post("/api/bianca/assessments", json={"personnel_counts": {"specialists": 7}}).json
+    assert new["config_version_id"] == active["id"] and new["total_staff"] == 7
+    assert client.get(f"/api/bianca/assessments/{old['id']}").json["total_staff"] == 2
+    assert (
+        client.get(f"/api/bianca/lookups?assessment_id={old['id']}").json["loss_alert_idr"]
+        == 4_000_000_000
+    )
+    assert client.get("/api/bianca/lookups").json["loss_alert_idr"] == 100
+    assert (
+        client.post(
+            "/api/bianca/assessments", json={"functions": [{"name": "X", "frequency": "Daily"}]}
+        ).status_code
+        == 422
+    )
+    sign_in(client, ALAN, roles=("administrator",))
+    assert (
+        client.put(
+            f"/api/bianca/assessments/{old['id']}",
+            json={"functions": [{"name": "X", "frequency": "Daily"}]},
+        ).status_code
+        == 200
+    )
+
+
+def test_structured_lists_round_trip_and_project_active_choices(admin):
+    client, _ = admin
+    version = draft(client)
+    items = version["list_items"]["frequencies"]
+    daily = next(item for item in items if item["code"] == "Daily")
+    assert daily == {"code": "Daily", "label": "Daily", "text": None, "active": True,
+                     **item_identity("frequencies", "Daily")}
+
+    items = [
+        {"code": "Weekly", "label": "Every week", "text": "Once per week", "active": True},
+        {**daily, "active": False},
+        {"code": "Monthly", "label": "Monthly", "text": None, "active": True},
+    ]
+    items = [{**item, **item_identity("frequencies", item["code"])} for item in items]
+    payload = {**version["payload"], "frequencies": ["Weekly", "Monthly"]}
+    response = client.put(
+        f"{BASE}/{version['id']}",
+        json={
+            "revision": version["revision"],
+            "name": version["name"],
+            "payload": payload,
+            "list_items": {"frequencies": items},
+        },
+    )
+    assert response.status_code == 200, response.json
+    saved = client.get(f"{BASE}/{version['id']}").json
+    assert saved["list_items"]["frequencies"] == items
+    assert saved["payload"]["frequencies"] == ["Weekly", "Monthly"]
+    changes = [item for item in saved["changes"] if item["part"] == "frequencies"]
+    weekly = [item for item in changes if item["path"][:2] == ["frequencies", "Weekly"]]
+    assert {item["path"][-1] for item in weekly} == {"label", "text", "@order"}
+    assert all(len(item["path"]) >= 2 for item in changes)
+    assert next(item for item in changes if item["path"] == ["frequencies", "Daily", "active"])[
+        "current_value"
+    ] is False
+    assert (
+        client.get("/api/bianca/lookups").json["list_items"]["frequencies"]
+        == version["list_items"]["frequencies"]
+    )
+
+    # A client that only sends the old payload can still save without losing metadata.
+    saved = save(client, saved).json
+    assert saved["list_items"]["frequencies"] == items
+    publish(client, saved)
+    lookups = client.get("/api/bianca/lookups").json
+    assert lookups["frequencies"] == ["Weekly", "Monthly"]
+    assert lookups["list_items"]["frequencies"] == [items[0], items[2]]
+
+
+@pytest.mark.parametrize("issue", ["duplicates", "different_codes", "inactive_fixed_code"])
+def test_structured_lists_reject_invalid_changes(admin, issue):
+    client, _ = admin
+    version = draft(client)
+    key = "yes_no" if issue == "inactive_fixed_code" else "frequencies"
+    items = deepcopy(version["list_items"][key])
+    if issue == "duplicates":
+        items.append(dict(items[0]))
+    elif issue == "different_codes":
+        items.reverse()
+    else:
+        items.append({"code": "Maybe", "label": "Maybe", "text": None, "active": False})
+    response = client.put(
+        f"{BASE}/{version['id']}",
+        json={
+            "revision": version["revision"],
+            "name": version["name"],
+            "payload": version["payload"],
+            "list_items": {key: items},
+        },
+    )
+    assert response.status_code == 422, response.json
+    assert config.get(version["id"]).revision == version["revision"]
+
+
+def test_completed_workbook_references_and_stable_typed_ids(admin):
+    client, _ = admin
+    active = config.active_version()
+    original = deepcopy(active.payload)
+    version = client.get(f"{BASE}/{active.id}").json
+    for key in ("generic_values", "downstream_capacity", "expected_support_capacity"):
+        assert {"NA", "SLA"} <= set(version["payload"][key])
+    assert len(version["payload"]["financial_bands"]) == 5
+    assert {x["score"] for x in version["payload"]["impact_matrix"]} == {1, 2, 3}
+    assert version["list_items"]["yes_no"][0]["id"] == "1"
+    assert version["list_items"]["yes_no"][1]["id"] == "0"
+    assert version["list_items"]["yes_no"][0]["value"] == "Yes"
+    assert version["list_items"]["yes_no"][0]["data_type"] == "string"
+    assert active.payload == original
+    new = draft(client)
+    assert new["payload"]["guides"]["attestation"] == original["guides"]["attestation"]
+    assert new["changes"] == []
+    assert "it_dependency" in new["payload"]["guides"]
+
+
+def test_editing_recovery_does_not_change_other_guides_or_attestation(admin):
+    client, _ = admin
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    original = payload["guides"]["recovery"]
+    payload["guides"]["recovery"] += " tes tes"
+    response = save(client, version, payload)
+    assert response.status_code == 200, response.json
+    changes = response.json["changes"]
+    assert len(changes) == 1
+    assert changes[0]["path"] == ["guides", "recovery"]
+    assert changes[0]["previous_value"] == original
+    assert changes[0]["current_value"] == original + " tes tes"
+    assert response.json["payload"]["guides"]["attestation"] == version["payload"]["guides"][
+        "attestation"
+    ]
+
+
+def test_personnel_export_is_styled_versioned_and_permission_checked(admin):
+    client, _ = admin
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    payload["staff_grades"][0]["label"] = "=1+1"
+    payload["staff_grades"][1]["active"] = False
+    saved = save(client, version, payload).json
+    url = f"{BASE}/{saved['id']}/personnel.xlsx"
+    response = client.get(url)
+    assert response.status_code == 200
+    assert saved["code"] in response.headers["Content-Disposition"]
+    wb = openpyxl.load_workbook(io.BytesIO(response.data))
+    ws = wb["Personnel levels"]
+    assert ws["C6"].value == "=1+1" and ws["C6"].data_type == "s"
+    assert ws["D6"].value == 1 and ws["E6"].value == 3
+    assert ws["G7"].value == "Inactive"
+    assert ws.freeze_panes == "D6" and ws.auto_filter.ref == "A5:H10"
+    assert ws.page_setup.orientation == "landscape"
+    assert ws["A5"].font.bold and ws["A5"].fill.fgColor.rgb.endswith("B0170F")
+    assert config.get(saved["id"]).revision == saved["revision"]
+    assert client.get(f"{BASE}/99999/personnel.xlsx").status_code == 404
+    sign_in(client, RINA)
+    assert client.get(url).status_code == 403
+
+
+@pytest.mark.parametrize("issue", ["wrong_id", "wrong_value", "missing_score"])
+def test_reference_metadata_cannot_change_choice_meaning(admin, issue):
+    client, _ = admin
+    version = draft(client)
+    body = {"name": version["name"], "revision": version["revision"],
+            "payload": deepcopy(version["payload"]), "list_items": deepcopy(version["list_items"])}
+    if issue == "missing_score":
+        body["payload"]["impact_matrix"][0]["score"] = 1
+    else:
+        body["list_items"]["yes_no"][0]["id" if issue == "wrong_id" else "value"] = "wrong"
+    response = client.put(f"{BASE}/{version['id']}", json=body)
+    assert response.status_code == 422, response.json
+    assert config.get(version["id"]).revision == version["revision"]
+
+
+def test_unknown_grade_and_fixed_signer_checks(admin):
+    client, _ = admin
+    assert (
+        client.post(
+            "/api/bianca/assessments", json={"personnel_counts": {"unknown": 3}}
+        ).status_code
+        == 422
+    )
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    payload["signoff_steps"][1].update(signer_mode="fixed", user_id=99999)
+    assert save(client, version, payload).status_code == 422
+
+
+def test_dynamic_personnel_and_periods_round_trip_in_excel(admin):
+    client, user = admin
+    old_bytes = template.build_template(user)
+    version = draft(client)
+    payload = extra_grade(deepcopy(version["payload"]))
+    payload["periods"] = ["Day 1", "Day 2", "Day 3"]
+    payload["it_slots"], payload["dependency_slots"] = 2, 3
+    updated = save(client, version, payload).json
+    publish(client, updated)
+    cfg = config.load()
+    book = openpyxl.load_workbook(io.BytesIO(template.build_template(user)))
+    dynamic = layout.for_config(cfg)
+    for i, row in enumerate(dynamic.RA_GRADE_ROWS.values()):
+        book[layout.RA].cell(row, 4, i)
+    book[layout.P1].cell(dynamic.P1_FIRST_ROW, dynamic.P1_NAME_COL, "Payments")
+    for offset in range(3):
+        book[layout.P1].cell(dynamic.P1_FIRST_ROW, dynamic.P1_LOSS_COL + offset, offset)
+        book[layout.P1].cell(dynamic.P1_FIRST_ROW, dynamic.P1_REG_COL + offset, 1)
+        book[layout.P1].cell(dynamic.P1_FIRST_ROW, dynamic.P1_CUST_COL + offset, 2)
+    out = io.BytesIO()
+    book.save(out)
+    reading = imports.read_workbook(out.getvalue(), user)
+    assert not reading.errors
+    assert reading.payload["personnel_counts"]["specialists"] == 5
+    assert reading.payload["functions"][0]["loss"] == [0, 1, 2]
+    assert reading.payload["config_version_id"] == cfg.version_id
+    legacy = imports.read_workbook(old_bytes, user)
+    assert legacy.payload["config_version_id"] != cfg.version_id
+    assert len(legacy.cfg.PERIODS) == 8
+
+
+def test_bia_only_users_can_search_signers(admin):
+    client, _ = admin
+    role = Role(code="bia_only", name="BIA only")
+    role.permissions = [
+        db.session.scalar(db.select(Permission).where(Permission.code == "bianca.access"))
+    ]
+    db.session.add(role)
+    db.session.commit()
+    sign_in(client, RINA, roles=("bia_only",))
+    assert client.get("/api/users?permission=bianca.access").status_code == 200
+
+
+def test_seed_command_preserves_existing_payload(admin, app):
+    row = config.seed()
+    row.payload = {**row.payload, "loss_alert_idr": 123}
+    db.session.commit()
+    result = app.test_cli_runner().invoke(args=["bianca", "seed-config"])
+    assert result.exit_code == 0
+    assert config.load().LOSS_ALERT_IDR == 123
+
+
+def test_configured_signers_and_order_are_snapshotted_at_submit(admin):
+    from tests.bianca.test_import import fill, upload
+
+    client, _ = admin
+    signer = make_user(RINA, directorate="Other", sub_directorate="Other", org_group="Other")
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    for step in payload["signoff_steps"][1:]:
+        step.update(signer_mode="fixed", user_id=signer.id)
+    payload["signoff_steps"][1], payload["signoff_steps"][2] = (
+        payload["signoff_steps"][2],
+        payload["signoff_steps"][1],
+    )
+    published = publish(client, save(client, version, payload).json)
+    sign_in(client, ALAN, roles=("administrator",))
+    # Use the same complete content fixture, with the masters it references.
+    from app.models import Application, RaLocation
+
+    db.session.add_all(
+        [
+            Application(application_code="OMNI", application_name="Omni", rto_hours="6", rpo="LDB"),
+            RaLocation(name="Graha CIMB", code="HO-0001", kind="head_office"),
+            RaLocation(name="Menara", code="HO-0002", kind="head_office"),
+        ]
+    )
+    db.session.commit()
+    wb = openpyxl.load_workbook(io.BytesIO(client.get("/api/bianca/imports/template").data))
+    bia = upload(client, fill(wb)).json
+    assert bia["config_version_id"] == published["id"]
+    assert bia["approval_problems"] == []
+    submitted = client.post(f"/api/bianca/assessments/{bia['id']}/submit").json
+    assert submitted["pending_role"] == "head_of"
+    assert all(s["user_id"] == signer.id for s in submitted["signoffs"][1:])
+    sign_in(client, RINA)
+    assert client.get(f"/api/bianca/assessments/{bia['id']}").status_code == 200
+    assert client.put(f"/api/bianca/assessments/{bia['id']}", json={}).status_code == 403
+
+
+def test_legacy_template_10_uses_baseline_not_active_version(admin):
+    client, user = admin
+    wb = openpyxl.load_workbook(io.BytesIO(template.build_template(user)))
+    wb[layout.META].cell(2, 2, "1.0")
+    for row in (7, 8):
+        wb[layout.META].cell(row, 1).value = None
+        wb[layout.META].cell(row, 2).value = None
+    version = draft(client)
+    payload = extra_grade(deepcopy(version["payload"]))
+    publish(client, save(client, version, payload).json)
+    out = io.BytesIO()
+    wb.save(out)
+    reading = imports.read_workbook(out.getvalue(), user)
+    assert not reading.errors
+    assert reading.cfg.code == "V1" and len(reading.cfg.GRADES) == 5
+
+
+def test_bia_config_openapi_references_resolve(app):
+    import yaml
+
+    from app.docs import SPEC_PATH
+
+    spec = yaml.safe_load(SPEC_PATH.read_text())
+
+    def visit(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == "$ref" and item.startswith("#/"):
+                    target = spec
+                    for part in item[2:].split("/"):
+                        target = target[part]
+                else:
+                    visit(item)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item)
+
+    visit({k: v for k, v in spec["paths"].items() if "bianca-config" in k})
+    visit(spec["components"]["schemas"]["BiancaConfigPayload"])
+
+
+def test_mismatched_workbook_configuration_headers_are_refused(admin):
+    client, user = admin
+    wb = openpyxl.load_workbook(io.BytesIO(template.build_template(user)))
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    payload["periods"] = ["Day 1", "Day 2", "Day 3"]
+    active = publish(client, save(client, version, payload).json)
+    wb[layout.META].cell(7, 2, active["id"])
+    wb[layout.META].cell(8, 2, active["code"])
+    out = io.BytesIO()
+    wb.save(out)
+    reading = imports.read_workbook(out.getvalue(), user)
+    assert any("headers" in error.message for error in reading.errors)

@@ -1,0 +1,177 @@
+"""BIANCA request bodies: a BIA's header (Sign Off Page, RA Questionnaire, the notes under the
+tables) and its business functions (Part 1 to Part 4).
+
+A draft may be saved incomplete, so every field is optional here and only checks what a value
+is allowed to be (a list choice, a range, a length). That the BIA is complete is a separate
+check (services/bianca/completeness.py), made when it is submitted or uploaded.
+"""
+
+import math
+import re
+from typing import Annotated
+
+from pydantic import Field, field_validator
+
+from ...models.bianca import constants as c
+from ..common import Medium, Name, Schema, text
+
+Long = text(2_000)
+Count = Field(default=None, ge=0, le=1_000_000)
+
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+Percent = text(8)
+Capacity = text(8)
+DependencyMtd = text(16)
+YesNo = text(3)
+
+
+def _periods(values, low: float, high: float | None, kind: type):
+    if values is None:
+        return None
+    if not 1 <= len(values) <= 24:
+        raise ValueError("Give between 1 and 24 period values.")
+    for value in values:
+        if value is None:
+            continue
+        if not math.isfinite(value) or value < low or (high is not None and value > high):
+            limit = f"between {low:g} and {high:g}" if high is not None else f"{low:g} or more"
+            raise ValueError(f"Must be {limit}.")
+        if kind is int and int(value) != value:
+            raise ValueError("Must be a whole number.")
+    return [None if v is None else kind(v) for v in values]
+
+
+class ItDependencyIn(Schema):
+    """Part 2a: one IT application system. Either a system of the application master
+    (`application_id`; its RTO and RPO are taken from the master), a system typed in under
+    Others (`is_other`, with its own RTO and RPO), or "NA" (`application_name` NA)."""
+
+    application_id: int | None = None
+    application_name: Name | None = None
+    is_other: bool = False
+    rto: Medium | None = None
+    rpo: Medium | None = None
+    workaround: YesNo | None = None
+    backlog_hours: float | None = Field(default=None, ge=0, le=100_000)
+    system_usage: text(32) | None = None
+    gaps: Long | None = None
+
+
+class DependencyIn(Schema):
+    """Part 2b: one row of internal and external critical dependencies."""
+
+    up_name: Name | None = None
+    up_capacity: Capacity | None = None
+    up_mtd: DependencyMtd | None = None
+    up_sla: Medium | None = None
+    up_outsourced: YesNo | None = None
+    up_material: YesNo | None = None
+    down_name: Name | None = None
+    down_capacity: Capacity | None = None
+    down_mtd: DependencyMtd | None = None
+    down_sla: Medium | None = None
+    down_outsourced: YesNo | None = None
+    down_material: YesNo | None = None
+
+
+class FunctionIn(Schema):
+    name: Name
+    # Part 1: eight values each, one per period (constants.PERIODS); null = left empty.
+    loss: list[float | None] | None = None
+    regulatory_scores: list[int | None] | None = None
+    customer_scores: list[int | None] | None = None
+    suggested_mtd: text(16) | None = None
+    # Part 2a
+    expected_mtd: text(16) | None = None
+    it_dependencies: list[ItDependencyIn] = Field(default_factory=list, max_length=c.IT_SLOTS)
+    # Part 2b
+    planned_capacity: Percent | None = None
+    dependencies: list[DependencyIn] = Field(default_factory=list, max_length=c.DEPENDENCY_SLOTS)
+    # Part 3
+    total_staff: int | None = Count
+    staff_required: int | None = Count
+    recovery_level: Percent | None = None
+    prioritization_strategy: Long | None = None
+    outstanding_strategy: Long | None = None
+    alt_site_strategy: text(128) | None = None
+    seats_current: int | None = Count
+    seats_required: int | None = Count
+    res_pc: int | None = Count
+    res_phone: int | None = Count
+    res_fax: int | None = Count
+    res_copier: int | None = Count
+    res_others: Long | None = None
+    vital_record: Long | None = None
+    vital_record_location: Long | None = None
+    # Part 4
+    description: Long | None = None
+    frequency: text(64) | None = None
+    critical_timings: Long | None = None
+    critical_activity: Long | None = None
+
+    @field_validator("loss")
+    @classmethod
+    def _loss(cls, values):
+        return _periods(values, 0, 1e15, float)
+
+    @field_validator("regulatory_scores", "customer_scores")
+    @classmethod
+    def _scores(cls, values):
+        return _periods(values, min(c.SCORES), max(c.SCORES), int)
+
+
+class AssessmentIn(Schema):
+    """A BIA's content. On update, only the fields sent change; `functions`, when sent,
+    replaces the whole list (the order is the Part 1 order, at most 30)."""
+
+    # Sign Off Page, section A. The organisation (directorate, sub directorate, group) is the
+    # signed-in user's: it is not sent.
+    config_version_id: int | None = Field(default=None, gt=0)
+    personnel_counts: (
+        dict[str, Annotated[int, Field(strict=True, ge=0, le=1_000_000)] | None] | None
+    ) = None
+    personnel_notes: dict[str, text(2_000) | None] | None = None
+    signoff_users: dict[str, int | None] | None = None
+    group_description: Long | None = None
+    main_location_id: int | None = None
+    main_floor: Name | None = None
+    alt_location_id: int | None = None
+    alt_floor: Name | None = None
+    recovery_strategy: Long | None = None
+    bcm_coordinator: Name | None = None
+    bcm_coordinator_nik: Medium | None = None
+    bcm_coordinator_phone: Medium | None = None
+    bcm_coordinator_email: Medium | None = None
+    bcm_alternate: Name | None = None
+    bcm_alternate_nik: Medium | None = None
+    bcm_alternate_phone: Medium | None = None
+    bcm_alternate_email: Medium | None = None
+    ra_considers_bc: bool | None = None
+    ra_tools: Long | None = None
+    ra_controls_included: bool | None = None
+    ra_justification: Long | None = None
+    # RA Questionnaire
+    staff_senior: int | None = Count
+    staff_middle: int | None = Count
+    staff_manager: int | None = Count
+    staff_non_staff: int | None = Count
+    staff_others: int | None = Count
+    staff_others_note: Name | None = None
+    ra_completed: bool | None = None
+    # Notes under the tables
+    loss_formula: Long | None = None
+    justification_regulatory: Long | None = None
+    justification_customer: Long | None = None
+    justification_rto: Long | None = None
+    justification_dependency: Long | None = None
+    functions: list[FunctionIn] | None = Field(default=None, max_length=c.MAX_FUNCTIONS)
+
+    @field_validator("bcm_coordinator_email", "bcm_alternate_email")
+    @classmethod
+    def _email(cls, value):
+        if value is None or not value.strip():
+            return None
+        if not _EMAIL.fullmatch(value.strip()):
+            raise ValueError("Enter a valid email address.")
+        return value.strip()
