@@ -103,3 +103,48 @@ def test_the_approval_menu_is_under_bianca(app):
     menus = {menu[0]: menu for menu in rbac.DEFAULT_MENUS}
     assert menus["bianca.approval"][3] == "/bianca/approval"
     assert menus["bianca.approval"][4] == "bianca"
+
+
+def test_the_coordinator_has_an_additional_phone_number(client_a):
+    bia = workbook.upload(client_a, workbook.fill(workbook.template(client_a))).json
+    url = f"/api/bianca/assessments/{bia['id']}"
+    response = client_a.put(url, json={"bcm_coordinator_phone_2": "0813-1111-2222"})
+    assert response.status_code == 200, response.json
+    assert client_a.get(url).json["bcm_coordinator_phone_2"] == "0813-1111-2222"
+
+
+def test_a_bia_can_have_more_functions_than_the_excel_template(client_a):
+    from app.models.bianca import constants as consts
+
+    bia = workbook.upload(client_a, workbook.fill(workbook.template(client_a))).json
+    url = f"/api/bianca/assessments/{bia['id']}"
+    many = [{"name": f"Function {i + 1}"} for i in range(consts.MAX_FUNCTIONS + 5)]
+    response = client_a.put(url, json={"functions": many})
+    assert response.status_code == 200, response.json
+    assert len(response.json["functions"]) == consts.MAX_FUNCTIONS + 5
+
+
+def test_the_org_structure_is_attached_replaced_downloaded_and_removed(client_a):
+    import io
+
+    bia = workbook.upload(client_a, workbook.fill(workbook.template(client_a))).json
+    url = f"/api/bianca/assessments/{bia['id']}/org-structure"
+    assert any(
+        "organisation structure" in w
+        for w in client_a.get(f"/api/bianca/assessments/{bia['id']}").json["warnings"]
+    )
+    bad = client_a.post(url, data={"file": (io.BytesIO(b"hello"), "org.pdf")})
+    assert bad.status_code == 422
+    pdf = b"%PDF-1.4 org chart"
+    body = client_a.post(url, data={"file": (io.BytesIO(pdf), "C:\\\\x\\\\Org Chart.pdf")}).json
+    assert body["org_structure"]["filename"] == "Org Chart.pdf"
+    assert body["org_structure"]["content_type"] == "application/pdf"
+    assert not any("organisation structure" in w for w in body["warnings"])
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 10
+    body = client_a.post(url, data={"file": (io.BytesIO(png), "org.png")}).json
+    assert body["org_structure"]["filename"] == "org.png"  # replaced, one kept
+    got = client_a.get(url)
+    assert got.status_code == 200 and got.data == png
+    assert got.headers["X-Content-Type-Options"] == "nosniff"
+    assert client_a.delete(url).json["org_structure"] is None
+    assert client_a.get(url).status_code == 404

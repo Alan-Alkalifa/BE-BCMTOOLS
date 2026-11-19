@@ -366,8 +366,9 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     data["personnel_counts"] = staff_counts(bia)
     data["personnel_notes"] = bia.personnel_notes or {"staff_others": bia.staff_others_note}
     data["signoff_users"] = bia.signoff_users or {}
-    from . import approval
+    from . import approval, attachments
 
+    data["org_structure"] = attachments.attachment_dict(bia, attachments.org_structure(bia))
     data["signoffs"] = approval.signoff_rows(bia)
     data["can_decide"] = approval.can_decide(bia, user)
     data["main_location"] = _location(bia.main_location)

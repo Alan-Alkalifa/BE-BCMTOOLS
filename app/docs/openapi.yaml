@@ -7766,6 +7766,73 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/org-structure:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [BIANCA]
+      summary: Download the Group's organisation structure of a BIA
+      description: |
+        The file attached on the RA Questionnaire (the workbook asks for the Group's current
+        organisation structure). Anyone who can open the BIA. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The file, as uploaded.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [BIANCA]
+      summary: Attach the Group's organisation structure to a draft
+      description: |
+        Multipart `file`: PDF, PNG, JPG, PowerPoint, Word, Excel or Visio (.vsdx), 10 MB at most,
+        checked by its content. Replaces the one the BIA had. Only the BCM Coordinator of a
+        draft. Returns the BIA. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: The BIA, with `org_structure`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [BIANCA]
+      summary: Remove the organisation structure from a draft
+      description: Only the BCM Coordinator of a draft. Returns the BIA. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The BIA, without `org_structure`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/bianca/assessments/{bia_id}/approve:
     post:
       tags: [BIANCA]

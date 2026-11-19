@@ -149,6 +149,7 @@ class AssessmentIn(Schema):
     bcm_coordinator: Name | None = None
     bcm_coordinator_nik: Medium | None = None
     bcm_coordinator_phone: Medium | None = None
+    bcm_coordinator_phone_2: Medium | None = None
     bcm_coordinator_email: Medium | None = None
     bcm_alternate: Name | None = None
     bcm_alternate_nik: Medium | None = None
@@ -172,7 +173,9 @@ class AssessmentIn(Schema):
     justification_customer: Long | None = None
     justification_rto: Long | None = None
     justification_dependency: Long | None = None
-    functions: list[FunctionIn] | None = Field(default=None, max_length=c.MAX_FUNCTIONS)
+    # As many functions as the Group has (the Excel template has rows for 30); the bound only
+    # keeps a request to a sane size.
+    functions: list[FunctionIn] | None = Field(default=None, max_length=c.MAX_FUNCTIONS_WEB)
 
     @field_validator("bcm_coordinator_email", "bcm_alternate_email")
     @classmethod

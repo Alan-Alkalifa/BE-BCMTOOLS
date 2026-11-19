@@ -456,9 +456,7 @@ def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
             return False
 
     if filters.reason:
-        reasons = {
-            r.get("reason") for r in (row["approved"], row["open"]) if r and r.get("reason")
-        }
+        reasons = {r.get("reason") for r in (row["approved"], row["open"]) if r and r.get("reason")}
         if filters.reason not in reasons:
             return False
 
@@ -579,9 +577,7 @@ def _build_bottlenecks(filters: Filters, allowed_group_ids: set[int]) -> list[di
         total_days = max(0, working_days_between(sub_dt, now))
         reminders = signoff.reminders_sent if signoff else 0
         escalated_at = (
-            signoff.escalated_at.date().isoformat()
-            if signoff and signoff.escalated_at
-            else None
+            signoff.escalated_at.date().isoformat() if signoff and signoff.escalated_at else None
         )
         if escalated_at or wait_days >= escalation_days:
             level = "escalated"
@@ -593,11 +589,7 @@ def _build_bottlenecks(filters: Filters, allowed_group_ids: set[int]) -> list[di
         bia_cfg = config.load(bia)
         signer_name = signoff.name if signoff and signoff.name else None
         step_title = _step_title(pending_role, bia_cfg) or pending_role
-        signer_title = (
-            signoff.designation
-            if signoff and signoff.designation
-            else step_title
-        )
+        signer_title = signoff.designation if signoff and signoff.designation else step_title
         items.append(
             {
                 "id": bia.id,
@@ -693,9 +685,7 @@ def overview(filters: Filters) -> dict:
             "returned": need_revision + in_revision,
             "in_signoff": in_signoff,
             "overdue_renewals": sum(1 for r in rows if r["bucket"] == "overdue"),
-            "due_in_90_days": sum(
-                1 for r in rows if r["bucket"] in ("due_30", "due_90")
-            ),
+            "due_in_90_days": sum(1 for r in rows if r["bucket"] in ("due_30", "due_90")),
             "business_critical": by_category_map["Business Critical"],
             "stuck_approvals": stuck,
         },
@@ -703,9 +693,7 @@ def overview(filters: Filters) -> dict:
             {"category": cat, "groups": by_category_map[cat]}
             for cat in ("Business Critical", "Important", "Others", "none")
         ],
-        "approved_per_month": [
-            {"month": k, "assessments": month_counts[k]} for k in months
-        ],
+        "approved_per_month": [{"month": k, "assessments": month_counts[k]} for k in months],
     }
 
 
@@ -774,18 +762,14 @@ def group_history(group_id: int, filters: Filters, page: int = 1, per_page: int 
 
 def bottlenecks(filters: Filters, page: int = 1, per_page: int = 20) -> dict:
     all_rows = _load_group_rows(filters)
-    allowed_ids = {
-        r["group"]["id"] for r in all_rows if _matches(r, filters, renewals_only=True)
-    }
+    allowed_ids = {r["group"]["id"] for r in all_rows if _matches(r, filters, renewals_only=True)}
     items = _build_bottlenecks(filters, allowed_ids)
     return _paginate(items, page, per_page)
 
 
 def step_averages(filters: Filters) -> dict:
     all_rows = _load_group_rows(filters)
-    allowed_ids = {
-        r["group"]["id"] for r in all_rows if _matches(r, filters, renewals_only=True)
-    }
+    allowed_ids = {r["group"]["id"] for r in all_rows if _matches(r, filters, renewals_only=True)}
     b_rows = _build_bottlenecks(filters, allowed_ids)
     by_role: dict[str, list[int]] = defaultdict(list)
     for b in b_rows:
@@ -877,6 +861,7 @@ def generate_renewals(source_ids: list[int], actor: User) -> dict:
             bcm_coordinator=actor.display_name or src.bcm_coordinator,
             bcm_coordinator_nik=actor.employee_id or src.bcm_coordinator_nik,
             bcm_coordinator_phone=src.bcm_coordinator_phone,
+            bcm_coordinator_phone_2=src.bcm_coordinator_phone_2,
             bcm_coordinator_email=actor.email or src.bcm_coordinator_email,
             bcm_alternate=src.bcm_alternate,
             bcm_alternate_nik=src.bcm_alternate_nik,
@@ -1046,9 +1031,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 if (it.application_name or "").strip().upper() != "NA"
                 else calc.Daat(None, [])
             )
-            daat_hours = (
-                daat_res.hours if daat_res.hours is not None else it.daat_hours
-            )
+            daat_hours = daat_res.hours if daat_res.hours is not None else it.daat_hours
             it_deps.append(
                 {
                     "app_code": app_code,
@@ -1146,15 +1129,9 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 "label": SIGNOFF_LABELS.get(role, role),
                 "title": step_title,
                 "signer_name": (s.name if s and s.name else default_name) or "—",
-                "signer_title": (
-                    s.designation
-                    if s and s.designation
-                    else step_title
-                ),
+                "signer_title": (s.designation if s and s.designation else step_title),
                 "status": status,
-                "signed_at": (
-                    s.decided_at.isoformat() + "Z" if s and s.decided_at else None
-                ),
+                "signed_at": (s.decided_at.isoformat() + "Z" if s and s.decided_at else None),
                 "decision_note": s.decision_note if s else None,
             }
         )
@@ -1350,9 +1327,7 @@ def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
     thin_side = Side(style="thin", color="E2E8F0")
     header_side = Side(style="thin", color="5C0006")
     cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
-    header_border = Border(
-        left=header_side, right=header_side, top=header_side, bottom=header_side
-    )
+    header_border = Border(left=header_side, right=header_side, top=header_side, bottom=header_side)
     header_fill = PatternFill("solid", fgColor="790008")
     header_font = Font(bold=True, color="FFFFFF")
     zebra_fill = PatternFill("solid", fgColor="F8FAFC")

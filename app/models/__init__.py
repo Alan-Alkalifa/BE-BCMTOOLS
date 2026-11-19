@@ -9,6 +9,7 @@ from .auth.user import User
 from .bianca import (
     BiancaApprovalEvent,
     BiancaAssessment,
+    BiancaAttachment,
     BiancaConfigVersion,
     BiancaDependency,
     BiancaFunction,
@@ -81,6 +82,7 @@ __all__ = [
     "Application",
     "BiancaApprovalEvent",
     "BiancaAssessment",
+    "BiancaAttachment",
     "BiancaDependency",
     "BiancaFunction",
     "BiancaItDependency",
