@@ -97,6 +97,102 @@ def _filters(directorate_scope: bool = False) -> monitoring.Filters:
     )
 
 
+def _ref_of(key: str, field: str = "ref_no"):
+    return lambda row: ((row.get(key) or {}).get(field)) if isinstance(row.get(key), dict) else None
+
+
+def _sort_key(value):
+    if value is None or value == "":
+        return (1, 0, "")
+    if isinstance(value, bool):
+        return (0, 0, int(value))
+    if isinstance(value, (int, float)):
+        return (0, 0, value)
+    return (0, 1, str(value).lower())
+
+
+def _sorted(rows: list, keys: dict):
+    """Sort rows by `?sort=<column>&dir=asc|desc`; unknown columns keep the service order.
+    Empty values always come last, whichever way the column runs."""
+    name = request.args.get("sort")
+    getter = keys.get(name) if name else None
+    if getter is None:
+        return rows
+    descending = request.args.get("dir") == "desc"
+    filled = [row for row in rows if _sort_key(getter(row))[0] == 0]
+    empty = [row for row in rows if _sort_key(getter(row))[0] == 1]
+    filled.sort(key=lambda row: _sort_key(getter(row)), reverse=descending)
+    return filled + empty
+
+
+def _field(name: str):
+    return lambda row: row.get(name)
+
+
+RENEWAL_SORT = {
+    "application_name": _field("application_name"),
+    "application_code": _field("application_code"),
+    "directorate": _field("directorate"),
+    "sub_directorate": _field("sub_directorate"),
+    "department": _field("department"),
+    "category": _field("category"),
+    "last_final": _ref_of("last_final"),
+    "last_final_date": _ref_of("last_final", "finalised_at"),
+    "renewal_date": _field("renewal_date"),
+    "days_left": _field("days_left"),
+    "assessor": _field("assessor"),
+    "contributor": _field("contributor"),
+    "renewal_status": _field("renewal_status"),
+    "renewal_ref": _ref_of("renewal"),
+    "renewal_step": _ref_of("renewal", "pending_step"),
+}
+REGISTER_SORT = {
+    "application_name": _field("application_name"),
+    "application_code": _field("application_code"),
+    "directorate": _field("directorate"),
+    "sub_directorate": _field("sub_directorate"),
+    "department": _field("department"),
+    "category": _field("category"),
+    "latest_final": _ref_of("latest_final"),
+    "latest_final_date": _ref_of("latest_final", "finalised_at"),
+    "renewal_date": _field("renewal_date"),
+    "status": lambda row: (row.get("open") or {}).get("status") or row.get("latest_status"),
+    "current_step": _ref_of("open", "pending_step"),
+    "assessor": _field("assessor"),
+    "contributor": _field("contributor"),
+    "it_support": _field("it_support"),
+    "scca_count": _field("scca_count"),
+}
+BOTTLENECK_SORT = {
+    "application_name": _field("application_name"),
+    "ref_no": _field("ref_no"),
+    "department": _field("department"),
+    "category": _field("category"),
+    "reason": _field("reason"),
+    "step_title": _field("step_title"),
+    "approver": _field("approver"),
+    "waiting_since": _field("waiting_since"),
+    "working_days_waiting": _field("working_days_waiting"),
+    "level": lambda row: {"ok": 0, "reminder": 1, "escalated": 2}.get(row.get("level")),
+    "reminders_sent": _field("reminders_sent"),
+    "escalated_at": _field("escalated_at"),
+    "submitted_at": _field("submitted_at"),
+    "working_days_in_approval": _field("working_days_in_approval"),
+}
+INBOX_SORT = {
+    "application_name": _field("application_name"),
+    "waiting_since": _field("waiting_since"),
+    "ref_no": _field("ref_no"),
+    "category": _field("category"),
+    "step_title": _field("step_title"),
+    "submitted_at": _field("submitted_at"),
+    "submitted_by": _field("submitted_by"),
+    "level": BOTTLENECK_SORT["level"],
+    "working_days_waiting": _field("working_days_waiting"),
+    "reminders_sent": _field("reminders_sent"),
+}
+
+
 def _page(rows: list, default: int = PAGE_SIZE):
     page = max(request.args.get("page", 1, type=int), 1)
     per_page = min(max(request.args.get("per_page", default, type=int), 1), 100)
@@ -174,7 +270,7 @@ def scca_monitoring_renewals():
     bucket = request.args.get("bucket")
     if bucket in buckets:
         rows = [row for row in rows if row["bucket"] == bucket]
-    page = _page(rows)
+    page = _page(_sorted(rows, RENEWAL_SORT))
     _mark_generate(page["items"])
     return jsonify(**page, counts=counts, contributor_levels=scope.contributor_levels())
 
@@ -260,7 +356,7 @@ def scca_monitoring_application_sccas_export():
 @api_bp.get("/scca/monitoring/register")
 @require_permission("scca.access")
 def scca_monitoring_register():
-    return jsonify(**_page(monitoring.register(_filters())))
+    return jsonify(**_page(_sorted(monitoring.register(_filters()), REGISTER_SORT)))
 
 
 @api_bp.get("/scca/monitoring/bottlenecks")
@@ -268,7 +364,8 @@ def scca_monitoring_register():
 def scca_monitoring_bottlenecks():
     filters = _filters()
     return jsonify(
-        **_page(monitoring.bottlenecks(filters)), step_averages=monitoring.step_averages(filters)
+        **_page(_sorted(monitoring.bottlenecks(filters), BOTTLENECK_SORT)),
+        step_averages=monitoring.step_averages(filters),
     )
 
 
@@ -327,7 +424,7 @@ def scca_renew_assessment(assessment_id: int):
 @api_bp.get("/scca/approvals/inbox")
 @require_permission("scca.access")
 def scca_approvals_inbox():
-    return jsonify(**_page(approvals.inbox(current_user())))
+    return jsonify(**_page(_sorted(approvals.inbox(current_user()), INBOX_SORT)))
 
 
 @api_bp.get("/scca/approvals/upcoming")
@@ -365,7 +462,7 @@ def scca_approvals_board():
         request.args.get("approver_id", type=int),
         level if level in approvals.WAIT_LEVELS else None,
     )
-    return jsonify(**_page(rows))
+    return jsonify(**_page(_sorted(rows, BOTTLENECK_SORT)))
 
 
 def _in_approval(assessment_id: int) -> SccaAssessment:
