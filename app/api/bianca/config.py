@@ -1,12 +1,14 @@
 """BIA parameter and approval-template administration."""
 
-from flask import jsonify, request
+import io
+
+from flask import jsonify, request, send_file
 
 from ...auth import current_user, require_permission
 from ...extensions import db
 from ...models import BiancaConfigVersion
 from ...schemas.bianca.config import ConfigUpdate, RevisionIn
-from ...services.bianca import config
+from ...services.bianca import config, config_export
 from .. import api_bp
 
 
@@ -29,6 +31,19 @@ def bianca_config_start():
 @require_permission("bianca.config.view")
 def bianca_config_get(version_id):
     return jsonify(config.view(config.get(version_id)))
+
+
+@api_bp.get("/admin/bianca-config/versions/<int:version_id>/personnel.xlsx")
+@require_permission("bianca.config.view")
+def bianca_config_personnel_export(version_id):
+    row = config.get(version_id)
+    return send_file(
+        io.BytesIO(config_export.personnel(row)),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"BIA_Personnel_Levels_{row.code}.xlsx",
+        max_age=0,
+    )
 
 
 @api_bp.put("/admin/bianca-config/versions/<int:version_id>")

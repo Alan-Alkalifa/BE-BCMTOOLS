@@ -12,6 +12,7 @@ from app.extensions import db
 from app.models import Permission, Role
 from app.services.bianca import config, imports, layout, template
 from app.services.bianca.defaults import default_payload
+from app.services.bianca.reference import item_identity
 from tests.conftest import ALAN, RINA, make_user, sign_in
 
 BASE = "/api/admin/bianca-config/versions"
@@ -190,13 +191,15 @@ def test_structured_lists_round_trip_and_project_active_choices(admin):
     version = draft(client)
     items = version["list_items"]["frequencies"]
     daily = next(item for item in items if item["code"] == "Daily")
-    assert daily == {"code": "Daily", "label": "Daily", "text": None, "active": True}
+    assert daily == {"code": "Daily", "label": "Daily", "text": None, "active": True,
+                     **item_identity("frequencies", "Daily")}
 
     items = [
         {"code": "Weekly", "label": "Every week", "text": "Once per week", "active": True},
         {**daily, "active": False},
         {"code": "Monthly", "label": "Monthly", "text": None, "active": True},
     ]
+    items = [{**item, **item_identity("frequencies", item["code"])} for item in items]
     payload = {**version["payload"], "frequencies": ["Weekly", "Monthly"]}
     response = client.put(
         f"{BASE}/{version['id']}",
@@ -211,13 +214,13 @@ def test_structured_lists_round_trip_and_project_active_choices(admin):
     saved = client.get(f"{BASE}/{version['id']}").json
     assert saved["list_items"]["frequencies"] == items
     assert saved["payload"]["frequencies"] == ["Weekly", "Monthly"]
-    assert saved["changes"] == [
-        {
-            "part": "frequencies",
-            "before": version["list_items"]["frequencies"],
-            "after": items,
-        }
-    ]
+    changes = [item for item in saved["changes"] if item["part"] == "frequencies"]
+    weekly = [item for item in changes if item["path"][:2] == ["frequencies", "Weekly"]]
+    assert {item["path"][-1] for item in weekly} == {"label", "text", "@order"}
+    assert all(len(item["path"]) >= 2 for item in changes)
+    assert next(item for item in changes if item["path"] == ["frequencies", "Daily", "active"])[
+        "current_value"
+    ] is False
     assert (
         client.get("/api/bianca/lookups").json["list_items"]["frequencies"]
         == version["list_items"]["frequencies"]
@@ -253,6 +256,84 @@ def test_structured_lists_reject_invalid_changes(admin, issue):
             "list_items": {key: items},
         },
     )
+    assert response.status_code == 422, response.json
+    assert config.get(version["id"]).revision == version["revision"]
+
+
+def test_completed_workbook_references_and_stable_typed_ids(admin):
+    client, _ = admin
+    active = config.active_version()
+    original = deepcopy(active.payload)
+    version = client.get(f"{BASE}/{active.id}").json
+    for key in ("generic_values", "downstream_capacity", "expected_support_capacity"):
+        assert {"NA", "SLA"} <= set(version["payload"][key])
+    assert len(version["payload"]["financial_bands"]) == 5
+    assert {x["score"] for x in version["payload"]["impact_matrix"]} == {1, 2, 3}
+    assert version["list_items"]["yes_no"][0]["id"] == "1"
+    assert version["list_items"]["yes_no"][1]["id"] == "0"
+    assert version["list_items"]["yes_no"][0]["value"] == "Yes"
+    assert version["list_items"]["yes_no"][0]["data_type"] == "string"
+    assert active.payload == original
+    new = draft(client)
+    assert new["payload"]["guides"]["attestation"] == original["guides"]["attestation"]
+    assert new["changes"] == []
+    assert "it_dependency" in new["payload"]["guides"]
+
+
+def test_editing_recovery_does_not_change_other_guides_or_attestation(admin):
+    client, _ = admin
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    original = payload["guides"]["recovery"]
+    payload["guides"]["recovery"] += " tes tes"
+    response = save(client, version, payload)
+    assert response.status_code == 200, response.json
+    changes = response.json["changes"]
+    assert len(changes) == 1
+    assert changes[0]["path"] == ["guides", "recovery"]
+    assert changes[0]["previous_value"] == original
+    assert changes[0]["current_value"] == original + " tes tes"
+    assert response.json["payload"]["guides"]["attestation"] == version["payload"]["guides"][
+        "attestation"
+    ]
+
+
+def test_personnel_export_is_styled_versioned_and_permission_checked(admin):
+    client, _ = admin
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    payload["staff_grades"][0]["label"] = "=1+1"
+    payload["staff_grades"][1]["active"] = False
+    saved = save(client, version, payload).json
+    url = f"{BASE}/{saved['id']}/personnel.xlsx"
+    response = client.get(url)
+    assert response.status_code == 200
+    assert saved["code"] in response.headers["Content-Disposition"]
+    wb = openpyxl.load_workbook(io.BytesIO(response.data))
+    ws = wb["Personnel levels"]
+    assert ws["C6"].value == "=1+1" and ws["C6"].data_type == "s"
+    assert ws["D6"].value == 1 and ws["E6"].value == 3
+    assert ws["G7"].value == "Inactive"
+    assert ws.freeze_panes == "D6" and ws.auto_filter.ref == "A5:H10"
+    assert ws.page_setup.orientation == "landscape"
+    assert ws["A5"].font.bold and ws["A5"].fill.fgColor.rgb.endswith("B0170F")
+    assert config.get(saved["id"]).revision == saved["revision"]
+    assert client.get(f"{BASE}/99999/personnel.xlsx").status_code == 404
+    sign_in(client, RINA)
+    assert client.get(url).status_code == 403
+
+
+@pytest.mark.parametrize("issue", ["wrong_id", "wrong_value", "missing_score"])
+def test_reference_metadata_cannot_change_choice_meaning(admin, issue):
+    client, _ = admin
+    version = draft(client)
+    body = {"name": version["name"], "revision": version["revision"],
+            "payload": deepcopy(version["payload"]), "list_items": deepcopy(version["list_items"])}
+    if issue == "missing_score":
+        body["payload"]["impact_matrix"][0]["score"] = 1
+    else:
+        body["list_items"]["yes_no"][0]["id" if issue == "wrong_id" else "value"] = "wrong"
+    response = client.put(f"{BASE}/{version['id']}", json=body)
     assert response.status_code == 422, response.json
     assert config.get(version["id"]).revision == version["revision"]
 

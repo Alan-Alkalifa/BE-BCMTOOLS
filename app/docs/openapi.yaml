@@ -149,6 +149,7 @@ paths:
                 name: { type: string, minLength: 1, maxLength: 255 }
                 notes: { type: string, nullable: true, maxLength: 20000 }
                 payload: { $ref: "#/components/schemas/BiancaConfigPayload" }
+                list_items: { $ref: "#/components/schemas/BiancaConfigLists" }
       responses: *biancaConfigResponses
     delete:
       tags: [BIANCA]
@@ -170,6 +171,22 @@ paths:
         "204": { description: Draft discarded. }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/admin/bianca-config/versions/{version_id}/personnel.xlsx:
+    get:
+      tags: [BIANCA]
+      summary: Export saved personnel levels for a configuration version
+      description: Needs bianca.config.view. Includes inactive categories, order and U ranges.
+      security: [{ sessionCookie: [] }]
+      parameters: [*biancaVersionId]
+      responses:
+        "200":
+          description: Formatted personnel workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/admin/bianca-config/versions/{version_id}/request-publish:
     post:
@@ -7965,6 +7982,22 @@ components:
 
 
   schemas:
+    BiancaConfigLists:
+      type: object
+      description: Choice metadata keyed by list name. ID is stable per code within a list. Value equals code; these choices are stored as strings. Workbook Yes/No IDs are 1/0. Omit derived ID/value on new or changed codes.
+      additionalProperties:
+        type: array
+        items:
+          type: object
+          required: [code, label]
+          properties:
+            id: { type: string, nullable: true }
+            code: { type: string }
+            value: { type: string, nullable: true }
+            data_type: { type: string, enum: [string] }
+            label: { type: string }
+            text: { type: string, nullable: true }
+            active: { type: boolean }
     BiancaConfigVersion:
       type: object
       properties:
@@ -7978,15 +8011,39 @@ components:
         requested_at: { type: string, format: date-time, nullable: true }
         published_at: { type: string, format: date-time, nullable: true }
         used_by: { type: integer }
+        previous_version: { type: string, nullable: true }
+        current_version: { type: string }
+        list_items: { $ref: "#/components/schemas/BiancaConfigLists" }
+        reference_guides: { type: object, additionalProperties: { type: string } }
+        reference_lists:
+          type: object
+          description: Read-only projections of expected_mtd and scores with workbook IDs, typed values and active/reference-only status. Edit their source parameters in payload.
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              properties:
+                id: { type: string }
+                value: { oneOf: [{ type: string }, { type: integer }] }
+                data_type: { type: string, enum: [string, integer] }
+                active: { type: boolean }
+                detail: { type: string }
         payload: { $ref: "#/components/schemas/BiancaConfigPayload" }
         changes:
           type: array
+          description: Net field-level differences from the source version. Only changed fields are returned. Arrays match items by code, value or score; @order identifies an explicit order change. An added or removed row carries only that row's snapshot.
           items:
             type: object
             properties:
               part: { type: string }
+              path: { type: array, items: { type: string }, example: [guides, recovery] }
+              change: { type: string, enum: [added, removed, changed] }
               before: { nullable: true }
               after: { nullable: true }
+              previous_version: { type: string, nullable: true }
+              previous_value: { nullable: true }
+              current_version: { type: string }
+              current_value: { nullable: true }
     BiancaConfigPayload:
       type: object
       description: Complete versioned configuration. Lists are nonempty and unique. Grade ranges cannot overlap; default/fixed signers must be active BIANCA users. Thresholds are parameters, not executable expressions.
@@ -8006,6 +8063,29 @@ components:
         dependency_mtd: { type: array, items: { type: string } }
         percentages: { type: array, items: { type: string } }
         upstream_capacity: { type: array, items: { type: string } }
+        downstream_capacity: { type: array, items: { type: string } }
+        expected_support_capacity: { type: array, items: { type: string } }
+        generic_values: { type: array, items: { type: string } }
+        financial_bands:
+          type: array
+          minItems: 5
+          maxItems: 5
+          items:
+            type: object
+            properties:
+              code: { type: string, enum: [very_high, high, medium, low, very_low] }
+              label: { type: string }
+              description: { type: string, maxLength: 2000 }
+        impact_matrix:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: object
+            properties:
+              score: { type: integer, minimum: 1, maximum: 3 }
+              regulatory: { type: string, maxLength: 2000 }
+              customer: { type: string, maxLength: 2000 }
         yes_no: { type: array, items: { type: string, enum: [Yes, No] } }
         system_usage: { type: array, items: { type: string } }
         alt_site_strategies: { type: array, items: { type: string } }
