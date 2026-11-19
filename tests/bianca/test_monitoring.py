@@ -461,4 +461,62 @@ def test_seed_demo_all_groups_gives_every_group_a_bia(app, client, monitoring_se
     assert demo.reset() == 1
 
 
+def test_suggested_mtd_trigger_rules():
+    from app.services.bianca import calculator as calc
+    from app.services.bianca.config import Configuration
+    from app.services.bianca.defaults import default_payload
+
+    # Financial loss triggers first at Day 2 (index 2 -> '2 days')
+    res = calc.suggested_mtd_trigger(
+        [1e9, 2e9, 5e9, 6e9, 7e9, 8e9, 9e9, 10e9],
+        [1, 1, 2, 2, 2, 2, 2, 2],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+    )
+    assert res["period_index"] == 2
+    assert res["suggested_mtd"] == "2 days"
+    assert res["triggers"] == ["loss"]
+
+    # Multiple triggers at Day 1 (index 1 -> '1 day')
+    res2 = calc.suggested_mtd_trigger(
+        [1e9, 5e9, 6e9, 6e9, 6e9, 6e9, 6e9, 6e9],
+        [1, 3, 3, 3, 3, 3, 3, 3],
+        [1, 3, 3, 3, 3, 3, 3, 3],
+    )
+    assert res2["period_index"] == 1
+    assert res2["suggested_mtd"] == "1 day"
+    assert res2["triggers"] == ["loss", "regulatory", "customer"]
+
+    # Fallback when nothing exceeds threshold
+    res3 = calc.suggested_mtd_trigger([0] * 8, [1] * 8, [1] * 8)
+    assert res3["period_index"] == 7
+    assert res3["suggested_mtd"] == "4 weeks"
+    assert res3["triggers"] == []
+
+    # Respects custom parameterized cfg threshold
+    payload = default_payload()
+    payload["loss_alert_idr"] = 1_000_000_000
+    custom_cfg = Configuration(payload, code="V9")
+    res4 = calc.suggested_mtd_trigger([2e9] + [2e9] * 7, [1] * 8, [1] * 8, custom_cfg)
+    assert res4["period_index"] == 0
+    assert res4["suggested_mtd"] == "4 hours"
+    assert res4["triggers"] == ["loss"]
+
+
+def test_monitoring_detail_exposes_triggers_mtd_check_and_guides(client, monitoring_setup):
+    res = client.get(f"/api/bianca/monitoring/assessments/{monitoring_setup['final_id']}")
+    assert res.status_code == 200
+    body = res.json
+    assert "guides" in body
+    assert body["guides"].get("suggested_mtd")
+    assert body["guides"].get("recovery")
+    assert body["guides"].get("attestation")
+    fn = body["functions"][0]
+    assert "computed_suggested_mtd" in fn
+    assert "suggested_trigger_index" in fn
+    assert "suggested_triggers" in fn
+    assert "suggested_mtd_matches" in fn
+    assert "expected_within_suggested" in fn
+
+
+
 

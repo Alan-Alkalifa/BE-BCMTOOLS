@@ -106,6 +106,55 @@ def mtd_within_suggested(expected_mtd, suggested_mtd, cfg=None) -> bool | None:
     return expected <= suggested
 
 
+def suggested_mtd_trigger(
+    losses: list[float | None] | None,
+    regulatory_scores: list[int | None] | None,
+    customer_scores: list[int | None] | None,
+    cfg=None,
+) -> dict:
+    """Part 1 rule: first period exceeding LOSS_ALERT_IDR or reaching SCORE_ALERT.
+
+    Falls back to the last configured Suggested MTD (e.g. '4 weeks') when no period qualifies.
+    """
+    conf = cfg or c
+    periods = list(conf.PERIODS)
+    suggested_list = list(conf.SUGGESTED_MTD)
+    loss_limit = float(conf.LOSS_ALERT_IDR)
+    score_limit = int(conf.SCORE_ALERT)
+    losses = losses or []
+    regulatory_scores = regulatory_scores or []
+    customer_scores = customer_scores or []
+
+    for idx, period in enumerate(periods):
+        reasons: list[str] = []
+        loss_val = losses[idx] if idx < len(losses) else None
+        reg_val = regulatory_scores[idx] if idx < len(regulatory_scores) else None
+        cust_val = customer_scores[idx] if idx < len(customer_scores) else None
+        if loss_val is not None and float(loss_val) > loss_limit:
+            reasons.append("loss")
+        if reg_val is not None and int(reg_val) >= score_limit:
+            reasons.append("regulatory")
+        if cust_val is not None and int(cust_val) >= score_limit:
+            reasons.append("customer")
+        if reasons:
+            return {
+                "period_index": idx,
+                "period": period,
+                "suggested_mtd": suggested_list[idx] if idx < len(suggested_list) else period,
+                "triggers": reasons,
+            }
+
+    fallback_idx = len(periods) - 1 if periods else None
+    fallback_period = periods[-1] if periods else None
+    fallback_mtd = suggested_list[-1] if suggested_list else fallback_period
+    return {
+        "period_index": fallback_idx,
+        "period": fallback_period,
+        "suggested_mtd": fallback_mtd,
+        "triggers": [],
+    }
+
+
 # --- RTO and RPO as the application master holds them -------------------------------------
 
 

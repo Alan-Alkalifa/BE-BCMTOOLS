@@ -33,6 +33,7 @@ from ..scca.workdays import local_today, now_utc, working_days_between
 from . import assessments, config
 from . import calculator as calc
 from . import settings as bianca_settings
+from .reference import ATTESTATION
 
 RENEWAL_HORIZON_DAYS = 90
 REMINDER_DAYS = 3
@@ -1092,12 +1093,30 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                     }
                 )
 
+        reg_list = list(fn.regulatory_scores or [1] * len(cfg.PERIODS))
+        cust_list = list(fn.customer_scores or [1] * len(cfg.PERIODS))
+        trigger = calc.suggested_mtd_trigger(losses, reg_list, cust_list, cfg)
+        stored_mtd_h = calc.mtd_hours(fn.suggested_mtd, cfg)
+        computed_mtd_h = calc.mtd_hours(trigger["suggested_mtd"], cfg)
+        suggested_matches = (
+            None
+            if (stored_mtd_h is None or computed_mtd_h is None)
+            else stored_mtd_h == computed_mtd_h
+        )
         fn_items.append(
             {
                 "seq_no": fn.seq,
                 "name": fn.name,
                 "suggested_mtd": fn.suggested_mtd or "—",
                 "expected_mtd": fn.expected_mtd or "—",
+                "computed_suggested_mtd": trigger["suggested_mtd"],
+                "suggested_trigger_index": trigger["period_index"],
+                "suggested_trigger_period": trigger["period"],
+                "suggested_triggers": trigger["triggers"],
+                "suggested_mtd_matches": suggested_matches,
+                "expected_within_suggested": calc.mtd_within_suggested(
+                    fn.expected_mtd, fn.suggested_mtd, cfg
+                ),
                 "category": fn.category or "Others",
                 "planned_capacity": fn.planned_capacity or "100%",
                 "fin_loss_4h": float(losses[0] or 0) if len(losses) > 0 else 0,
@@ -1105,8 +1124,8 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 "fin_loss_w1": float(losses[4] or 0) if len(losses) > 4 else 0,
                 "fin_loss_w4": float(losses[7] or 0) if len(losses) > 7 else 0,
                 "losses": [float(v or 0) for v in losses],
-                "regulatory_scores": list(fn.regulatory_scores or [1] * len(cfg.PERIODS)),
-                "customer_scores": list(fn.customer_scores or [1] * len(cfg.PERIODS)),
+                "regulatory_scores": reg_list,
+                "customer_scores": cust_list,
                 "reg_score_max": max(reg_scores) if reg_scores else 1,
                 "cust_score_max": max(cust_scores) if cust_scores else 1,
                 "total_staff": fn.total_staff or 0,
@@ -1211,6 +1230,10 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             "score_alert": int(cfg.SCORE_ALERT),
             "financial_bands": list(cfg.payload.get("financial_bands") or []),
             "impact_matrix": list(cfg.payload.get("impact_matrix") or []),
+        },
+        "guides": {
+            "attestation": ATTESTATION,
+            **dict(cfg.payload.get("guides") or {}),
         },
         "loss_totals": {
             "fin_loss_4h": loss_totals[0] if len(loss_totals) > 0 else 0,
