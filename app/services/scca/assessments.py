@@ -78,6 +78,28 @@ RECOVERY_COPY_FIELDS = (
 CATEGORY_RANK = {category: rank for rank, category in enumerate(reversed(CATEGORIES))}
 
 
+_RENEWED = aliased(SccaAssessment)
+LIST_SORT = {
+    "ref_no": SccaAssessment.ref_no,
+    "application_name": SccaAssessment.application_name,
+    "application_code": SccaAssessment.application_code,
+    "assessor": SccaAssessment.assessor,
+    "computed_category": SccaAssessment.computed_category,
+    "assessment_reason": SccaAssessment.assessment_reason,
+    "final_category": SccaAssessment.final_category,
+    "status": SccaAssessment.status,
+    "pending_role": SccaAssessment.pending_role,
+    "assessment_date": SccaAssessment.assessment_date,
+    "due_date": SccaAssessment.due_date,
+    "updated_at": SccaAssessment.updated_at,
+    "renews": (
+        db.select(_RENEWED.ref_no)
+        .where(_RENEWED.id == SccaAssessment.renewal_of_id)
+        .scalar_subquery()
+    ),
+}
+
+
 def list_assessments(
     q: str | None,
     category: str | None,
@@ -90,6 +112,8 @@ def list_assessments(
     mine: bool = False,
     needs_action: bool = False,
     reason: str | None = None,
+    sort: str | None = None,
+    direction: str = "desc",
 ):
     query = access.visible_to(db.select(SccaAssessment), user, roles or [])
     if reason:
@@ -136,7 +160,13 @@ def list_assessments(
         )
     if category:
         query = query.where(SccaAssessment.final_category == category)
-    query = query.order_by(SccaAssessment.updated_at.desc(), SccaAssessment.id.desc())
+    column = LIST_SORT.get(sort or "")
+    if column is not None:
+        ordered = column.desc() if direction == "desc" else column.asc()
+        # Empty values last, whichever way the column runs.
+        query = query.order_by(column.is_(None), ordered, SccaAssessment.id.desc())
+    else:
+        query = query.order_by(SccaAssessment.updated_at.desc(), SccaAssessment.id.desc())
     return db.paginate(query, page=page, per_page=per_page, max_per_page=100, error_out=False)
 
 
