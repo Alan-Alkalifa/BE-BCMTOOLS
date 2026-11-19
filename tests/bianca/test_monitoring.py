@@ -516,6 +516,16 @@ def test_monitoring_detail_exposes_triggers_mtd_check_and_guides(client, monitor
     assert "suggested_triggers" in fn
     assert "suggested_mtd_matches" in fn
     assert "expected_within_suggested" in fn
+    assert "prioritization_strategy" in fn
+    assert "outstanding_strategy" in fn
+    assert "equipment" in fn
+    assert "description" in fn
+    assert "considered_bc" in body["ra_questionnaire"]
+    if fn["it_dependencies"]:
+        assert "is_other" in fn["it_dependencies"][0]
+        assert "workaround_gap_required" in fn["it_dependencies"][0]
+    if fn["non_it_dependencies"]:
+        assert "alignment_warnings" in fn["non_it_dependencies"][0]
 
 
 

@@ -264,7 +264,7 @@ def workaround_gap_required(expected_mtd, rto, workaround, system_usage, cfg=Non
     return (
         rto_hours > mtd
         and _clean(workaround).lower() == "no"
-        and _clean(system_usage) == c.FULL_DEPENDENCY
+        and _clean(system_usage) == (cfg or c).FULL_DEPENDENCY
     )
 
 

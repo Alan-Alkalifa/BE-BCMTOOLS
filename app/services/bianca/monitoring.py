@@ -1042,9 +1042,10 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 if it.application and it.application.application_code
                 else f"APP-{idx:02d}"
             )
+            is_na = (it.application_name or "").strip().upper() == "NA"
             daat_res = (
                 calc.daat(fn.expected_mtd, it.rto, it.backlog_hours, cfg)
-                if (it.application_name or "").strip().upper() != "NA"
+                if not is_na
                 else calc.Daat(None, [])
             )
             daat_hours = (
@@ -1054,6 +1055,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 {
                     "app_code": app_code,
                     "app_name": it.application_name or "NA",
+                    "is_other": bool(it.is_other),
                     "rto": it.rto or "—",
                     "rpo": calc.normalize_rpo(it.rpo) or it.rpo or "—",
                     "workaround": it.workaround or "No",
@@ -1061,6 +1063,16 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                     "daat": _fmt_hours(daat_hours),
                     "daat_negative": daat_hours is not None and float(daat_hours) < 0,
                     "daat_warnings": daat_res.warnings,
+                    "rto_reaches_mtd": (
+                        calc.rto_reaches_mtd(fn.expected_mtd, it.rto, cfg) if not is_na else None
+                    ),
+                    "workaround_gap_required": (
+                        calc.workaround_gap_required(
+                            fn.expected_mtd, it.rto, it.workaround, it.system_usage, cfg
+                        )
+                        if not is_na
+                        else False
+                    ),
                     "system_usage": it.system_usage or "Full Dependency",
                     "critical_gap": it.gaps,
                 }
@@ -1078,6 +1090,9 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                         "sla": dep.up_sla or "—",
                         "is_outsourcing": dep.up_outsourced or "No",
                         "is_material": dep.up_material or "No",
+                        "alignment_warnings": calc.dependency_needs_justification(
+                            fn.planned_capacity, fn.expected_mtd, dep.up_capacity, dep.up_mtd, cfg
+                        ),
                     }
                 )
             if dep.down_name and dep.down_name.strip().upper() != "NA":
@@ -1090,6 +1105,13 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                         "sla": dep.down_sla or "—",
                         "is_outsourcing": dep.down_outsourced or "No",
                         "is_material": dep.down_material or "No",
+                        "alignment_warnings": calc.dependency_needs_justification(
+                            fn.planned_capacity,
+                            fn.expected_mtd,
+                            dep.down_capacity,
+                            dep.down_mtd,
+                            cfg,
+                        ),
                     }
                 )
 
@@ -1131,11 +1153,21 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 "total_staff": fn.total_staff or 0,
                 "required_staff": fn.staff_required or 0,
                 "recovery_level": fn.recovery_level or "100%",
+                "prioritization_strategy": fn.prioritization_strategy or "—",
+                "outstanding_strategy": fn.outstanding_strategy or "—",
                 "alt_site_strategy": fn.alt_site_strategy or "—",
                 "bcp_seats_current": fn.seats_current or 0,
                 "bcp_seats_required": fn.seats_required or 0,
+                "equipment": {
+                    "pc": fn.res_pc or 0,
+                    "phone": fn.res_phone or 0,
+                    "fax": fn.res_fax or 0,
+                    "copier": fn.res_copier or 0,
+                    "others": fn.res_others or None,
+                },
                 "vital_record": fn.vital_record or "—",
                 "vital_record_location": fn.vital_record_location or "—",
+                "description": fn.description or "—",
                 "frequency": fn.frequency or "—",
                 "critical_timing": fn.critical_timings or "—",
                 "critical_activity": fn.critical_activity or "—",
