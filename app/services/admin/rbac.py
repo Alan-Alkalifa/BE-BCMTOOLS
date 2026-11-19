@@ -50,6 +50,21 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "scca",
         "Bring signed SCCA workbooks into BCM Tools (Administration > SCCA migration)",
     ),
+    "bianca.access": ("bianca", "See the BIANCA menu and open the BIAs you take part in"),
+    "bianca.config.view": ("bianca", "Read BIA parameter and approval-template versions"),
+    "bianca.config.manage": ("bianca", "Edit draft BIA configurations and request publication"),
+    "bianca.config.publish": ("bianca", "Approve another person's BIA configuration publication"),
+    "bianca.create": ("bianca", "Create a new BIA (on the web or by uploading the Excel template)"),
+    "bianca.view_all": ("bianca", "Open and list every BIA"),
+    "bianca.report.download": ("bianca", "Download the Excel and PDF of a BIA"),
+    "bianca.monitor": (
+        "bianca",
+        "See BIANCA Monitoring: KPIs, the register of BIAs, bottlenecks and exports",
+    ),
+    "bianca.approval.manage": (
+        "bianca",
+        "Use the BCM approval board: nudge, reassign a step, approve on behalf",
+    ),
     "sites.access": (
         "sites",
         "See the Sites menu: the building pages, the building map, the guidebook, disasters and"
@@ -214,6 +229,27 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# BIANCA permissions of the default roles (the Administrator holds every permission). The
+# migration that adds BIANCA to an existing database grants the same.
+BIANCA_GRANTS: dict[str, tuple[str, ...]] = {
+    "bcm_admin": (
+        "bianca.access",
+        "bianca.create",
+        "bianca.view_all",
+        "bianca.report.download",
+        "bianca.monitor",
+        "bianca.approval.manage",
+    ),
+    "bcm_management": (
+        "bianca.access",
+        "bianca.view_all",
+        "bianca.report.download",
+        "bianca.monitor",
+    ),
+    "bcm_user": ("bianca.access", "bianca.create", "bianca.report.download"),
+    "viewer": ("bianca.access",),
+}
+
 DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ADMINISTRATOR: (
         "Administrator",
@@ -240,6 +276,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.application.manage",
             "scca.migrate",
             *RA_GRANTS["bcm_admin"],
+            *BIANCA_GRANTS["bcm_admin"],
         ),
         False,
     ),
@@ -255,19 +292,26 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.config.view",
             "scca.application.view",
             *RA_GRANTS["bcm_management"],
+            *BIANCA_GRANTS["bcm_management"],
         ),
         False,
     ),
     "bcm_user": (
         "BCM User",
         "Creates SCCAs and RAs and works on the ones they take part in.",
-        ("scca.access", "scca.create", "scca.report.download", *RA_GRANTS["bcm_user"]),
+        (
+            "scca.access",
+            "scca.create",
+            "scca.report.download",
+            *RA_GRANTS["bcm_user"],
+            *BIANCA_GRANTS["bcm_user"],
+        ),
         False,
     ),
     "viewer": (
         "Viewer",
         "Opens the SCCAs and RAs they sign off; cannot create.",
-        ("scca.access", *RA_GRANTS["viewer"]),
+        ("scca.access", *RA_GRANTS["viewer"], *BIANCA_GRANTS["viewer"]),
         False,
     ),
     "ra_hq_user": (
@@ -306,6 +350,16 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "scca",
         30,
         "scca.access",
+    ),
+    ("bianca", "BIANCA", "i-lucide-file-spreadsheet", None, None, 25, None),
+    (
+        "bianca.manage",
+        "Manage",
+        "i-lucide-list-checks",
+        "/bianca/manage",
+        "bianca",
+        20,
+        "bianca.access",
     ),
     ("ra", "RA HO", "i-lucide-building-2", None, None, 30, None),
     (
@@ -441,6 +495,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     # (SHARED_MENU_GROUPS).
     ("tasks", "Task Management", "i-lucide-list-todo", "/tasks", None, 60, "scca.access"),
     ("admin", "Administration", "i-lucide-settings", None, None, 90, None),
+    (
+        "admin.bianca-config",
+        "BIA configuration",
+        "i-lucide-file-cog",
+        "/admin/bianca-config",
+        "admin",
+        55,
+        "bianca.config.view",
+    ),
     ("admin.users", "Users", "i-lucide-users", "/admin/users", "admin", 10, "admin.users.manage"),
     (
         "admin.roles",

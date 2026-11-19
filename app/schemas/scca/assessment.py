@@ -138,7 +138,8 @@ EmailText = Annotated[
 
 
 class GenerateIn(Schema):
-    """Monitoring > Renewals > Generate annual review: the last final SCCAs and one contributor."""
+    """Monitoring > Renewals > Generate annual review: the last final SCCAs and, optionally, one
+    contributor."""
 
     assessment_ids: list[int] = Field(min_length=1, max_length=200)
     contributor_id: int | None = None

@@ -1,0 +1,42 @@
+{
+  "periods": ["4 hours", "Day 1", "Day 2", "Day 3", "Week 1", "Week 2", "Week 3", "Week 4"],
+  "suggested_mtd": ["4 hours", "1 day", "2 days", "3 days", "1 week", "2 weeks", "3 weeks", "4 weeks"],
+  "expected_mtd": [
+    {"value":"1 hour","category":"Business Critical"}, {"value":"3 hours","category":"Business Critical"},
+    {"value":"2 hours","category":"Business Critical"}, {"value":"4 hours","category":"Business Critical"},
+    {"value":"6 hours","category":"Important"}, {"value":"8 hours","category":"Important"},
+    {"value":"12 hours","category":"Important"}, {"value":"13 hours","category":"Important"},
+    {"value":"1 day","category":"Important"}, {"value":"2 days","category":"Others"},
+    {"value":"3 days","category":"Others"}, {"value":"1 week","category":"Others"},
+    {"value":"2 weeks","category":"Others"}, {"value":"3 weeks","category":"Others"}, {"value":"4 weeks","category":"Others"}
+  ],
+  "dependency_mtd": ["1 hour", "3 hours", "2 hours", "4 hours", "6 hours", "8 hours", "12 hours", "13 hours", "1 day", "2 days", "3 days", "1 week", "2 weeks", "3 weeks", "4 weeks", "NA", "SLA"],
+  "percentages": ["0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"],
+  "upstream_capacity": ["0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%", "NA", "SLA"],
+  "yes_no": ["Yes", "No"],
+  "system_usage": ["Minimal Dependency", "Full Dependency", "Partial Dependency"],
+  "alt_site_strategies": ["Hyspace", "Split Operations for BAU Activities", "Reciprocal BCP Site", "Work from Home/ Place with Internet/ Office Network Connection", "Dedicated BCP Site"],
+  "frequencies": ["Semi-annually", "NA", "Daily", "Annually", "Quartly", "By Request", "Based on Project Timeline", "Specific Date / Deadline", "Every 2 weeks", "BiMonthly", "Adhoc", "Biannually", "Periodically", "Monthly", "Quarterly", "Continuously", "Weekly"],
+  "scores": [1,2,3], "loss_alert_idr": 4000000000, "score_alert": 3,
+  "hours_per_day": 24, "days_per_week": 7, "max_functions": 30, "it_slots": 4, "dependency_slots": 4,
+  "staff_grades": [
+    {"code":"staff_senior","label":"Senior Management","min_level":1,"max_level":3,"active":true,"requires_note":false},
+    {"code":"staff_middle","label":"Middle Management","min_level":4,"max_level":5,"active":true,"requires_note":false},
+    {"code":"staff_manager","label":"Executive–Manager","min_level":6,"max_level":9,"active":true,"requires_note":false},
+    {"code":"staff_non_staff","label":"Non Staff–Staff","min_level":10,"max_level":11,"active":true,"requires_note":false},
+    {"code":"staff_others","label":"Others","min_level":null,"max_level":null,"active":true,"requires_note":true}
+  ],
+  "signoff_steps": [
+    {"code":"bcm_coordinator","title":"BCM Coordinator / RTF (Dibuat oleh)","required":true,"signer_mode":"creator","user_id":null},
+    {"code":"group_head","title":"Group Head / IMT (Mengetahui)","required":true,"signer_mode":"chosen","user_id":null},
+    {"code":"head_of","title":"Head of (Disetujui oleh)","required":true,"signer_mode":"chosen","user_id":null},
+    {"code":"bcm_head","title":"BCM Head (Diterima oleh)","required":true,"signer_mode":"chosen","user_id":null}
+  ],
+  "guides": {
+    "suggested_mtd":"Select the first period with loss > IDR 4 billion, regulatory score 3 or customer score 3; otherwise select 4 weeks.",
+    "regulatory":"3: breach of laws/regulations; 2: non-compliance with guidelines; 1: no foreseeable breach.",
+    "customer":"3: >20% affected; 2: <20% affected; 1: no customer affected. The exact 20% boundary requires BCM clarification.",
+    "recovery":"Planned capacity is not a headcount ratio. Vital records and their location are mandatory for Business Critical functions.",
+    "attestation":"I confirm this BIA is accurate and will be reviewed when the organization, location, processes, technology or suppliers change."
+  }
+}
