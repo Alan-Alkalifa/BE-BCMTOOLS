@@ -27,7 +27,8 @@ def test_spec_documents_every_route(app):
         for method in operations
     }
     routes = {
-        (re.sub(r"<(?:\w+:)?(\w+)>", r"{\1}", rule.rule), method)
+        # <int:id> and <int(signed=True):uid> both read as {id} / {uid}.
+        (re.sub(r"<(?:\w+(?:\([^)]*\))?:)?(\w+)>", r"{\1}", rule.rule), method)
         for rule in app.url_map.iter_rules()
         if rule.rule.startswith(("/api/", "/auth/")) and not rule.rule.startswith("/api/docs")
         for method in rule.methods - {"HEAD", "OPTIONS"}

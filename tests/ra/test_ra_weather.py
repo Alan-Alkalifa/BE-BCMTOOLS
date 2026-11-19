@@ -183,3 +183,57 @@ def test_bcm_sets_the_weather_warnings(ra):
 
     sign_in(ra, RINA, roles=("bcm_user",))
     assert ra.put(CONFIG, json={"enabled": True, "hazard_code": "H06"}).status_code == 403
+
+
+def test_a_warning_published_twice_is_kept_once(ra, monkeypatch):
+    """BMKG published the same warning (event, headline, start, end) under two identifiers: the
+    second is folded into the first, its polygons added, and not read again."""
+    near = create_location(ra, name="Bantul", **BANTUL)
+    # Inside only the copy's extra polygon.
+    sleman = create_location(ra, name="Sleman", latitude=-7.70, longitude=110.40)
+    original = (DATA / "CYG20261118001_alert.xml").read_text()
+    copy = original.replace(
+        "2.49.0.1.360.0.2026.11.18.03.34.001", "2.49.0.1.360.0.2026.11.18.04.34.007"
+    ).replace(
+        "</area>",
+        "<polygon>-7.6,110.3 -7.6,110.5 -7.8,110.5 -7.8,110.3 -7.6,110.3</polygon></area>",
+        1,
+    )
+    base = "https://www.bmkg.go.id/alerts/nowcast/id/"
+    feed = (
+        '<rss version="2.0"><channel>'
+        f"<item><link>{base}CYG20261118001_alert.xml</link>"
+        "<guid>2.49.0.1.360.0.2026.11.18.03.34.001</guid></item>"
+        f"<item><link>{base}CYG20261118007_alert.xml</link>"
+        "<guid>2.49.0.1.360.0.2026.11.18.04.34.007</guid></item>"
+        "</channel></rss>"
+    ).encode()
+    calls = []
+
+    def feeder(url):
+        calls.append(url.rsplit("/", 1)[-1])
+        if url.endswith("rss.xml"):
+            return feed
+        return copy.encode() if "CYG20261118007" in url else original.encode()
+
+    result = weather.poll(feeder, at=AT)
+    assert (result.listed, result.new, result.merged) == (2, 1, 1)
+    rows = db.session.scalars(db.select(RaWeatherWarning)).all()
+    assert len(rows) == 1
+    kept = rows[0]
+    assert kept.id == "2.49.0.1.360.0.2026.11.18.03.34.001"
+    assert kept.aliases == ["2.49.0.1.360.0.2026.11.18.04.34.007"]
+    assert len(kept.polygons) == 3
+    assert sorted(kept.location_ids) == sorted([near["id"], sleman["id"]])
+    assert float(kept.max_lat) == -7.6
+
+    # The map lists it once, with both places.
+    monkeypatch.setattr(weather, "now", lambda: AT)
+    active = ra.get("/api/ra/weather-warnings").json
+    assert len(active["items"]) == 1
+    assert {place["name"] for place in active["items"][0]["places"]} == {"Bantul", "Sleman"}
+
+    # The next poll reads neither again.
+    calls.clear()
+    assert weather.poll(feeder, at=AT + timedelta(minutes=10)).merged == 0
+    assert calls == ["rss.xml"]

@@ -7021,18 +7021,25 @@ paths:
   /api/ra/waqi:
     get:
       tags: [RA]
-      summary: WAQI stations over the buildings, live
+      summary: WAQI stations of one area, live
       description: |
-        The World Air Quality Index project's stations over the pinned buildings in service,
-        read live from WAQI's station list (`v2/map/bounds`, every network) on each call and
-        never stored, as WAQI's terms ask. The box asked for is the buildings' box widened by
-        `radius_km`. A building within `radius_km` of a station with a reading goes with its
+        The World Air Quality Index project's stations of one area (`area`, Jakarta by default,
+        up to all of Indonesia in `WAQI_BOUNDS`), read live from WAQI's station list
+        (`v2/map/bounds`, every network, a large area in parts of at most 6 by 8 degrees) on each
+        call and never stored, as WAQI's terms ask. A building within `radius_km` of a station with a reading goes with its
         nearest one and is affected when that station's AQI is `threshold` or more (Sites
         configuration > Past disasters). Stations come the worst first, those without a reading
         last. `places` lists each building in an area, the worst first. `enabled` is false
         without `WAQI_TOKEN`. AQI is on US EPA's scale.
       security:
         - sessionCookie: []
+      parameters:
+        - name: area
+          in: query
+          schema:
+            type: string
+            default: jakarta
+            enum: [jakarta, jabodetabek, java, sumatra, kalimantan, sulawesi, bali_nusa_tenggara, maluku_papua, indonesia]
       responses:
         "200":
           description: The stations and the buildings in their areas.
@@ -7049,12 +7056,25 @@ paths:
                   source: { type: string, example: World Air Quality Index Project }
                   source_url: { type: string }
                   message: { type: string, nullable: true }
+                  area:
+                    type: object
+                    properties:
+                      code: { type: string, example: jakarta }
+                      label: { type: string, example: Jakarta }
+                      bounds: { type: array, items: { type: number }, description: "South, west, north, east." }
+                  areas:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string }
+                        label: { type: string }
                   stations:
                     type: array
                     items:
                       type: object
                       properties:
-                        id: { type: integer, description: "WAQI's station uid." }
+                        id: { type: integer, description: "WAQI's station uid, negative for other networks." }
                         name: { type: string, nullable: true }
                         latitude: { type: number }
                         longitude: { type: number }
@@ -7084,6 +7104,8 @@ paths:
                         distance_km: { type: number }
                         aqi: { type: integer }
                         affected: { type: boolean }
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "502":
@@ -7096,11 +7118,12 @@ paths:
       description: |
         One station as it is now, from its feed (`feed/@uid`), read live and never stored.
         `widget_city` is what WAQI's widget takes as `city`. `attributions` are the station's
-        sources, to credit with WAQI wherever the data is shown.
+        sources, to credit with WAQI wherever the data is shown. Stations from other networks
+        have a negative uid. When WAQI has no feed for one, `station` is null with a `message`.
       security:
         - sessionCookie: []
       parameters:
-        - { name: uid, in: path, required: true, schema: { type: integer } }
+        - { name: uid, in: path, required: true, schema: { type: integer }, description: "Negative for stations from other networks." }
       responses:
         "200":
           description: The station and its readings now.

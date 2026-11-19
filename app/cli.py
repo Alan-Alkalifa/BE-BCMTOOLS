@@ -546,7 +546,10 @@ def ra_poll_bmkg(folder: str | None):
         click.echo(f"Weather warnings not read: {error}", err=True)
     else:
         if warned is not None:
-            click.echo(f"Weather warnings: {warned.listed} in the feed, {warned.new} new.")
+            click.echo(
+                f"Weather warnings: {warned.listed} in the feed, {warned.new} new, "
+                f"{warned.merged} merged into one already kept."
+            )
 
 
 @ra_group.command(
@@ -565,7 +568,10 @@ def ra_poll_weather(folder: str | None):
     from .services.ra import weather
 
     result = weather.poll(weather.folder_feeder(folder) if folder else None)
-    click.echo(f"Weather warnings: {result.listed} in the feed, {result.new} new.")
+    click.echo(
+        f"Weather warnings: {result.listed} in the feed, {result.new} new, "
+        f"{result.merged} merged into one already kept."
+    )
     for error in result.errors:
         click.echo(f"Not read: {error}", err=True)
 

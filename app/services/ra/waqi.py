@@ -1,10 +1,12 @@
 """The World Air Quality Index project (WAQI, aqicn.org), a second source of air quality for
 the building map, next to OpenAQ (services/ra/air_quality.py).
 
-- The stations over the pinned buildings are read live from WAQI's station list (`map/bounds`,
-  every network), each with its AQI. A station's area is a circle of waqi_radius_km (Sites
-  configuration > Past disasters). A building inside it goes with its nearest station, and is
-  affected when that station's AQI is waqi_threshold or more.
+- The stations of one area (AREAS, Jakarta by default, up to the whole of Indonesia in
+  WAQI_BOUNDS) are read live from WAQI's station list (`map/bounds`, every network), each with
+  its AQI. A large area is read in parts, at the same time, so it doesn't come back cut short.
+  A station's area is a circle of waqi_radius_km (Sites configuration > Past disasters). A
+  building inside it goes with its nearest station, and is affected when that station's AQI is
+  waqi_threshold or more.
 - One station's details (pollutants, sources, the path its widget takes) are read from its feed.
 - WAQI's terms don't allow its data to be kept as cached or archived data, so nothing read from
   WAQI is stored. WAQI and the station's original sources must be credited wherever it is shown.
@@ -19,13 +21,15 @@ import math
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from decimal import Decimal
 
 from flask import current_app
 
+from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaLocation, User
+from ...models import User
 from ..admin import audit
 from . import admin_config
 from .crisis import distance_m, now, pin, pinned_locations
@@ -35,7 +39,24 @@ USER_AGENT = "BCM-Tools/1.0 (business continuity; air quality)"
 STATION_PAGE = "https://aqicn.org/city/"
 SOURCE = "World Air Quality Index Project"
 SOURCE_URL = "https://waqi.info"
-KM_PER_DEGREE = 111.32
+# Indonesia, with a margin: south, west, north, east. WAQI_BOUNDS can widen or narrow it.
+INDONESIA_BOUNDS = "-11.2,94.7,6.3,141.1"
+# The areas the building map can show, south, west, north, east. "indonesia" is WAQI_BOUNDS.
+AREAS = (
+    ("jakarta", "Jakarta", "-6.45,106.55,-6.05,107.10"),
+    ("jabodetabek", "Jabodetabek", "-6.80,106.35,-5.90,107.30"),
+    ("java", "Java", "-8.90,105.10,-5.80,114.70"),
+    ("sumatra", "Sumatra", "-6.00,94.70,6.30,108.60"),
+    ("kalimantan", "Kalimantan", "-4.30,108.60,4.50,119.30"),
+    ("sulawesi", "Sulawesi", "-6.50,118.70,5.60,125.90"),
+    ("bali_nusa_tenggara", "Bali and Nusa Tenggara", "-11.20,114.40,-7.90,127.40"),
+    ("maluku_papua", "Maluku and Papua", "-9.20,124.00,4.50,141.10"),
+    ("indonesia", "All of Indonesia", None),
+)
+DEFAULT_AREA = "jakarta"
+# A large area is read in parts of at most PART_DEGREES (height, width), a few at a time.
+PART_DEGREES = (6.0, 8.0)
+WORKERS = 6
 # US EPA's AQI bands, the scale WAQI's numbers use.
 BANDS = (
     (50, "good", "Good"),
@@ -57,6 +78,10 @@ POLLUTANTS = {
 
 class WaqiUnavailable(Exception):
     """WAQI couldn't be read (refused, down)."""
+
+
+class WaqiNoData(WaqiUnavailable):
+    """WAQI answered, but with an error about what was asked (e.g. a station it has no feed for)."""
 
 
 def token() -> str:
@@ -85,16 +110,26 @@ def _aqi(value) -> int | None:
     return round(number) if number is not None else None
 
 
-def _get(path: str, params: dict | None = None):
+def _client() -> dict:
+    """What a request needs, read from the app now, so parts can be read on other threads."""
     base = (current_app.config.get("WAQI_API_URL") or DEFAULT_API_URL).rstrip("/")
     if not base.startswith("https://"):
         raise ValueError("WAQI_API_URL must be an https:// address.")
-    query = urllib.parse.urlencode({**(params or {}), "token": token()}, safe=",")
-    request = urllib.request.Request(  # noqa: S310 (https only, checked above)
-        f"{base}{path}?{query}",
+    return {
+        "base": base,
+        "token": token(),
+        "timeout": current_app.config.get("WAQI_TIMEOUT_SECONDS", 10),
+    }
+
+
+def _get(path: str, params: dict | None = None, client: dict | None = None):
+    client = client or _client()
+    query = urllib.parse.urlencode({**(params or {}), "token": client["token"]}, safe=",")
+    request = urllib.request.Request(  # noqa: S310 (https only, checked in _client)
+        f"{client['base']}{path}?{query}",
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
     )
-    timeout = current_app.config.get("WAQI_TIMEOUT_SECONDS", 10)
+    timeout = client["timeout"]
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
             body = json.loads(response.read().decode("utf-8"))
@@ -106,7 +141,7 @@ def _get(path: str, params: dict | None = None):
         detail = body.get("data") if isinstance(body.get("data"), str) else "an error"
         if detail in ("Invalid key", "Unknown key"):
             raise WaqiUnavailable("WAQI refused the token. Check WAQI_TOKEN.")
-        raise WaqiUnavailable(f"WAQI answered with {detail}.")
+        raise WaqiNoData(f"WAQI answered with {detail}.")
     return body.get("data")
 
 
@@ -156,17 +191,77 @@ def set_settings(data, actor: User | None) -> dict:
 # --- the stations over the buildings -----------------------------------------------------------
 
 
-def _bounds(places: list[RaLocation], radius_km: float) -> str:
-    """The pinned places' box, widened by a station's area so a station just outside still
-    counts: south, west, north, east."""
-    lats = [float(place.latitude) for place in places]
-    lngs = [float(place.longitude) for place in places]
-    pad_lat = radius_km / KM_PER_DEGREE
-    middle = math.radians((min(lats) + max(lats)) / 2)
-    pad_lng = radius_km / (KM_PER_DEGREE * max(math.cos(middle), 0.1))
-    south, north = max(min(lats) - pad_lat, -90.0), min(max(lats) + pad_lat, 90.0)
-    west, east = max(min(lngs) - pad_lng, -180.0), min(max(lngs) + pad_lng, 180.0)
-    return ",".join(f"{value:.4f}" for value in (south, west, north, east))
+def _box(text: str) -> tuple[float, float, float, float]:
+    try:
+        south, west, north, east = (float(value) for value in text.split(","))
+    except ValueError:
+        raise ValueError("WAQI_BOUNDS must be south,west,north,east.") from None
+    if not (-90 <= south < north <= 90 and -180 <= west < east <= 180):
+        raise ValueError("WAQI_BOUNDS must be south,west,north,east.")
+    return south, west, north, east
+
+
+def bounds() -> tuple[float, float, float, float]:
+    """All of Indonesia: south, west, north, east (unless WAQI_BOUNDS says otherwise)."""
+    return _box(current_app.config.get("WAQI_BOUNDS") or INDONESIA_BOUNDS)
+
+
+def areas() -> list[dict]:
+    """The areas to pick from, each with its box (south, west, north, east)."""
+    return [
+        {"code": code, "label": label, "bounds": list(_box(box) if box else bounds())}
+        for code, label, box in AREAS
+    ]
+
+
+def area(code: str | None) -> dict:
+    """The area asked for, Jakarta when none is. An unknown code is refused."""
+    code = code or DEFAULT_AREA
+    for item in areas():
+        if item["code"] == code:
+            return item
+    known = ", ".join(item[0] for item in AREAS)
+    raise ValidationFailed({"area": f"Use one of {known}."})
+
+
+def _parts(area: tuple[float, float, float, float]) -> list[str]:
+    """The area cut into boxes of at most PART_DEGREES, each as WAQI's latlng
+    (south,west,north,east). A small area is one box."""
+    south, west, north, east = area
+    rows = max(1, math.ceil((north - south) / PART_DEGREES[0]))
+    columns = max(1, math.ceil((east - west) / PART_DEGREES[1]))
+    height, width = (north - south) / rows, (east - west) / columns
+    return [
+        ",".join(
+            f"{value:.4f}"
+            for value in (
+                south + row * height,
+                west + column * width,
+                south + (row + 1) * height,
+                west + (column + 1) * width,
+            )
+        )
+        for row in range(rows)
+        for column in range(columns)
+    ]
+
+
+def _stations_in(area: tuple[float, float, float, float]) -> list[dict]:
+    """Every station WAQI lists in the area, from every network, each once (by uid)."""
+    client = _client()
+
+    def read(latlng: str):
+        return _get("/v2/map/bounds", {"latlng": latlng, "networks": "all"}, client) or []
+
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        answers = list(pool.map(read, _parts(area)))
+    seen: dict[int, dict] = {}
+    for items in answers:
+        for item in items:
+            row = _station(item)
+            if row and row["id"] not in seen:
+                seen[row["id"]] = row
+    return list(seen.values())
 
 
 def _station(item: dict) -> dict | None:
@@ -188,9 +283,11 @@ def _station(item: dict) -> dict | None:
     }
 
 
-def report() -> dict:
-    """WAQI's stations over the pinned buildings in service, read live, the worst first, with
-    the buildings in each station's area and which of them are affected. Not stored."""
+def report(area_code: str | None = None) -> dict:
+    """The WAQI stations of one area (Jakarta by default), read live, the worst first, with the
+    pinned buildings in service in each station's area and which of them are affected. Not
+    stored."""
+    chosen = area(area_code)
     settings = admin_config.settings()
     radius_km = float(settings.waqi_radius_km)
     threshold = int(settings.waqi_threshold)
@@ -201,17 +298,16 @@ def report() -> dict:
         "read_at": now().isoformat() + "Z",
         "source": SOURCE,
         "source_url": SOURCE_URL,
+        "area": chosen,
+        "areas": [{"code": item["code"], "label": item["label"]} for item in areas()],
         "stations": [],
         "places": [],
         "message": None,
     }
     if not token():
         return {**base, "message": "WAQI isn't set up."}
+    stations = _stations_in(tuple(chosen["bounds"]))
     places = pinned_locations()
-    if not places:
-        return {**base, "message": "No building or branch in service is pinned on the map."}
-    data = _get("/v2/map/bounds", {"latlng": _bounds(places, radius_km), "networks": "all"})
-    stations = [row for row in (_station(item) for item in data or []) if row]
     rated = [row for row in stations if row["aqi"] is not None]
     rows = []
     for place in places:
@@ -259,10 +355,24 @@ def _widget_city(data: dict) -> str | None:
 
 def station(uid: int) -> dict:
     """One station as it is now, from its feed: what its widget needs, each pollutant and the
-    sources to credit. Not stored."""
+    sources to credit. Not stored. Some stations on WAQI's map come from other networks (their
+    uid is negative) and have no feed: that is said, not treated as a failure."""
     if not token():
         return {"enabled": False, "station": None, "message": "WAQI isn't set up."}
-    data = _get(f"/feed/@{uid}/") or {}
+    try:
+        data = _get(f"/feed/@{uid}/") or {}
+    except WaqiNoData:
+        return {
+            "enabled": True,
+            "station": None,
+            "message": "WAQI shows this station on its map but gives no details for it.",
+        }
+    if not isinstance(data, dict) or not data.get("city"):
+        return {
+            "enabled": True,
+            "station": None,
+            "message": "WAQI shows this station on its map but gives no details for it.",
+        }
     city = data.get("city") or {}
     geo = city.get("geo") or []
     aqi = _aqi(data.get("aqi"))

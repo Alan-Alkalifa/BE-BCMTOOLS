@@ -12,7 +12,10 @@ WMO's alerting authorities.
   the feed every POLL_EVERY (10 minutes) while it is switched on, and each alert not kept yet.
   A run that fails is retried at the next poll and the error shown in Sites configuration.
 - Each alert is kept by its CAP identifier (ra_weather_warnings) with its polygons, their
-  bounding box and the pinned places inside when read. A warning over no place is dropped after
+  bounding box and the pinned places inside when read. BMKG sometimes publishes the same
+  warning (same event, headline, start and end) under another identifier: that one is merged
+  into the row already kept (its polygons added, its identifier kept in `aliases`), so the
+  warning shows and counts once. A warning over no place is dropped after
   KEEP_UNMATCHED, those over a place are kept.
 - The building map shows the active warnings with the places inside, and the history. The
   hazard page counts the warnings over a building, and the days with one, in its review years.
@@ -64,6 +67,8 @@ PARSER = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=Fals
 class PollResult:
     listed: int = 0
     new: int = 0
+    # Copies of a warning already kept, under another identifier, folded into it.
+    merged: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -235,6 +240,43 @@ def places_inside(warning, places: list[RaLocation]) -> list[RaLocation]:
     ]
 
 
+def _twin(data: dict) -> RaWeatherWarning | None:
+    """The warning already kept with the same event, headline, start and end."""
+
+    def same(column, value):
+        return column.is_(None) if value is None else column == value
+
+    return db.session.scalars(
+        db.select(RaWeatherWarning)
+        .where(
+            same(RaWeatherWarning.event, data["event"]),
+            same(RaWeatherWarning.headline, data["headline"]),
+            RaWeatherWarning.effective_at == data["effective_at"],
+            RaWeatherWarning.expires_at == data["expires_at"],
+        )
+        .order_by(RaWeatherWarning.first_seen_at, RaWeatherWarning.id)
+    ).first()
+
+
+def merge(row: RaWeatherWarning, data: dict, places: list[RaLocation]) -> None:
+    """Fold a copy of the warning published under another identifier into the row kept: its
+    polygons (those not there yet), the longer description, its identifier as an alias, and
+    the places inside the whole area."""
+    polygons = list(row.polygons or [])
+    for polygon in data["polygons"]:
+        if polygon not in polygons:
+            polygons.append(polygon)
+    row.polygons = polygons
+    for key, value in _box(polygons).items():
+        setattr(row, key, value)
+    if len(data.get("description") or "") > len(row.description or ""):
+        row.description = data["description"]
+    row.aliases = sorted({*(row.aliases or []), data["id"]})
+    hits = places_inside(row, places)
+    row.location_ids = [place.id for place in hits]
+    row.affects_places = bool(hits)
+
+
 def _box(polygons: list[list[list[float]]]) -> dict:
     lats = [point[0] for polygon in polygons for point in polygon]
     lons = [point[1] for polygon in polygons for point in polygon]
@@ -272,6 +314,13 @@ def poll(feeder: Feeder | None = None, at: datetime | None = None) -> PollResult
             )
         )
     )
+    # Identifiers already merged into another row, among the warnings still in the feed.
+    for aliases in db.session.scalars(
+        db.select(RaWeatherWarning.aliases).where(
+            RaWeatherWarning.aliases.is_not(None), RaWeatherWarning.expires_at >= at - POLL_EVERY
+        )
+    ):
+        known.update(aliases or [])
     places = pinned()
     for item in items:
         if item["guid"] in known:
@@ -279,6 +328,13 @@ def poll(feeder: Feeder | None = None, at: datetime | None = None) -> PollResult
         try:
             data = parse_cap(feeder(item["link"]), item["link"])
             if data["id"] in known or db.session.get(RaWeatherWarning, data["id"]):
+                continue
+            twin = _twin(data)
+            if twin is not None:
+                merge(twin, data, places)
+                db.session.commit()
+                known.add(data["id"])
+                result.merged += 1
                 continue
             hits = places_inside(data, places)
             db.session.add(

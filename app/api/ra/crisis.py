@@ -341,19 +341,20 @@ def ra_air_quality():
 @api_bp.get("/ra/waqi")
 @require_permission(*LOCATION_READ)
 def ra_waqi():
-    """WAQI's stations over the pinned buildings, read live and never stored, the worst first,
-    with the buildings in each station's area and those affected (services/ra/waqi.py)."""
+    """WAQI's stations of one area (`?area=`, Jakarta by default), read live and never stored,
+    the worst first, with the buildings in each station's area and those affected
+    (services/ra/waqi.py)."""
     try:
-        return jsonify(waqi.report())
+        return jsonify(waqi.report(request.args.get("area")))
     except waqi.WaqiUnavailable as error:
         return jsonify(error="bad_gateway", message=str(error)), 502
 
 
-@api_bp.get("/ra/waqi/stations/<int:uid>")
+@api_bp.get("/ra/waqi/stations/<int(signed=True):uid>")
 @require_permission(*LOCATION_READ)
 def ra_waqi_station(uid: int):
     """One WAQI station as it is now: its widget's path, each pollutant and the sources to
-    credit. Read live and never stored."""
+    credit. Read live and never stored. Stations from other networks have a negative uid."""
     try:
         return jsonify(waqi.station(uid))
     except waqi.WaqiUnavailable as error:

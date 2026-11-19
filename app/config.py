@@ -110,12 +110,14 @@ def load_config() -> dict:
         "OPENAQ_BASE_URL": os.getenv("OPENAQ_BASE_URL", "https://api.openaq.org").rstrip("/"),
         "OPENAQ_API_KEY": os.getenv("OPENAQ_API_KEY", ""),
         "OPENAQ_SCHEDULED": os.getenv("OPENAQ_SCHEDULED", "true").lower() in ("1", "true", "yes"),
-        # The World Air Quality Index project (services/ra/waqi.py): its stations over the
-        # buildings, read live. Needs a free token (aqicn.org/data-platform/token). Without one
+        # The World Air Quality Index project (services/ra/waqi.py): its stations over
+        # Indonesia, read live. Needs a free token (aqicn.org/data-platform/token). Without one
         # WAQI is off.
         "WAQI_TOKEN": os.getenv("WAQI_TOKEN", ""),
         "WAQI_API_URL": os.getenv("WAQI_API_URL", "https://api.waqi.info").rstrip("/"),
         "WAQI_TIMEOUT_SECONDS": int(os.getenv("WAQI_TIMEOUT_SECONDS", "10")),
+        # The area whose stations are read: south,west,north,east (Indonesia by default).
+        "WAQI_BOUNDS": os.getenv("WAQI_BOUNDS", "-11.2,94.7,6.3,141.1"),
         # BMKG's weather early warnings (nowcast CAP feed), read with `flask ra poll-bmkg`.
         "BMKG_NOWCAST_URL": os.getenv(
             "BMKG_NOWCAST_URL", "https://www.bmkg.go.id/alerts/nowcast/id/rss.xml"

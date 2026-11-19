@@ -299,6 +299,9 @@ class RaWeatherWarning(db.Model):
     min_lon: Mapped[Decimal] = mapped_column(Numeric(9, 6))
     max_lon: Mapped[Decimal] = mapped_column(Numeric(9, 6))
     location_ids: Mapped[list | None] = mapped_column(JSON)
+    # Other CAP identifiers BMKG published the same warning under (same event, headline, start
+    # and end), merged into this row so it shows once (services/ra/weather.py).
+    aliases: Mapped[list | None] = mapped_column(JSON)
     affects_places: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0", index=True
     )

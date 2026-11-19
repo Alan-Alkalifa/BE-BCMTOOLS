@@ -109,15 +109,37 @@ def test_stations_and_the_buildings_they_affect(ra, api):
     griya, graha = two_buildings(ra)
     assert ra.get("/api/ra/map-settings").json["waqi_enabled"] is True
 
+    # Jakarta by default: one box.
     body = ra.get("/api/ra/waqi").json
-    url = urlsplit(calls[0])
-    assert url.path == "/v2/map/bounds"
-    query = parse_qs(url.query)
+    assert body["area"] == {
+        "code": "jakarta",
+        "label": "Jakarta",
+        "bounds": [-6.45, 106.55, -6.05, 107.1],
+    }
+    assert [item["code"] for item in body["areas"]] == [
+        "jakarta", "jabodetabek", "java", "sumatra", "kalimantan", "sulawesi",
+        "bali_nusa_tenggara", "maluku_papua", "indonesia",
+    ]  # fmt: skip
+    assert len(calls) == 1
+    query = parse_qs(urlsplit(calls[0]).query)
+    assert query["latlng"] == ["-6.4500,106.5500,-6.0500,107.1000"]
     assert query["networks"] == ["all"] and query["token"] == ["secret"]
-    # The buildings' box widened by the 5 km area: south, west, north, east.
-    south, west, north, east = (float(value) for value in query["latlng"][0].split(","))
-    assert south < -6.271633 < -6.226012 < north and west < 106.719358 < 106.808215 < east
-    assert round(-6.271633 - south, 3) == round(5 / 111.32, 3)
+
+    # All of Indonesia, read as 3 by 6 boxes that together cover it.
+    calls.clear()
+    body = ra.get("/api/ra/waqi?area=indonesia").json
+    assert body["area"]["label"] == "All of Indonesia"
+    assert len(calls) == 18
+    boxes = []
+    for call in calls:
+        url = urlsplit(call)
+        assert url.path == "/v2/map/bounds"
+        query = parse_qs(url.query)
+        assert query["networks"] == ["all"] and query["token"] == ["secret"]
+        boxes.append([float(value) for value in query["latlng"][0].split(",")])
+    assert min(box[0] for box in boxes) == -11.2 and max(box[2] for box in boxes) == 6.3
+    assert min(box[1] for box in boxes) == 94.7 and max(box[3] for box in boxes) == 141.1
+    # Each box answered the same stations here: each station is listed once.
 
     assert (body["radius_km"], body["threshold"]) == (5.0, 101)
     # The worst first; the one without a reading last.
@@ -139,8 +161,8 @@ def test_stations_and_the_buildings_they_affect(ra, api):
     ]  # fmt: skip
 
     # Asked again, read again: nothing is kept.
-    ra.get("/api/ra/waqi")
-    assert len(calls) == 2
+    ra.get("/api/ra/waqi?area=indonesia")
+    assert len(calls) == 36
     assert db.session.query(RaAirQuality).count() == 0
 
 
@@ -202,6 +224,16 @@ def test_one_station_and_failures(ra, api):
     }
     assert ra.get("/api/ra/waqi/stations/101").json["station"]["widget_city"] == "@101"
 
+    # A station from another network: a negative uid, and WAQI may have no feed for it.
+    state["feed"] = {"status": "error", "data": "Unknown station"}
+    body = ra.get("/api/ra/waqi/stations/-523021").json
+    assert calls[-1].startswith("https://api.waqi.info/feed/@-523021/?token=")
+    assert body == {
+        "enabled": True,
+        "station": None,
+        "message": "WAQI shows this station on its map but gives no details for it.",
+    }
+
     two_buildings(ra)
     state["bounds"] = {"status": "error", "data": "Invalid key"}
     response = ra.get("/api/ra/waqi")
@@ -213,12 +245,33 @@ def test_one_station_and_failures(ra, api):
     assert response.json["message"] == "WAQI couldn't be reached."
 
 
-def test_no_pinned_building(ra, api):
-    calls, _ = api
+def test_every_station_even_without_a_pinned_building(ra, api):
     create_location(ra)
     body = ra.get("/api/ra/waqi").json
-    assert body["message"] == "No building or branch in service is pinned on the map."
-    assert calls == []
+    assert len(body["stations"]) == 5
+    assert body["places"] == []
+    assert not any(station["affected"] for station in body["stations"])
+
+
+def test_areas(ra, app, api):
+    calls, _ = api
+    # Java: 3.1 by 9.6 degrees, so one row of two parts.
+    ra.get("/api/ra/waqi?area=java")
+    assert sorted(parse_qs(urlsplit(call).query)["latlng"][0] for call in calls) == [
+        "-8.9000,105.1000,-5.8000,109.9000",
+        "-8.9000,109.9000,-5.8000,114.7000",
+    ]
+    response = ra.get("/api/ra/waqi?area=mars")
+    assert response.status_code == 422
+    assert "jakarta" in response.json["details"]["area"]
+    # All of Indonesia follows WAQI_BOUNDS.
+    app.config["WAQI_BOUNDS"] = "-7,106,-6,107"
+    calls.clear()
+    ra.get("/api/ra/waqi?area=indonesia")
+    assert parse_qs(urlsplit(calls[0]).query)["latlng"] == ["-7.0000,106.0000,-6.0000,107.0000"]
+    app.config["WAQI_BOUNDS"] = "north,south"
+    with pytest.raises(ValueError, match="WAQI_BOUNDS"):
+        waqi.bounds()
 
 
 @pytest.mark.parametrize(
