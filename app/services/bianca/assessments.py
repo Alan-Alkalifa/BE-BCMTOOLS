@@ -331,29 +331,9 @@ def summary(bia: BiancaAssessment) -> dict:
         "in_revision": bia.in_revision,
         "input_method": bia.input_method,
         "functions": len(bia.functions),
-        "highest_category": calc.highest_category([fn.category for fn in bia.functions]),
-        "shortest_mtd": calc.shortest_mtd([fn.expected_mtd for fn in bia.functions]),
-        "created_at": bia.created_at.isoformat() + "Z" if bia.created_at else None,
-        "submitted_at": bia.submitted_at.isoformat() + "Z" if bia.submitted_at else None,
-        "finalised_at": bia.finalised_at.isoformat() + "Z" if bia.finalised_at else None,
         "updated_at": bia.updated_at.isoformat() + "Z" if bia.updated_at else None,
         "created_by": bia.created_by.display_name if bia.created_by else None,
     }
-
-
-def _event_rows(bia: BiancaAssessment) -> list[dict]:
-    return [
-        {
-            "id": ev.id,
-            "action": ev.action,
-            "role": ev.role,
-            "role_title": c.ROLE_TITLES.get(ev.role, ev.role) if ev.role else None,
-            "actor": ev.actor.display_name if ev.actor else None,
-            "note": ev.note,
-            "created_at": ev.created_at.isoformat() + "Z" if ev.created_at else None,
-        }
-        for ev in bia.events
-    ]
 
 
 def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
@@ -385,7 +365,6 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     data["loss_totals"] = totals
     data["loss_alerts"] = [calc.loss_alert(value, cfg) for value in totals]
     data["functions"] = [function_dict(fn, cfg) for fn in bia.functions]
-    data["events"] = _event_rows(bia)
     data["problems"] = completeness.problems(bia)
     data["warnings"] = completeness.warnings(bia)
     from .submit import assignments

@@ -1,7 +1,6 @@
 from app.extensions import db
 from app.models import Application, BiancaAssessment, RaLocation
-from app.services.bianca import completeness
-from app.services.bianca import demo_manage as demo
+from app.services.bianca import completeness, demo
 from tests.conftest import ALAN, make_user
 
 GROUP = {"directorate": "Dir A", "sub_directorate": "Sub A", "org_group": "Group A"}
@@ -75,7 +74,5 @@ def test_the_cli_command(app):
     assert "10 demo BIAs created" in result.output
     again = runner.invoke(args=["bianca", "seed-demo", "--owner", ALAN["email"], "--reset"])
     assert "10 earlier demo BIAs deleted" in again.output
-    missing = runner.invoke(
-        args=["bianca", "seed-demo", "--owner", "nobody@example.com", "--count", "1"]
-    )
+    missing = runner.invoke(args=["bianca", "seed-demo", "--owner", "nobody@example.com"])
     assert missing.exit_code != 0 and "No user" in missing.output

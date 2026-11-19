@@ -8,8 +8,6 @@ DEMO_COMMANDS = [
     ["scca", "seed-dr"],
     ["ra", "seed-demo", "--signer", "a@example.com", "--password", ""],
     ["ra", "reset-demo"],
-    ["bianca", "seed-demo"],
-    ["bianca", "reset-demo"],
 ]
 
 

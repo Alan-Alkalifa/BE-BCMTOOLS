@@ -71,30 +71,6 @@ def category_for(expected_mtd, cfg=None) -> str | None:
     return (cfg or c).BF_CATEGORY_BY_MTD.get(_clean(expected_mtd))
 
 
-def highest_category(categories: list[str | None], cfg=None) -> str | None:
-    """Most critical Business Function Category of a BIA."""
-    tiers = (
-        tuple(dict.fromkeys(cfg.BF_CATEGORY_BY_MTD.values()))
-        if cfg is not None
-        else c.BF_CATEGORIES
-    )
-    present = {cat for cat in categories if cat in tiers}
-    for tier in tiers:
-        if tier in present:
-            return tier
-    return None
-
-
-def shortest_mtd(mtds: list[str | None], cfg=None) -> str | None:
-    """Shortest Expected MTD among a BIA's business functions."""
-    best: tuple[float, str] | None = None
-    for raw in mtds:
-        hrs = mtd_hours(raw, cfg)
-        if hrs is not None and (best is None or hrs < best[0]):
-            best = (hrs, _clean(raw))
-    return best[1] if best is not None else None
-
-
 def mtd_within_suggested(expected_mtd, suggested_mtd, cfg=None) -> bool | None:
     """Part 2a: 'Expected MTD should be equal or shorter than the Suggested MTD'.
 

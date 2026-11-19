@@ -347,15 +347,6 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     ),
     ("bianca", "BIANCA", "i-lucide-file-spreadsheet", None, None, 25, None),
     (
-        "bianca.monitoring",
-        "Monitoring",
-        "i-lucide-chart-column",
-        "/bianca/monitoring",
-        "bianca",
-        10,
-        "bianca.monitor",
-    ),
-    (
         "bianca.manage",
         "Manage",
         "i-lucide-list-checks",

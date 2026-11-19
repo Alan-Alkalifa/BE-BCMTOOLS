@@ -17,8 +17,6 @@ from .auth import users as auth_users  # noqa: E402, F401
 from .bianca import assessments as bianca_assessments  # noqa: E402, F401
 from .bianca import config as bianca_config  # noqa: E402, F401
 from .bianca import imports as bianca_imports  # noqa: E402, F401
-from .bianca import monitoring as bianca_monitoring  # noqa: E402, F401
-from .bianca import settings as bianca_settings  # noqa: E402, F401
 from .ra import admin_config as ra_admin_config  # noqa: E402, F401
 from .ra import assessments as ra_assessments  # noqa: E402, F401
 from .ra import config as ra_config  # noqa: E402, F401
