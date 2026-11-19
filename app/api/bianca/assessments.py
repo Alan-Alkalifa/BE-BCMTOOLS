@@ -8,8 +8,8 @@ from ...auth import current_permissions, current_user, require_permission
 from ...extensions import db
 from ...models import BiancaAssessment
 from ...models.bianca import constants as c
-from ...schemas.bianca.assessment import AssessmentIn
-from ...services.bianca import assessments, config, lookups, submit
+from ...schemas.bianca.assessment import AssessmentIn, DecisionIn
+from ...services.bianca import approval, assessments, config, lookups, submit
 from ...services.bianca import calculator as calc
 from .. import api_bp
 
@@ -115,6 +115,70 @@ def bianca_submit_assessment(bia_id: int):
     return jsonify(_detail(bia))
 
 
+# --- Approval -------------------------------------------------------------------------------
+
+
+def _decision() -> DecisionIn:
+    return DecisionIn.model_validate(request.get_json(silent=True) or {})
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/approve")
+@require_permission("bianca.access")
+def bianca_approve_assessment(bia_id: int):
+    """The signer of the current step approves it: on to the next signer, or final."""
+    bia = _get(bia_id)
+    approval.approve(bia, current_user(), _decision().note)
+    db.session.commit()
+    return jsonify(_detail(bia))
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/reject")
+@require_permission("bianca.access")
+def bianca_reject_assessment(bia_id: int):
+    """The signer of the current step returns the BIA to its BCM Coordinator for changes."""
+    bia = _get(bia_id)
+    approval.reject(bia, current_user(), _decision().note)
+    db.session.commit()
+    return jsonify(_detail(bia))
+
+
+def _paged(rows: list[dict], default: int = 20):
+    per_page = max(1, min(request.args.get("per_page", default, type=int), 100))
+    page = max(1, request.args.get("page", 1, type=int))
+    start = (page - 1) * per_page
+    return jsonify(
+        items=rows[start : start + per_page],
+        page=page,
+        per_page=per_page,
+        total=len(rows),
+        pages=(len(rows) + per_page - 1) // per_page,
+    )
+
+
+@api_bp.get("/bianca/approvals/inbox")
+@require_permission("bianca.access")
+def bianca_approvals_inbox():
+    return _paged(approval.inbox(current_user()))
+
+
+@api_bp.get("/bianca/approvals/upcoming")
+@require_permission("bianca.access")
+def bianca_approvals_upcoming():
+    return _paged(approval.upcoming(current_user()), default=10)
+
+
+@api_bp.get("/bianca/approvals/history")
+@require_permission("bianca.access")
+def bianca_approvals_history():
+    action = request.args.get("action")
+    rows = approval.history(
+        current_user(),
+        action if action in approval.HISTORY_ACTIONS else None,
+        request.args.get("q", "").strip() or None,
+    )
+    return _paged(rows)
+
+
 @api_bp.post("/bianca/calculate")
 @require_permission("bianca.access")
 def bianca_calculate():
@@ -205,3 +269,39 @@ def bianca_applications():
 def bianca_locations():
     rows = lookups.locations(request.args.get("q"))
     return jsonify(items=[lookups.location_dict(row) for row in rows])
+
+
+@api_bp.get("/bianca/org-options")
+@require_permission("bianca.access")
+def bianca_org_options():
+    """The organisation from the database as cascading lists: all directorates, the sub
+    directorates of `directorate` and the groups of `directorate` + `sub_directorate`."""
+    return jsonify(
+        lookups.org_options(
+            request.args.get("directorate", "").strip() or None,
+            request.args.get("sub_directorate", "").strip() or None,
+        )
+    )
+
+
+@api_bp.get("/bianca/main-location")
+@require_permission("bianca.access")
+def bianca_main_location():
+    """Where a Group works, from the database (the form fills Main location with it):
+    `location` null when nothing is known."""
+    found = lookups.main_location(
+        *(request.args.get(k, "").strip() or None for k in assessments.ORG_FIELDS)
+    )
+    if found is None:
+        return jsonify(location=None, floor=None, source=None)
+    row, floor, source = found
+    return jsonify(location=lookups.location_dict(row), floor=floor, source=source)
+
+
+@api_bp.get("/bianca/people")
+@require_permission("bianca.access")
+def bianca_people():
+    """Users to pick as BCM Coordinator or Alternate, with what the form fills from them
+    (name, NIK, phone, email). The people of `org_group` come first."""
+    rows = lookups.people(request.args.get("q"), request.args.get("org_group") or None)
+    return jsonify(items=[lookups.person_dict(row) for row in rows])

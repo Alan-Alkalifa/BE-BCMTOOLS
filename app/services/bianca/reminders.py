@@ -1,0 +1,495 @@
+"""BIANCA approval reminders, escalation and annual renewal notices.
+
+Controlled live by `app/services/bianca/settings.py` (the Reminders and escalation page).
+Uses the existing `bianca_signoffs` columns (`pending_since`, `reminders_sent`,
+`last_reminded_at`, `escalated_at`) and `bianca_approval_events` so no extra database tables
+are required. Safe to run repeatedly: nothing is sent twice.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from html import escape
+
+from flask import current_app
+
+from ...extensions import db
+from ...models import BiancaApprovalEvent, BiancaAssessment, User
+from ...models.bianca import constants as c
+from ..admin import audit, mail, rbac
+from ..scca.workdays import in_window, local, local_today, now_utc, working_days_between
+from . import calculator as calc
+from . import config, monitoring
+from . import settings as bianca_settings
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class RunResult:
+    reminded: int = 0
+    escalated: int = 0
+    renewal_notices: int = 0
+    overdue_notices: int = 0
+    skipped: str | None = None
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def bcm_users() -> list[User]:
+    """Active users holding `bianca.approval.manage`."""
+    return list(
+        db.session.scalars(
+            db.select(User).where(
+                User.is_active.is_(True),
+                User.id.in_(rbac.users_with("bianca.approval.manage")),
+            )
+        )
+    )
+
+
+def supervisor_email(user: User | None) -> str | None:
+    if user is None:
+        return None
+    if user.supervisor is not None and user.supervisor.is_active and user.supervisor.email:
+        return user.supervisor.email
+    return user.supervisor_email or None
+
+
+def _deliver(to_emails: list[str], subject: str, html_body: str, related=None) -> bool:
+    clean = sorted({e.strip().lower() for e in to_emails if e and "@" in e})
+    if not clean:
+        return False
+    try:
+        return bool(mail.send(clean, subject, html_body, related=related))
+    except Exception as error:  # noqa: BLE001
+        logger.warning("Could not send BIANCA reminder email to %s: %s", clean, error)
+        return False
+
+
+def _link(bia: BiancaAssessment) -> str:
+    base = current_app.config.get("PUBLIC_BASE_URL", "http://localhost:3000")
+    return f"{base}/bianca/monitoring/{bia.id}"
+
+
+def _title(bia: BiancaAssessment) -> str:
+    ref = bia.ref_no or f"BIA #{bia.id}"
+    return f"{ref} – {bia.org_group or 'Group'}"
+
+
+def _body(bia: BiancaAssessment, lines: list[str], bia_cfg=None) -> str:
+    bia_cfg = bia_cfg or config.load(bia)
+    paragraphs = "".join(f"<p>{line}</p>" for line in lines)
+    cat = escape(
+        calc.highest_category([fn.category for fn in bia.functions], bia_cfg) or "Not rated"
+    )
+    mtd = escape(calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], bia_cfg) or "—")
+    details = (
+        f"{paragraphs}"
+        f"<p><b>Group:</b> {escape(bia.org_group or '—')}<br>"
+        f"<b>Directorate:</b> {escape(bia.directorate or '—')}<br>"
+        f"<b>Ref. no.:</b> {escape(bia.ref_no or '—')}<br>"
+        f"<b>Highest criticality:</b> {cat} (Shortest MTD: {mtd})</p>"
+    )
+    return mail.layout(_title(bia), details, _link(bia), "Open BIA in Monitoring")
+
+
+def run(now: datetime | None = None, *, ignore_window: bool = False) -> RunResult:
+    now = now or now_utc()
+    cfg = bianca_settings.get()
+    result = RunResult()
+    if not cfg.get("reminders_enabled", True):
+        result.skipped = "Reminders are off in BIA settings."
+        return result
+    start_hr = int(cfg.get("window_start_hour", 8))
+    end_hr = int(cfg.get("window_end_hour", 17))
+    if not ignore_window and not in_window(now, start_hr, end_hr):
+        result.skipped = "Outside the sending window."
+        return result
+
+    bcm = bcm_users()
+    _approvals(now, cfg, bcm, result)
+    _renewals(now, cfg, bcm, result)
+    db.session.commit()
+    return result
+
+
+def _approvals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> None:
+    reminder_after = int(cfg.get("reminder_after_days", 3))
+    reminder_every = int(cfg.get("reminder_every_days", 2))
+    escalate_after = int(cfg.get("escalate_after_days", 5))
+    escalate_sup = bool(cfg.get("escalate_to_supervisor", True))
+    extra_emails = list(cfg.get("extra_escalation_emails") or [])
+
+    waiting = db.session.scalars(
+        db.select(BiancaAssessment).where(BiancaAssessment.status == "in_approval")
+    ).all()
+
+    for bia in waiting:
+        pending_role = bia.pending_role or "group_head"
+        step = next((s for s in bia.signoffs if s.role == pending_role), None)
+        if step is None:
+            continue
+        bia_cfg = config.load(bia)
+        since = step.pending_since or bia.submitted_at or bia.created_at or now
+        days = max(0, working_days_between(since, now))
+        role_label = escape(
+            bia_cfg.ROLE_TITLES.get(pending_role, c.ROLE_TITLES.get(pending_role, pending_role))
+        )
+
+        # 1. Check escalation
+        if days >= escalate_after and step.escalated_at is None:
+            recipients = [u.email for u in bcm if u.email] + extra_emails
+            sup = supervisor_email(step.user) if escalate_sup else None
+            if sup:
+                recipients.append(sup)
+            if bia.bcm_coordinator_email:
+                recipients.append(bia.bcm_coordinator_email)
+            _deliver(
+                recipients,
+                f"Escalated BIA approval ({days} working days): {_title(bia)}",
+                _body(
+                    bia,
+                    [
+                        f"This BIA has been waiting <b>{days} working days</b> at step "
+                        f"<b>{role_label}</b> ({escape(step.name or 'Unassigned')}).",
+                        "It has passed the escalation threshold configured in BIA reminders.",
+                    ],
+                    bia_cfg,
+                ),
+                related=bia,
+            )
+            step.escalated_at = now
+            bia.events.append(
+                BiancaApprovalEvent(
+                    action="escalated",
+                    role=pending_role,
+                    note=f"Escalated after {days} working days.",
+                )
+            )
+            audit.record(
+                "bianca.approval_escalated",
+                None,
+                target=bia,
+                detail={"ref_no": bia.ref_no, "role": pending_role, "working_days": days},
+            )
+            result.escalated += 1
+
+        # 2. Check reminder
+        if days < reminder_after:
+            continue
+        due = (step.reminders_sent or 0) == 0 or (
+            step.last_reminded_at is not None
+            and working_days_between(step.last_reminded_at, now) >= reminder_every
+        )
+        if not due:
+            continue
+
+        signer_emails = []
+        if step.user and step.user.email:
+            signer_emails.append(step.user.email)
+        elif bia.bcm_coordinator_email:
+            signer_emails.append(bia.bcm_coordinator_email)
+        _deliver(
+            signer_emails,
+            f"Reminder: BIA waiting for your approval – {_title(bia)}",
+            _body(
+                bia,
+                [
+                    f"This BIA has been waiting <b>{days} working days</b> for your sign-off "
+                    f"at step <b>{role_label}</b>.",
+                    "Please review it in BCM Tools.",
+                ],
+                bia_cfg,
+            ),
+            related=bia,
+        )
+        step.reminders_sent = (step.reminders_sent or 0) + 1
+        step.last_reminded_at = now
+        bia.events.append(
+            BiancaApprovalEvent(
+                action="reminded",
+                role=pending_role,
+                note=f"Reminder #{step.reminders_sent} sent ({days} working days).",
+            )
+        )
+        result.reminded += 1
+        db.session.flush()
+
+
+def _renewals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> None:
+    today = local_today(now)
+    thresholds = sorted(
+        {int(d) for d in (cfg.get("renewal_notice_days") or [90, 30, 7]) if int(d) >= 0}
+    )
+    overdue_repeat = max(1, int(cfg.get("overdue_repeat_days", 30)))
+    extra_emails = list(cfg.get("extra_escalation_emails") or [])
+
+    group_rows = monitoring._load_group_rows(monitoring.Filters())
+    for row in group_rows:
+        app_ref = row.get("approved")
+        r_date_str = row.get("renewal_date")
+        if not app_ref or not r_date_str:
+            continue
+        bia = db.session.get(BiancaAssessment, app_ref["id"])
+        if bia is None:
+            continue
+        days_left = row.get("days_left")
+        if days_left is None:
+            continue
+
+        notice_events = [e for e in bia.events if e.action == "renewal_notice"]
+        sent_kinds = {e.note for e in notice_events if e.note}
+        coord_emails = [
+            e for e in (bia.bcm_coordinator_email, bia.bcm_alternate_email) if e
+        ]
+
+        if days_left >= 0:
+            if row.get("open") is not None:
+                continue  # renewal already started
+            applicable = [d for d in thresholds if days_left <= d]
+            if not applicable:
+                continue
+            kind = f"renewal_{min(applicable)}"
+            if kind in sent_kinds:
+                continue
+            _deliver(
+                coord_emails,
+                f"BIA renewal due in {days_left} days: {_title(bia)}",
+                _body(
+                    bia,
+                    [
+                        f"The annual review of <b>{escape(bia.org_group or 'this group')}</b> "
+                        f"is due on <b>{escape(r_date_str)}</b> ({days_left} days left).",
+                        "Please generate or prepare the annual review in BIANCA.",
+                    ],
+                ),
+                related=bia,
+            )
+            bia.events.append(
+                BiancaApprovalEvent(action="renewal_notice", note=kind, created_at=now)
+            )
+            result.renewal_notices += 1
+        else:
+            overdue_events = [e for e in notice_events if e.note == "overdue" and e.created_at]
+            last_overdue = overdue_events[-1] if overdue_events else None
+            if (
+                last_overdue is not None
+                and (today - local(last_overdue.created_at).date()).days < overdue_repeat
+            ):
+                continue
+            recipients = coord_emails + [u.email for u in bcm if u.email] + extra_emails
+            _deliver(
+                recipients,
+                f"Overdue BIA annual review ({-days_left} days overdue): {_title(bia)}",
+                _body(
+                    bia,
+                    [
+                        f"The BIA of <b>{escape(bia.org_group or 'this group')}</b> passed its "
+                        f"annual renewal date on <b>{escape(r_date_str)}</b> "
+                        f"(<b>{-days_left} days overdue</b>).",
+                        "Please complete the annual review as soon as possible.",
+                    ],
+                ),
+                related=bia,
+            )
+            bia.events.append(
+                BiancaApprovalEvent(action="renewal_notice", note="overdue", created_at=now)
+            )
+            result.overdue_notices += 1
+        db.session.flush()
+
+
+def remind_approvals_manual(ids: list[int], actor: User | None) -> dict:
+    """Manual reminder (nudge) sent by an operator from Monitoring > Approval."""
+    now = now_utc()
+    reminded = []
+    skipped = []
+
+    for bia_id in ids:
+        bia = db.session.get(BiancaAssessment, bia_id)
+        if bia is None:
+            skipped.append({"id": bia_id, "ref_no": None, "reason": "BIA not found."})
+            continue
+        if bia.status != "in_approval":
+            skipped.append(
+                {
+                    "id": bia.id,
+                    "ref_no": bia.ref_no,
+                    "group": bia.org_group,
+                    "reason": "Only a BIA in approval can be reminded.",
+                }
+            )
+            continue
+
+        pending_role = bia.pending_role or "group_head"
+        step = next((s for s in bia.signoffs if s.role == pending_role), None)
+        if step is None:
+            skipped.append(
+                {
+                    "id": bia.id,
+                    "ref_no": bia.ref_no,
+                    "group": bia.org_group,
+                    "reason": "No pending sign-off step found.",
+                }
+            )
+            continue
+
+        bia_cfg = config.load(bia)
+        since = step.pending_since or bia.submitted_at or bia.created_at or now
+        days = max(0, working_days_between(since, now))
+        role_label = escape(
+            bia_cfg.ROLE_TITLES.get(pending_role, c.ROLE_TITLES.get(pending_role, pending_role))
+        )
+        sender_name = escape(
+            (actor.display_name or actor.email) if actor else "BCM Administration"
+        )
+
+        signer_emails = []
+        if step.user and step.user.email:
+            signer_emails.append(step.user.email)
+        if bia.bcm_coordinator_email:
+            signer_emails.append(bia.bcm_coordinator_email)
+
+        _deliver(
+            signer_emails,
+            f"Reminder: BIA waiting for your approval – {_title(bia)}",
+            _body(
+                bia,
+                [
+                    f"{sender_name} sent a manual reminder for this BIA, which has been waiting "
+                    f"<b>{days} working days</b> at step <b>{role_label}</b>.",
+                    "Please review it in BCM Tools.",
+                ],
+                bia_cfg,
+            ),
+            related=bia,
+        )
+        step.reminders_sent = (step.reminders_sent or 0) + 1
+        step.last_reminded_at = now
+        bia.events.append(
+            BiancaApprovalEvent(
+                action="nudged",
+                role=pending_role,
+                actor_id=actor.id if actor else None,
+                note=f"Manual reminder #{step.reminders_sent} sent.",
+                created_at=now,
+            )
+        )
+        audit.record(
+            "bianca.approval_nudged",
+            actor,
+            target=bia,
+            detail={
+                "ref_no": bia.ref_no,
+                "group": bia.org_group,
+                "role": pending_role,
+                "reminders_sent": step.reminders_sent,
+            },
+        )
+        reminded.append(
+            {
+                "id": bia.id,
+                "ref_no": bia.ref_no,
+                "group": bia.org_group or "—",
+                "signer": step.name or role_label,
+                "reminders_sent": step.reminders_sent,
+            }
+        )
+
+    db.session.commit()
+    return {"reminded": reminded, "skipped": skipped}
+
+
+def remind_renewals_manual(ids: list[int], actor: User | None) -> dict:
+    """Manual renewal / overdue reminder sent from Monitoring > Renewals."""
+    now = now_utc()
+    today = local_today(now)
+    reminded = []
+    skipped = []
+
+    for bia_id in ids:
+        bia = db.session.get(BiancaAssessment, bia_id)
+        if bia is None:
+            skipped.append({"id": bia_id, "ref_no": None, "reason": "BIA not found."})
+            continue
+        if bia.status != "final":
+            skipped.append(
+                {
+                    "id": bia.id,
+                    "ref_no": bia.ref_no,
+                    "group": bia.org_group,
+                    "reason": "Only a final BIA can receive a renewal reminder.",
+                }
+            )
+            continue
+
+        f_date = monitoring._approved_date(bia) or today
+        r_date = monitoring._add_one_year(f_date)
+        days_left = (r_date - today).days
+        sender_name = escape(
+            (actor.display_name or actor.email) if actor else "BCM Administration"
+        )
+        coord_emails = [
+            e for e in (bia.bcm_coordinator_email, bia.bcm_alternate_email) if e
+        ]
+        if actor and actor.email and not coord_emails:
+            coord_emails.append(actor.email)
+
+        if days_left < 0:
+            subject = f"Overdue BIA annual review ({-days_left} days overdue): {_title(bia)}"
+            line = (
+                f"{sender_name} sent a manual reminder: the BIA of "
+                f"<b>{escape(bia.org_group or 'this group')}</b> passed its annual renewal date "
+                f"on <b>{r_date.isoformat()}</b> (<b>{-days_left} days overdue</b>)."
+            )
+        else:
+            subject = f"BIA renewal due in {days_left} days: {_title(bia)}"
+            line = (
+                f"{sender_name} sent a manual reminder: the annual review of "
+                f"<b>{escape(bia.org_group or 'this group')}</b> is due on "
+                f"<b>{r_date.isoformat()}</b> ({days_left} days left)."
+            )
+
+        _deliver(
+            coord_emails,
+            subject,
+            _body(
+                bia,
+                [line, "Please generate or prepare the annual review in BIANCA."],
+            ),
+            related=bia,
+        )
+        bia.events.append(
+            BiancaApprovalEvent(
+                action="renewal_notice",
+                actor_id=actor.id if actor else None,
+                note="manual_notice",
+                created_at=now,
+            )
+        )
+        audit.record(
+            "bianca.renewal_nudged",
+            actor,
+            target=bia,
+            detail={
+                "ref_no": bia.ref_no,
+                "group": bia.org_group,
+                "renewal_date": r_date.isoformat(),
+                "days_left": days_left,
+            },
+        )
+        reminded.append(
+            {
+                "id": bia.id,
+                "ref_no": bia.ref_no,
+                "group": bia.org_group or "—",
+                "coordinator": bia.bcm_coordinator or "—",
+            }
+        )
+
+    db.session.commit()
+    return {"reminded": reminded, "skipped": skipped}

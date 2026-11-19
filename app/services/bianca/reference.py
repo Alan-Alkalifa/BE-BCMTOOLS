@@ -135,32 +135,34 @@ REFERENCE_GUIDES = {
     "are retained as separate values.",
 }
 
-ATTESTATION = "\n\n".join([
-    (
-        "1. Dengan ini saya menyatakan bahwa BIA ini merupakan assessment yang benar dan "
-        "akurat untuk fungsi bisnis kami. BIA ini akan ditinjau dan diperbaharui untuk "
-        "mencerminkan perubahan dalam struktur organisasi, lokasi kerja, proses pada fungsi "
-        "bisnis, teknologi dan sistem aplikasi dan atau lingkungan bisnis eksternal seperti "
-        "vendor dan pemasok utama."
-    ),
-    (
-        "2. Dalam melakukan analisa dampak terhadap bisnis dan pengembangan strategi "
-        "pemulihan bisnis, semua risiko yang terkait dengan fungsi bisnis sudah "
-        "dipertimbangkan."
-    ),
-    (
-        "3. Saya bertanggung jawab secara penuh untuk memastikan bahwa BIA ini diperbaharui "
-        "pada waktunya, memahami sepenuhnya informasi BIA dan memiliki strategi pemulihan "
-        "sebagaimana tertulis pada BIA ini. Unit kerja BCM telah terinformasi dengan baik "
-        "terhadap setiap perubahan yang dilakukan."
-    ),
-    (
-        "4. Sudah melakukan sosialisasi atau briefing mengenai BCM (Penunjukan BCM "
-        "Coordinator, dan Strategi Pemulihan apabila terjadi gangguan - Part 3 Kuesioner BIA) "
-        "selama pertemuan unit kerja secara periodik."
-    ),
-    (
-        "5. Sudah mengkaji ulang dan menilai implementasi BCM Program (BCP & Uji cobanya) "
-        "pada vendor utama (jika mempunyai vendor)."
-    ),
-])
+ATTESTATION = "\n\n".join(
+    [
+        (
+            "1. Dengan ini saya menyatakan bahwa BIA ini merupakan assessment yang benar dan "
+            "akurat untuk fungsi bisnis kami. BIA ini akan ditinjau dan diperbaharui untuk "
+            "mencerminkan perubahan dalam struktur organisasi, lokasi kerja, proses pada fungsi "
+            "bisnis, teknologi dan sistem aplikasi dan atau lingkungan bisnis eksternal seperti "
+            "vendor dan pemasok utama."
+        ),
+        (
+            "2. Dalam melakukan analisa dampak terhadap bisnis dan pengembangan strategi "
+            "pemulihan bisnis, semua risiko yang terkait dengan fungsi bisnis sudah "
+            "dipertimbangkan."
+        ),
+        (
+            "3. Saya bertanggung jawab secara penuh untuk memastikan bahwa BIA ini diperbaharui "
+            "pada waktunya, memahami sepenuhnya informasi BIA dan memiliki strategi pemulihan "
+            "sebagaimana tertulis pada BIA ini. Unit kerja BCM telah terinformasi dengan baik "
+            "terhadap setiap perubahan yang dilakukan."
+        ),
+        (
+            "4. Sudah melakukan sosialisasi atau briefing mengenai BCM (Penunjukan BCM "
+            "Coordinator, dan Strategi Pemulihan apabila terjadi gangguan - Part 3 Kuesioner BIA) "
+            "selama pertemuan unit kerja secara periodik."
+        ),
+        (
+            "5. Sudah mengkaji ulang dan menilai implementasi BCM Program (BCP & Uji cobanya) "
+            "pada vendor utama (jika mempunyai vendor)."
+        ),
+    ]
+)

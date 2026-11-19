@@ -33,20 +33,37 @@ class ConfigDiffTests(unittest.TestCase):
             {"guides": {"recovery": "A", "attestation": "Old", "customer": "Keep"}},
             {"guides": {"recovery": "B", "attestation": "New", "customer": "Keep"}},
         )
-        self.assertEqual([r["path"] for r in rows], [
-            ["guides", "recovery"], ["guides", "attestation"],
-        ])
+        self.assertEqual(
+            [r["path"] for r in rows],
+            [
+                ["guides", "recovery"],
+                ["guides", "attestation"],
+            ],
+        )
 
     def test_all_editable_lists_match_code_not_position(self):
         keys = (
-            "periods", "suggested_mtd", "dependency_mtd", "percentages",
-            "upstream_capacity", "downstream_capacity", "expected_support_capacity",
-            "generic_values", "yes_no", "system_usage", "alt_site_strategies", "frequencies",
+            "periods",
+            "suggested_mtd",
+            "dependency_mtd",
+            "percentages",
+            "upstream_capacity",
+            "downstream_capacity",
+            "expected_support_capacity",
+            "generic_values",
+            "yes_no",
+            "system_usage",
+            "alt_site_strategies",
+            "frequencies",
         )
         for key in keys:
             with self.subTest(key=key):
-                before = {key: [{"code": "A", "label": "Old", "active": True},
-                                {"code": "B", "label": "Keep", "active": True}]}
+                before = {
+                    key: [
+                        {"code": "A", "label": "Old", "active": True},
+                        {"code": "B", "label": "Keep", "active": True},
+                    ]
+                }
                 after = deepcopy(before)
                 after[key][0]["label"] = "New"
                 rows = self.diff(before, after)
@@ -91,9 +108,13 @@ class ConfigDiffTests(unittest.TestCase):
             {"signoff_steps": [{"code": "A"}, {"code": "B"}, {"code": "C"}]},
             {"signoff_steps": [{"code": "B"}, {"code": "A"}, {"code": "C"}]},
         )
-        self.assertEqual([r["path"] for r in rows], [
-            ["signoff_steps", "B", "@order"], ["signoff_steps", "A", "@order"],
-        ])
+        self.assertEqual(
+            [r["path"] for r in rows],
+            [
+                ["signoff_steps", "B", "@order"],
+                ["signoff_steps", "A", "@order"],
+            ],
+        )
         self.assertEqual([(r["before"], r["after"]) for r in rows], [(2, 1), (1, 2)])
 
     def test_edit_and_reorder_are_independent(self):
@@ -101,9 +122,14 @@ class ConfigDiffTests(unittest.TestCase):
             {"rows": [{"code": "A", "label": "Old"}, {"code": "B", "label": "Keep"}]},
             {"rows": [{"code": "B", "label": "Keep"}, {"code": "A", "label": "New"}]},
         )
-        self.assertEqual([r["path"] for r in rows], [
-            ["rows", "A", "label"], ["rows", "B", "@order"], ["rows", "A", "@order"],
-        ])
+        self.assertEqual(
+            [r["path"] for r in rows],
+            [
+                ["rows", "A", "label"],
+                ["rows", "B", "@order"],
+                ["rows", "A", "@order"],
+            ],
+        )
 
     def test_numeric_choices_report_only_added_or_removed_score(self):
         rows = self.diff({"scores": [1, 2, 3]}, {"scores": [1, 3]})
@@ -112,11 +138,20 @@ class ConfigDiffTests(unittest.TestCase):
         self.assertEqual(rows[0]["before"], 2)
 
     def test_null_false_zero_and_missing_are_distinct(self):
-        rows = self.diff({"a": None, "b": True, "c": 1, "d": "Remove"},
-                         {"a": "Assigned", "b": False, "c": 0, "e": None})
-        self.assertEqual([r["change"] for r in rows], [
-            "changed", "changed", "changed", "removed", "added",
-        ])
+        rows = self.diff(
+            {"a": None, "b": True, "c": 1, "d": "Remove"},
+            {"a": "Assigned", "b": False, "c": 0, "e": None},
+        )
+        self.assertEqual(
+            [r["change"] for r in rows],
+            [
+                "changed",
+                "changed",
+                "changed",
+                "removed",
+                "added",
+            ],
+        )
         self.assertEqual(rows[1]["after"], False)
         self.assertEqual(rows[2]["after"], 0)
 
@@ -125,5 +160,6 @@ class ConfigDiffTests(unittest.TestCase):
         self.assertEqual(self.diff(before, deepcopy(before)), [])
 
     def test_dictionary_key_order_is_not_a_content_change(self):
-        self.assertEqual(self.diff({"guides": {"a": "A", "b": "B"}},
-                                   {"guides": {"b": "B", "a": "A"}}), [])
+        self.assertEqual(
+            self.diff({"guides": {"a": "A", "b": "B"}}, {"guides": {"b": "B", "a": "A"}}), []
+        )

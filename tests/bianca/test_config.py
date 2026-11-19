@@ -10,7 +10,8 @@ import pytest
 
 from app.extensions import db
 from app.models import BiancaConfigVersion, Permission, Role
-from app.services.bianca import config, imports, layout, template
+from app.services.bianca import config, imports, template, template_compact
+from app.services.bianca import layout_compact as layout
 from app.services.bianca.defaults import default_payload
 from app.services.bianca.reference import item_identity
 from tests.conftest import ALAN, RINA, make_user, sign_in
@@ -524,12 +525,12 @@ def test_dynamic_personnel_and_periods_round_trip_in_excel(admin):
         book[layout.P1].cell(dynamic.P1_FIRST_ROW, dynamic.P1_CUST_COL + offset, 2)
     out = io.BytesIO()
     book.save(out)
-    reading = imports.read_workbook(out.getvalue(), user)
+    reading = imports.read_workbook(out.getvalue(), None, user)
     assert not reading.errors
     assert reading.payload["personnel_counts"]["specialists"] == 5
     assert reading.payload["functions"][0]["loss"] == [0, 1, 2]
     assert reading.payload["config_version_id"] == cfg.version_id
-    legacy = imports.read_workbook(old_bytes, user)
+    legacy = imports.read_workbook(old_bytes, None, user)
     assert legacy.payload["config_version_id"] != cfg.version_id
     assert len(legacy.cfg.PERIODS) == 8
 
@@ -608,7 +609,11 @@ def test_configured_signers_and_order_are_snapshotted_at_submit(admin, shape):
     )
     db.session.commit()
     wb = openpyxl.load_workbook(io.BytesIO(client.get("/api/bianca/imports/template").data))
-    sign_row = layout.SIGN_FIRST_ROW + len(layout.SIGN_FIELDS) + 2
+    sign_row = next(
+        row[0].row
+        for row in wb[layout.SIGN].iter_rows(min_col=2, max_col=2)
+        if row[0].value == "Approval template"
+    )
     for index, step in enumerate(payload["signoff_steps"], start=1):
         assert wb[layout.SIGN].cell(sign_row + index, 2).value == f"{index}. {step['title']}"
         assert wb[layout.SIGN].cell(sign_row + index, 4).value.startswith(step["code"] + " — ")
@@ -632,7 +637,7 @@ def test_configured_signers_and_order_are_snapshotted_at_submit(admin, shape):
 
 def test_legacy_template_10_uses_baseline_not_active_version(admin):
     client, user = admin
-    wb = openpyxl.load_workbook(io.BytesIO(template.build_template(user)))
+    wb = openpyxl.load_workbook(io.BytesIO(template_compact.build_template(user)))
     wb[layout.META].cell(2, 2, "1.0")
     for row in (7, 8):
         wb[layout.META].cell(row, 1).value = None
@@ -642,7 +647,7 @@ def test_legacy_template_10_uses_baseline_not_active_version(admin):
     publish(client, save(client, version, payload).json)
     out = io.BytesIO()
     wb.save(out)
-    reading = imports.read_workbook(out.getvalue(), user)
+    reading = imports.read_workbook(out.getvalue(), None, user)
     assert not reading.errors
     assert reading.cfg.code == "V1" and len(reading.cfg.GRADES) == 5
 
@@ -673,7 +678,7 @@ def test_bia_config_openapi_references_resolve(app):
 
 def test_mismatched_workbook_configuration_headers_are_refused(admin):
     client, user = admin
-    wb = openpyxl.load_workbook(io.BytesIO(template.build_template(user)))
+    wb = openpyxl.load_workbook(io.BytesIO(template_compact.build_template(user)))
     version = draft(client)
     payload = deepcopy(version["payload"])
     payload["periods"] = ["Day 1", "Day 2", "Day 3"]
@@ -682,5 +687,24 @@ def test_mismatched_workbook_configuration_headers_are_refused(admin):
     wb[layout.META].cell(8, 2, active["code"])
     out = io.BytesIO()
     wb.save(out)
-    reading = imports.read_workbook(out.getvalue(), user)
+    reading = imports.read_workbook(out.getvalue(), None, user)
     assert any("headers" in error.message for error in reading.errors)
+
+
+def test_a_configuration_the_workbook_cant_hold_gets_the_compact_template(admin):
+    client, user = admin
+    assert template.fits_workbook(config.load())
+    v24 = openpyxl.load_workbook(io.BytesIO(template.build_template(user)))
+    assert "Part 1 Impact Assessment" in v24.sheetnames
+    assert v24["BIANCA"].cell(7, 1).value == "config_version_id"
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    payload["periods"] = ["Day 1", "Day 2", "Day 3"]
+    publish(client, save(client, version, payload).json)
+    assert not template.fits_workbook(config.load())
+    compact = openpyxl.load_workbook(io.BytesIO(template.build_template(user)))
+    assert layout.P1 in compact.sheetnames
+    sign_row = layout.SIGN_FIRST_ROW + len(layout.SIGN_FIELDS) + 2
+    for index, step in enumerate(config.load().SIGNOFF_STEPS, start=1):
+        assert compact[layout.SIGN].cell(sign_row + index, 2).value == f"{index}. {step['title']}"
+        assert compact[layout.SIGN].cell(sign_row + index, 4).value.startswith(step["code"] + " — ")

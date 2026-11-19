@@ -72,8 +72,13 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "location.master": (
         "location",
-        "See Administration > Master building: every building and branch (adding and editing"
+        "See Master data > Master building: every building and branch (adding and editing"
         " need RA edit rights)",
+    ),
+    "masterdata.access": (
+        "masterdata",
+        "See Administration > Master data, the page that lists the masters (each master keeps"
+        " its own permission)",
     ),
     "ra.access": (
         "ra",
@@ -232,6 +237,12 @@ BIANCA_GRANTS: dict[str, tuple[str, ...]] = {
     "viewer": ("bianca.access",),
 }
 
+# Master data (Administration > Master data). The migration that adds it gives
+# masterdata.access to every role holding location.master or bianca.config.view.
+MASTERDATA_GRANTS: dict[str, tuple[str, ...]] = {
+    "bcm_admin": ("masterdata.access",),
+}
+
 DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     ADMINISTRATOR: (
         "Administrator",
@@ -259,6 +270,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.migrate",
             *RA_GRANTS["bcm_admin"],
             *BIANCA_GRANTS["bcm_admin"],
+            *MASTERDATA_GRANTS["bcm_admin"],
         ),
         False,
     ),
@@ -335,12 +347,30 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     ),
     ("bianca", "BIANCA", "i-lucide-file-spreadsheet", None, None, 25, None),
     (
+        "bianca.monitoring",
+        "Monitoring",
+        "i-lucide-chart-column",
+        "/bianca/monitoring",
+        "bianca",
+        10,
+        "bianca.monitor",
+    ),
+    (
         "bianca.manage",
         "Manage",
         "i-lucide-list-checks",
         "/bianca/manage",
         "bianca",
         20,
+        "bianca.access",
+    ),
+    (
+        "bianca.approval",
+        "Approval",
+        "i-lucide-badge-check",
+        "/bianca/approval",
+        "bianca",
+        30,
         "bianca.access",
     ),
     ("ra", "RA HO", "i-lucide-building-2", None, None, 30, None),
@@ -523,15 +553,17 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         50,
         "admin.audit.view",
     ),
-    # The master of buildings and branches: the Buildings register, in Administration.
+    # Master data: one page listing the masters (BIA configuration, Master building,
+    # Applications), each opened from there. Master building is /masterdata/masterbuilding; it
+    # used to be its own item (/admin/buildings).
     (
-        "admin.buildings",
-        "Master building",
-        "i-lucide-building",
-        "/admin/buildings",
+        "admin.masterdata",
+        "Master data",
+        "i-lucide-database",
+        "/masterdata",
         "admin",
         45,
-        "location.master",
+        "masterdata.access",
     ),
     (
         "admin.applications",
