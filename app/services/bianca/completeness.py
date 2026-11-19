@@ -8,8 +8,8 @@ Part 2a > IT system 1 > Workaround".
 
 from __future__ import annotations
 
-from ...models.bianca import constants as c
 from . import calculator as calc
+from . import config
 
 HEADER_REQUIRED = {
     "directorate": "Directorate",
@@ -31,11 +31,6 @@ HEADER_REQUIRED = {
     "bcm_alternate_email": "Alternate BCM Coordinator email",
     "ra_considers_bc": "Risk assessment considers business continuity",
     "ra_controls_included": "Risk assessment controls included",
-    "staff_senior": "Senior Management head count",
-    "staff_middle": "Middle Management head count",
-    "staff_manager": "Executive - Manager head count",
-    "staff_non_staff": "Non Staff - Staff head count",
-    "staff_others": "Others head count",
     "ra_completed": "RA questionnaire completed",
     "loss_formula": "Financial loss formula",
 }
@@ -69,12 +64,24 @@ def _blank(value) -> bool:
 
 
 def problems(bia) -> list[str]:
+    from .assessments import staff_counts
+
+    cfg = config.load(bia)
     found: list[str] = []
+    counts = staff_counts(bia)
+    notes = bia.personnel_notes or {"staff_others": bia.staff_others_note}
+    for grade in cfg.GRADES:
+        if grade["active"] and _blank(counts.get(grade["code"])):
+            found.append(f"RA Questionnaire > {config.grade_label(grade)} head count is required.")
+        if (
+            grade["requires_note"]
+            and (counts.get(grade["code"]) or 0) > 0
+            and _blank(notes.get(grade["code"]))
+        ):
+            found.append(f"RA Questionnaire > Please specify the {grade['label']} grade.")
     for field, label in HEADER_REQUIRED.items():
         if _blank(getattr(bia, field)):
             found.append(f"Sign Off / RA Questionnaire > {label} is required.")
-    if (bia.staff_others or 0) > 0 and _blank(bia.staff_others_note):
-        found.append("RA Questionnaire > Please specify the Others grade.")
     if bia.ra_considers_bc is False and bia.ra_controls_included is False:
         if _blank(bia.ra_justification):
             found.append("Sign Off Page > Risk assessment justification is required.")
@@ -87,6 +94,11 @@ def problems(bia) -> list[str]:
     for number, fn in enumerate(bia.functions, 1):
         where = f"Function {number} ({fn.name})"
         for field, label in FUNCTION_REQUIRED.items():
+            if (
+                field in {"vital_record", "vital_record_location"}
+                and fn.category != "Business Critical"
+            ):
+                continue
             if _blank(getattr(fn, field)):
                 found.append(f"{where} > {label} is required.")
         for label, values in (
@@ -94,8 +106,8 @@ def problems(bia) -> list[str]:
             ("Regulatory score", fn.regulatory_scores),
             ("Customer score", fn.customer_scores),
         ):
-            padded = list(values or []) + [None] * len(c.PERIODS)
-            gaps = [name for name, value in zip(c.PERIODS, padded, strict=False) if value is None]
+            padded = list(values or []) + [None] * len(cfg.PERIODS)
+            gaps = [name for name, value in zip(cfg.PERIODS, padded, strict=False) if value is None]
             if gaps:
                 found.append(f"{where} > Part 1 > {label} is empty for {', '.join(gaps)}.")
         if not fn.it_dependencies:
@@ -117,13 +129,13 @@ def problems(bia) -> list[str]:
                 if _blank(getattr(row, field)):
                     found.append(f"{here} > {label} is required.")
             if calc.workaround_gap_required(
-                fn.expected_mtd, row.rto, row.workaround, row.system_usage
+                fn.expected_mtd, row.rto, row.workaround, row.system_usage, cfg
             ) and _blank(row.gaps):
                 found.append(
                     f"{here} > Workaround critical gaps are required "
                     "(RTO > MTD, no workaround, full dependency)."
                 )
-            rto_note = rto_note or bool(calc.rto_reaches_mtd(fn.expected_mtd, row.rto))
+            rto_note = rto_note or bool(calc.rto_reaches_mtd(fn.expected_mtd, row.rto, cfg))
         if not fn.dependencies:
             found.append(f"{where} > Part 2b > Add an upstream/downstream row (or NA).")
         for slot, row in enumerate(fn.dependencies, 1):
@@ -148,6 +160,7 @@ def problems(bia) -> list[str]:
                     fn.expected_mtd,
                     getattr(row, f"{side}_capacity"),
                     getattr(row, f"{side}_mtd"),
+                    cfg,
                 ):
                     dependency_note = True
     if rto_note and _blank(bia.justification_rto):
@@ -163,14 +176,15 @@ def problems(bia) -> list[str]:
 
 
 def warnings(bia) -> list[str]:
+    cfg = config.load(bia)
     found: list[str] = []
     for number, fn in enumerate(bia.functions, 1):
         where = f"Function {number} ({fn.name})"
-        if calc.mtd_within_suggested(fn.expected_mtd, fn.suggested_mtd) is False:
+        if calc.mtd_within_suggested(fn.expected_mtd, fn.suggested_mtd, cfg) is False:
             found.append(f"{where} > Expected MTD is longer than the Suggested MTD.")
         for slot, row in enumerate(fn.it_dependencies, 1):
             if row.application_name and row.application_name.strip().upper() == "NA":
                 continue
-            for message in calc.daat(fn.expected_mtd, row.rto, row.backlog_hours).warnings:
+            for message in calc.daat(fn.expected_mtd, row.rto, row.backlog_hours, cfg).warnings:
                 found.append(f"{where} > IT system {slot} > {message}")
     return found

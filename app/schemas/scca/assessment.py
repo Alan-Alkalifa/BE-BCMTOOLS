@@ -29,6 +29,9 @@ class AnswersIn(Schema):
 
 class CalculateIn(Schema):
     ratings: dict[str, int]
+    # Optional: also run the DR Decision Tree for the category (the Recovery tab's live panel).
+    dr_alt_process: bool | None = None
+    dr_business_accepts: bool | None = None
 
 
 class InterdependencyIn(Schema):
@@ -111,6 +114,13 @@ class AssessmentUpdate(Schema):
     justification: Long | None = None
     cim_ref_no: Medium | None = None
 
+    # DR Decision Tree answers (Recovery tab, draft only).
+    dr_alt_process: bool | None = None
+    dr_alt_process_note: Long | None = None
+    dr_business_accepts: bool | None = None
+    dr_accept_note: Long | None = None
+    dr_accepted_by: Name | None = None
+
     recovery_values: list[RecoveryValueIn] | None = None
     signoffs: list[SignoffIn] | None = None
 
@@ -128,7 +138,8 @@ EmailText = Annotated[
 
 
 class GenerateIn(Schema):
-    """Monitoring > Renewals > Generate annual review: the last final SCCAs and one contributor."""
+    """Monitoring > Renewals > Generate annual review: the last final SCCAs and, optionally, one
+    contributor."""
 
     assessment_ids: list[int] = Field(min_length=1, max_length=200)
     contributor_id: int | None = None

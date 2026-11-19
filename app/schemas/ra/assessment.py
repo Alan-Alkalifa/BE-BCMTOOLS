@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints
 
 from ...models.ra import REASONS
+from .location import CallTreeEntryIn, ContactIn, LocationCreate, OccupantIn, RecoveryTeamMemberIn
 from .types import HazardText, MobilePhone, Rating, Schema, text
 
 # A sign-off step code (RA configuration > Sign-off steps), e.g. prepared_by.
@@ -86,3 +87,16 @@ class AssessmentCreate(AssessmentUpdate):
     period_year: Annotated[int, Field(ge=2000, le=2100)]
     assessment_date: date
     copy_from_id: int | None = None
+
+
+class NewBuildingAssessmentCreate(AssessmentUpdate):
+    """RA › New with the reason New building: the building with its map pin and profile, and
+    the RA's header. The reason is always New building."""
+
+    location: LocationCreate
+    contacts: list[ContactIn] = []
+    occupants: list[OccupantIn] = []
+    recovery_team: list[RecoveryTeamMemberIn] = []
+    call_tree: list[CallTreeEntryIn] = []
+    period_year: Annotated[int, Field(ge=2000, le=2100)]
+    assessment_date: date

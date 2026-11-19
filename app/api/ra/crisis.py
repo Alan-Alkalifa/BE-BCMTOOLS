@@ -1,14 +1,21 @@
-"""The location map (every head office building and branch), crisis events and the crisis
-playbook."""
+"""The location map (every head office building and branch), crisis events (disasters and
+incidents, by their hazard's type) and the crisis playbook."""
 
 from __future__ import annotations
 
 from flask import abort, jsonify, request
+from werkzeug.exceptions import Forbidden
 
 from ...auth import current_permissions, current_user, require_permission
 from ...extensions import db
 from ...models import RaCrisisEvent, RaHazard, RaLocation
-from ...models.ra import CALL_TREE_FIELDS, CRISIS_STATUSES, KINDS, RECOVERY_TEAM_FIELDS
+from ...models.ra import (
+    CALL_TREE_FIELDS,
+    CRISIS_STATUSES,
+    CRISIS_TYPES,
+    KINDS,
+    RECOVERY_TEAM_FIELDS,
+)
 from ...schemas.ra import (
     CrisisCloseIn,
     CrisisCreate,
@@ -18,8 +25,26 @@ from ...schemas.ra import (
     PlaybookIn,
     RejectIn,
 )
-from ...services.ra import admin_config, assessments, bmkg, crisis, playbook
-from ...services.ra.access import ANY_MANAGE, APPROVE, DECLARE, LOCATION_READ, is_manager
+from ...services.ra import (
+    admin_config,
+    air_quality,
+    assessments,
+    bmkg,
+    crisis,
+    outbreaks,
+    playbook,
+    scope,
+)
+from ...services.ra.access import (
+    ANY_DECLARE,
+    ANY_MANAGE,
+    ANY_UPDATE,
+    APPROVE,
+    DECLARE,
+    LOCATION_READ,
+    UPDATE,
+    is_manager,
+)
 from .. import api_bp
 from .common import CONTACT_FIELDS, body, display_name, json_value, pick
 
@@ -55,12 +80,19 @@ def _latest(assessment) -> dict | None:
     return {
         "id": assessment.id,
         **pick(assessment, ("ref_no", "period_year", "status", "highest_residual_level")),
+        "can_open": _can_open(assessment),
     }
 
 
-def _summary(event: RaCrisisEvent, known, places) -> dict:
+def _can_open(assessment) -> bool:
+    """The user may open the RA (scope.can_view): a link, else plain text."""
+    return scope.can_view(assessment, current_user(), current_permissions())
+
+
+def _summary(event: RaCrisisEvent, known, places, types=None) -> dict:
     return {
         "id": event.id,
+        "type": crisis.noun(event, types if types is not None else crisis.hazard_types(known)),
         **pick(
             event,
             (
@@ -160,6 +192,7 @@ def _instructions(event: RaCrisisEvent, location: RaLocation, places) -> dict:
             "id": assessment.id,
             "kind": location.kind,
             **pick(assessment, ("ref_no", "period_year", "status")),
+            "can_open": _can_open(assessment),
             "rating": None
             if rating is None
             else {
@@ -188,7 +221,7 @@ def _detail(event: RaCrisisEvent) -> dict:
         "closing_note": event.closing_note,
         "closed_by": display_name(event.closed_by),
         "updated_at": json_value(event.updated_at),
-        "can_manage": DECLARE in permissions,
+        "can_manage": UPDATE[crisis.noun(event)] in permissions,
         "can_delete": is_manager(permissions),
         "playbook": _steps(playbook.get(event.hazard_code)),
         "affected": [
@@ -230,6 +263,7 @@ def ra_map():
     in_service = [row for row in places if row.in_service]
     latest = crisis.latest_levels(places)
     known = crisis.hazards()
+    types = crisis.hazard_types(known)
     unpinned = dict.fromkeys(KINDS, 0)
     rows = db.session.execute(
         db.select(RaLocation.kind, db.func.count())
@@ -254,8 +288,8 @@ def ra_map():
             for row in places
         ],
         unpinned=unpinned,
-        crises=[_summary(event, known, in_service) for event in crisis.open_events()],
-        can_declare=DECLARE in current_permissions(),
+        crises=[_summary(event, known, in_service, types) for event in crisis.open_events()],
+        **_declare_flags(),
     )
 
 
@@ -276,24 +310,54 @@ def ra_earthquakes():
         source_url=bmkg.SOURCE_URL,
         **bmkg.status_view(settings),
         hazard_code=bmkg.earthquake_hazard_code(),
-        can_declare=DECLARE in current_permissions(),
+        # The earthquake hazard's type (a disaster by default) decides who may declare from it.
+        can_declare=_may_declare(crisis.type_of(bmkg.earthquake_hazard_code())),
     )
+
+
+@api_bp.get("/ra/outbreaks")
+@require_permission(*LOCATION_READ)
+def ra_outbreaks():
+    """WHO's latest Disease Outbreak News about the country, newest first, for the building
+    map's WHO tab (services/ra/outbreaks.py). WHO is credited as the source."""
+    return jsonify(outbreaks.report())
+
+
+@api_bp.get("/ra/air-quality")
+@require_permission(*LOCATION_READ)
+def ra_air_quality():
+    """Each pinned place's latest PM2.5 at its nearest OpenAQ station, the worst first, with its
+    ISPU band, for the building map's OpenAQ tab (services/ra/air_quality.py). The places come
+    with the map, so only their ids are sent."""
+    places = crisis.pinned_locations(include_inactive=True)
+    return jsonify(air_quality.report(places))
+
+
+def _type_arg() -> str | None:
+    """`?type=disaster|incident`; anything else is every crisis."""
+    value = request.args.get("type")
+    return value if value in CRISIS_TYPES else None
 
 
 @api_bp.get("/ra/crises")
 @require_permission(*LOCATION_READ)
 def ra_list_crises():
+    """`type` (disaster or incident), `status`, `decided` (approved or rejected, last decided
+    first: Approval > Decided) and `q` (reference, description, place or hazard)."""
     status = request.args.get("status") or None
     page = crisis.list_events(
         status=status if status in CRISIS_STATUSES else None,
         q=request.args.get("q", "").strip() or None,
         page=request.args.get("page", 1, type=int),
         per_page=request.args.get("per_page", 20, type=int),
+        type_=_type_arg(),
+        decided=request.args.get("decided") in ("1", "true"),
     )
     known = crisis.hazards()
+    types = crisis.hazard_types(known)
     places = crisis.pinned_locations()
     return jsonify(
-        items=[_summary(event, known, places) for event in page.items],
+        items=[_summary(event, known, places, types) for event in page.items],
         page=page.page,
         per_page=page.per_page,
         total=page.total,
@@ -301,10 +365,89 @@ def ra_list_crises():
     )
 
 
+@api_bp.get("/ra/crises/monitoring")
+@require_permission(*LOCATION_READ)
+def ra_crises_monitoring():
+    """Disaster (or Incident) > Monitoring for `?type=` (default disaster) and `?year=` (default
+    this year): counts by status, month and hazard, the places affected now, and the open and
+    pending ones."""
+    type_ = _type_arg() or "disaster"
+    year = request.args.get("year", crisis.now().year, type=int)
+    known = crisis.hazards()
+    types = crisis.hazard_types(known)
+    places = crisis.pinned_locations()
+    data = crisis.monitoring(type_, year, places)
+    return jsonify(
+        {
+            **data,
+            "by_hazard": [
+                {**row, "hazard": _hazard(row["code"], known)} for row in data["by_hazard"]
+            ],
+            "active": [
+                _summary(event, known, places, types) for event in crisis.open_events(type_)
+            ],
+            "can_declare": _may_declare(type_) if type_ else bool(_declare_types()),
+        }
+    )
+
+
+@api_bp.get("/ra/hazard-types")
+@require_permission(*LOCATION_READ)
+def ra_hazard_types():
+    """Whether each hazard is a disaster or an incident (Administration > RA configuration >
+    Disaster or incident), with its default and who changed the setting last."""
+    known = crisis.hazards()
+    types = crisis.hazard_types(known)
+    at, by = crisis.hazard_types_updated()
+    return jsonify(
+        items=[
+            {
+                **_hazard(code, known),
+                "type": types[code],
+                "default_type": crisis.default_type(hazard),
+            }
+            for code, hazard in known.items()
+        ],
+        updated_at=json_value(at),
+        updated_by=display_name(by),
+        can_edit="ra.config.manage" in current_permissions(),
+    )
+
+
+def _declare_types() -> list[str]:
+    """The crisis types the user may declare."""
+    permissions = current_permissions()
+    return [type_ for type_, code in DECLARE.items() if code in permissions]
+
+
+def _may_declare(type_: str) -> bool:
+    return type_ in _declare_types()
+
+
+def _declare_flags() -> dict:
+    """`can_declare` (either type) and `declare_types` (which), for the building map."""
+    types = _declare_types()
+    return {"can_declare": bool(types), "declare_types": types}
+
+
+def _require_declare(type_: str) -> None:
+    """403 unless the user may declare a crisis of `type_`."""
+    if not _may_declare(type_):
+        raise Forbidden(f"You don't have permission to declare {type_}s.")
+
+
+def _require_update(type_: str) -> None:
+    """403 unless the user may update, close and reopen a crisis of `type_`."""
+    if UPDATE[type_] not in current_permissions():
+        raise Forbidden(f"You don't have permission to update, close or reopen {type_}s.")
+
+
 @api_bp.post("/ra/crises")
-@require_permission(DECLARE)
+@require_permission(*ANY_DECLARE)
 def ra_declare_crisis():
-    event = crisis.create(body(CrisisCreate), current_user())
+    data = body(CrisisCreate)
+    _require_declare(data.type or crisis.type_of(data.hazard_code))
+    event = crisis.create(data, current_user())
     return jsonify(_detail(event)), 201
 
 
@@ -315,9 +458,11 @@ def ra_get_crisis(event_id: int):
 
 
 @api_bp.put("/ra/crises/<int:event_id>")
-@require_permission(DECLARE)
+@require_permission(*ANY_UPDATE)
 def ra_update_crisis(event_id: int):
-    event = crisis.update(_event(event_id), body(CrisisUpdate), current_user())
+    event = _event(event_id)
+    _require_update(crisis.noun(event))
+    event = crisis.update(event, body(CrisisUpdate), current_user())
     return jsonify(_detail(event))
 
 
@@ -348,17 +493,21 @@ def ra_add_crisis_note(event_id: int):
 
 
 @api_bp.post("/ra/crises/<int:event_id>/close")
-@require_permission(DECLARE)
+@require_permission(*ANY_UPDATE)
 def ra_close_crisis(event_id: int):
+    event = _event(event_id)
+    _require_update(crisis.noun(event))
     data = body(CrisisCloseIn)
-    return jsonify(_detail(crisis.close(_event(event_id), data.note, current_user())))
+    return jsonify(_detail(crisis.close(event, data.note, current_user())))
 
 
 @api_bp.post("/ra/crises/<int:event_id>/reopen")
-@require_permission(DECLARE)
+@require_permission(*ANY_UPDATE)
 def ra_reopen_crisis(event_id: int):
+    event = _event(event_id)
+    _require_update(crisis.noun(event))
     data = body(CrisisCloseIn)
-    return jsonify(_detail(crisis.reopen(_event(event_id), data.note, current_user())))
+    return jsonify(_detail(crisis.reopen(event, data.note, current_user())))
 
 
 @api_bp.delete("/ra/crises/<int:event_id>")
@@ -369,16 +518,24 @@ def ra_delete_crisis(event_id: int):
     return "", 204
 
 
-def _playbook_item(hazard: RaHazard, row) -> dict:
-    return {**_hazard(hazard.code, {hazard.code: hazard}), **_steps(row)}
+def _playbook_item(hazard: RaHazard, row, types: dict[str, str] | None = None) -> dict:
+    return {
+        **_hazard(hazard.code, {hazard.code: hazard}),
+        "type": crisis.type_of(hazard.code, types),
+        **_steps(row),
+    }
 
 
 @api_bp.get("/ra/playbook")
 @require_permission(*LOCATION_READ)
 def ra_list_playbook():
+    """Every hazard's steps, with its type: Disaster › Guidebook and Incident › Guidebook each
+    show their own."""
     rows = playbook.all_by_code()
+    known = crisis.hazards()
+    types = crisis.hazard_types(known)
     return jsonify(
-        items=[_playbook_item(hazard, rows.get(code)) for code, hazard in crisis.hazards().items()],
+        items=[_playbook_item(hazard, rows.get(code), types) for code, hazard in known.items()],
         can_edit=is_manager(current_permissions()),
     )
 

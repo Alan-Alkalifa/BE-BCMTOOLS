@@ -6,8 +6,9 @@ is allowed to be (a list choice, a range, a length). That the BIA is complete is
 check (services/bianca/completeness.py), made when it is submitted or uploaded.
 """
 
+import math
 import re
-from typing import Literal
+from typing import Annotated
 
 from pydantic import Field, field_validator
 
@@ -19,22 +20,21 @@ Count = Field(default=None, ge=0, le=1_000_000)
 
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
-Percent = Literal[c.PERCENTAGES]
-Capacity = Literal[c.UPSTREAM_CAPACITY]
-# The MTD choices are the master's (bianca_mtds, services/bianca/mtd.py), checked when saved.
-DependencyMtd = Medium
-YesNo = Literal[c.YES_NO]
+Percent = text(8)
+Capacity = text(8)
+DependencyMtd = text(16)
+YesNo = text(3)
 
 
 def _periods(values, low: float, high: float | None, kind: type):
     if values is None:
         return None
-    if len(values) != len(c.PERIODS):
-        raise ValueError(f"Give one value for each of the {len(c.PERIODS)} periods.")
+    if not 1 <= len(values) <= 24:
+        raise ValueError("Give between 1 and 24 period values.")
     for value in values:
         if value is None:
             continue
-        if value < low or (high is not None and value > high):
+        if not math.isfinite(value) or value < low or (high is not None and value > high):
             limit = f"between {low:g} and {high:g}" if high is not None else f"{low:g} or more"
             raise ValueError(f"Must be {limit}.")
         if kind is int and int(value) != value:
@@ -54,7 +54,7 @@ class ItDependencyIn(Schema):
     rpo: Medium | None = None
     workaround: YesNo | None = None
     backlog_hours: float | None = Field(default=None, ge=0, le=100_000)
-    system_usage: Literal[c.SYSTEM_USAGE] | None = None
+    system_usage: text(32) | None = None
     gaps: Long | None = None
 
 
@@ -81,9 +81,9 @@ class FunctionIn(Schema):
     loss: list[float | None] | None = None
     regulatory_scores: list[int | None] | None = None
     customer_scores: list[int | None] | None = None
-    suggested_mtd: Literal[c.SUGGESTED_MTD] | None = None
+    suggested_mtd: text(16) | None = None
     # Part 2a
-    expected_mtd: Medium | None = None
+    expected_mtd: text(16) | None = None
     it_dependencies: list[ItDependencyIn] = Field(default_factory=list, max_length=c.IT_SLOTS)
     # Part 2b
     planned_capacity: Percent | None = None
@@ -94,7 +94,7 @@ class FunctionIn(Schema):
     recovery_level: Percent | None = None
     prioritization_strategy: Long | None = None
     outstanding_strategy: Long | None = None
-    alt_site_strategy: Literal[c.ALT_SITE_STRATEGIES] | None = None
+    alt_site_strategy: text(128) | None = None
     seats_current: int | None = Count
     seats_required: int | None = Count
     res_pc: int | None = Count
@@ -106,7 +106,7 @@ class FunctionIn(Schema):
     vital_record_location: Long | None = None
     # Part 4
     description: Long | None = None
-    frequency: Literal[c.FREQUENCIES] | None = None
+    frequency: text(64) | None = None
     critical_timings: Long | None = None
     critical_activity: Long | None = None
 
@@ -130,6 +130,12 @@ class AssessmentIn(Schema):
     directorate: Name | None = None
     sub_directorate: Name | None = None
     org_group: Name | None = None
+    config_version_id: int | None = Field(default=None, gt=0)
+    personnel_counts: (
+        dict[str, Annotated[int, Field(strict=True, ge=0, le=1_000_000)] | None] | None
+    ) = None
+    personnel_notes: dict[str, text(2_000) | None] | None = None
+    signoff_users: dict[str, int | None] | None = None
     group_description: Long | None = None
     main_location_id: int | None = None
     main_floor: Name | None = None

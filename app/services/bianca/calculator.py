@@ -19,7 +19,6 @@ case).
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ...models.bianca import constants as c
@@ -50,51 +49,34 @@ def _clean(value) -> str:
 # --- MTD and category ---------------------------------------------------------------------
 
 
-# The MTD master (services/bianca/mtd.py) registers itself here: name -> (hours, category), or
-# None for a name it doesn't have. Without it (no database, as in the unit tests) the
-# workbook's own table is used.
-_mtd_source: Callable[[str], tuple[float | None, str | None] | None] | None = None
-
-
-def set_mtd_source(source: Callable[[str], tuple[float | None, str | None] | None]) -> None:
-    global _mtd_source  # noqa: PLW0603 - set once, when the master module loads
-    _mtd_source = source
-
-
-def _from_master(value) -> tuple[float | None, str | None] | None:
-    return _mtd_source(_clean(value)) if _mtd_source is not None else None
-
-
-def parse_mtd(value) -> float | None:
+def mtd_hours(value, cfg=None) -> float | None:
     """'4 hours' -> 4, '2 days' -> 48, '1 week' -> 168; None for NA, SLA or anything else."""
     match = _MTD.match(_clean(value))
     if match is None:
         return None
-    return _number(match.group(1)) * HOURS_PER[match.group(2).lower()]
+    hours = (
+        HOURS_PER
+        if cfg is None
+        else {
+            "hour": 1,
+            "day": cfg.HOURS_PER_DAY,
+            "week": cfg.HOURS_PER_DAY * cfg.DAYS_PER_WEEK,
+        }
+    )
+    return _number(match.group(1)) * hours[match.group(2).lower()]
 
 
-def mtd_hours(value) -> float | None:
-    """The length of an MTD in hours: the master's, else read from its words ('2 days' -> 48)."""
-    found = _from_master(value)
-    if found is not None:
-        return found[0]
-    return parse_mtd(value)
+def category_for(expected_mtd, cfg=None) -> str | None:
+    """Part 2a, column F: VLOOKUP of the Expected MTD in the BIA Category table."""
+    return (cfg or c).BF_CATEGORY_BY_MTD.get(_clean(expected_mtd))
 
 
-def category_for(expected_mtd) -> str | None:
-    """Part 2a, column F: VLOOKUP of the Expected MTD in the BIA Category table (the master)."""
-    found = _from_master(expected_mtd)
-    if found is not None:
-        return found[1]
-    return c.BF_CATEGORY_BY_MTD.get(_clean(expected_mtd))
-
-
-def mtd_within_suggested(expected_mtd, suggested_mtd) -> bool | None:
+def mtd_within_suggested(expected_mtd, suggested_mtd, cfg=None) -> bool | None:
     """Part 2a: 'Expected MTD should be equal or shorter than the Suggested MTD'.
 
     None when either can't be compared (blank or unknown).
     """
-    expected, suggested = mtd_hours(expected_mtd), mtd_hours(suggested_mtd)
+    expected, suggested = mtd_hours(expected_mtd, cfg), mtd_hours(suggested_mtd, cfg)
     if expected is None or suggested is None:
         return None
     return expected <= suggested
@@ -163,14 +145,14 @@ class Daat:
     warnings: list[str] = field(default_factory=list)
 
 
-def daat(expected_mtd, rto, backlog_hours) -> Daat:
+def daat(expected_mtd, rto, backlog_hours, cfg=None) -> Daat:
     """DAAT = Expected MTD - system RTO - backlog clearing time, in hours.
 
     Shown as computed, including a negative result (with a warning). A blank backlog counts
     as 0 hours, like an empty cell in the workbook, and says so.
     """
     warnings: list[str] = []
-    mtd = mtd_hours(expected_mtd)
+    mtd = mtd_hours(expected_mtd, cfg)
     if mtd is None:
         return Daat(None, ["Expected MTD isn't set; DAAT can't be worked out."])
     rto_hours = parse_hours(rto)
@@ -192,18 +174,18 @@ def daat(expected_mtd, rto, backlog_hours) -> Daat:
     return Daat(result, warnings)
 
 
-def rto_reaches_mtd(expected_mtd, rto) -> bool | None:
+def rto_reaches_mtd(expected_mtd, rto, cfg=None) -> bool | None:
     """Part 2a note *: RTO equal to or longer than the Expected MTD needs a justification."""
-    mtd, rto_hours = mtd_hours(expected_mtd), parse_hours(rto).value
+    mtd, rto_hours = mtd_hours(expected_mtd, cfg), parse_hours(rto).value
     if mtd is None or rto_hours is None:
         return None
     return rto_hours >= mtd
 
 
-def workaround_gap_required(expected_mtd, rto, workaround, system_usage) -> bool:
+def workaround_gap_required(expected_mtd, rto, workaround, system_usage, cfg=None) -> bool:
     """Column N/V: 'Workaround Critical Gaps (Mandatory if RTO > MTD, No Workaround, and Full
     System Dependency)'. All three must hold."""
-    mtd, rto_hours = mtd_hours(expected_mtd), parse_hours(rto).value
+    mtd, rto_hours = mtd_hours(expected_mtd, cfg), parse_hours(rto).value
     if mtd is None or rto_hours is None:
         return False
     return (
@@ -223,7 +205,7 @@ def percent(value) -> int | None:
 
 
 def dependency_needs_justification(
-    function_capacity, function_mtd, other_capacity, other_mtd
+    function_capacity, function_mtd, other_capacity, other_mtd, cfg=None
 ) -> list[str]:
     """Part 2b note *: why an upstream/downstream row needs a justification at the bottom.
 
@@ -233,7 +215,7 @@ def dependency_needs_justification(
     mine, theirs = percent(function_capacity), percent(other_capacity)
     if mine is not None and theirs is not None and theirs < mine:
         reasons.append("Planned capacity is less than the business function's.")
-    mine_mtd, their_mtd = mtd_hours(function_mtd), mtd_hours(other_mtd)
+    mine_mtd, their_mtd = mtd_hours(function_mtd, cfg), mtd_hours(other_mtd, cfg)
     if mine_mtd is not None and their_mtd is not None and their_mtd > mine_mtd:
         reasons.append("MTD is longer than the business function's.")
     return reasons
@@ -244,14 +226,17 @@ def dependency_needs_justification(
 
 def total_staff(counts: dict[str, int | None]) -> int:
     """RA Questionnaire E16 = SUM(E10:E12, E14:E15): the five grades added."""
-    return sum(int(counts.get(name) or 0) for name in c.STAFF_GRADES)
+    return sum(int(value or 0) for value in counts.values())
 
 
-def loss_totals(functions: list[list[float | None]]) -> list[float]:
+def loss_totals(functions: list[list[float | None]], cfg=None) -> list[float]:
     """Part 1 row 70: the cumulative loss column totals, one per period."""
-    return [sum(row[i] or 0 for row in functions if len(row) > i) for i in range(len(c.PERIODS))]
+    return [
+        sum(row[i] or 0 for row in functions if len(row) > i)
+        for i in range(len((cfg or c).PERIODS))
+    ]
 
 
-def loss_alert(value) -> bool:
+def loss_alert(value, cfg=None) -> bool:
     """The cell turns red above IDR 4,000,000,000 (conditional format on D10:K69)."""
-    return value is not None and float(value) > c.LOSS_ALERT_IDR
+    return value is not None and float(value) > (cfg or c).LOSS_ALERT_IDR

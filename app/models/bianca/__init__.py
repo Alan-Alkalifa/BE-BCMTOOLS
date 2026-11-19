@@ -8,14 +8,14 @@ from .assessment import (
     BiancaItDependency,
     BiancaSignoff,
 )
-from .mtd import BiancaMtd
+from .config import BiancaConfigVersion
 
 __all__ = [
+    "BiancaConfigVersion",
     "BiancaApprovalEvent",
     "BiancaAssessment",
     "BiancaDependency",
     "BiancaFunction",
     "BiancaItDependency",
-    "BiancaMtd",
     "BiancaSignoff",
 ]

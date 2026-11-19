@@ -10,23 +10,39 @@ from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaAccessRule, RaLocation, User
-from ...models.ra import KINDS, RENEWAL_STATUSES, SCOPED_REASONS
+from ...models.ra import KINDS, LEVELS, RENEWAL_STATUSES, SCOPED_REASONS
 from ...schemas.ra import (
     AccessRuleIn,
+    AirQualitySettingsIn,
     BmkgSettingsIn,
+    DibiSettingsIn,
     DivisionIn,
     DivisionUpdate,
     DraftCreate,
     GuidesIn,
     HazardsIn,
+    HazardTypesIn,
     MitigationExamplesIn,
+    OutbreakSettingsIn,
     SettingsIn,
     SignerIn,
     StepsIn,
     TextsIn,
     VersionUpdate,
 )
-from ...services.ra import access_rules, admin_config, bmkg, diagrams, divisions, scope, texts
+from ...services.ra import (
+    access_rules,
+    admin_config,
+    air_quality,
+    bmkg,
+    crisis,
+    diagrams,
+    dibi,
+    divisions,
+    outbreaks,
+    scope,
+    texts,
+)
 from .. import api_bp
 from .common import body, kind_arg
 from .config import formula_payload
@@ -264,6 +280,104 @@ def ra_config_set_bmkg():
     return jsonify(bmkg.status_view(row))
 
 
+# --- past disasters (BNPB's DIBI) -------------------------------------------------------------
+
+
+@api_bp.get(f"{BASE}/dibi")
+@require_permission(VIEW)
+def ra_config_dibi():
+    """Past disasters from DIBI: on or off, how often, the window, the last read, the rows and
+    the RA hazard of each DIBI category."""
+    return jsonify(dibi.status_view())
+
+
+@api_bp.put(f"{BASE}/dibi")
+@require_permission(MANAGE)
+def ra_config_set_dibi():
+    known = set(crisis.hazards())
+    return jsonify(dibi.set_settings(body(DibiSettingsIn), current_user(), known))
+
+
+@api_bp.post(f"{BASE}/dibi/import")
+@require_permission(MANAGE)
+def ra_config_import_dibi():
+    """Keep the records of a DIBI download (Excel or CSV, as dibi.bnpb.go.id's Tabular tab
+    downloads it), for when the server can't read DIBI itself."""
+    upload = request.files.get("file")
+    if upload is None or not upload.filename:
+        raise ValidationFailed({"file": "Choose DIBI's download (Excel or CSV)."})
+    records = dibi.read_file(upload.filename, upload.read())
+    result = dibi.import_records(records, current_user())
+    return jsonify({**result, "status": dibi.status_view()})
+
+
+@api_bp.post(f"{BASE}/dibi/read")
+@require_permission(MANAGE)
+def ra_config_read_dibi():
+    """Read DIBI at the scheduler's next run (within 30 minutes), whatever the interval."""
+    row = admin_config.settings()
+    row.dibi_synced_at = row.dibi_tried_at = None
+    db.session.commit()
+    return jsonify(dibi.status_view(row))
+
+
+@api_bp.get(f"{BASE}/outbreaks")
+@require_permission(VIEW)
+def ra_config_outbreaks():
+    """WHO's outbreak news: on or off, the hazard it counts for, the last read and the items."""
+    return jsonify(outbreaks.status_view())
+
+
+@api_bp.put(f"{BASE}/outbreaks")
+@require_permission(MANAGE)
+def ra_config_set_outbreaks():
+    known = set(crisis.hazards())
+    return jsonify(outbreaks.set_settings(body(OutbreakSettingsIn), current_user(), known))
+
+
+@api_bp.post(f"{BASE}/outbreaks/read")
+@require_permission(MANAGE)
+def ra_config_read_outbreaks():
+    """Read WHO's outbreak news now (a few seconds). A failure shows in the answer's error."""
+    try:
+        outbreaks.sync()
+    except Exception:  # noqa: BLE001, S110 (kept in who_error, shown by the status)
+        pass
+    return jsonify(outbreaks.status_view())
+
+
+@api_bp.get(f"{BASE}/air-quality")
+@require_permission(VIEW)
+def ra_config_air_quality():
+    """OpenAQ: on or off, whether a key is set, the hazard, the threshold, the buildings read."""
+    return jsonify(air_quality.status_view())
+
+
+@api_bp.put(f"{BASE}/air-quality")
+@require_permission(MANAGE)
+def ra_config_set_air_quality():
+    known = set(crisis.hazards())
+    return jsonify(air_quality.set_settings(body(AirQualitySettingsIn), current_user(), known))
+
+
+@api_bp.post(f"{BASE}/air-quality/read")
+@require_permission(MANAGE)
+def ra_config_read_air_quality():
+    """Read every building again over the scheduler's next runs (PER_RUN buildings a run)."""
+    return jsonify(air_quality.read_again())
+
+
+# --- disaster or incident per hazard -----------------------------------------------------------
+
+
+@api_bp.put(f"{BASE}/hazard-types")
+@require_permission(MANAGE)
+def ra_config_set_hazard_types():
+    """Whether each hazard sent is a disaster or an incident: its crises then show in that menu.
+    Read with GET /api/ra/hazard-types."""
+    return jsonify(types=crisis.set_hazard_types(body(HazardTypesIn), current_user()))
+
+
 # --- team charts (recovery team structure and call tree) -----------------------------------
 
 
@@ -319,6 +433,7 @@ def ra_access_rules_list():
             "renewal_statuses": [
                 {"code": code, "label": scope.STATUS_LABELS[code]} for code in RENEWAL_STATUSES
             ],
+            "risk_levels": [{"code": code, "label": code} for code in LEVELS],
         },
     )
 

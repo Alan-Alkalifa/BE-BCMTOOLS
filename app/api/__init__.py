@@ -3,7 +3,6 @@ from flask import Blueprint
 api_bp = Blueprint("api", __name__)
 
 # Each module registers its routes on api_bp when imported.
-from . import masterdata  # noqa: E402, F401
 from .admin import (  # noqa: E402, F401
     applications,
     audit,
@@ -16,6 +15,7 @@ from .admin import (  # noqa: E402, F401
 from .auth import health  # noqa: E402, F401
 from .auth import users as auth_users  # noqa: E402, F401
 from .bianca import assessments as bianca_assessments  # noqa: E402, F401
+from .bianca import config as bianca_config  # noqa: E402, F401
 from .bianca import imports as bianca_imports  # noqa: E402, F401
 from .ra import admin_config as ra_admin_config  # noqa: E402, F401
 from .ra import assessments as ra_assessments  # noqa: E402, F401

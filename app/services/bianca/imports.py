@@ -22,11 +22,11 @@ from pydantic import ValidationError
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BiancaAssessment, User
+from ...models import BiancaAssessment, BiancaConfigVersion, User
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn
 from ..scca.imports import MAX_BYTES, open_book
-from . import assessments, completeness, lookups
+from . import assessments, completeness, config, imports_compact, lookups
 from . import layout as L
 
 CODE_SUFFIX = re.compile(r"\(([^()]+)\)\s*$")
@@ -59,6 +59,8 @@ class Reading:
     payload: dict = field(default_factory=dict)
     problems: list[Problem] = field(default_factory=list)
     is_template: bool = False
+    cfg: config.Configuration | None = None
+    layout: object = None
 
     def error(self, message: str, sheet: str | None = None, cell: str | None = None) -> None:
         self.problems.append(Problem("error", message, sheet, cell))
@@ -86,7 +88,7 @@ def _meta(book) -> dict[str, str | None]:
     if L.META not in book.sheetnames:
         return {}
     sheet = book[L.META]
-    return {_text(sheet.cell(i, 1).value) or "": _text(sheet.cell(i, 2).value) for i in range(1, 7)}
+    return {_text(sheet.cell(i, 1).value) or "": _text(sheet.cell(i, 2).value) for i in range(1, 9)}
 
 
 def _org(book, meta: dict) -> tuple[str | None, str | None, str | None]:
@@ -196,6 +198,13 @@ def _read_header(reading: Reading, book) -> None:
     if note.lower() != L.RA_OTHERS_LABEL.lower():
         note = re.sub(r"^others\s*(\(please specify\))?\s*[:\-]?\s*", "", note, flags=re.I)
         data["staff_others_note"] = note or None
+    # The head counts per grade of the BIA configuration (the workbook has these five).
+    known = {grade["code"] for grade in reading.cfg.GRADES} if reading.cfg else set()
+    data["personnel_counts"] = {
+        name: data[name] for name in L.RA_GRADE_CELLS if name in known
+    } or None
+    if data.get("staff_others_note") and "staff_others" in known:
+        data["personnel_notes"] = {"staff_others": data["staff_others_note"]}
     raw = _value(ra, L.RA_COMPLETED_CELL)
     data["ra_completed"] = _yes_no(raw)
     if raw and data["ra_completed"] is None:
@@ -342,10 +351,42 @@ def _check_orphans(reading: Reading, book, index: int) -> None:
                 return
 
 
-def read_workbook(data: bytes, bia: BiancaAssessment | None = None) -> Reading:
+def _load_config(reading: Reading, book, bia: BiancaAssessment | None) -> None:
+    """The BIA configuration the workbook was made with (the BIANCA sheet records it): its
+    lists are what the cells are checked against. Into a BIA, it must be that BIA's version; a
+    copy of the workbook without the BIANCA sheet is read with the BIA's (or the active) one."""
+    meta = _meta(book)
+    version_id = meta.get("config_version_id")
+    if version_id and version_id.isdigit() and int(version_id) > 0:
+        version = db.session.get(BiancaConfigVersion, int(version_id))
+        if version is None or version.status not in {"active", "retired"}:
+            reading.error(
+                "The BIA configuration this template was made with isn't available. "
+                "Download the template again."
+            )
+            return
+        if bia is not None and bia.config_version_id not in (None, version.id):
+            reading.error(
+                "This template was made with another BIA configuration than this BIA's. "
+                "Download the template from this BIA."
+            )
+            return
+        reading.cfg = config.Configuration(version.payload, version.id, version.code)
+    else:
+        reading.cfg = config.load(bia)
+    reading.payload["config_version_id"] = reading.cfg.version_id
+
+
+def read_workbook(
+    data: bytes, bia: BiancaAssessment | None = None, user: User | None = None
+) -> Reading:
     """Read a filled BIA workbook. For a new BIA its Group is the workbook's (`bia` None); into
-    an existing BIA, the workbook must be for that BIA's Group."""
+    an existing BIA, the workbook must be for that BIA's Group. A compact template (1.x, made
+    for a configuration the BIA workbook can't hold) is read by imports_compact, for the
+    uploader's (`user`) or the BIA's Group."""
     book = open_book(data)
+    if imports_compact.L.P1 in book.sheetnames and L.P1 not in book.sheetnames:
+        return imports_compact.read_workbook(data, bia or user)  # type: ignore[return-value]
     reading = Reading()
     if (message := _template_problem(book, bia)) is not None:
         reading.error(message)
@@ -354,6 +395,9 @@ def read_workbook(data: bytes, bia: BiancaAssessment | None = None) -> Reading:
     if bia is None:
         org = _org(book, _meta(book))
         reading.payload.update(dict(zip(assessments.ORG_FIELDS, org, strict=True)))
+    _load_config(reading, book, bia)
+    if reading.errors:
+        return reading
     _read_header(reading, book)
     functions = [fn for i in range(c.MAX_FUNCTIONS) if (fn := _read_function(reading, book, i))]
     reading.payload["functions"] = functions
@@ -374,7 +418,7 @@ def _schema_problems(error: ValidationError) -> list[Problem]:
 def _build(data: bytes, user: User, bia: BiancaAssessment | None):
     """Read the file and put it on a new draft (or `bia`); returns (bia, reading). Nothing is
     committed: the caller commits or rolls back."""
-    reading = read_workbook(data, bia)
+    reading = read_workbook(data, bia, user)
     if reading.errors:
         return None, reading
     try:
@@ -384,7 +428,7 @@ def _build(data: bytes, user: User, bia: BiancaAssessment | None):
         return None, reading
     try:
         if bia is None:
-            bia = assessments.create(content, user, input_method="excel")
+            bia = assessments.create(content, user, input_method="excel", configuration=reading.cfg)
         else:
             assessments.update(bia, content, user)
             bia.input_method = "excel"

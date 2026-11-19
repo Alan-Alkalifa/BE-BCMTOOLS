@@ -16,7 +16,7 @@ from ...extensions import db
 from ...models import BiancaAssessment, User
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn
-from . import assessments, lookups, mtd, submit
+from . import assessments, config, lookups, submit
 
 DEMO_MARK = "[DEMO] "
 FUNCTIONS = (
@@ -184,19 +184,37 @@ def reset(owner: User) -> int:
     return len(rows)
 
 
+def _signers(owner: User) -> dict[str, int]:
+    """The approvers of the sign-off steps the BCM Coordinator chooses (BIA configuration):
+    other active users with BIANCA access, taking turns; the owner when there is nobody else."""
+    users = db.session.scalars(
+        db.select(User).where(User.is_active.is_(True), User.id != owner.id).order_by(User.id)
+    ).all()
+    people = [user.id for user in users if config.signer_problem(user.id) is None][:10]
+    if not people and config.signer_problem(owner.id) is None:
+        people = [owner.id]
+    if not people:
+        return {}
+    steps = [s for s in config.load().SIGNOFF_STEPS[1:] if s["signer_mode"] != "fixed"]
+    return {step["code"]: people[i % len(people)] for i, step in enumerate(steps)}
+
+
 def seed(owner: User, count: int = 10) -> list[BiancaAssessment]:
     """Make `count` demo BIAs owned by `owner` (their Group), from the database masters."""
-    mtd.seed_defaults()  # an empty MTD master gets the workbook's lists first
+    config.seed()  # the BIA configuration (its first version, if there is none yet)
     apps = lookups.applications(limit=200)
     places = lookups.locations(limit=200)
     if not apps:
         raise ValidationFailed({"applications": "Add at least one active application first."})
     if not places:
         raise ValidationFailed({"locations": "Add at least one approved office location first."})
+    signers = _signers(owner)
     made = []
     for index in range(count):
         kind = PLAN[index % len(PLAN)]
         data = content(index, places, apps)
+        if signers:
+            data["signoff_users"] = signers
         if kind == "incomplete":
             data = _make_incomplete(data, index)
         bia = assessments.create(

@@ -1,6 +1,6 @@
 """Task Management (services/tasks.py), one tab per module, and the Home overview.
 
-- `GET /api/tasks?module=scca|ra|ra_branch|location`: the tasks of one module the user sees
+- `GET /api/tasks?module=scca|ra|ra_branch|sites`: the tasks of one module the user sees
   (`tabs`; another module falls back to the first). BCM of the module sees all of them, everyone
   else what waits for them. Filters: `type`, `level` (stuck, overdue, due) and `q`.
 - `GET /api/tasks/summary`: each module at a glance, for the Home overview.

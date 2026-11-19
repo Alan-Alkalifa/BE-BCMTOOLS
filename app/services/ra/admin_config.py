@@ -527,8 +527,8 @@ def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None
     for index, row in enumerate(texts.steps(version), start=1):
         item = row.code
         values[("Sign-off steps", item, "Order")] = str(index)
-        values[("Sign-off steps", item, "Label")] = row.label
-        values[("Sign-off steps", item, "Title")] = row.title
+        values[("Sign-off steps", item, "Title")] = row.label
+        values[("Sign-off steps", item, "Short name")] = row.title
         values[("Sign-off steps", item, "Required")] = "Yes" if row.mandatory else "No"
         values[("Sign-off steps", item, "Signer")] = SIGNER_MODE_NAMES[row.signer_mode]
         values[("Sign-off steps", item, "Who may sign")] = ", ".join(row.signer_roles) or None

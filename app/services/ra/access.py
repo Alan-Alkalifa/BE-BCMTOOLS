@@ -19,8 +19,11 @@ own permission, so it can be given to anyone:
   disasters and the guidebook. Without it, RA (RA Branch) access still opens the buildings
   (branches) of its side read-only, for the RA pages that link there, but not the menu.
 
-- ra.manage or ra_branch.manage: edit the disaster guidebook, delete a disaster.
-- ra.crisis.declare: declare, update and close disasters on the building map.
+- ra.manage or ra_branch.manage: edit the disaster and incident guidebooks, delete a disaster
+  or an incident.
+- ra.disaster.declare / ra.incident.declare: declare a disaster / an incident (a crisis is a
+  disaster or an incident by its hazard). Declaring alone doesn't change it afterwards.
+- ra.disaster.update / ra.incident.update: update, close and reopen disasters / incidents.
 - ra.location.approve: approve or reject a new building, a building's deactivation and a
   declared disaster, when someone else asked for it (four-eyes, like the configuration).
 """
@@ -31,8 +34,15 @@ MANAGE = "ra.manage"
 BRANCH_ACCESS = "ra_branch.access"
 BRANCH_EDIT = "ra_branch.edit"
 BRANCH_MANAGE = "ra_branch.manage"
-DECLARE = "ra.crisis.declare"
+# Declare, by the crisis type (its hazard's).
+DECLARE = {"disaster": "ra.disaster.declare", "incident": "ra.incident.declare"}
+ANY_DECLARE = tuple(DECLARE.values())
+# Update, close and reopen, by the crisis type.
+UPDATE = {"disaster": "ra.disaster.update", "incident": "ra.incident.update"}
+ANY_UPDATE = tuple(UPDATE.values())
 APPROVE = "ra.location.approve"
+# Administration > Master building, where a building waiting for approval is reviewed.
+MASTER = "location.master"
 LOCATION = "location.access"
 
 MONITOR = "ra.monitor"

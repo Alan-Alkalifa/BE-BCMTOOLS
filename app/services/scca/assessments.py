@@ -26,7 +26,7 @@ from ...schemas.scca.assessment import (
     SignoffIn,
 )
 from ..admin import applications
-from . import access, activity, signers
+from . import access, activity, dr, signers
 from . import config as scca_config
 from .calculator import FormulaConfig, calculate, validate_ratings
 from .formula import load_config
@@ -783,6 +783,7 @@ def _recompute(assessment: SccaAssessment, config: FormulaConfig) -> None:
     )
     if assessment.status in (None, "draft"):  # None: being created
         apply_cimbn_standard(assessment)
+        dr.apply_to(assessment)
 
 
 # The CIMBN recovery architecture standard block follows the configuration (read-only on the
@@ -870,7 +871,6 @@ REQUIRED_HEADER_LABELS = {
     "assessment_reason": "reason",
     "assessment_date": "assessment date",
     "application_owner": "application owner",
-    "contributor_id": "contributor (IT support)",
     "country": "country",
     "vendor_name": "vendor",
     "business_stakeholders": "business stakeholder",
@@ -911,7 +911,7 @@ def _apply_due_date(
             "assessment_reason": assessment.assessment_reason,
             "assessment_date": assessment.assessment_date,
             "application_owner": assessment.application_owner,
-            # IT support follows the contributor, required at Submit.
+            # IT support follows the contributor (optional).
             "business_stakeholders": assessment.business_stakeholders,
             "country": assessment.country,
             "vendor_name": assessment.vendor_name,

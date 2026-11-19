@@ -223,7 +223,14 @@ def delete_my_photo():
 
 
 @api_bp.get("/users")
-@require_permission("scca.access", "ra.access", "ra_branch.access", "admin.users.manage")
+@require_permission(
+    "scca.access",
+    "ra.access",
+    "ra_branch.access",
+    "bianca.access",
+    "bianca.config.manage",
+    "admin.users.manage",
+)
 def list_users():
     """User search for the pickers: SCCA approvers, RA and RA Branch signers, LIC and LICOM.
     `permission` narrows it to the users holding that permission."""

@@ -32,7 +32,11 @@ class RaAccessRule(db.Model):
     reasons: Mapped[list] = mapped_column(JSON, default=list)
     # For Annual review: overdue, due_30, due_90, active; empty = all.
     renewal_statuses: Mapped[list] = mapped_column(JSON, default=list)
+    # Highest residual risk of the location's last final RA (Low, Medium, High); empty = all.
+    risk_levels: Mapped[list] = mapped_column(JSON, default=list)
     can_generate: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Levels a generated annual review's LICOM may have (from any directorate).
+    contributor_levels: Mapped[list] = mapped_column(JSON, default=lambda: ["D-2"])
     # Optional: only these users (a named stand-in); then `valid_until` is required.
     user_ids: Mapped[list] = mapped_column(JSON, default=list)
     valid_from: Mapped[date | None] = mapped_column(Date)

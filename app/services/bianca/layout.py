@@ -35,7 +35,10 @@ META = "BIANCA"
 NEEDED_SHEETS = (SIGN, RA, P1, P2A, P2B, P3, P4)
 
 # --- BIANCA (hidden, added on download): what marks the file as BIANCA's template ----------
-META_ROWS = ("template", "version", "directorate", "sub directorate", "group", "generated at")
+META_ROWS = (
+    "template", "version", "directorate", "sub directorate", "group", "generated at",
+    "config_version_id", "config_version",
+)  # fmt: skip
 
 # --- Sign Off Page ---------------------------------------------------------------------------
 # The organisation: written on download (and read when the file has no BIANCA sheet).
@@ -174,9 +177,20 @@ OFFICES_FIRST_ROW = 4
 # App. Systems: from row 6 (NA first), B "Name (CODE)", C name, D category, E RTO, F RPO.
 APPS_FIRST_ROW = 6
 SYSTEM_NA = "NA"
-# MST_MTD Time: from row 4, D the Expected MTD choices (IT), E the upstream / downstream ones.
-MTD_FIRST_ROW = 4
-MTD_IT_COL, MTD_NON_IT_COL = "D", "E"
+# The lists of the BIA configuration (Administration > BIA configuration), each a column of a
+# list sheet from `first row`: (sheet, column, first row, configuration list).
+CONFIG_LISTS = (
+    ("MST_MTD Time", "D", 4, "EXPECTED_MTD"),  # Part 2a, Expected MTD
+    ("MST_MTD Time", "E", 4, "DEPENDENCY_MTD"),  # Part 2b, upstream / downstream MTD
+    ("MST_Generic Value", "E", 4, "PERCENTAGES"),
+    ("MST_Generic Value", "F", 4, "UPSTREAM_CAPACITY"),
+    ("MST_Generic Value", "G", 4, "DOWNSTREAM_CAPACITY"),
+    ("MST_Generic Value", "H", 4, "EXPECTED_SUPPORT_CAPACITY"),
+    ("MST_Generic Value", "I", 4, "PERCENTAGES"),  # planned capacity of each function
+    ("MST System Usage", "C", 4, "SYSTEM_USAGE"),
+    ("MST Recovery Strategy", "C", 4, "ALT_SITE_STRATEGIES"),
+    ("MST Frecuency", "A", 2, "FREQUENCIES"),
+)
 # BIA Category: from row 3, B the MTD, C its category.
 CATEGORY_FIRST_ROW = 3
 # Master Group: from row 2, A the groups (upstream / downstream names).

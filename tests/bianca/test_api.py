@@ -231,9 +231,7 @@ def test_lookups_list_the_workbook_choices(client_a):
     body = client_a.get("/api/bianca/lookups").json
     assert body["max_functions"] == 30 and "Hyspace" in body["alt_site_strategies"]
     assert body["organisation"]["org_group"] == "Group A"
-    assert {"value": "4 hours", "category": "Business Critical", "hours": 4.0} in body[
-        "expected_mtd"
-    ]
+    assert {"value": "4 hours", "category": "Business Critical"} in body["expected_mtd"]
 
 
 def test_calculate_previews_without_saving(client_a, masters):

@@ -61,15 +61,15 @@ def test_an_scca_approval_is_the_signers_task_and_bcm_sees_every_one(signed_in, 
 
 
 def test_tabs_follow_the_roles(signed_in):
-    """SCCA, RA HO, RA Branch for their access; Location for whoever approves buildings."""
+    """SCCA, RA HO, RA Branch for their access; Sites for whoever approves disasters."""
     seed_ra_formula()
     sign_in(signed_in, ALAN, roles=["bcm_admin"])
     tabs = [tab["module"] for tab in signed_in.get(TASKS).json["tabs"]]
-    assert tabs == ["scca", "ra", "ra_branch", "location"]
+    assert tabs == ["scca", "ra", "ra_branch", "sites"]
     # A module the user can't open falls back to the first tab.
     sign_in(signed_in, ALAN, roles=["bcm_user"])
-    data = signed_in.get(TASKS, query_string={"module": "location"}).json
-    assert "location" not in [tab["module"] for tab in data["tabs"]]
+    data = signed_in.get(TASKS, query_string={"module": "sites"}).json
+    assert "sites" not in [tab["module"] for tab in data["tabs"]]
     assert data["module"] == data["tabs"][0]["module"]
     modules = [row["module"] for row in signed_in.get(f"{TASKS}/summary").json["modules"]]
     assert modules == [tab["module"] for tab in data["tabs"]]
@@ -100,7 +100,7 @@ def test_an_ra_sign_off_and_renewal_are_tasks(signed_in, quiet):
     rows = signed_in.get(TASKS, query_string=ra).json["items"]
     task = next(row for row in rows if row["key"] == renewal)
     assert (task["type"], task["level"], task["mine"]) == ("renewal", "overdue", True)
-    assert task["url"] == f"/locations/{row.location_id}"
+    assert task["url"] == f"/ra/manage/new?location_id={row.location_id}"
     glance = next(
         row for row in signed_in.get(f"{TASKS}/summary").json["modules"] if row["module"] == "ra"
     )

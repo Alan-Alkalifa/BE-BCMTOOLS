@@ -43,6 +43,10 @@ class RaAssessment(db.Model):
     reason: Mapped[str | None] = mapped_column(String(20))
     assessment_date: Mapped[date | None] = mapped_column(Date)
     due_date: Mapped[date | None] = mapped_column(Date)
+    # An Annual review renews this final RA (the building's last one when it was made).
+    renewal_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ra_assessments.id", ondelete="SET NULL"), index=True
+    )
     # The location incident team: BCM Tools users, with their names copied for the reports.
     lic_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     lic_name: Mapped[str | None] = mapped_column(String(255))
@@ -99,6 +103,7 @@ class RaAssessment(db.Model):
     revision_accepted_by = relationship("User", foreign_keys=[revision_accepted_by_id])
     lic_user = relationship("User", foreign_keys=[lic_user_id])
     licom_user = relationship("User", foreign_keys=[licom_user_id])
+    renewal_of = relationship("RaAssessment", remote_side=[id], foreign_keys=[renewal_of_id])
     ratings: Mapped[list[RaRating]] = relationship(cascade="all, delete-orphan")
     signoffs: Mapped[list[RaSignoff]] = relationship(cascade="all, delete-orphan")
     signoff_events: Mapped[list[RaSignoffEvent]] = relationship(
@@ -273,6 +278,31 @@ class RaSettings(db.Model):
     bmkg_alert_radius_km: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
     bmkg_polled_at: Mapped[datetime | None] = mapped_column(DateTime)
     bmkg_poll_error: Mapped[str | None] = mapped_column(Text)
+    # Past disasters from BNPB's DIBI (services/ra/dibi.py, RA configuration > Past disasters):
+    # read every N days, the last N years, and which DIBI category counts for which hazard.
+    dibi_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    dibi_every_days: Mapped[int] = mapped_column(Integer, default=7, server_default="7")
+    dibi_years: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
+    dibi_hazards: Mapped[dict | None] = mapped_column(JSON)
+    dibi_synced_at: Mapped[datetime | None] = mapped_column(DateTime)
+    dibi_tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    dibi_error: Mapped[str | None] = mapped_column(Text)
+    # WHO's Disease Outbreak News (services/ra/outbreaks.py): read daily, counted for one hazard.
+    who_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    who_hazard: Mapped[str] = mapped_column(String(8), default="H11", server_default="H11")
+    who_synced_at: Mapped[datetime | None] = mapped_column(DateTime)
+    who_tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    who_error: Mapped[str | None] = mapped_column(Text)
+    # OpenAQ's PM2.5 near each building (services/ra/air_quality.py): days whose average is above
+    # the threshold (55.4 µg/m³, ISPU "Tidak sehat") count for one hazard, re-read every N days.
+    openaq_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    openaq_hazard: Mapped[str] = mapped_column(String(8), default="H10", server_default="H10")
+    openaq_threshold: Mapped[Decimal] = mapped_column(
+        Numeric(6, 1), default=Decimal("55.4"), server_default="55.4"
+    )
+    openaq_every_days: Mapped[int] = mapped_column(Integer, default=7, server_default="7")
+    openaq_tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    openaq_error: Mapped[str | None] = mapped_column(Text)
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()

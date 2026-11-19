@@ -212,6 +212,42 @@ def test_generate_makes_the_generator_assessor_with_a_d2_contributor(signed_in, 
     assert signed_in.get(url({"id": draft.id})).status_code == 403
 
 
+def test_generate_does_not_need_a_contributor(signed_in, mails):  # noqa: F811
+    dina, dimas, citra, staff = people()
+    overdue, active, other = apps()
+    sign_in(signed_in, DINA)
+    generate = "/api/scca/monitoring/renewals/generate"
+
+    # An id nobody has is still refused, so a wrong pick is not silently dropped.
+    unknown = signed_in.post(
+        generate, json={"assessment_ids": _final_ids(overdue), "contributor_id": 999999}
+    )
+    assert unknown.status_code == 422 and "contributor_id" in unknown.json["details"]
+
+    # Left out (or null): the generator is the assessor and the draft has no contributor yet.
+    mails.clear()
+    response = signed_in.post(generate, json={"assessment_ids": _final_ids(overdue)})
+    assert response.status_code == 200, response.json
+    created = response.json["created"]
+    assert [row["renews"] for row in created] == [_ref(overdue)]
+    draft = db.session.get(SccaAssessment, created[0]["id"])
+    assert draft.created_by_id == dina.id and draft.contributor_id is None
+    assert draft.it_support is None and draft.status == "draft"
+    assert all(citra.email not in mail["to"] for mail in mails)
+
+    # The contributor is picked later in the draft, like on any SCCA.
+    picked = signed_in.put(url({"id": draft.id}), json={"contributor_id": citra.id})
+    assert picked.status_code == 200, picked.json
+    assert db.session.get(SccaAssessment, draft.id).contributor_id == citra.id
+
+    # null is the same as leaving it out.
+    again = signed_in.post(
+        generate, json={"assessment_ids": _final_ids(active), "contributor_id": None}
+    )
+    assert again.status_code == 200 and len(again.json["created"]) == 1
+    assert db.session.get(SccaAssessment, again.json["created"][0]["id"]).contributor_id is None
+
+
 def _ref(application) -> str:
     return scope.app_states([application.id])[application.id].final_ref_no
 

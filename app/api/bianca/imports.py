@@ -7,7 +7,7 @@ from flask import jsonify, request, send_file
 
 from ...auth import current_user, require_permission
 from ...errors import ValidationFailed
-from ...services.bianca import assessments, imports, lookups, template
+from ...services.bianca import assessments, config, imports, lookups, template
 from .. import api_bp
 from .assessments import _detail, _get
 
@@ -32,8 +32,11 @@ def _upload() -> bytes:
 @require_permission("bianca.create")
 def bianca_import_template():
     """The empty BIA workbook for a Group (`directorate`, `sub_directorate`, `org_group`, picked
-    from the organisation list; left out, the signed-in user's own Group), with the application
-    systems and office locations of the database in its drop-downs."""
+    from the organisation list; with `assessment_id`, that BIA's Group; left out, the signed-in
+    user's own Group), with the database's application systems and office locations and the
+    lists of the BIA configuration (the BIA's own version, or the active one) in its drop-downs."""
+    assessment_id = request.args.get("assessment_id", type=int)
+    bia = _get(assessment_id) if assessment_id else None
     args = [request.args.get(k, "").strip() or None for k in assessments.ORG_FIELDS]
     if any(args):
         if not lookups.org_exists(*args):
@@ -41,10 +44,13 @@ def bianca_import_template():
                 {"org_group": "Pick the Directorate, Sub Directorate and Group from the list."}
             )
         org = template.OrgUnit(*args)
+    elif bia is not None:
+        org = bia
     else:
         org = _user_with_group()
+    cfg = config.load(bia) if bia is not None else config.load()
     return send_file(
-        io.BytesIO(template.build_template(org)),
+        io.BytesIO(template.build_template(org, cfg)),
         mimetype=template.MIME_TYPE,
         as_attachment=True,
         download_name=template.template_filename(org),

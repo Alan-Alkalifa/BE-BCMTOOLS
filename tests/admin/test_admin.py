@@ -130,8 +130,20 @@ def test_user_list_filters(admin):
 
 
 def test_roles_crud_and_permission_changes_reach_holders(admin, app):
-    perms = [p["code"] for p in admin.get("/api/admin/permissions").json["items"]]
+    items = admin.get("/api/admin/permissions").json["items"]
+    perms = [p["code"] for p in items]
     assert "scca.view_all" in perms and "admin.audit.view" in perms
+    # The Sites group: its menu, Master building, declaring and approving.
+    sites = sorted(p["code"] for p in items if p["module"] == "location")
+    assert sites == [
+        "location.access",
+        "location.master",
+        "ra.disaster.declare",
+        "ra.disaster.update",
+        "ra.incident.declare",
+        "ra.incident.update",
+        "ra.location.approve",
+    ]
 
     created = admin.post(
         "/api/admin/roles", json={"name": "Auditor", "permissions": ["admin.audit.view"]}
@@ -408,3 +420,43 @@ def test_menu_groups_hold_groups_three_deep(admin):
     assert inner["label"] == "Exports"
     # The empty "Fourth group" is hidden; the page shows.
     assert [child["label"] for child in inner["children"]] == ["Excel parity"]
+
+
+def test_the_same_menu_label_can_be_used_in_different_groups(admin):
+    """Monitoring, Manage and Approval repeat across groups: the code is made unique."""
+    menus = {m["code"]: m for m in admin.get("/api/admin/menus").json["items"]}
+
+    def add(label, parent_code, **extra):
+        response = admin.post(
+            "/api/admin/menus",
+            json={"label": label, "parent_id": menus[parent_code]["id"], "sort_order": 90, **extra},
+        )
+        assert response.status_code == 201, response.json
+        return response.json
+
+    first = add("Monitoring", "scca")
+    second = add("Monitoring", "ra")
+    inside = add("Sub group", "disaster")
+    other = add("Sub group", "incident")
+    again = add("Sub group", "incident")
+    assert first["code"] == "monitoring"
+    assert second["code"] == "ra.monitoring.2"  # ra.monitoring is a built-in menu
+    assert (inside["code"], other["code"]) == ("sub.group", "incident.sub.group")
+    assert again["code"] == "incident.sub.group.2"
+    # A group can be put inside the group just made, with the same label again.
+    nested = admin.post(
+        "/api/admin/menus",
+        json={"label": "Sub group", "parent_id": other["id"], "sort_order": 90},
+    )
+    assert nested.status_code == 201 and nested.json["parent_id"] == other["id"]
+    assert len({m["code"] for m in admin.get("/api/admin/menus").json["items"]}) == len(
+        admin.get("/api/admin/menus").json["items"]
+    )
+
+    # A code typed on purpose that is taken is still refused.
+    taken = admin.post("/api/admin/menus", json={"label": "Another", "code": "monitoring"})
+    assert taken.status_code == 422 and "code" in taken.json["details"]
+
+    # A long label keeps the code inside its 64 characters.
+    long_label = add("Very " * 12 + "long", "scca")
+    assert len(long_label["code"]) <= 64

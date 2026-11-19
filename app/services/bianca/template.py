@@ -6,15 +6,18 @@ notes, pictures, formulas and drop-downs (most of them Excel 2010 data validatio
 which openpyxl drops) stay as BCM made them. On download:
 
 - The list sheets the drop-downs read are rewritten from the database: office locations
-  (MST_Office Location), application systems (App. Systems), the MTD master (MST_MTD Time and
-  BIA Category) and the Groups of the organisation (Master Group, the upstream / downstream
-  names). The ranges of the drop-downs and lookups that read them follow their new length.
+  (MST_Office Location), application systems (App. Systems), the Groups of the organisation
+  (Master Group, the upstream / downstream names) and the lists of the BIA configuration
+  (Administration > BIA configuration: the MTDs and their category, percentages and capacities,
+  system usage, alternate site strategies, frequencies). The ranges of the drop-downs and
+  lookups that read them follow their new length.
 - The Sign Off Page gets the Group the template is for (Directorate, Sub Directorate, Group),
   a floor box under each building, and Yes / No drop-downs for the risk assessment questions.
 - Links to other people's files (a SharePoint workbook, an old local file) are removed, and
   Excel recalculates every formula when the file is opened.
-- A hidden `BIANCA` sheet marks the file as BIANCA's template and carries its Group (the upload
-  reader recognises the file by it, whatever the file is called).
+- A hidden `BIANCA` sheet marks the file as BIANCA's template and carries its Group and the
+  BIA configuration version it was made with (the upload reader recognises the file by it,
+  whatever the file is called, and checks the cells against that version's lists).
 """
 
 from __future__ import annotations
@@ -28,18 +31,22 @@ from typing import NamedTuple, Protocol
 
 from lxml import etree
 
+from ...models.bianca import constants as c
 from ..reports.xlsx_editor import NS, XlsxPackage
 from ..reports.xlsx_template import _add_sheets, _drop_calc_chain, _full_calc_on_load, _serialise
+from . import config, lookups, template_compact
 from . import layout as L
-from . import lookups
-from . import mtd as mtd_master
 
 MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 M = f"{{{NS['m']}}}"
 X14 = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
 XM = "http://schemas.microsoft.com/office/excel/2006/main"
 # The workbook's own list lengths (the cells cleared before writing the database's lists).
-OLD_LAST_ROW = {L.OFFICES: 99, L.APPS: 600, L.MTD_TIME: 20, L.CATEGORY: 30, L.GROUPS: 500}
+OLD_LAST_ROW = {
+    L.OFFICES: 99, L.APPS: 600, L.CATEGORY: 30, L.GROUPS: 500, "MST_MTD Time": 20,
+    "MST_Generic Value": 16, "MST System Usage": 9, "MST Recovery Strategy": 11,
+    "MST Frecuency": 18,
+}  # fmt: skip
 # Elements a <dataValidations> must come before, in a worksheet.
 _AFTER_VALIDATIONS = (
     "hyperlinks", "printOptions", "pageMargins", "pageSetup", "headerFooter", "rowBreaks",
@@ -71,14 +78,33 @@ def _clean_template() -> bytes:
     return package.to_bytes()
 
 
-def build_template(org: Org) -> bytes:
+def fits_workbook(cfg: config.Configuration) -> bool:
+    """Whether the BIA workbook ver 2.4 can hold this configuration: its eight impact periods,
+    its five personnel grades, four IT and four non-IT rows per function, 30 functions. A
+    configuration that changed that structure gets the compact template (template_compact.py)."""
+    workbook_grades = set(L.RA_GRADE_CELLS)
+    return (
+        tuple(cfg.PERIODS) == tuple(c.PERIODS)
+        and {grade["code"] for grade in cfg.GRADES if grade["active"]} <= workbook_grades
+        and cfg.IT_SLOTS == c.IT_SLOTS
+        and cfg.DEPENDENCY_SLOTS == c.DEPENDENCY_SLOTS
+        and cfg.MAX_FUNCTIONS <= c.MAX_FUNCTIONS
+    )
+
+
+def build_template(org: Org, cfg: config.Configuration | None = None) -> bytes:
+    """The workbook for `org`, with the lists of `cfg` (the active BIA configuration when
+    left out)."""
+    cfg = cfg or config.load()
+    if not fits_workbook(cfg):
+        return template_compact.build_template(org, cfg)  # type: ignore[arg-type]
     package = XlsxPackage(_clean_template())
-    ends = _lists(package)
+    ends = _lists(package, cfg)
     _resize_lists(package, ends)
     _sign(package, org)
     package.sheet(L.RA).set(L.RA_COMPLETED_CELL, None)  # the sample answered "Yes"
     package.set_properties(title=f"BIA {org.org_group or ''}".strip(), author="BIANCA - BCM Tools")
-    return _finish(package.to_bytes(), org)
+    return _finish(package.to_bytes(), org, cfg)
 
 
 def template_filename(org: Org) -> str:
@@ -103,11 +129,10 @@ def _write_column(package: XlsxPackage, sheet: str, first: int, columns: dict[st
     return first + max(length, 1) - 1
 
 
-def _lists(package: XlsxPackage) -> dict[str, int]:
+def _lists(package: XlsxPackage, cfg: config.Configuration) -> dict[str, int]:
     places = lookups.locations(limit=5000)
     apps = lookups.applications(limit=5000)
-    it = mtd_master.options("it")
-    non_it = mtd_master.options("non_it")
+    categories = cfg.BF_CATEGORY_BY_MTD
     groups = ["NA", *lookups.org_options_groups()]
     ends = {
         L.OFFICES: _write_column(
@@ -141,18 +166,26 @@ def _lists(package: XlsxPackage) -> dict[str, int]:
             package,
             L.CATEGORY,
             L.CATEGORY_FIRST_ROW,
-            {"B": [row.name for row in it], "C": [row.category for row in it]},
+            {"B": list(categories), "C": list(categories.values())},
         ),
         L.GROUPS: _write_column(package, L.GROUPS, L.GROUPS_FIRST_ROW, {"A": groups}),
     }
-    editor = package.sheet(L.MTD_TIME)
-    for column, rows in ((L.MTD_IT_COL, it), (L.MTD_NON_IT_COL, non_it)):
-        for offset in range(max(len(rows), OLD_LAST_ROW[L.MTD_TIME] - L.MTD_FIRST_ROW + 1)):
-            editor.set(
-                f"{column}{L.MTD_FIRST_ROW + offset}",
-                rows[offset].name if offset < len(rows) else None,
-            )
-        ends[f"{L.MTD_TIME}!{column}"] = L.MTD_FIRST_ROW + max(len(rows), 1) - 1
+    longest: dict[str, int] = {}
+    for sheet, column, first, name in L.CONFIG_LISTS:
+        values = list(getattr(cfg, name, None) or ())
+        ends[f"{sheet}!{column}"] = _write_column(package, sheet, first, {column: values})
+        longest[sheet] = max(longest.get(sheet, 0), len(values))
+    # The "No" column (B) of the list sheets that have one, as long as their longest list.
+    for sheet, length in longest.items():
+        editor = package.sheet(sheet)
+        if (editor.text("B3") or "").strip() != "No":
+            continue
+        for offset in range(max(length, OLD_LAST_ROW[sheet] - 3)):
+            ref = f"B{4 + offset}"
+            if offset < length:
+                editor.set(ref, str(offset + 1))
+            elif editor.cell(ref) is not None:
+                editor.set(ref, None)
     return ends
 
 
@@ -166,8 +199,10 @@ def _resize_lists(package: XlsxPackage, ends: dict[str, int]) -> None:
         (L.APPS, "B", 6, "F", ends[L.APPS]),
         (L.CATEGORY, "B", 3, "C", ends[L.CATEGORY]),
         (L.GROUPS, "A", 2, "A", ends[L.GROUPS]),
-        (L.MTD_TIME, "D", 4, "D", ends[f"{L.MTD_TIME}!D"]),
-        (L.MTD_TIME, "E", 4, "E", ends[f"{L.MTD_TIME}!E"]),
+        *(
+            (sheet, column, first, column, ends[f"{sheet}!{column}"])
+            for sheet, column, first, _ in L.CONFIG_LISTS
+        ),
     ]
     patterns = [
         (
@@ -176,7 +211,7 @@ def _resize_lists(package: XlsxPackage, ends: dict[str, int]) -> None:
         )
         for sheet, first, row, last, end in rules
     ]
-    frequencies = f"'{L.FREQUENCY}'!$A$2:$A$57"
+    frequencies = f"'{L.FREQUENCY}'!$A$2:$A${ends[f'{L.FREQUENCY}!A']}"
     for name in package.sheet_parts():
         root = package.sheet(name).root
         for element in root.iter(f"{M}f", f"{{{XM}}}f"):
@@ -231,7 +266,7 @@ def _yes_no(root, cells: str) -> None:
 # --- the hidden BIANCA sheet, and recalculation on open -----------------------------------
 
 
-def _finish(data: bytes, org: Org) -> bytes:
+def _finish(data: bytes, org: Org, cfg: config.Configuration) -> bytes:
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         infos = archive.infolist()
         members = {info.filename: archive.read(info) for info in infos}
@@ -242,6 +277,8 @@ def _finish(data: bytes, org: Org) -> bytes:
         org.sub_directorate or "",
         org.org_group or "",
         datetime.now(UTC).strftime("%Y-%m-%d %H:%M"),
+        str(cfg.version_id or 0),
+        cfg.code,
     )
     rows = [list(row) for row in zip(L.META_ROWS, values, strict=True)]
     added = _add_sheets(members, {L.META: rows})
