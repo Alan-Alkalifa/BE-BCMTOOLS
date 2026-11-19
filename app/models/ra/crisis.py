@@ -59,7 +59,7 @@ class RaPlaybookStep(db.Model):
 
 class RaHazardType(db.Model):
     """Whether a hazard (by code, the codes both workbooks share) is a disaster or an incident.
-    A live setting (Administration > RA configuration > Disaster or incident), audited. A hazard
+    A live setting (Administration > Sites configuration > Disaster or incident), audited. A hazard
     without a row follows DISASTER_CATEGORY (services/ra/crisis.py: hazard_types)."""
 
     __tablename__ = "ra_hazard_types"
@@ -258,3 +258,49 @@ class RaAirQuality(db.Model):
     latest_value: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
     read_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     error: Mapped[str | None] = mapped_column(Text)
+
+
+class RaAirDaily(db.Model):
+    """One OpenAQ sensor's PM2.5 daily average (local day), kept so that a hazard's review years
+    and the building map's trend can be counted and drawn for any years read
+    (services/ra/air_quality.py). Shared by every building whose nearest station it is."""
+
+    __tablename__ = "ra_air_daily"
+
+    sensor_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    value: Mapped[Decimal] = mapped_column(Numeric(7, 1))
+
+
+class RaWeatherWarning(db.Model):
+    """A BMKG weather early warning (peringatan dini cuaca, the nowcast's CAP alert), read by
+    `flask ra poll-bmkg` (services/ra/weather.py), by its CAP identifier. Times are UTC. The
+    polygons ([[lat, lon], ...] each) are where it applies, and their bounding box finds the
+    warnings over a building quickly. `location_ids` are the pinned places inside when it was
+    read; a warning over no place is dropped after two years."""
+
+    __tablename__ = "ra_weather_warnings"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    code: Mapped[str | None] = mapped_column(String(32), index=True)
+    event: Mapped[str | None] = mapped_column(String(255))
+    headline: Mapped[str | None] = mapped_column(String(500))
+    description: Mapped[str | None] = mapped_column(Text)
+    province: Mapped[str | None] = mapped_column(String(255))
+    severity: Mapped[str | None] = mapped_column(String(16))
+    urgency: Mapped[str | None] = mapped_column(String(16))
+    certainty: Mapped[str | None] = mapped_column(String(16))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+    effective_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    polygons: Mapped[list] = mapped_column(JSON)
+    min_lat: Mapped[Decimal] = mapped_column(Numeric(9, 6))
+    max_lat: Mapped[Decimal] = mapped_column(Numeric(9, 6))
+    min_lon: Mapped[Decimal] = mapped_column(Numeric(9, 6))
+    max_lon: Mapped[Decimal] = mapped_column(Numeric(9, 6))
+    location_ids: Mapped[list | None] = mapped_column(JSON)
+    affects_places: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", index=True
+    )
+    infographic_url: Mapped[str | None] = mapped_column(String(500))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime)

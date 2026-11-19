@@ -7,6 +7,7 @@ from flask import abort, jsonify, request
 from werkzeug.exceptions import Forbidden
 
 from ...auth import current_permissions, current_user, require_permission
+from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaCrisisEvent, RaHazard, RaLocation
 from ...models.ra import (
@@ -34,6 +35,8 @@ from ...services.ra import (
     outbreaks,
     playbook,
     scope,
+    waqi,
+    weather,
 )
 from ...services.ra.access import (
     ANY_DECLARE,
@@ -46,7 +49,7 @@ from ...services.ra.access import (
     is_manager,
 )
 from .. import api_bp
-from .common import CONTACT_FIELDS, body, display_name, json_value, pick
+from .common import CONTACT_FIELDS, body, display_name, json_value, pick, year_args
 
 PLACE_FIELDS = ("id", "code", "kind", "name", "region", "address", "latitude", "longitude")
 
@@ -319,8 +322,10 @@ def ra_earthquakes():
 @require_permission(*LOCATION_READ)
 def ra_outbreaks():
     """WHO's latest Disease Outbreak News about the country, newest first, for the building
-    map's WHO tab (services/ra/outbreaks.py). WHO is credited as the source."""
-    return jsonify(outbreaks.report())
+    map's WHO tab (services/ra/outbreaks.py), or every item of `?from=&to=` years. WHO is
+    credited as the source."""
+    start, end = year_args()
+    return jsonify(outbreaks.report(from_year=start, to_year=end))
 
 
 @api_bp.get("/ra/air-quality")
@@ -331,6 +336,53 @@ def ra_air_quality():
     with the map, so only their ids are sent."""
     places = crisis.pinned_locations(include_inactive=True)
     return jsonify(air_quality.report(places))
+
+
+@api_bp.get("/ra/waqi")
+@require_permission(*LOCATION_READ)
+def ra_waqi():
+    """WAQI's stations over the pinned buildings, read live and never stored, the worst first,
+    with the buildings in each station's area and those affected (services/ra/waqi.py)."""
+    try:
+        return jsonify(waqi.report())
+    except waqi.WaqiUnavailable as error:
+        return jsonify(error="bad_gateway", message=str(error)), 502
+
+
+@api_bp.get("/ra/waqi/stations/<int:uid>")
+@require_permission(*LOCATION_READ)
+def ra_waqi_station(uid: int):
+    """One WAQI station as it is now: its widget's path, each pollutant and the sources to
+    credit. Read live and never stored."""
+    try:
+        return jsonify(waqi.station(uid))
+    except waqi.WaqiUnavailable as error:
+        return jsonify(error="bad_gateway", message=str(error)), 502
+
+
+@api_bp.get("/ra/weather-warnings")
+@require_permission(*LOCATION_READ)
+def ra_weather_warnings():
+    """BMKG's weather early warnings for the building map. `?status=active` (default): those in
+    force with the pinned places inside. `?status=history&from=&to=`: those over a place in
+    those years, newest first (services/ra/weather.py). BMKG is credited as the source."""
+    status = request.args.get("status") or "active"
+    if status not in ("active", "history"):
+        raise ValidationFailed({"status": "Use active or history."})
+    start, end = year_args()
+    return jsonify(weather.report(status, from_year=start, to_year=end))
+
+
+@api_bp.get("/ra/air-quality/<int:location_id>/days")
+@require_permission(*LOCATION_READ)
+def ra_air_quality_days(location_id: int):
+    """The daily PM2.5 averages at the place's nearest OpenAQ station over `?from=&to=` (the
+    last dibi_years years without them), for the building map's trend chart."""
+    location = db.get_or_404(RaLocation, location_id)
+    if location.deleted_at is not None:
+        abort(404)
+    start, end = year_args()
+    return jsonify(air_quality.trend(location, from_year=start, to_year=end))
 
 
 def _type_arg() -> str | None:
@@ -394,7 +446,7 @@ def ra_crises_monitoring():
 @api_bp.get("/ra/hazard-types")
 @require_permission(*LOCATION_READ)
 def ra_hazard_types():
-    """Whether each hazard is a disaster or an incident (Administration > RA configuration >
+    """Whether each hazard is a disaster or an incident (Administration > Sites configuration >
     Disaster or incident), with its default and who changed the setting last."""
     known = crisis.hazards()
     types = crisis.hazard_types(known)
@@ -410,7 +462,7 @@ def ra_hazard_types():
         ],
         updated_at=json_value(at),
         updated_by=display_name(by),
-        can_edit="ra.config.manage" in current_permissions(),
+        can_edit="sites.config.manage" in current_permissions(),
     )
 
 

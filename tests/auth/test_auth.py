@@ -257,6 +257,8 @@ def test_menu_follows_permissions(app, client):
         "admin.scca_config",
         "admin.scca_migration",
         "admin.ra_config",
+        "admin.ra_migration",
+        "admin.sites_config",
         "admin.audit",
     ]
 

@@ -454,7 +454,7 @@ def test_each_hazard_is_a_disaster_or_an_incident(ra, places, mails):
     )
 
     # BCM makes fire a disaster: the fire moves to the Disaster menu, and it is audited.
-    saved = ra.put("/api/admin/ra-config/hazard-types", json={"types": {"H14": "disaster"}})
+    saved = ra.put("/api/admin/sites-config/hazard-types", json={"types": {"H14": "disaster"}})
     assert saved.status_code == 200, saved.json
     assert saved.json["types"]["H14"] == "disaster"
     assert refs(type="incident") == []
@@ -465,13 +465,11 @@ def test_each_hazard_is_a_disaster_or_an_incident(ra, places, mails):
     assert event.detail == {"changed": {"H14": {"from": "incident", "to": "disaster"}}}
     assert ra.get("/api/ra/hazard-types").json["updated_by"] is not None
 
-    unknown = ra.put("/api/admin/ra-config/hazard-types", json={"types": {"H99": "incident"}})
+    unknown = ra.put("/api/admin/sites-config/hazard-types", json={"types": {"H99": "incident"}})
     assert unknown.json["details"] == {"types": "Unknown hazard: H99."}
     sign_in(ra, RINA, roles=("bcm_management",))
-    assert (
-        ra.put("/api/admin/ra-config/hazard-types", json={"types": {"H14": "incident"}}).status_code
-        == 403
-    )
+    refused = ra.put("/api/admin/sites-config/hazard-types", json={"types": {"H14": "incident"}})
+    assert refused.status_code == 403
     assert ra.get("/api/ra/hazard-types").json["can_edit"] is False
 
 
@@ -527,13 +525,13 @@ def _role(code: str, codes: tuple[str, ...]) -> None:
 
 
 def test_disasters_and_incidents_are_declared_with_their_own_permission(ra):
-    """`ra.disaster.declare` declares disasters, `ra.incident.declare` incidents. Declaring
-    alone doesn't update, close or reopen: that is `ra.disaster.update` / `ra.incident.update`.
-    All four are in the Sites group."""
+    """`sites.disaster.declare` declares disasters, `sites.incident.declare` incidents.
+    Declaring alone doesn't update, close or reopen: that is `sites.disaster.update` /
+    `sites.incident.update`. All four are in the Sites group."""
     point = {"latitude": -6.2, "longitude": 106.8}
     disaster = declare(ra, hazard_code="H01", **point)
     incident = declare(ra, hazard_code="H14", **point)
-    _role("disaster_declarer", ("location.access", "ra.access", "ra.disaster.declare"))
+    _role("disaster_declarer", ("sites.access", "ra.access", "sites.disaster.declare"))
     sign_in(ra, RINA, roles=("disaster_declarer",))
 
     assert ra.post(CRISES, json={"hazard_code": "H01", **point}).status_code == 201
@@ -550,7 +548,7 @@ def test_disasters_and_incidents_are_declared_with_their_own_permission(ra):
     assert ra.post(f"{CRISES}/{disaster['id']}/close", json=note).status_code == 403
     assert ra.put(f"{CRISES}/{disaster['id']}", json=note).status_code == 403
 
-    _role("disaster_updater", ("location.access", "ra.access", "ra.disaster.update"))
+    _role("disaster_updater", ("sites.access", "ra.access", "sites.disaster.update"))
     sign_in(ra, RINA, roles=("disaster_updater",))
     assert ra.get("/api/ra/map").json["can_declare"] is False
     assert ra.post(CRISES, json={"hazard_code": "H01", **point}).status_code == 403

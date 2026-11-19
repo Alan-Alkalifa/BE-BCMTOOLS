@@ -10,14 +10,14 @@ three JSON feeds (three requests; BMKG allows 60 a minute per IP):
 
 An earthquake is the same in every feed by its UTC time (DateTime) and epicentre (Coordinates),
 so the feeds are merged into one row (`ra_earthquakes`). Only the relevant ones are kept: of
-magnitude 5.0 or more (RA configuration > Earthquakes: `bmkg_min_magnitude`), or felt by people.
+magnitude 5.0 or more (Sites configuration > Earthquakes: `bmkg_min_magnitude`), or felt by people.
 Every value BMKG sends is text ("5.1", "10 km", "-6.21,106.85"); a record that doesn't parse is
 skipped and logged, never stopping the run. A feed that fails is reported in the poll status and
 the others still count.
 
 When a relevant earthquake has an active building or branch with a map pin within the alert
 radius (`bmkg_alert_radius_km`, 100 km by default) and happened in the last 24 hours, the users
-who may update and close disasters (`ra.disaster.update`, BCM) are emailed once, with the
+who may update and close disasters (`sites.disaster.update`, BCM) are emailed once, with the
 places, the distances and a link to the building map, where a disaster can be declared from
 it. Nothing is declared automatically: the disaster still waits for someone else's approval.
 
@@ -296,7 +296,7 @@ def poll(feeder: Feeder | None = None, at: datetime | None = None) -> PollResult
     settings = admin_config.settings()
     result = PollResult()
     if not settings.bmkg_enabled:
-        result.errors.append("Earthquakes from BMKG are switched off (RA configuration).")
+        result.errors.append("Earthquakes from BMKG are switched off (Sites configuration).")
         return result
     at = at or now()
     quakes = read_feeds(feeder or http_feeder(), result)
@@ -329,8 +329,8 @@ def poll(feeder: Feeder | None = None, at: datetime | None = None) -> PollResult
 
 def recipients() -> list[User]:
     """BCM: who may update and close a crisis of the earthquake hazard's type
-    (`ra.disaster.update` for a disaster, the default; `ra.incident.update` when BCM made it an
-    incident). Who may only declare isn't emailed."""
+    (`sites.disaster.update` for a disaster, the default; `sites.incident.update` when BCM made
+    it an incident). Who may only declare isn't emailed."""
     code = UPDATE[crisis.type_of(earthquake_hazard_code())]
     return list(
         db.session.scalars(
@@ -439,7 +439,7 @@ def status_view(settings) -> dict:
 
 
 def set_settings(data, actor: User | None):
-    """RA configuration > Earthquakes: switch the feed on or off, the minimum magnitude and the
+    """Sites configuration > Earthquakes: switch the feed on or off, the minimum magnitude and the
     alert radius."""
     if data.min_magnitude is None or not Decimal("3.0") <= data.min_magnitude <= Decimal("9.0"):
         raise ValidationFailed({"min_magnitude": "Use a magnitude from 3.0 to 9.0."})

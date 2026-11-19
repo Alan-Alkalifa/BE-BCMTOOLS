@@ -541,7 +541,7 @@ def test_structural_change_picks_its_renewal_date(ra):
     """Like SCCA's System change: the renewal date is required and at most a year after the
     assessment; every other reason renews a year after it."""
     building = create_location(ra)
-    final_ra(ra, building["id"])  # a Structural change follows a final RA in force
+    final_ra(ra, building["id"])  # a Structural change follows a current final RA
     assessment = complete_assessment(ra, location_id=building["id"])  # assessed 2025-03-10
     url = f"{ASSESSMENTS}/{assessment['id']}"
     assert assessment["due_date"] == "2026-03-10"

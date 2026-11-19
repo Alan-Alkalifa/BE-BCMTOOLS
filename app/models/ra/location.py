@@ -77,7 +77,7 @@ class RaLocation(db.Model):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     # Four-eyes approval, like publishing an RA configuration version: a new building
     # (approval_action "register") and making it inactive ("deactivate") wait until someone
-    # else with ra.location.approve approves. Buildings from before this were approved.
+    # else with sites.approve approves. Buildings from before this were approved.
     approval_status: Mapped[str] = mapped_column(
         String(16), default="approved", server_default="approved", index=True
     )

@@ -11,7 +11,7 @@ from werkzeug.exceptions import Forbidden
 from ...auth import current_permissions, current_user
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaAssessment, RaFormulaVersion, RaLocation, User
+from ...models import RaAssessment, RaAttachment, RaFormulaVersion, RaLocation, User
 from ...models.ra import (
     CALL_TREE_FIELDS,
     KIND_INPUTS,
@@ -99,6 +99,22 @@ def kind_arg() -> str:
     if kind not in KINDS:
         raise ValidationFailed({"kind": f"Use one of: {', '.join(KINDS)}."})
     return kind
+
+
+def year_args() -> tuple[int | None, int | None]:
+    """`?from=2016&to=2026`: review years, both included, either may be left out."""
+    years = {}
+    for name in ("from", "to"):
+        text = request.args.get(name)
+        if text in (None, ""):
+            years[name] = None
+            continue
+        if not text.isdigit() or not 1900 <= int(text) <= 2100:
+            raise ValidationFailed({name: "Use a year, e.g. 2016."})
+        years[name] = int(text)
+    if years["from"] and years["to"] and years["from"] > years["to"]:
+        raise ValidationFailed({"to": "Cannot be before the from year."})
+    return years["from"], years["to"]
 
 
 def require_kind(kind: str, level: str = "access") -> str:
@@ -317,6 +333,24 @@ def summary(assessment: RaAssessment) -> dict:
         # The current user may open it (scope.can_view): a link, else plain text.
         "can_open": scope.can_view(assessment, current_user(), current_permissions()),
         "renewal_of": renewal_ref(assessment.renewal_of),
+        "migrated": assessment.migrated_at is not None,
+    }
+
+
+def migrated(assessment: RaAssessment) -> dict | None:
+    """How a migrated RA came in (Administration > RA migration), else null."""
+    if assessment.migrated_at is None:
+        return None
+    source = db.session.scalars(
+        db.select(RaAttachment).where(
+            RaAttachment.assessment_id == assessment.id,
+            RaAttachment.purpose == "migration_source",
+        )
+    ).first()
+    return {
+        "at": json_value(assessment.migrated_at),
+        "approved_outside_on": json_value(assessment.approved_outside_on),
+        "workbook": attachment_ref(source),
     }
 
 
@@ -428,6 +462,8 @@ def detail(assessment: RaAssessment) -> dict:
                 "code": row.hazard.code,
                 **{name: assessments.to_api(getattr(row, name)) for name in inputs},
                 **{name: getattr(row, name) for name in RATING_TEXT_FIELDS},
+                "review_from_year": row.review_from_year,
+                "review_to_year": row.review_to_year,
                 "result": result(evaluation.results[row.hazard.code]),
                 "issues": issues(evaluation.issues[row.hazard.code]),
                 "warnings": issues(evaluation.warnings[row.hazard.code]),
@@ -446,6 +482,7 @@ def detail(assessment: RaAssessment) -> dict:
             },
         },
         "signoffs": [signoff_row(row) for row in assessment.signoffs],
+        "migrated": migrated(assessment),
         **workflow(assessment),
         "is_complete": assessment.calculated_at is not None,
         "calculated_at": json_value(assessment.calculated_at),

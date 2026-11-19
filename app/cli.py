@@ -516,7 +516,8 @@ def ra_reset_buildings():
     "poll-bmkg",
     help="Read BMKG's earthquake feeds (data.bmkg.go.id/gempabumi), keep the earthquakes of "
     "magnitude 5.0 or more or felt by people, and email BCM about a new one near a building or "
-    "branch. Run it every few minutes (BMKG allows 60 requests a minute; a run makes 3).",
+    "branch. Every 10 minutes it also reads BMKG's weather early warnings. Run it every few "
+    "minutes (BMKG allows 60 requests a minute; a run makes 3).",
 )
 @click.option(
     "--from",
@@ -527,7 +528,7 @@ def ra_reset_buildings():
     "instead of BMKG (tests, offline).",
 )
 def ra_poll_bmkg(folder: str | None):
-    from .services.ra import bmkg
+    from .services.ra import bmkg, weather
 
     result = bmkg.poll(bmkg.folder_feeder(folder) if folder else None)
     click.echo(
@@ -536,13 +537,44 @@ def ra_poll_bmkg(folder: str | None):
     )
     for error in result.errors:
         click.echo(f"Not read: {error}", err=True)
+    # BMKG's weather early warnings ride on this run, every 10 minutes; a failure never stops it.
+    if folder:
+        return
+    try:
+        warned = weather.poll_if_due()
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"Weather warnings not read: {error}", err=True)
+    else:
+        if warned is not None:
+            click.echo(f"Weather warnings: {warned.listed} in the feed, {warned.new} new.")
+
+
+@ra_group.command(
+    "poll-weather",
+    help="Read BMKG's weather early warnings (bmkg.go.id/alerts/nowcast) now and keep the new "
+    "ones. `flask ra poll-bmkg` also reads them every 10 minutes.",
+)
+@click.option(
+    "--from",
+    "folder",
+    type=click.Path(exists=True, file_okay=False),
+    default=None,
+    help="Read rss.xml and the alerts it lists from this folder instead of BMKG (offline).",
+)
+def ra_poll_weather(folder: str | None):
+    from .services.ra import weather
+
+    result = weather.poll(weather.folder_feeder(folder) if folder else None)
+    click.echo(f"Weather warnings: {result.listed} in the feed, {result.new} new.")
+    for error in result.errors:
+        click.echo(f"Not read: {error}", err=True)
 
 
 @ra_group.command(
     "sync-dibi",
     help="Read BNPB's past disasters from DIBI (dibi.bnpb.go.id) now: the current and the "
     "previous year, and the years of the window not read yet. `flask ra run-reminders` also "
-    "reads them when due (RA configuration > Past disasters).",
+    "reads them when due (Sites configuration > Past disasters).",
 )
 @click.option(
     "--from",
@@ -581,7 +613,7 @@ def ra_sync_dibi(folder: str | None, years: tuple[int, ...], file: str | None):
 @ra_group.command(
     "sync-outbreaks",
     help="Read WHO's Disease Outbreak News about the country (who.int) now. `flask ra "
-    "run-reminders` also reads it once a day (RA configuration > Past disasters).",
+    "run-reminders` also reads it once a day (Sites configuration > Past disasters).",
 )
 def ra_sync_outbreaks():
     from .services.ra import outbreaks
@@ -597,7 +629,7 @@ def ra_sync_outbreaks():
     "sync-air-quality",
     help="Read OpenAQ's PM2.5 near the buildings now: those due (never read or read more than "
     "the interval ago), or the one given. Needs OPENAQ_API_KEY. `flask ra run-reminders` also "
-    "reads up to 10 buildings a run (RA configuration > Past disasters).",
+    "reads up to 10 buildings a run (Sites configuration > Past disasters).",
 )
 @click.option("--location-id", type=int, default=None, help="Read only this building.")
 @click.option("--limit", type=int, default=None, help="Read at most this many buildings.")

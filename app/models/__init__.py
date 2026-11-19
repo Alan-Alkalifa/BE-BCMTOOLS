@@ -8,6 +8,7 @@ from .auth.passwords import PasswordHistory, PasswordResetToken
 from .auth.user import User
 from .ra import (
     RaAccessRule,
+    RaAirDaily,
     RaAirQuality,
     RaAssessment,
     RaAttachment,
@@ -24,6 +25,7 @@ from .ra import (
     RaHazardType,
     RaLocation,
     RaLocationCounter,
+    RaMigrationRun,
     RaMitigationExample,
     RaNetworkUnit,
     RaNotice,
@@ -40,6 +42,7 @@ from .ra import (
     RaSignoff,
     RaSignoffEvent,
     RaStepSigner,
+    RaWeatherWarning,
 )
 from .scca import (
     SccaAccessRule,
@@ -70,6 +73,7 @@ from .scca import (
 __all__ = [
     "Application",
     "RaAccessRule",
+    "RaAirDaily",
     "RaAirQuality",
     "RaAssessment",
     "RaAttachment",
@@ -89,6 +93,7 @@ __all__ = [
     "RaHazardType",
     "RaLocation",
     "RaLocationCounter",
+    "RaMigrationRun",
     "RaMitigationExample",
     "RaNotice",
     "RaOccupantUnit",
@@ -102,6 +107,7 @@ __all__ = [
     "RaSignoff",
     "RaSignoffEvent",
     "RaStepSigner",
+    "RaWeatherWarning",
     "AuditEvent",
     "EmailOutbox",
     "Menu",
