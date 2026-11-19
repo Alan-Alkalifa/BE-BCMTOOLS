@@ -1,228 +1,449 @@
-"""Demo BIAs for trying Manage, Approval and Monitoring (`flask bianca seed-demo`).
+"""BIANCA demonstration data seeder (`flask bianca seed-demo`). Never in production.
 
-Made through the same service the web form uses, from the application systems and office
-locations already in the database, so they are as valid as a real BIA. A mix: complete drafts
-(ready to submit), drafts left incomplete on purpose (to see the problem list), and a few
-already submitted. Every demo BIA's group description starts with DEMO_MARK so `--reset` can
-find them again without touching real ones.
+Creates realistic BIA assessments across every active organization Group (`users.org_group`)
+that does not yet have a BIA, covering final (overdue, due within 30/90 days, current),
+in-approval, need-revision, and draft states so Monitoring, Renewals, Approval, and Details
+views reflect every division.
 """
 
 from __future__ import annotations
 
-import random
+from datetime import timedelta
 
-from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BiancaAssessment, User
-from ...models.bianca import constants as c
+from ...models import (
+    Application,
+    BiancaApprovalEvent,
+    BiancaAssessment,
+    BiancaSignoff,
+    RaLocation,
+    User,
+)
 from ...schemas.bianca.assessment import AssessmentIn
-from . import assessments, config, lookups, submit
+from ..auth import users as user_service
+from ..scca.demo import _sub_working
+from ..scca.workdays import now_utc
+from . import assessments, config
 
-DEMO_MARK = "[DEMO] "
-FUNCTIONS = (
-    "Payment processing", "Customer onboarding", "Loan disbursement", "Card operations",
-    "Treasury settlement", "Trade finance", "Contact centre", "Fraud monitoring",
-    "Branch cash management", "Regulatory reporting", "Payroll services", "Collections",
-    "Remittance", "Credit analysis", "Digital banking support",
-)  # fmt: skip
-CITIES_FLOORS = ("3", "5", "7", "12", "15", "21")
-# (how many of each) complete drafts, incomplete drafts, submitted; excel marks every 3rd.
-PLAN = ("complete",) * 5 + ("incomplete",) * 3 + ("submitted",) * 2
+DEMO_PREFIX = "DEMO BIA:"
+STATES = (
+    ("final", 405),  # overdue renewal (>365 days ago)
+    ("final", 345),  # due within 30 days
+    ("final", 300),  # due within 31-90 days
+    ("final", 75),  # active / not due yet
+    ("in_approval", 8),  # waiting > escalation threshold
+    ("in_approval", 2),  # recently submitted
+    ("returned", 5),  # need/in revision
+    ("draft", 1),  # work in progress
+)
 
 
-def _pick(rng: random.Random, items):
-    return items[rng.randrange(len(items))]
+def _pick(options, idx: int, default=None):
+    if not options:
+        return default
+    return options[idx % len(options)]
 
 
-def _function(rng: random.Random, name: str, apps: list) -> dict:
-    steps = [rng.randint(1, 20) * 1_000_000 for _ in c.PERIODS]
-    loss, total = [], rng.randint(1, 5) * 1_000_000
-    for step in steps:  # cumulative: never goes down
-        total += step * rng.choice((1, 3, 10, 40))
-        loss.append(total)
-    scores = sorted(rng.choice(c.SCORES) for _ in c.PERIODS)
-    suggested = _pick(rng, c.SUGGESTED_MTD[:5])
-    expected = _pick(
-        rng, [m for m in c.EXPECTED_MTD if m in ("4 hours", "8 hours", "1 day", "2 days")]
+def _pick_from(preferred: str, options, idx: int = 0):
+    if preferred in options:
+        return preferred
+    return _pick(list(options), idx, preferred)
+
+
+def _build_payload(group_name: str, seq: int, owner: User, coord_email: str, cfg, locs, apps):
+    n_periods = len(cfg.PERIODS)
+    base_loss = 250_000_000 * ((seq % 5) + 1)
+    losses = [base_loss * (i + 1) for i in range(n_periods)]
+
+    high_score = cfg.SCORES[-1] if cfg.SCORES else 3
+    mid_score = cfg.SCORES[len(cfg.SCORES) // 2] if cfg.SCORES else 2
+    low_score = cfg.SCORES[0] if cfg.SCORES else 1
+    is_critical = seq % 3 == 0
+    is_important = seq % 3 == 1
+
+    suggested_mtd = _pick_from(
+        "4 hours" if is_critical else ("1 day" if is_important else "2 days"),
+        cfg.SUGGESTED_MTD,
+        seq,
     )
-    it_rows = [
+    expected_mtd = _pick_from(
+        "2 hours" if is_critical else ("1 day" if is_important else "3 days"),
+        cfg.EXPECTED_MTD,
+        seq,
+    )
+    if expected_mtd not in cfg.EXPECTED_MTD:
+        expected_mtd = _pick(list(cfg.EXPECTED_MTD), seq)
+
+    reg_scores = [high_score if is_critical else mid_score] * n_periods
+    cust_scores = [high_score if (is_critical or is_important) else low_score] * n_periods
+
+    main_loc = _pick(locs, seq)
+    alt_loc = _pick(locs, seq + 1) if len(locs) > 1 else main_loc
+    app_row = _pick(apps, seq)
+
+    yes_val = _pick_from("Yes", cfg.YES_NO, 0)
+    no_val = _pick_from("No", cfg.YES_NO, -1)
+    usage_val = _pick_from(
+        "Full Dependency" if is_critical else "Partial Dependency", cfg.SYSTEM_USAGE, seq
+    )
+    cap_pct = _pick_from("100%", cfg.PERCENTAGES, -1)
+    rec_pct = _pick_from("70%" if is_important else "100%", cfg.PERCENTAGES, seq)
+    up_cap = _pick_from("100%", cfg.UPSTREAM_CAPACITY, -1)
+    dep_mtd = _pick_from(expected_mtd, cfg.DEPENDENCY_MTD, seq)
+
+    counts = {
+        g["code"]: (seq % 4 + 2) if g["code"] != "staff_senior" else 1
+        for g in cfg.GRADES
+        if g.get("active", True)
+    }
+
+    it_entry = (
         {
-            "application_id": app.id,
-            "workaround": _pick(rng, c.YES_NO),
-            "backlog_hours": rng.choice((0, 1, 2, 4, 8)),
-            "system_usage": _pick(rng, c.SYSTEM_USAGE),
-            "gaps": "Manual processing by the back office until the system is restored.",
+            "application_id": app_row.id,
+            "rto": app_row.rto_hours or "4 hrs",
+            "workaround": yes_val if not is_critical else no_val,
+            "backlog_hours": 1 if is_critical else 2,
+            "system_usage": usage_val,
+            "gaps": "RTO exceeds Expected MTD during peak cut-off" if is_critical else None,
         }
-        for app in rng.sample(apps, k=min(len(apps), rng.randint(1, 3)))
-    ]
-    if rng.random() < 0.3:
-        it_rows.append({"application_name": "NA"})
-    if rng.random() < 0.25:
-        it_rows.append(
-            {
-                "application_name": "Legacy reporting tool",
-                "is_other": True,
-                "rto": "30 hrs",
-                "rpo": "LST",
-                "workaround": "Yes",
-                "backlog_hours": 2,
-                "system_usage": "Partial Dependency",
-            }
-        )
-    it_rows = it_rows[: c.IT_SLOTS]
-    dependencies = [{"up_name": "NA", "down_name": "NA"}]
-    if rng.random() < 0.5:
-        dependencies = [
-            {
-                "up_name": "Core Banking team",
-                "up_capacity": "80%",
-                "up_mtd": "1 day",
-                "up_sla": "SLA 4 hrs",
-                "up_outsourced": "No",
-                "up_material": "Yes",
-                "down_name": "Regulator reporting",
-                "down_capacity": "100%",
-                "down_mtd": "2 days",
-                "down_sla": "Daily",
-                "down_outsourced": "No",
-                "down_material": "No",
-            }
-        ]
-    seats = rng.randint(5, 40)
-    return {
-        "name": name,
-        "loss": loss,
-        "regulatory_scores": scores,
-        "customer_scores": sorted(rng.choice(c.SCORES) for _ in c.PERIODS),
-        "suggested_mtd": suggested,
-        "expected_mtd": expected,
-        "it_dependencies": it_rows,
-        "planned_capacity": _pick(rng, ("50%", "70%", "100%")),
-        "dependencies": dependencies,
-        "total_staff": seats,
-        "staff_required": max(2, seats // 2),
-        "recovery_level": _pick(rng, ("50%", "70%", "100%")),
-        "prioritization_strategy": "Critical customer transactions first, then back-office work.",
-        "outstanding_strategy": "Clear the backlog in two shifts once the system is back.",
-        "alt_site_strategy": _pick(rng, c.ALT_SITE_STRATEGIES),
-        "seats_current": seats,
-        "seats_required": max(2, seats // 2),
-        "res_pc": seats,
-        "res_phone": seats // 2,
-        "res_fax": rng.randint(0, 2),
-        "res_copier": rng.randint(1, 3),
-        "res_others": "Headset and secure token",
-        "vital_record": "Signed customer contracts",
-        "vital_record_location": "Fireproof cabinet, main floor",
-        "description": f"{name} for the Group's customers and internal units.",
-        "frequency": _pick(rng, c.FREQUENCIES),
-        "critical_timings": "Cut-off 15:00 on working days",
-        "critical_activity": "Release of end-of-day batch",
-    }
+        if app_row
+        else {
+            "is_other": True,
+            "application_name": f"{group_name} Core Portal",
+            "rto": "4 hrs",
+            "rpo": "LST",
+            "workaround": yes_val,
+            "backlog_hours": 1,
+            "system_usage": usage_val,
+        }
+    )
 
-
-def content(index: int, locations: list, apps: list) -> dict:
-    """The content of demo BIA number `index` (0-based); the same number gives the same BIA."""
-    rng = random.Random(1000 + index)  # noqa: S311 (demo data, not security)
-    first, second = rng.sample(locations, k=min(2, len(locations)))
-    names = rng.sample(FUNCTIONS, k=rng.randint(1, 4))
-    return {
-        "group_description": f"{DEMO_MARK}Demo BIA {index + 1}: daily operations of the Group.",
-        "main_location_id": first.id,
-        "main_floor": _pick(rng, CITIES_FLOORS),
-        "alt_location_id": second.id,
-        "alt_floor": _pick(rng, CITIES_FLOORS),
-        "recovery_strategy": "Move critical staff to the alternate location within the MTD.",
-        "bcm_coordinator": f"Demo Coordinator {index + 1}",
-        "bcm_coordinator_nik": f"{70000 + index}",
-        "bcm_coordinator_phone": f"0812000000{index:02d}",
-        "bcm_coordinator_email": f"coordinator{index + 1}@example.com",
-        "bcm_alternate": f"Demo Alternate {index + 1}",
-        "bcm_alternate_nik": f"{80000 + index}",
-        "bcm_alternate_phone": f"0813000000{index:02d}",
-        "bcm_alternate_email": f"alternate{index + 1}@example.com",
+    data = {
+        "group_description": (
+            f"{DEMO_PREFIX} {group_name} core operational activities and continuity."
+        ),
+        "main_location_id": main_loc.id if main_loc else None,
+        "main_floor": f"{(seq % 10) + 5}th Floor" if main_loc else None,
+        "alt_location_id": alt_loc.id if alt_loc else None,
+        "alt_floor": f"{(seq % 6) + 2}th Floor" if alt_loc else None,
+        "recovery_strategy": f"Split Operations & Remote Failover for {group_name}",
+        "bcm_coordinator": owner.display_name or owner.username,
+        "bcm_coordinator_nik": owner.employee_id or f"EMP-{1000 + owner.id}",
+        "bcm_coordinator_email": coord_email,
+        "bcm_coordinator_phone": "0812-0000-1000",
+        "bcm_alternate": owner.display_name or owner.username,
+        "bcm_alternate_nik": owner.employee_id or f"EMP-{1000 + owner.id}",
+        "bcm_alternate_email": coord_email,
+        "bcm_alternate_phone": "0812-0000-1001",
         "ra_considers_bc": True,
-        "ra_tools": "Group risk assessment tool",
+        "ra_tools": "ORMS & Location Risk Assessment",
         "ra_controls_included": True,
-        "staff_senior": rng.randint(0, 2),
-        "staff_middle": rng.randint(1, 5),
-        "staff_manager": rng.randint(2, 10),
-        "staff_non_staff": rng.randint(5, 40),
-        "staff_others": rng.randint(0, 3),
-        "staff_others_note": "Contractors",
         "ra_completed": True,
-        "loss_formula": "Average hourly fee income multiplied by the hours of downtime.",
-        "justification_regulatory": "Regulator reporting deadlines apply.",
-        "justification_customer": "Customers can't transact while the function is down.",
-        "justification_rto": "Accepted by management; the system owner is speeding up recovery.",
-        "justification_dependency": "The upstream team has lower capacity; a workaround exists.",
-        "functions": [_function(rng, name, apps) for name in names],
+        "personnel_counts": counts,
+        "loss_formula": f"Estimated hourly revenue & penalty exposure for {group_name}",
+        "justification_regulatory": "OJK / Bank Indonesia SLA compliance requirements.",
+        "justification_customer": "Direct impact on customer service continuity.",
+        "justification_rto": (
+            "Dual active-standby recovery plan documented." if is_critical else None
+        ),
+        "functions": [
+            {
+                "name": f"{group_name} Critical Operations",
+                "loss": losses,
+                "regulatory_scores": reg_scores,
+                "customer_scores": cust_scores,
+                "suggested_mtd": suggested_mtd,
+                "expected_mtd": expected_mtd,
+                "planned_capacity": cap_pct,
+                "total_staff": sum(counts.values()),
+                "staff_required": max(2, sum(counts.values()) - 2),
+                "recovery_level": rec_pct,
+                "prioritization_strategy": "Prioritize time-critical settlement & regulatory tasks",
+                "outstanding_strategy": "Batch backlog processing via alternate site team",
+                "alt_site_strategy": _pick(list(cfg.ALT_SITE_STRATEGIES), seq),
+                "seats_current": 4,
+                "seats_required": 6,
+                "res_pc": 6,
+                "res_phone": 4,
+                "vital_record": f"{group_name} Daily Operational Ledger",
+                "vital_record_location": "Cloud & Secondary Vault",
+                "description": f"Core daily processing & SLA delivery for {group_name}.",
+                "frequency": _pick(list(cfg.FREQUENCIES), seq),
+                "critical_timings": "09:00 - 16:00 WIB",
+                "critical_activity": f"End-of-day reconciliation and sign-off for {group_name}",
+                "it_dependencies": [it_entry],
+                "dependencies": [
+                    {
+                        "up_name": "Enterprise Operations & Service Desk",
+                        "up_capacity": up_cap,
+                        "up_mtd": dep_mtd,
+                        "up_sla": "Yes",
+                        "up_outsourced": no_val,
+                        "up_material": yes_val if is_critical else no_val,
+                        "down_name": "Corporate & Retail Customers",
+                        "down_capacity": up_cap,
+                        "down_mtd": dep_mtd,
+                        "down_sla": "SLA",
+                        "down_outsourced": no_val,
+                        "down_material": no_val,
+                    }
+                ],
+            }
+        ],
+    }
+    return AssessmentIn.model_validate(data)
+
+
+def _step_signer_name(role: str, owner: User, cfg) -> str:
+    if role == "bcm_coordinator":
+        return owner.display_name or owner.username
+    return f"{cfg.ROLE_TITLES.get(role, role)} (Demo)"
+
+
+def _apply_state(bia: BiancaAssessment, kind: str, age_days: int, owner: User, cfg, now) -> None:
+    roles = [s["code"] for s in cfg.SIGNOFF_STEPS if s.get("required", True)] or list(
+        cfg.SIGNOFF_ROLES
+    )
+    approver_roles = [r for r in roles if r != "bcm_coordinator"] or roles
+
+    if kind == "final":
+        finalised = now - timedelta(days=age_days)
+        submitted = finalised - timedelta(days=5)
+        bia.created_at = submitted - timedelta(days=3)
+        bia.submitted_at = submitted
+        bia.finalised_at = finalised
+        bia.status = "final"
+        bia.pending_role = None
+        for idx, role in enumerate(roles):
+            step_pending = submitted + timedelta(days=idx)
+            step_done = step_pending + timedelta(days=1 + (idx % 2))
+            bia.signoffs.append(
+                BiancaSignoff(
+                    role=role,
+                    user_id=owner.id if role == "bcm_coordinator" else None,
+                    name=_step_signer_name(role, owner, cfg),
+                    designation=cfg.ROLE_TITLES.get(role, role),
+                    status="approved",
+                    pending_since=step_pending,
+                    decided_at=step_done,
+                )
+            )
+        bia.events.append(
+            BiancaApprovalEvent(
+                action="finalised",
+                role=roles[-1],
+                actor_id=owner.id,
+                note="Demo final BIA seeded.",
+                created_at=finalised,
+            )
+        )
+    elif kind == "in_approval":
+        pending_since = _sub_working(now, age_days)
+        submitted = pending_since - timedelta(days=2)
+        pending_role = _pick(approver_roles, bia.id)
+        bia.created_at = submitted - timedelta(days=2)
+        bia.submitted_at = submitted
+        bia.status = "in_approval"
+        bia.pending_role = pending_role
+        reached_pending = False
+        for role in roles:
+            if role == pending_role:
+                reached_pending = True
+                bia.signoffs.append(
+                    BiancaSignoff(
+                        role=role,
+                        name=f"{cfg.ROLE_TITLES.get(role, role)} (Demo)",
+                        designation=cfg.ROLE_TITLES.get(role, role),
+                        status="pending",
+                        pending_since=pending_since,
+                        reminders_sent=1 if age_days >= 5 else 0,
+                    )
+                )
+            elif not reached_pending:
+                bia.signoffs.append(
+                    BiancaSignoff(
+                        role=role,
+                        user_id=owner.id if role == "bcm_coordinator" else None,
+                        name=_step_signer_name(role, owner, cfg),
+                        designation=cfg.ROLE_TITLES.get(role, role),
+                        status="approved",
+                        pending_since=submitted,
+                        decided_at=pending_since,
+                    )
+                )
+            else:
+                bia.signoffs.append(
+                    BiancaSignoff(
+                        role=role,
+                        name=f"{cfg.ROLE_TITLES.get(role, role)} (Demo)",
+                        designation=cfg.ROLE_TITLES.get(role, role),
+                    )
+                )
+        bia.events.append(
+            BiancaApprovalEvent(
+                action="submitted",
+                role=roles[0],
+                actor_id=owner.id,
+                created_at=submitted,
+            )
+        )
+    elif kind == "returned":
+        rejected_at = _sub_working(now, age_days)
+        submitted = rejected_at - timedelta(days=3)
+        ret_role = approver_roles[0]
+        bia.created_at = submitted - timedelta(days=2)
+        bia.submitted_at = submitted
+        bia.status = "draft"
+        bia.pending_role = None
+        for role in roles:
+            if role == "bcm_coordinator":
+                bia.signoffs.append(
+                    BiancaSignoff(
+                        role=role,
+                        user_id=owner.id,
+                        name=owner.display_name or owner.username,
+                        designation=cfg.ROLE_TITLES.get(role, role),
+                        status="approved",
+                        decided_at=submitted,
+                    )
+                )
+            elif role == ret_role:
+                bia.signoffs.append(
+                    BiancaSignoff(
+                        role=role,
+                        name=f"{cfg.ROLE_TITLES.get(role, role)} (Demo)",
+                        designation=cfg.ROLE_TITLES.get(role, role),
+                        status="rejected",
+                        decided_at=rejected_at,
+                        decision_note="Please clarify recovery backlog assumptions.",
+                    )
+                )
+        bia.events.append(
+            BiancaApprovalEvent(
+                action="rejected",
+                role=ret_role,
+                note="Please clarify recovery backlog assumptions.",
+                created_at=rejected_at,
+            )
+        )
+    else:
+        bia.created_at = now - timedelta(days=age_days)
+        bia.status = "draft"
+
+
+def seed_single(owner_email: str) -> tuple[BiancaAssessment | None, bool]:
+    """Emir's single incomplete draft helper (`--owner <email>`)."""
+    user = user_service.get_by_username(owner_email)
+    if user is None or not user.is_active or not user.org_group:
+        raise ValueError("Choose an active existing user whose profile has a Group.")
+    label = "DEMO BIA: parameters and approval preview"
+    existing = db.session.scalar(
+        db.select(BiancaAssessment).where(
+            BiancaAssessment.created_by_id == user.id,
+            BiancaAssessment.group_description == label,
+        )
+    )
+    if existing:
+        return existing, False
+    cfg = config.load()
+    data = AssessmentIn.model_validate(
+        {
+            "group_description": label,
+            "personnel_counts": {g["code"]: 0 for g in cfg.GRADES if g["active"]},
+            "functions": [
+                {
+                    "name": "DEMO Payment processing",
+                    "loss": [0] * len(cfg.PERIODS),
+                    "regulatory_scores": [cfg.SCORES[0]] * len(cfg.PERIODS),
+                    "customer_scores": [cfg.SCORES[0]] * len(cfg.PERIODS),
+                    "suggested_mtd": cfg.SUGGESTED_MTD[0],
+                    "expected_mtd": cfg.EXPECTED_MTD[0],
+                }
+            ],
+        }
+    )
+    bia = assessments.create(data, user)
+    db.session.commit()
+    return bia, True
+
+
+def seed_all_groups(fallback_owner: str | None = None) -> dict:
+    """Seed one realistic BIA for every active `users.org_group` lacking any BIA yet."""
+    config.seed()
+    db.session.flush()
+    cfg = config.load()
+
+    fallback_user = user_service.get_by_username(fallback_owner) if fallback_owner else None
+    if fallback_owner and (fallback_user is None or not fallback_user.is_active):
+        raise ValueError(f"Active fallback user {fallback_owner} not found.")
+    if fallback_user is None:
+        fallback_user = db.session.scalars(
+            db.select(User).where(User.is_active.is_(True)).order_by(User.id)
+        ).first()
+    if fallback_user is None:
+        raise ValueError("No active user exists in the database.")
+
+    existing_groups = {
+        (g or "").strip()
+        for g in db.session.scalars(
+            db.select(BiancaAssessment.org_group).where(BiancaAssessment.org_group.is_not(None))
+        )
+        if (g or "").strip()
     }
 
+    users = db.session.scalars(
+        db.select(User)
+        .where(User.is_active.is_(True), User.org_group.is_not(None))
+        .order_by(User.org_group, User.id)
+    ).all()
+    rep_by_group: dict[str, User] = {}
+    for u in users:
+        clean_g = (u.org_group or "").strip()
+        if clean_g and clean_g not in rep_by_group:
+            rep_by_group[clean_g] = u
 
-def _make_incomplete(data: dict, index: int) -> dict:
-    """Leave out things a coordinator typically forgets."""
-    data["bcm_coordinator_email"] = None
-    data["alt_floor"] = None
-    data["functions"][0]["description"] = None
-    if index % 2:
-        data["functions"][-1]["frequency"] = None
-        data["justification_rto"] = None
-    return data
+    locs = db.session.scalars(db.select(RaLocation).order_by(RaLocation.id)).all()
+    apps = db.session.scalars(
+        db.select(Application).where(Application.is_active.is_(True)).order_by(Application.id)
+    ).all()
+
+    now = now_utc()
+    created: list[dict] = []
+    skipped: list[str] = []
+
+    for seq, (g_name, rep) in enumerate(sorted(rep_by_group.items())):
+        if g_name in existing_groups:
+            skipped.append(g_name)
+            continue
+
+        coord_email = (
+            fallback_user.email
+            if (fallback_owner and fallback_user.email)
+            else (
+                rep.email
+                if rep.email and not rep.email.endswith("@example.com")
+                else (fallback_user.email or rep.email)
+            )
+        )
+        payload = _build_payload(g_name, seq, rep, coord_email or "", cfg, locs, apps)
+        bia = assessments.create(payload, rep, configuration=cfg)
+        kind, age_days = STATES[seq % len(STATES)]
+        _apply_state(bia, kind, age_days, rep, cfg, now)
+        db.session.flush()
+        created.append({"ref_no": bia.ref_no, "group": g_name, "status": kind})
+
+    db.session.commit()
+    return {"created": created, "skipped": skipped, "total_groups": len(rep_by_group)}
 
 
-def reset(owner: User) -> int:
+def reset() -> int:
+    """Remove only BIAs generated by the BIANCA demo seeder."""
     rows = db.session.scalars(
         db.select(BiancaAssessment).where(
-            BiancaAssessment.created_by_id == owner.id,
-            BiancaAssessment.group_description.like(f"{DEMO_MARK}%"),
+            BiancaAssessment.group_description.like(f"{DEMO_PREFIX}%")
         )
     ).all()
     for row in rows:
         db.session.delete(row)
-    db.session.flush()
+    db.session.commit()
     return len(rows)
-
-
-def _signers(owner: User) -> dict[str, int]:
-    """The approvers of the sign-off steps the BCM Coordinator chooses (BIA configuration):
-    other active users with BIANCA access, taking turns; the owner when there is nobody else."""
-    users = db.session.scalars(
-        db.select(User).where(User.is_active.is_(True), User.id != owner.id).order_by(User.id)
-    ).all()
-    people = [user.id for user in users if config.signer_problem(user.id) is None][:10]
-    if not people and config.signer_problem(owner.id) is None:
-        people = [owner.id]
-    if not people:
-        return {}
-    steps = [s for s in config.load().SIGNOFF_STEPS[1:] if s["signer_mode"] != "fixed"]
-    return {step["code"]: people[i % len(people)] for i, step in enumerate(steps)}
-
-
-def seed(owner: User, count: int = 10) -> list[BiancaAssessment]:
-    """Make `count` demo BIAs owned by `owner` (their Group), from the database masters."""
-    config.seed()  # the BIA configuration (its first version, if there is none yet)
-    apps = lookups.applications(limit=200)
-    places = lookups.locations(limit=200)
-    if not apps:
-        raise ValidationFailed({"applications": "Add at least one active application first."})
-    if not places:
-        raise ValidationFailed({"locations": "Add at least one approved office location first."})
-    signers = _signers(owner)
-    made = []
-    for index in range(count):
-        kind = PLAN[index % len(PLAN)]
-        data = content(index, places, apps)
-        if signers:
-            data["signoff_users"] = signers
-        if kind == "incomplete":
-            data = _make_incomplete(data, index)
-        bia = assessments.create(
-            AssessmentIn.model_validate(data),
-            owner,
-            input_method="excel" if index % 3 == 2 else "web",
-        )
-        if kind == "submitted":
-            submit.submit(bia, owner)
-        made.append(bia)
-    return made
