@@ -279,13 +279,15 @@ def start(actor: User) -> BiancaConfigVersion:
         .with_for_update()
     ):
         raise Conflict("A draft already exists.")
-    latest = db.session.scalar(
-        db.select(BiancaConfigVersion.id)
-        .order_by(BiancaConfigVersion.id.desc())
-        .limit(1)
-        .with_for_update()
-    )
-    number = (latest or 0) + 1
+    # IDs can have gaps after discarded drafts; version codes follow the active code.
+    number = int(base.code.removeprefix("V")) + 1
+    while (
+        db.session.scalar(
+            db.select(BiancaConfigVersion.id).where(BiancaConfigVersion.code == f"V{number}")
+        )
+        is not None
+    ):
+        number += 1
     row = BiancaConfigVersion(
         code=f"V{number}",
         name=f"BIA configuration V{number}",

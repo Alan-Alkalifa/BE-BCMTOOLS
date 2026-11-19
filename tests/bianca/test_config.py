@@ -9,7 +9,7 @@ import openpyxl
 import pytest
 
 from app.extensions import db
-from app.models import Permission, Role
+from app.models import BiancaConfigVersion, Permission, Role
 from app.services.bianca import config, imports, layout, template
 from app.services.bianca.defaults import default_payload
 from app.services.bianca.reference import item_identity
@@ -104,6 +104,52 @@ def test_published_configuration_is_immutable_and_single_draft(admin):
 
 
 @pytest.mark.parametrize(
+    ("active_code", "occupied_code", "expected_code"),
+    [("V2", None, "V3"), ("V9", None, "V10"), ("V2", "V3", "V4")],
+)
+def test_draft_number_follows_version_code_instead_of_database_id(
+    admin, active_code, occupied_code, expected_code
+):
+    client, actor = admin
+    baseline = config.active_version()
+    baseline.status, baseline.slot = "retired", None
+    db.session.flush()
+    active = BiancaConfigVersion(
+        id=3,
+        code=active_code,
+        name=f"BIA configuration {active_code}",
+        status="active",
+        slot="active",
+        payload=deepcopy(baseline.payload),
+        based_on_id=baseline.id,
+        created_by_id=actor.id,
+    )
+    db.session.add(active)
+    if occupied_code:
+        db.session.add(
+            BiancaConfigVersion(
+                id=20,
+                code=occupied_code,
+                name=f"BIA configuration {occupied_code}",
+                status="retired",
+                payload=deepcopy(baseline.payload),
+            )
+        )
+    db.session.commit()
+
+    version = draft(client)
+
+    assert version["code"] == expected_code
+    assert version["name"] == f"BIA configuration {expected_code}"
+    assert version["previous_version"] == active_code
+    assert version["payload"] == config.view(active)["payload"]
+
+    response = client.delete(f"{BASE}/{version['id']}", json={"revision": version["revision"]})
+    assert response.status_code == 204
+    assert draft(client)["code"] == expected_code
+
+
+@pytest.mark.parametrize(
     "kind", ["overlap", "reversed", "duplicate", "missing_bound", "bad_capacity", "bad_step"]
 )
 def test_invalid_parameter_relationships_are_rejected(admin, kind):
@@ -191,8 +237,13 @@ def test_structured_lists_round_trip_and_project_active_choices(admin):
     version = draft(client)
     items = version["list_items"]["frequencies"]
     daily = next(item for item in items if item["code"] == "Daily")
-    assert daily == {"code": "Daily", "label": "Daily", "text": None, "active": True,
-                     **item_identity("frequencies", "Daily")}
+    assert daily == {
+        "code": "Daily",
+        "label": "Daily",
+        "text": None,
+        "active": True,
+        **item_identity("frequencies", "Daily"),
+    }
 
     items = [
         {"code": "Weekly", "label": "Every week", "text": "Once per week", "active": True},
@@ -218,9 +269,12 @@ def test_structured_lists_round_trip_and_project_active_choices(admin):
     weekly = [item for item in changes if item["path"][:2] == ["frequencies", "Weekly"]]
     assert {item["path"][-1] for item in weekly} == {"label", "text", "@order"}
     assert all(len(item["path"]) >= 2 for item in changes)
-    assert next(item for item in changes if item["path"] == ["frequencies", "Daily", "active"])[
-        "current_value"
-    ] is False
+    assert (
+        next(item for item in changes if item["path"] == ["frequencies", "Daily", "active"])[
+            "current_value"
+        ]
+        is False
+    )
     assert (
         client.get("/api/bianca/lookups").json["list_items"]["frequencies"]
         == version["list_items"]["frequencies"]
@@ -293,9 +347,10 @@ def test_editing_recovery_does_not_change_other_guides_or_attestation(admin):
     assert changes[0]["path"] == ["guides", "recovery"]
     assert changes[0]["previous_value"] == original
     assert changes[0]["current_value"] == original + " tes tes"
-    assert response.json["payload"]["guides"]["attestation"] == version["payload"]["guides"][
-        "attestation"
-    ]
+    assert (
+        response.json["payload"]["guides"]["attestation"]
+        == version["payload"]["guides"]["attestation"]
+    )
 
 
 def test_personnel_export_is_styled_versioned_and_permission_checked(admin):
@@ -327,8 +382,12 @@ def test_personnel_export_is_styled_versioned_and_permission_checked(admin):
 def test_reference_metadata_cannot_change_choice_meaning(admin, issue):
     client, _ = admin
     version = draft(client)
-    body = {"name": version["name"], "revision": version["revision"],
-            "payload": deepcopy(version["payload"]), "list_items": deepcopy(version["list_items"])}
+    body = {
+        "name": version["name"],
+        "revision": version["revision"],
+        "payload": deepcopy(version["payload"]),
+        "list_items": deepcopy(version["list_items"]),
+    }
     if issue == "missing_score":
         body["payload"]["impact_matrix"][0]["score"] = 1
     else:
