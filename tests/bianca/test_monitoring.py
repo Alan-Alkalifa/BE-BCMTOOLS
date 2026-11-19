@@ -645,3 +645,93 @@ def test_renewal_detail_and_reminders_use_directory_coordinators(client, monitor
     assert bianca_reminders._coordinator_email(final_bia) == "old.coord@cimbniaga.co.id"
 
 
+def test_monitoring_directorates_and_detail_hierarchy(client, monitoring_setup):
+    from urllib.parse import quote
+
+    from app.services.scca.workdays import now_utc
+
+    # Add a Directorate with &, comma, and slash that is fully compliant (no alerts)
+    special_dir = "Operations, Technology & AI / Cloud"
+    compliant = BiancaAssessment(
+        ref_no="BIA-2026-9901",
+        directorate=special_dir,
+        sub_directorate="Platform & Infra",
+        org_group="Cloud Engineering",
+        status="final",
+        finalised_at=now_utc() - timedelta(days=30),
+        created_at=now_utc() - timedelta(days=35),
+    )
+    db.session.add(compliant)
+    db.session.flush()
+    db.session.add(
+        BiancaFunction(
+            assessment_id=compliant.id,
+            seq=1,
+            name="Cloud Ops",
+            loss=[0] * 8,
+            regulatory_scores=[1] * 8,
+            customer_scores=[1] * 8,
+            suggested_mtd="4 weeks",
+            expected_mtd="1 week",
+            category="Important",
+        )
+    )
+    db.session.commit()
+
+    # Default sort: urgent first (overdue / no_final before all-on-track)
+    res = client.get("/api/bianca/monitoring/directorates")
+    assert res.status_code == 200
+    body = res.json
+    assert body["total_directorates"] >= 2
+    assert body["attention_directorates"] >= 1
+    names = [d["name"] for d in body["items"]]
+    assert special_dir in names
+    # The compliant special_dir has no alerts, so it should appear after urgent ones
+    special_row = next(d for d in body["items"] if d["name"] == special_dir)
+    assert special_row["severity"] == "ok"
+    assert special_row["needs_attention"] is False
+    assert special_row["coverage"]["valid_final"] == 1
+    assert special_row["coverage"]["total"] == 1
+    assert special_row["alerts"] == []
+
+    # attention_only excludes all-on-track directorates
+    att = client.get("/api/bianca/monitoring/directorates?attention_only=1").json
+    assert all(d["needs_attention"] for d in att["items"])
+    assert special_dir not in [d["name"] for d in att["items"]]
+
+    # sort=name orders alphabetically
+    by_name = client.get("/api/bianca/monitoring/directorates?sort=name").json["items"]
+    alpha_names = [d["name"] for d in by_name if d["name"] != "—"]
+    assert alpha_names == sorted(alpha_names, key=str.lower)
+
+    # Detail for special characters directorate
+    det_special = client.get(
+        f"/api/bianca/monitoring/directorates/detail?name={quote(special_dir, safe='')}"
+    )
+    assert det_special.status_code == 200
+    ds = det_special.json
+    assert ds["exists"] is True
+    assert ds["name"] == special_dir
+    assert ds["needs_action"] == []
+    assert len(ds["sub_directorates"]) == 1
+    assert ds["sub_directorates"][0]["name"] == "Platform & Infra"
+    assert len(ds["sub_directorates"][0]["groups"]) == 1
+    assert ds["sub_directorates"][0]["groups"][0]["group"]["name"] == "Cloud Engineering"
+    assert any(d["name"] == special_dir for d in ds["directorates"])
+
+    # Detail for a Directorate with overdue/warning exposes needs_action
+    urgent_dir = att["items"][0]["name"]
+    det_urgent = client.get(
+        f"/api/bianca/monitoring/directorates/detail?name={quote(urgent_dir, safe='')}"
+    )
+    assert det_urgent.status_code == 200
+    du = det_urgent.json
+    assert len(du["needs_action"]) >= 1
+    assert du["summary"]["needs_attention"] is True
+
+    # Missing name returns 422
+    bad = client.get("/api/bianca/monitoring/directorates/detail")
+    assert bad.status_code == 422
+
+
+

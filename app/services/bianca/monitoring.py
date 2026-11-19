@@ -508,6 +508,14 @@ def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
             not open_row or not open_row.get("is_returned")
         ):
             return False
+        if st == "overdue" and not (row["approved"] and row.get("bucket") == "overdue"):
+            return False
+        if st in ("due_soon", "due_30") and not (
+            row["approved"] and row.get("bucket") == "due_30"
+        ):
+            return False
+        if st == "open" and not open_row:
+            return False
 
     if not renewals_only and (filters.date_from or filters.date_to):
         dated = [
@@ -808,6 +816,541 @@ def register(filters: Filters, page: int = 1, per_page: int = 20) -> dict:
     all_rows = _load_group_rows(filters)
     rows = [r for r in all_rows if _matches(r, filters)]
     return _paginate(rows, page, per_page)
+
+
+def _hierarchy_sort_key(row: dict) -> tuple:
+    g = row["group"]
+    d = (g.get("directorate") or "—").strip()
+    s = (g.get("sub_directorate") or "—").strip()
+    n = (g.get("name") or "").strip()
+    return (d == "—", d.lower(), s == "—", s.lower(), n.lower())
+
+
+def _is_returned_open(op: dict | None) -> bool:
+    if not op:
+        return False
+    return bool(op.get("is_returned")) or op.get("revision_state") in (
+        "in_revision",
+        "need_revision",
+    )
+
+
+def _rollup_rows(rows: list[dict], bottlenecks_by_gid: dict[int, list[dict]]) -> dict:
+    """Aggregate compliance coverage, alerts, open BIA counts, category & MTD for a slice."""
+    status_counts = {
+        "approved": 0,
+        "renewal_due": 0,
+        "due_soon": 0,
+        "overdue": 0,
+        "no_final": 0,
+        "not_started": 0,
+    }
+    open_counts = {
+        "total": 0,
+        "in_signoff": 0,
+        "draft": 0,
+        "in_revision": 0,
+        "need_revision": 0,
+        "returned": 0,
+        "longest_working_days": None,
+    }
+    alert_groups: dict[str, list[str]] = {
+        "overdue": [],
+        "returned": [],
+        "stuck": [],
+        "due_soon": [],
+        "no_final": [],
+    }
+
+    categories: list[str | None] = []
+    critical_count = 0
+    best_mtd: tuple[float, str] | None = None
+    fallback_mtd: str | None = None
+    longest_wait: int | None = None
+
+    for r in rows:
+        gid = r["group"]["id"]
+        gname = r["group"]["name"]
+        app = r["approved"]
+        op = r["open"]
+        bucket = r.get("bucket")
+
+        if app is not None:
+            if bucket == "overdue":
+                status_counts["overdue"] += 1
+                alert_groups["overdue"].append(gname)
+            elif bucket == "due_30":
+                status_counts["due_soon"] += 1
+                alert_groups["due_soon"].append(gname)
+            elif bucket == "due_90":
+                status_counts["renewal_due"] += 1
+            else:
+                status_counts["approved"] += 1
+        elif op is not None:
+            status_counts["no_final"] += 1
+            alert_groups["no_final"].append(gname)
+        else:
+            status_counts["not_started"] += 1
+            alert_groups["no_final"].append(gname)
+
+        if op is not None:
+            open_counts["total"] += 1
+            if _is_returned_open(op):
+                open_counts["in_revision"] += 1
+                open_counts["returned"] += 1
+                alert_groups["returned"].append(gname)
+            elif op["status"] == "draft":
+                open_counts["draft"] += 1
+            elif op["status"] == "in_signoff":
+                open_counts["in_signoff"] += 1
+
+        g_bots = bottlenecks_by_gid.get(gid) or []
+        for b in g_bots:
+            wd = b.get("working_days_waiting")
+            if wd is not None and (longest_wait is None or wd > longest_wait):
+                longest_wait = wd
+        if any(b.get("level") == "escalated" for b in g_bots):
+            alert_groups["stuck"].append(gname)
+
+        rec = app or op
+        if rec:
+            cat = rec.get("highest_category")
+            if cat:
+                categories.append(cat)
+                if cat == "Business Critical":
+                    critical_count += 1
+            mtd = rec.get("shortest_mtd")
+            if mtd:
+                if fallback_mtd is None:
+                    fallback_mtd = mtd
+                hrs = calc.mtd_hours(mtd)
+                if hrs is not None and (best_mtd is None or hrs < best_mtd[0]):
+                    best_mtd = (hrs, mtd)
+
+    open_counts["longest_working_days"] = longest_wait
+
+    alert_meta = (
+        ("overdue", "error"),
+        ("returned", "error"),
+        ("stuck", "error"),
+        ("due_soon", "warning"),
+        ("no_final", "neutral"),
+    )
+    alert_items = [
+        {
+            "key": key,
+            "count": len(alert_groups[key]),
+            "severity": sev,
+            "groups": alert_groups[key],
+        }
+        for key, sev in alert_meta
+        if alert_groups[key]
+    ]
+    alert_counts = {key: len(alert_groups[key]) for key, _ in alert_meta}
+    alert_counts["total"] = sum(alert_counts.values())
+
+    if alert_counts["overdue"] or alert_counts["returned"] or alert_counts["stuck"]:
+        severity = "error"
+    elif alert_counts["due_soon"] or alert_counts["no_final"]:
+        severity = "warning"
+    else:
+        severity = "ok"
+
+    total = len(rows)
+    valid_final = (
+        status_counts["approved"] + status_counts["renewal_due"] + status_counts["due_soon"]
+    )
+    total_final = valid_final + status_counts["overdue"]
+
+    return {
+        "group_count": total,
+        "group_ids": [r["group"]["id"] for r in rows],
+        "coverage": {
+            "valid_final": valid_final,
+            "total_final": total_final,
+            "total": total,
+            "pct": round((valid_final / total) * 100) if total else 0,
+            "approved": status_counts["approved"] + status_counts["renewal_due"],
+            "due_soon": status_counts["due_soon"],
+            "overdue": status_counts["overdue"],
+            "no_final": status_counts["no_final"] + status_counts["not_started"],
+        },
+        "status_counts": status_counts,
+        "open_counts": open_counts,
+        "alerts": alert_items,
+        "alert_counts": alert_counts,
+        "needs_attention": alert_counts["total"] > 0,
+        "severity": severity,
+        "highest_category": calc.highest_category(categories),
+        "critical_count": critical_count,
+        "shortest_mtd": best_mtd[1] if best_mtd else fallback_mtd,
+    }
+
+
+def _directorate_sort_key(item: dict, sort: str) -> tuple:
+    name = item["name"]
+    is_unassigned = name == "—"
+    ac = item["alert_counts"]
+    if sort == "name":
+        return (is_unassigned, name.lower())
+    if sort == "groups":
+        return (-item["group_count"], is_unassigned, name.lower())
+    return (
+        -ac["overdue"],
+        -ac["returned"],
+        -ac["stuck"],
+        -ac["due_soon"],
+        -ac["no_final"],
+        is_unassigned,
+        name.lower(),
+    )
+
+
+def _group_urgency_key(row: dict, bottlenecks_by_gid: dict[int, list[dict]]) -> tuple:
+    gid = row["group"]["id"]
+    app = row["approved"]
+    op = row["open"]
+    bucket = row.get("bucket")
+    g_bots = bottlenecks_by_gid.get(gid) or []
+    is_overdue = 1 if (app and bucket == "overdue") else 0
+    is_returned = 1 if _is_returned_open(op) else 0
+    is_stuck = 1 if any(b.get("level") == "escalated" for b in g_bots) else 0
+    is_due_soon = 1 if (app and bucket == "due_30") else 0
+    is_no_final = 1 if app is None else 0
+    return (
+        -is_overdue,
+        -is_returned,
+        -is_stuck,
+        -is_due_soon,
+        -is_no_final,
+        row["group"]["name"].lower(),
+    )
+
+
+def _build_needs_action(
+    rows: list[dict], bottlenecks_by_gid: dict[int, list[dict]]
+) -> list[dict]:
+    """Build prioritized actionable items across a Directorate for the Needs Action panel."""
+    items: list[dict] = []
+    priority_order = {"overdue": 0, "returned": 1, "stuck": 2, "due_soon": 3, "no_final": 4}
+
+    for r in rows:
+        g = r["group"]
+        gid = g["id"]
+        app = r["approved"]
+        op = r["open"]
+        bucket = r.get("bucket")
+        days_left = r.get("days_left")
+        sub_name = g.get("sub_directorate") or "—"
+
+        if app and bucket == "overdue":
+            overdue_days = abs(days_left) if days_left is not None else None
+            summary = (
+                f"Final BIA expired {overdue_days} day{'s' if overdue_days != 1 else ''} ago"
+                if overdue_days is not None
+                else "Final BIA overdue for annual review"
+            )
+            items.append(
+                {
+                    "kind": "overdue",
+                    "severity": "error",
+                    "group_id": gid,
+                    "group_name": g["name"],
+                    "sub_directorate": sub_name,
+                    "bia_id": op["id"] if op else app["id"],
+                    "ref_no": app.get("ref_no"),
+                    "approved_id": app["id"],
+                    "open_id": op["id"] if op else None,
+                    "open_ref_no": op.get("ref_no") if op else None,
+                    "can_generate": bool(r.get("can_generate")),
+                    "can_remind_renewal": True,
+                    "can_remind_approval": False,
+                    "days": overdue_days,
+                    "summary": summary,
+                }
+            )
+        elif app and bucket == "due_30":
+            summary = (
+                f"Final BIA expires in {days_left} day{'s' if days_left != 1 else ''}"
+                if days_left is not None
+                else "Final BIA due soon for renewal"
+            )
+            items.append(
+                {
+                    "kind": "due_soon",
+                    "severity": "warning",
+                    "group_id": gid,
+                    "group_name": g["name"],
+                    "sub_directorate": sub_name,
+                    "bia_id": op["id"] if op else app["id"],
+                    "ref_no": app.get("ref_no"),
+                    "approved_id": app["id"],
+                    "open_id": op["id"] if op else None,
+                    "open_ref_no": op.get("ref_no") if op else None,
+                    "can_generate": bool(r.get("can_generate")),
+                    "can_remind_renewal": True,
+                    "can_remind_approval": False,
+                    "days": days_left,
+                    "summary": summary,
+                }
+            )
+
+        if op and _is_returned_open(op):
+            items.append(
+                {
+                    "kind": "returned",
+                    "severity": "error",
+                    "group_id": gid,
+                    "group_name": g["name"],
+                    "sub_directorate": sub_name,
+                    "bia_id": op["id"],
+                    "ref_no": op.get("ref_no"),
+                    "approved_id": app["id"] if app else None,
+                    "open_id": op["id"],
+                    "open_ref_no": op.get("ref_no"),
+                    "can_generate": False,
+                    "can_remind_renewal": False,
+                    "can_remind_approval": False,
+                    "days": None,
+                    "summary": f"{op.get('ref_no') or 'Open BIA'} returned for revision",
+                }
+            )
+
+        for b in bottlenecks_by_gid.get(gid) or []:
+            if b.get("level") == "escalated":
+                wd = b.get("working_days_waiting")
+                step_title = b.get("step_title") or b.get("step") or "Approval"
+                items.append(
+                    {
+                        "kind": "stuck",
+                        "severity": "error",
+                        "group_id": gid,
+                        "group_name": g["name"],
+                        "sub_directorate": sub_name,
+                        "bia_id": b["id"],
+                        "ref_no": b.get("ref_no"),
+                        "approved_id": app["id"] if app else None,
+                        "open_id": b["id"],
+                        "open_ref_no": b.get("ref_no"),
+                        "can_generate": False,
+                        "can_remind_renewal": False,
+                        "can_remind_approval": True,
+                        "days": wd,
+                        "summary": (
+                            f"{b.get('ref_no') or 'BIA'} waiting {wd} working day"
+                            f"{'s' if wd != 1 else ''} at {step_title}"
+                        ),
+                    }
+                )
+
+        if app is None:
+            summary = (
+                f"No final BIA yet ({op.get('ref_no') or 'draft'} in progress)"
+                if op
+                else "No BIA submitted yet"
+            )
+            items.append(
+                {
+                    "kind": "no_final",
+                    "severity": "neutral",
+                    "group_id": gid,
+                    "group_name": g["name"],
+                    "sub_directorate": sub_name,
+                    "bia_id": op["id"] if op else None,
+                    "ref_no": op.get("ref_no") if op else None,
+                    "approved_id": None,
+                    "open_id": op["id"] if op else None,
+                    "open_ref_no": op.get("ref_no") if op else None,
+                    "can_generate": False,
+                    "can_remind_renewal": False,
+                    "can_remind_approval": False,
+                    "days": None,
+                    "summary": summary,
+                }
+            )
+
+    items.sort(
+        key=lambda x: (
+            priority_order.get(x["kind"], 99),
+            -(x["days"] or 0) if x["kind"] in ("overdue", "stuck") else (x["days"] or 9999),
+            x["group_name"].lower(),
+        )
+    )
+    return items
+
+
+def _bottlenecks_by_group(filters: Filters, rows: list[dict]) -> dict[int, list[dict]]:
+    allowed_ids = {r["group"]["id"] for r in rows}
+    by_gid: dict[int, list[dict]] = defaultdict(list)
+    for b in _build_bottlenecks(filters, allowed_ids):
+        by_gid[b["group"]["id"]].append(b)
+    return by_gid
+
+
+def directorates(
+    filters: Filters,
+    sort: str = "urgent",
+    attention_only: bool = False,
+    page: int = 1,
+    per_page: int = 50,
+) -> dict:
+    """List Directorates with compliance rollups, alert chips, and urgency sorting."""
+    all_rows = _load_group_rows(filters)
+    rows = [r for r in all_rows if _matches(r, filters)]
+    bots = _bottlenecks_by_group(filters, rows)
+
+    by_dir: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        d_name = (r["group"].get("directorate") or "—").strip() or "—"
+        by_dir[d_name].append(r)
+
+    dir_items: list[dict] = []
+    for d_name, d_rows in by_dir.items():
+        subs = {(r["group"].get("sub_directorate") or "—").strip() or "—" for r in d_rows}
+        rollup = _rollup_rows(d_rows, bots)
+        dir_items.append(
+            {
+                "name": d_name,
+                "sub_directorate_count": len(subs),
+                **rollup,
+            }
+        )
+
+    sort_key = sort if sort in ("urgent", "name", "groups") else "urgent"
+    dir_items.sort(key=lambda item: _directorate_sort_key(item, sort_key))
+
+    all_dir_count = len(dir_items)
+    attention_dir_count = sum(1 for d in dir_items if d["needs_attention"])
+    filtered_items = [d for d in dir_items if d["needs_attention"]] if attention_only else dir_items
+
+    out = _paginate(filtered_items, page, per_page)
+    out["total_directorates"] = all_dir_count
+    out["total_groups"] = sum(d["group_count"] for d in filtered_items)
+    out["attention_directorates"] = attention_dir_count
+    return out
+
+
+def directorate_detail(
+    name: str,
+    filters: Filters,
+    sort: str = "urgent",
+    attention_only: bool = False,
+) -> dict:
+    """Detail view for one Directorate: KPI rollup, Needs Action panel, and Sub-Directorates."""
+    target = (name or "").strip() or "—"
+    # Build switcher list using the caller's filters minus directorate/sub_directorate/org_group
+    # so Prev/Next and Switch Directorate match the List page order.
+    switcher_filters = Filters(
+        q=filters.q,
+        category=filters.category,
+        state=filters.state,
+        reason=filters.reason,
+        date_from=filters.date_from,
+        date_to=filters.date_to,
+        directorate=None,
+        sub_directorate=None,
+        org_group=None,
+        bucket=filters.bucket,
+        user=filters.user,
+        permissions=filters.permissions,
+    )
+    all_rows = _load_group_rows(switcher_filters)
+    switcher_rows = [r for r in all_rows if _matches(r, switcher_filters)]
+    all_bots = _bottlenecks_by_group(switcher_filters, switcher_rows)
+
+    by_dir_switch: dict[str, list[dict]] = defaultdict(list)
+    for r in switcher_rows:
+        d_name = (r["group"].get("directorate") or "—").strip() or "—"
+        by_dir_switch[d_name].append(r)
+
+    switcher_raw: list[dict] = []
+    for d_name, d_rows in by_dir_switch.items():
+        r_up = _rollup_rows(d_rows, all_bots)
+        switcher_raw.append({"name": d_name, **r_up})
+
+    sort_key = sort if sort in ("urgent", "name", "groups") else "urgent"
+    switcher_raw.sort(key=lambda item: _directorate_sort_key(item, sort_key))
+    if attention_only:
+        switcher_raw = [
+            d for d in switcher_raw if d["needs_attention"] or d["name"] == target
+        ]
+    switcher_list = [
+        {
+            "name": d["name"],
+            "group_count": d["group_count"],
+            "severity": d["severity"],
+            "needs_attention": d["needs_attention"],
+        }
+        for d in switcher_raw
+    ]
+
+    # Now filter rows strictly for this Directorate + active sub/search/state/category filters.
+    dir_rows = [
+        r
+        for r in all_rows
+        if ((r["group"].get("directorate") or "—").strip() or "—") == target
+        and _matches(r, filters)
+    ]
+    # Also compute unfiltered-by-local-state counts for this Directorate so KPI tiles work cleanly.
+    base_filters = Filters(
+        date_from=filters.date_from,
+        date_to=filters.date_to,
+        user=filters.user,
+        permissions=filters.permissions,
+    )
+    base_dir_rows = [
+        r
+        for r in all_rows
+        if ((r["group"].get("directorate") or "—").strip() or "—") == target
+        and _matches(r, base_filters)
+    ]
+    dir_bots = _bottlenecks_by_group(filters, dir_rows)
+    base_bots = _bottlenecks_by_group(base_filters, base_dir_rows)
+
+    by_sub: dict[str, list[dict]] = defaultdict(list)
+    for r in dir_rows:
+        s_name = (r["group"].get("sub_directorate") or "—").strip() or "—"
+        by_sub[s_name].append(r)
+
+    sub_items: list[dict] = []
+    for s_name, s_rows in by_sub.items():
+        s_rows_sorted = sorted(s_rows, key=lambda r: _group_urgency_key(r, dir_bots))
+        enriched_groups = []
+        for r in s_rows_sorted:
+            g_bots = dir_bots.get(r["group"]["id"]) or []
+            enriched_groups.append(
+                {
+                    **r,
+                    "stuck_approval": any(b.get("level") == "escalated" for b in g_bots),
+                }
+            )
+        sub_rollup = _rollup_rows(s_rows_sorted, dir_bots)
+        sub_items.append(
+            {
+                "name": s_name,
+                **sub_rollup,
+                "groups": enriched_groups,
+            }
+        )
+    sub_items.sort(key=lambda item: _directorate_sort_key(item, "urgent"))
+
+    summary = _rollup_rows(dir_rows, dir_bots)
+    summary["sub_directorate_count"] = len(sub_items)
+
+    base_summary = _rollup_rows(base_dir_rows, base_bots)
+    base_summary["sub_directorate_count"] = len(
+        {(r["group"].get("sub_directorate") or "—").strip() or "—" for r in base_dir_rows}
+    )
+
+    return {
+        "name": target,
+        "exists": bool(base_dir_rows),
+        "summary": summary,
+        "base_summary": base_summary,
+        "needs_action": _build_needs_action(dir_rows, dir_bots),
+        "sub_directorates": sub_items,
+        "directorates": switcher_list,
+    }
 
 
 def group_history(group_id: int, filters: Filters, page: int = 1, per_page: int = 20) -> dict:
@@ -1495,11 +2038,14 @@ def _iso_date(value: str | None) -> date | None:
 def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) -> bytes:
     """Export the BIA Monitoring group register as an Excel workbook."""
     all_rows = _load_group_rows(filters)
-    rows = [
-        r
-        for r in all_rows
-        if _matches(r, filters) and (not group_ids or r["group"]["id"] in group_ids)
-    ]
+    rows = sorted(
+        (
+            r
+            for r in all_rows
+            if _matches(r, filters) and (not group_ids or r["group"]["id"] in group_ids)
+        ),
+        key=_hierarchy_sort_key,
+    )
 
     wb = Workbook()
     ws = wb.active

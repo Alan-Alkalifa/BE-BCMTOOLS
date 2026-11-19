@@ -100,6 +100,49 @@ def bianca_monitoring_register():
     return jsonify(monitoring.register(_filters(), page=page, per_page=per_page))
 
 
+@api_bp.get("/bianca/monitoring/directorates")
+@require_permission("bianca.access")
+def bianca_monitoring_directorates():
+    page, per_page = _page_args()
+    sort = (_text("sort") or "urgent").lower()
+    attention_only = (request.args.get("attention_only") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    return jsonify(
+        monitoring.directorates(
+            _filters(),
+            sort=sort,
+            attention_only=attention_only,
+            page=page,
+            per_page=per_page,
+        )
+    )
+
+
+@api_bp.get("/bianca/monitoring/directorates/detail")
+@require_permission("bianca.access")
+def bianca_monitoring_directorate_detail():
+    name = _text("name")
+    if not name:
+        raise ValidationFailed({"name": "Directorate name is required."})
+    sort = (_text("sort") or "urgent").lower()
+    attention_only = (request.args.get("attention_only") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    return jsonify(
+        monitoring.directorate_detail(
+            name,
+            _filters(),
+            sort=sort,
+            attention_only=attention_only,
+        )
+    )
+
+
 @api_bp.get("/bianca/monitoring/history")
 @require_permission("bianca.access")
 def bianca_monitoring_history():
