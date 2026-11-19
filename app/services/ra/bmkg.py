@@ -360,15 +360,20 @@ def km(distance_m: float) -> str:
     return f"{value:.0f} km" if value >= 10 else f"{value:.1f} km".replace(".", ",")
 
 
+def format_magnitude(value) -> str:
+    """M5,6: one decimal with a comma, as the app writes it."""
+    return f"M{Decimal(value):.1f}".replace(".", ",")
+
+
 def title(row: RaEarthquake, found: list[Nearby]) -> str:
-    return f"Earthquake M{row.magnitude} near {found[0].location.name}"
+    return f"Earthquake {format_magnitude(row.magnitude)} near {found[0].location.name}"
 
 
 def alert(row: RaEarthquake, found: list[Nearby], at: datetime | None = None) -> bool:
     """Email the users who may declare disasters, once per earthquake."""
     base = current_app.config["PUBLIC_BASE_URL"]
     lines = [
-        f"<b>Magnitude:</b> {row.magnitude}",
+        f"<b>Magnitude:</b> {format_magnitude(row.magnitude)}",
         f"<b>When:</b> {escape(wib(row.occurred_at))}",
         f"<b>Depth:</b> {row.depth_km} km" if row.depth_km is not None else None,
         f"<b>Epicentre:</b> {escape(row.region or '—')}",
