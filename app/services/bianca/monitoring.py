@@ -179,12 +179,38 @@ def _step_title(role: str | None, cfg=None) -> str | None:
     return SIGNOFF_SHORT_TITLES.get(role, role)
 
 
+def _list_label_maps(cfg) -> dict[str, dict[str, str]]:
+    """Build {list_key: {code: label}} from the BIA's configured list_items."""
+    items_by_key = config.list_items(cfg.payload)
+    return {
+        key: {
+            item["code"]: (item.get("label") or item["code"])
+            for item in items
+            if item.get("code") is not None
+        }
+        for key, items in items_by_key.items()
+    }
+
+
+def _list_label(
+    label_maps: dict[str, dict[str, str]],
+    key: str,
+    code: str | None,
+    default: str = "—",
+) -> str:
+    if not code:
+        return default
+    return label_maps.get(key, {}).get(code, code)
+
+
 def _ref_dict(bia: BiancaAssessment, reason: str) -> dict:
     cfg = config.load(bia)
+    labels = _list_label_maps(cfg)
     a_date = _assessment_date(bia)
     f_date = _approved_date(bia)
     in_rev = bia.in_revision
     role = bia.pending_role if bia.status == "in_approval" else None
+    raw_shortest = calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], cfg)
     return {
         "id": bia.id,
         "ref_no": bia.ref_no,
@@ -198,7 +224,7 @@ def _ref_dict(bia: BiancaAssessment, reason: str) -> dict:
         "current_signoff_role": role,
         "current_step_title": _step_title(role, cfg),
         "highest_category": calc.highest_category([fn.category for fn in bia.functions], cfg),
-        "shortest_mtd": calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], cfg),
+        "shortest_mtd": _list_label(labels, "dependency_mtd", raw_shortest, "") or None,
         "function_count": len(bia.functions),
         "approved_at": f_date.isoformat() if f_date else None,
     }
@@ -1056,6 +1082,7 @@ def _fmt_hours(val) -> str:
 def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
     """Serialize a BiancaAssessment in the rich 6-tab monitoring detail format."""
     cfg = config.load(bia)
+    labels = _list_label_maps(cfg)
     g_name = (bia.org_group or "Unassigned Group").strip()
     a_date = _assessment_date(bia) or local_today()
     f_date = _approved_date(bia)
@@ -1074,7 +1101,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
 
     fn_items = []
     for fn in bia.functions:
-        losses = fn.loss or [0] * 8
+        losses = fn.loss or [0] * len(cfg.PERIODS)
         reg_scores = [s for s in (fn.regulatory_scores or []) if s is not None]
         cust_scores = [s for s in (fn.customer_scores or []) if s is not None]
 
@@ -1101,7 +1128,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                     "is_other": bool(it.is_other),
                     "rto": it.rto or "—",
                     "rpo": calc.normalize_rpo(it.rpo) or it.rpo or "—",
-                    "workaround": it.workaround or "No",
+                    "workaround": _list_label(labels, "yes_no", it.workaround or "No", "No"),
                     "backlog_time": _fmt_hours(it.backlog_hours),
                     "daat": _fmt_hours(daat_hours),
                     "daat_negative": daat_hours is not None and float(daat_hours) < 0,
@@ -1116,7 +1143,12 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                         if not is_na
                         else False
                     ),
-                    "system_usage": it.system_usage or "Full Dependency",
+                    "system_usage": _list_label(
+                        labels,
+                        "system_usage",
+                        it.system_usage or "Full Dependency",
+                        "Full Dependency",
+                    ),
                     "critical_gap": it.gaps,
                 }
             )
@@ -1128,11 +1160,17 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                     {
                         "direction": "Upstream",
                         "party_name": dep.up_name,
-                        "planned_capacity": dep.up_capacity or "100%",
-                        "expected_mtd": dep.up_mtd or "—",
+                        "planned_capacity": _list_label(
+                            labels, "upstream_capacity", dep.up_capacity or "100%", "100%"
+                        ),
+                        "expected_mtd": _list_label(labels, "dependency_mtd", dep.up_mtd),
                         "sla": dep.up_sla or "—",
-                        "is_outsourcing": dep.up_outsourced or "No",
-                        "is_material": dep.up_material or "No",
+                        "is_outsourcing": _list_label(
+                            labels, "yes_no", dep.up_outsourced or "No", "No"
+                        ),
+                        "is_material": _list_label(
+                            labels, "yes_no", dep.up_material or "No", "No"
+                        ),
                         "alignment_warnings": calc.dependency_needs_justification(
                             fn.planned_capacity, fn.expected_mtd, dep.up_capacity, dep.up_mtd, cfg
                         ),
@@ -1143,11 +1181,17 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                     {
                         "direction": "Downstream",
                         "party_name": dep.down_name,
-                        "planned_capacity": dep.down_capacity or "100%",
-                        "expected_mtd": dep.down_mtd or "—",
+                        "planned_capacity": _list_label(
+                            labels, "downstream_capacity", dep.down_capacity or "100%", "100%"
+                        ),
+                        "expected_mtd": _list_label(labels, "dependency_mtd", dep.down_mtd),
                         "sla": dep.down_sla or "—",
-                        "is_outsourcing": dep.down_outsourced or "No",
-                        "is_material": dep.down_material or "No",
+                        "is_outsourcing": _list_label(
+                            labels, "yes_no", dep.down_outsourced or "No", "No"
+                        ),
+                        "is_material": _list_label(
+                            labels, "yes_no", dep.down_material or "No", "No"
+                        ),
                         "alignment_warnings": calc.dependency_needs_justification(
                             fn.planned_capacity,
                             fn.expected_mtd,
@@ -1168,28 +1212,36 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             if (stored_mtd_h is None or computed_mtd_h is None)
             else stored_mtd_h == computed_mtd_h
         )
-        saved_suggested = fn.suggested_mtd or "—"
+        saved_suggested = _list_label(labels, "suggested_mtd", fn.suggested_mtd)
         fn_items.append(
             {
                 "seq_no": fn.seq,
                 "name": fn.name,
                 "suggested_mtd": saved_suggested,
-                "stored_suggested_mtd": fn.suggested_mtd or None,
-                "expected_mtd": fn.expected_mtd or "—",
-                "computed_suggested_mtd": trigger["suggested_mtd"],
+                "stored_suggested_mtd": (
+                    _list_label(labels, "suggested_mtd", fn.suggested_mtd, "") or None
+                ),
+                "expected_mtd": _list_label(labels, "dependency_mtd", fn.expected_mtd),
+                "computed_suggested_mtd": (
+                    _list_label(labels, "suggested_mtd", trigger["suggested_mtd"], "") or None
+                ),
                 "suggested_trigger_index": trigger["period_index"],
-                "suggested_trigger_period": trigger["period"],
+                "suggested_trigger_period": (
+                    _list_label(labels, "periods", trigger["period"], "") or None
+                ),
                 "suggested_triggers": trigger["triggers"],
                 "suggested_mtd_matches": suggested_matches,
                 "expected_within_suggested": calc.mtd_within_suggested(
                     fn.expected_mtd, fn.suggested_mtd, cfg
                 ),
                 "category": fn.category or "Others",
-                "planned_capacity": fn.planned_capacity or "100%",
+                "planned_capacity": _list_label(
+                    labels, "percentages", fn.planned_capacity or "100%", "100%"
+                ),
                 "fin_loss_4h": float(losses[0] or 0) if len(losses) > 0 else 0,
                 "fin_loss_d1": float(losses[1] or 0) if len(losses) > 1 else 0,
                 "fin_loss_w1": float(losses[4] or 0) if len(losses) > 4 else 0,
-                "fin_loss_w4": float(losses[7] or 0) if len(losses) > 7 else 0,
+                "fin_loss_w4": float(losses[-1] or 0) if losses else 0,
                 "losses": [float(v or 0) for v in losses],
                 "regulatory_scores": reg_list,
                 "customer_scores": cust_list,
@@ -1197,10 +1249,14 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 "cust_score_max": max(cust_scores) if cust_scores else 1,
                 "total_staff": fn.total_staff or 0,
                 "required_staff": fn.staff_required or 0,
-                "recovery_level": fn.recovery_level or "100%",
+                "recovery_level": _list_label(
+                    labels, "percentages", fn.recovery_level or "100%", "100%"
+                ),
                 "prioritization_strategy": fn.prioritization_strategy or "—",
                 "outstanding_strategy": fn.outstanding_strategy or "—",
-                "alt_site_strategy": fn.alt_site_strategy or "—",
+                "alt_site_strategy": _list_label(
+                    labels, "alt_site_strategies", fn.alt_site_strategy
+                ),
                 "bcp_seats_current": fn.seats_current or 0,
                 "bcp_seats_required": fn.seats_required or 0,
                 "equipment": {
@@ -1213,7 +1269,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 "vital_record": fn.vital_record or "—",
                 "vital_record_location": fn.vital_record_location or "—",
                 "description": fn.description or "—",
-                "frequency": fn.frequency or "—",
+                "frequency": _list_label(labels, "frequencies", fn.frequency),
                 "critical_timing": fn.critical_timings or "—",
                 "critical_activity": fn.critical_activity or "—",
                 "it_dependencies": it_deps,
@@ -1300,8 +1356,16 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         "current_signoff_role": role,
         "current_step_title": _step_title(role, cfg),
         "highest_category": calc.highest_category([fn.category for fn in bia.functions], cfg),
-        "shortest_mtd": calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], cfg),
-        "periods": list(cfg.PERIODS),
+        "shortest_mtd": (
+            _list_label(
+                labels,
+                "dependency_mtd",
+                calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], cfg),
+                "",
+            )
+            or None
+        ),
+        "periods": [_list_label(labels, "periods", p, p) for p in cfg.PERIODS],
         "impact_reference": {
             "loss_alert_idr": float(cfg.LOSS_ALERT_IDR),
             "score_alert": int(cfg.SCORE_ALERT),
@@ -1316,7 +1380,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             "fin_loss_4h": loss_totals[0] if len(loss_totals) > 0 else 0,
             "fin_loss_d1": loss_totals[1] if len(loss_totals) > 1 else 0,
             "fin_loss_w1": loss_totals[4] if len(loss_totals) > 4 else 0,
-            "fin_loss_w4": loss_totals[7] if len(loss_totals) > 7 else 0,
+            "fin_loss_w4": loss_totals[-1] if loss_totals else 0,
         },
         "notes": {
             "ra_justification": bia.ra_justification,
@@ -1352,10 +1416,16 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             "phone": bia.bcm_alternate_phone or "—",
         },
         "ra_questionnaire": {
-            "considered_bc": "Yes" if bia.ra_considers_bc else "No",
+            "considered_bc": _list_label(
+                labels, "yes_no", "Yes" if bia.ra_considers_bc else "No", "No"
+            ),
             "tools_used": bia.ra_tools or "—",
-            "controls_included": "Yes" if bia.ra_controls_included else "No",
-            "location_ra_completed": "Yes" if bia.ra_completed else "No",
+            "controls_included": _list_label(
+                labels, "yes_no", "Yes" if bia.ra_controls_included else "No", "No"
+            ),
+            "location_ra_completed": _list_label(
+                labels, "yes_no", "Yes" if bia.ra_completed else "No", "No"
+            ),
             "senior_mgmt": int(staff_counts.get("staff_senior", bia.staff_senior) or 0),
             "middle_mgmt": int(staff_counts.get("staff_middle", bia.staff_middle) or 0),
             "executive_mgr": int(staff_counts.get("staff_manager", bia.staff_manager) or 0),

@@ -532,5 +532,55 @@ def test_monitoring_detail_exposes_triggers_mtd_check_and_guides(client, monitor
         assert "alignment_warnings" in fn["non_it_dependencies"][0]
 
 
+def test_monitoring_uses_configured_list_labels(client, monitoring_setup):
+    from app.models import BiancaConfigVersion
+    from app.services.bianca import config as bianca_config
+    from app.services.bianca.defaults import default_payload
 
+    payload = default_payload()
+    items = bianca_config.list_items(payload)
+    items["periods"][0]["label"] = "0–4 Jam"
+    items["suggested_mtd"][0]["label"] = "4 Jam (Kritis)"
+    for row in items["dependency_mtd"]:
+        if row["code"] == "2 hours":
+            row["label"] = "2 Jam"
+    for row in items["system_usage"]:
+        if row["code"] == "Full Dependency":
+            row["label"] = "Ketergantungan Penuh"
+    for row in items["yes_no"]:
+        if row["code"] == "Yes":
+            row["label"] = "Ya"
+        elif row["code"] == "No":
+            row["label"] = "Tidak"
+    payload["list_items"] = items
+
+    custom = BiancaConfigVersion(
+        code="V3",
+        name="Custom labels",
+        status="active",
+        slot=None,
+        revision=1,
+        payload=payload,
+    )
+    db.session.add(custom)
+    db.session.flush()
+
+    final_bia = db.session.get(BiancaAssessment, monitoring_setup["final_id"])
+    final_bia.config_version_id = custom.id
+    db.session.commit()
+
+    detail = client.get(f"/api/bianca/monitoring/assessments/{final_bia.id}").json
+    assert detail["periods"][0] == "0–4 Jam"
+    assert detail["shortest_mtd"] == "2 Jam"
+    fn = detail["functions"][0]
+    assert fn["suggested_mtd"] == "4 Jam (Kritis)"
+    assert fn["expected_mtd"] == "2 Jam"
+    assert fn["expected_within_suggested"] is True
+    assert fn["it_dependencies"][0]["system_usage"] == "Ketergantungan Penuh"
+    assert fn["it_dependencies"][0]["workaround"] == "Tidak"
+    assert detail["ra_questionnaire"]["considered_bc"] == "Ya"
+
+    groups = client.get("/api/bianca/monitoring/register").json["items"]
+    matched = next(g for g in groups if g["approved"] and g["approved"]["id"] == final_bia.id)
+    assert matched["approved"]["shortest_mtd"] == "2 Jam"
 
