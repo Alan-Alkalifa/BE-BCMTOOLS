@@ -9,7 +9,7 @@ import openpyxl
 import pytest
 
 from app.extensions import db
-from app.models import Permission, Role
+from app.models import BiancaConfigVersion, Permission, Role
 from app.services.bianca import config, imports, template, template_compact
 from app.services.bianca import layout_compact as layout
 from app.services.bianca.defaults import default_payload
@@ -102,6 +102,52 @@ def test_published_configuration_is_immutable_and_single_draft(admin):
     version = draft(client)
     assert client.post(BASE).status_code == 409
     assert version["payload"] == active["payload"]
+
+
+@pytest.mark.parametrize(
+    ("active_code", "occupied_code", "expected_code"),
+    [("V2", None, "V3"), ("V9", None, "V10"), ("V2", "V3", "V4")],
+)
+def test_draft_number_follows_version_code_instead_of_database_id(
+    admin, active_code, occupied_code, expected_code
+):
+    client, actor = admin
+    baseline = config.active_version()
+    baseline.status, baseline.slot = "retired", None
+    db.session.flush()
+    active = BiancaConfigVersion(
+        id=3,
+        code=active_code,
+        name=f"BIA configuration {active_code}",
+        status="active",
+        slot="active",
+        payload=deepcopy(baseline.payload),
+        based_on_id=baseline.id,
+        created_by_id=actor.id,
+    )
+    db.session.add(active)
+    if occupied_code:
+        db.session.add(
+            BiancaConfigVersion(
+                id=20,
+                code=occupied_code,
+                name=f"BIA configuration {occupied_code}",
+                status="retired",
+                payload=deepcopy(baseline.payload),
+            )
+        )
+    db.session.commit()
+
+    version = draft(client)
+
+    assert version["code"] == expected_code
+    assert version["name"] == f"BIA configuration {expected_code}"
+    assert version["previous_version"] == active_code
+    assert version["payload"] == config.view(active)["payload"]
+
+    response = client.delete(f"{BASE}/{version['id']}", json={"revision": version["revision"]})
+    assert response.status_code == 204
+    assert draft(client)["code"] == expected_code
 
 
 @pytest.mark.parametrize(
