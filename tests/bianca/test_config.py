@@ -172,12 +172,57 @@ def test_invalid_parameter_relationships_are_rejected(admin, kind):
     assert config.get(version["id"]).revision == 1
 
 
-def test_cannot_delete_a_published_grade(admin):
+def test_removing_a_grade_from_a_draft_preserves_existing_bias(admin):
+    client, _ = admin
+    old = client.post("/api/bianca/assessments", json={"staff_senior": 2}).json
+    baseline = deepcopy(config.active_version().payload)
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    payload["staff_grades"] = [
+        grade for grade in payload["staff_grades"] if grade["code"] != "staff_senior"
+    ]
+    response = save(client, version, payload)
+    assert response.status_code == 200, response.json
+    saved = response.json
+    assert saved["payload"]["staff_grades"] == payload["staff_grades"]
+    assert config.active_version().payload == baseline
+    assert any(
+        change["path"] == ["staff_grades", "staff_senior"] and change["change"] == "removed"
+        for change in saved["changes"]
+    )
+
+    active = publish(client, saved)
+    make_user(RINA, roles=("administrator",), **GROUP)
+    new = client.post("/api/bianca/assessments", json={"staff_middle": 3}).json
+    assert new["config_version_id"] == active["id"] and new["total_staff"] == 3
+    assert "staff_senior" not in client.get("/api/bianca/lookups").json["staff_grades"]
+    rejected = client.post(
+        "/api/bianca/assessments", json={"personnel_counts": {"staff_senior": 2}}
+    )
+    assert rejected.status_code == 422
+
+    sign_in(client, ALAN, roles=("administrator",))
+    old_lookups = client.get(f"/api/bianca/lookups?assessment_id={old['id']}").json
+    assert "staff_senior" in old_lookups["staff_grades"]
+    old_detail = client.get(f"/api/bianca/assessments/{old['id']}").json
+    assert old_detail["total_staff"] == 2
+    assert old_detail["config_version_id"] == old["config_version_id"]
+    assert client.put(
+        f"/api/bianca/assessments/{old['id']}",
+        json={"personnel_counts": {"staff_senior": 4}},
+    ).json["total_staff"] == 4
+
+
+@pytest.mark.parametrize("keep_inactive", [False, True])
+def test_cannot_remove_all_active_grades(admin, keep_inactive):
     client, _ = admin
     version = draft(client)
     payload = deepcopy(version["payload"])
-    payload["staff_grades"].pop()
+    payload["staff_grades"] = (
+        [{**payload["staff_grades"][0], "active": False}] if keep_inactive else []
+    )
     assert save(client, version, payload).status_code == 422
+    assert config.get(version["id"]).revision == 1
 
 
 def test_revision_conflict_and_edit_withdraws_publication(admin):
