@@ -8,8 +8,8 @@ from ...auth import current_permissions, current_user, require_permission
 from ...extensions import db
 from ...models import BiancaAssessment
 from ...models.bianca import constants as c
-from ...schemas.bianca.assessment import AssessmentIn
-from ...services.bianca import assessments, config, lookups, submit
+from ...schemas.bianca.assessment import AssessmentIn, DecisionIn
+from ...services.bianca import approval, assessments, config, lookups, submit
 from ...services.bianca import calculator as calc
 from .. import api_bp
 
@@ -113,6 +113,70 @@ def bianca_submit_assessment(bia_id: int):
     submit.submit(bia, current_user())
     db.session.commit()
     return jsonify(_detail(bia))
+
+
+# --- Approval -------------------------------------------------------------------------------
+
+
+def _decision() -> DecisionIn:
+    return DecisionIn.model_validate(request.get_json(silent=True) or {})
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/approve")
+@require_permission("bianca.access")
+def bianca_approve_assessment(bia_id: int):
+    """The signer of the current step approves it: on to the next signer, or final."""
+    bia = _get(bia_id)
+    approval.approve(bia, current_user(), _decision().note)
+    db.session.commit()
+    return jsonify(_detail(bia))
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/reject")
+@require_permission("bianca.access")
+def bianca_reject_assessment(bia_id: int):
+    """The signer of the current step returns the BIA to its BCM Coordinator for changes."""
+    bia = _get(bia_id)
+    approval.reject(bia, current_user(), _decision().note)
+    db.session.commit()
+    return jsonify(_detail(bia))
+
+
+def _paged(rows: list[dict], default: int = 20):
+    per_page = max(1, min(request.args.get("per_page", default, type=int), 100))
+    page = max(1, request.args.get("page", 1, type=int))
+    start = (page - 1) * per_page
+    return jsonify(
+        items=rows[start : start + per_page],
+        page=page,
+        per_page=per_page,
+        total=len(rows),
+        pages=(len(rows) + per_page - 1) // per_page,
+    )
+
+
+@api_bp.get("/bianca/approvals/inbox")
+@require_permission("bianca.access")
+def bianca_approvals_inbox():
+    return _paged(approval.inbox(current_user()))
+
+
+@api_bp.get("/bianca/approvals/upcoming")
+@require_permission("bianca.access")
+def bianca_approvals_upcoming():
+    return _paged(approval.upcoming(current_user()), default=10)
+
+
+@api_bp.get("/bianca/approvals/history")
+@require_permission("bianca.access")
+def bianca_approvals_history():
+    action = request.args.get("action")
+    rows = approval.history(
+        current_user(),
+        action if action in approval.HISTORY_ACTIONS else None,
+        request.args.get("q", "").strip() or None,
+    )
+    return _paged(rows)
 
 
 @api_bp.post("/bianca/calculate")

@@ -7746,8 +7746,8 @@ paths:
         Only the creator, only a complete draft (`422` while a required value is empty). The BIA becomes
         `in_approval`, the four sign-off boxes are made (the coordinator's signed) and it waits on the
         first assigned approver in its version's template. Required signers must be assigned;
-        fixed/default signers come from that template. Assessment approve/reject execution is separate.
-        Needs `bianca.access`.
+        fixed/default signers come from that template. The first approver gets an email; they decide
+        in BIANCA > Approval (`/approve`, `/reject`). Needs `bianca.access`.
       security:
         - sessionCookie: []
       parameters:
@@ -7766,6 +7766,137 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/approve:
+    post:
+      tags: [BIANCA]
+      summary: Approve the current sign-off step of a BIA
+      description: |
+        Only the signer of the step the BIA waits on (`pending_role`). An optional `note`. The next
+        step with a signer becomes the pending one and its signer gets an email; after the last
+        step the BIA is `final` and its BCM Coordinator is told. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 2000, nullable: true }
+      responses:
+        "200":
+          description: The BIA, as `GET /api/bianca/assessments/{bia_id}` returns it.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/reject:
+    post:
+      tags: [BIANCA]
+      summary: Return a BIA for changes
+      description: |
+        Only the signer of the current step. The `note` (the reason) is required. The BIA goes back
+        to its BCM Coordinator as a draft in revision (`in_revision`), who gets an email, fixes it
+        and submits it again. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 2000, nullable: true }
+      responses:
+        "200":
+          description: The BIA, as `GET /api/bianca/assessments/{bia_id}` returns it.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/approvals/inbox:
+    get:
+      tags: [BIANCA]
+      summary: BIAs waiting for my sign-off
+      description: |
+        BIAs in approval whose current step is the signed-in user's, the longest waiting first.
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: One page of rows (`items`, `page`, `per_page`, `total`, `pages`).
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/approvals/upcoming:
+    get:
+      tags: [BIANCA]
+      summary: BIAs coming to me later
+      description: |
+        BIAs in approval where the signed-in user signs a later step. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: One page of rows (`items`, `page`, `per_page`, `total`, `pages`).
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/approvals/history:
+    get:
+      tags: [BIANCA]
+      summary: My BIA approval history
+      description: |
+        What the signed-in user submitted, approved or returned, the newest first. Needs
+        `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - name: action
+          in: query
+          schema: { type: string, enum: [submitted, approved, rejected] }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: One page of rows (`items`, `page`, `per_page`, `total`, `pages`).
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/bianca/monitoring/org-values:
     get:
       tags: [BIANCA]

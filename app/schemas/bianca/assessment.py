@@ -182,3 +182,9 @@ class AssessmentIn(Schema):
         if not _EMAIL.fullmatch(value.strip()):
             raise ValueError("Enter a valid email address.")
         return value.strip()
+
+
+class DecisionIn(Schema):
+    """Approve (an optional note) or return for changes (the reason is required)."""
+
+    note: text(2_000) | None = None

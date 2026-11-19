@@ -364,6 +364,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         20,
         "bianca.access",
     ),
+    (
+        "bianca.approval",
+        "Approval",
+        "i-lucide-badge-check",
+        "/bianca/approval",
+        "bianca",
+        30,
+        "bianca.access",
+    ),
     ("ra", "RA HO", "i-lucide-building-2", None, None, 30, None),
     (
         "ra.monitoring",
