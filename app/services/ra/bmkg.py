@@ -15,8 +15,9 @@ Every value BMKG sends is text ("5.1", "10 km", "-6.21,106.85"); a record that d
 skipped and logged, never stopping the run. A feed that fails is reported in the poll status and
 the others still count.
 
-When a relevant earthquake has an active building or branch with a map pin within the alert
-radius (`bmkg_alert_radius_km`, 100 km by default) and happened in the last 24 hours, the users
+When a relevant earthquake has an active building or branch with a map pin within its alert
+radius (`alert_radius_km`, from its magnitude: e^(M / 1.01 - 0.13) km, about 124 km at M5.0
+and 334 km at M6.0) and happened in the last 24 hours, the users
 who may update and close disasters (`sites.disaster.update`, BCM) are emailed once, with the
 places, the distances and a link to the building map, where a disaster can be declared from
 it. Nothing is declared automatically: the disaster still waits for someone else's approval.
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import urllib.request
 from collections.abc import Callable
@@ -244,8 +246,16 @@ class Nearby:
     distance_m: float
 
 
-def nearby(quake: RaEarthquake, radius_km: int, places: list[RaLocation] | None = None):
-    """Active buildings and branches with a pin within the alert radius, nearest first."""
+def alert_radius_km(magnitude) -> float:
+    """How far an earthquake of this magnitude may be felt, in km: e^(M / 1.01 - 0.13), one
+    decimal. M3.0 17.1, M5.0 124.0, M6.0 333.8, M7.0 898.5."""
+    return round(math.exp(float(magnitude) / 1.01 - 0.13), 1)
+
+
+def nearby(quake: RaEarthquake, places: list[RaLocation] | None = None):
+    """Active buildings and branches with a pin within the earthquake's alert radius, nearest
+    first."""
+    radius_km = alert_radius_km(quake.magnitude)
     lat, lng = float(quake.latitude), float(quake.longitude)
     found = []
     for location in places if places is not None else crisis.pinned_locations():
@@ -318,7 +328,7 @@ def poll(feeder: Feeder | None = None, at: datetime | None = None) -> PollResult
     places = crisis.pinned_locations()
     for row in saved:
         if row.alerted_at is None and at - row.occurred_at <= ALERT_MAX_AGE:
-            found = nearby(row, settings.bmkg_alert_radius_km, places)
+            found = nearby(row, places)
             if found:
                 result.alerts += int(alert(row, found, at))
     return result
@@ -377,7 +387,7 @@ def alert(row: RaEarthquake, found: list[Nearby], at: datetime | None = None) ->
         " declare a disaster from it on the building map: it waits for someone else's"
         " approval, as usual.</p>"
         f"<p>{'<br>'.join(line for line in lines if line)}</p>"
-        f"<p><b>Within {admin_config.settings().bmkg_alert_radius_km} km:</b></p>"
+        f"<p><b>Within {km(alert_radius_km(row.magnitude) * 1000)}:</b></p>"
         f"<ul>{places}</ul>{more}"
         f'<p style="color:#666;font-size:12px">Source: {escape(SOURCE)},'
         f' <a href="{SOURCE_URL}">{SOURCE_URL}</a>.</p>',
@@ -431,7 +441,6 @@ def status_view(settings) -> dict:
     return {
         "enabled": bool(settings.bmkg_enabled),
         "min_magnitude": float(settings.bmkg_min_magnitude),
-        "alert_radius_km": settings.bmkg_alert_radius_km,
         "polled_at": f"{polled.isoformat()}Z" if polled else None,
         "poll_error": settings.bmkg_poll_error,
         "stale": polled is None or now() - polled > STALE_AFTER,
@@ -439,21 +448,20 @@ def status_view(settings) -> dict:
 
 
 def set_settings(data, actor: User | None):
-    """Sites configuration > Earthquakes: switch the feed on or off, the minimum magnitude and the
-    alert radius."""
+    """Sites configuration > Earthquakes: switch the feed on or off, and the minimum magnitude.
+    The alert radius follows each earthquake's magnitude (alert_radius_km)."""
     if data.min_magnitude is None or not Decimal("3.0") <= data.min_magnitude <= Decimal("9.0"):
         raise ValidationFailed({"min_magnitude": "Use a magnitude from 3.0 to 9.0."})
     row = admin_config.settings()
     before = status_view(row)
     row.bmkg_enabled = data.enabled
     row.bmkg_min_magnitude = data.min_magnitude.quantize(Decimal("0.1"))
-    row.bmkg_alert_radius_km = data.alert_radius_km
     row.updated_by = actor
     db.session.flush()
     after = status_view(row)
     changed = {
         key: {"from": before[key], "to": after[key]}
-        for key in ("enabled", "min_magnitude", "alert_radius_km")
+        for key in ("enabled", "min_magnitude")
         if before[key] != after[key]
     }
     if changed:

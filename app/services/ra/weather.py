@@ -55,6 +55,9 @@ PAUSE_SECONDS = 0.2
 TIMEOUT = 20
 HISTORY_LIMIT = 200
 LATEST = 5
+# The rows carry their polygons (large JSON), so the database never sorts whole rows: MySQL ran
+# out of sort memory ("Out of sort memory", 1038) with many warnings. It sorts ids and times,
+# or Python sorts the rows.
 CODE_PATTERN = re.compile(r"/([A-Z]{2,4}\d{8,})_alert\.xml$")
 
 # URL -> the document's bytes.
@@ -246,8 +249,8 @@ def _twin(data: dict) -> RaWeatherWarning | None:
     def same(column, value):
         return column.is_(None) if value is None else column == value
 
-    return db.session.scalars(
-        db.select(RaWeatherWarning)
+    first = db.session.scalars(
+        db.select(RaWeatherWarning.id)
         .where(
             same(RaWeatherWarning.event, data["event"]),
             same(RaWeatherWarning.headline, data["headline"]),
@@ -255,7 +258,9 @@ def _twin(data: dict) -> RaWeatherWarning | None:
             RaWeatherWarning.expires_at == data["expires_at"],
         )
         .order_by(RaWeatherWarning.first_seen_at, RaWeatherWarning.id)
+        .limit(1)
     ).first()
+    return db.session.get(RaWeatherWarning, first) if first else None
 
 
 def merge(row: RaWeatherWarning, data: dict, places: list[RaLocation]) -> None:
@@ -426,12 +431,10 @@ def report(
     by_id = {place.id: place for place in places}
     if status == "active":
         rows = db.session.scalars(
-            db.select(RaWeatherWarning)
-            .where(RaWeatherWarning.expires_at >= at)
-            .order_by(RaWeatherWarning.effective_at.desc())
+            db.select(RaWeatherWarning).where(RaWeatherWarning.expires_at >= at)
         ).all()
         items = [serialize(row, places_inside(row, places), at) for row in rows]
-        items.sort(key=lambda item: (not item["places"], item["effective_at"] or ""))
+        items.sort(key=lambda item: (not item["places"], item["effective_at"] or "", item["id"]))
         matching = len(items)
         from_year = to_year = None
     else:
@@ -442,9 +445,19 @@ def report(
             RaWeatherWarning.effective_at <= end,
         )
         matching = db.session.scalar(db.select(db.func.count()).select_from(statement.subquery()))
-        rows = db.session.scalars(
-            statement.order_by(RaWeatherWarning.effective_at.desc()).limit(HISTORY_LIMIT)
+        # The newest ids first, then their rows.
+        ids = db.session.scalars(
+            statement.with_only_columns(RaWeatherWarning.id)
+            .order_by(RaWeatherWarning.effective_at.desc(), RaWeatherWarning.id)
+            .limit(HISTORY_LIMIT)
         ).all()
+        found = {
+            row.id: row
+            for row in db.session.scalars(
+                db.select(RaWeatherWarning).where(RaWeatherWarning.id.in_(ids))
+            )
+        }
+        rows = [found[i] for i in ids if i in found]
         items = [
             serialize(row, [by_id[i] for i in row.location_ids or [] if i in by_id], at)
             for row in rows
@@ -495,8 +508,7 @@ def view(
     lat, lon = float(location.latitude), float(location.longitude)
     point = Decimal(str(lat)), Decimal(str(lon))
     rows = db.session.scalars(
-        db.select(RaWeatherWarning)
-        .where(
+        db.select(RaWeatherWarning).where(
             RaWeatherWarning.min_lat <= point[0],
             RaWeatherWarning.max_lat >= point[0],
             RaWeatherWarning.min_lon <= point[1],
@@ -504,9 +516,12 @@ def view(
             RaWeatherWarning.effective_at >= start,
             RaWeatherWarning.effective_at <= end,
         )
-        .order_by(RaWeatherWarning.effective_at.desc())
     ).all()
-    hits = [row for row in rows if covers(row, lat, lon)]
+    hits = sorted(
+        (row for row in rows if covers(row, lat, lon)),
+        key=lambda row: (row.effective_at, row.id),
+        reverse=True,
+    )
     days = {(row.effective_at + LOCAL_OFFSET).date() for row in hits}
     return {
         **base,

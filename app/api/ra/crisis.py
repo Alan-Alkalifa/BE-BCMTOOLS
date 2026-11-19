@@ -135,7 +135,7 @@ def _quake_ref(row) -> dict:
     }
 
 
-def _quake(row, radius_km: int, places) -> dict:
+def _quake(row, places) -> dict:
     return {
         "id": row.id,
         "occurred_at": json_value(row.occurred_at),
@@ -150,9 +150,11 @@ def _quake(row, radius_km: int, places) -> dict:
         "shakemap_url": bmkg.shakemap_url(row),
         "feeds": list(row.feeds or []),
         "alerted_at": json_value(row.alerted_at),
+        # How far it may be felt, from its magnitude (bmkg.alert_radius_km).
+        "alert_radius_km": bmkg.alert_radius_km(row.magnitude),
         "nearby": [
             {"location": _place(item.location), "distance_m": round(item.distance_m)}
-            for item in bmkg.nearby(row, radius_km, places)
+            for item in bmkg.nearby(row, places)
         ],
         "incidents": [
             {"id": event.id, "ref_no": event.ref_no, "status": event.status}
@@ -300,14 +302,14 @@ def ra_map():
 @require_permission(*LOCATION_READ)
 def ra_earthquakes():
     """BMKG's recent relevant earthquakes (magnitude 5.0 or more, or felt), newest first, each
-    with the active buildings and branches within the alert radius and the disasters declared
-    from it; the poll status, and BMKG as the source (it must be shown with the data)."""
+    with its alert radius (from its magnitude), the active buildings and branches within it and
+    the disasters declared from it; the poll status, and BMKG as the source (it must be shown
+    with the data)."""
     days = min(max(request.args.get("days", 7, type=int), 1), 30)
     settings = admin_config.settings()
-    radius = settings.bmkg_alert_radius_km
     places = crisis.pinned_locations()
     return jsonify(
-        items=[_quake(row, radius, places) for row in bmkg.recent(days)],
+        items=[_quake(row, places) for row in bmkg.recent(days)],
         days=days,
         source=bmkg.SOURCE,
         source_url=bmkg.SOURCE_URL,

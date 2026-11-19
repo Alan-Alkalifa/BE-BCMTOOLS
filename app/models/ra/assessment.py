@@ -286,7 +286,6 @@ class RaSettings(db.Model):
     bmkg_min_magnitude: Mapped[Decimal] = mapped_column(
         Numeric(3, 1), default=Decimal("5.0"), server_default="5.0"
     )
-    bmkg_alert_radius_km: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
     bmkg_polled_at: Mapped[datetime | None] = mapped_column(DateTime)
     bmkg_poll_error: Mapped[str | None] = mapped_column(Text)
     # Past disasters from BNPB's DIBI (services/ra/dibi.py, Sites configuration > Past disasters):

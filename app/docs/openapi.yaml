@@ -3337,7 +3337,7 @@ paths:
     get:
       tags: [Administration]
       summary: Earthquakes from BMKG
-      description: "On or off, the minimum magnitude kept (or felt by people), the alert radius, and the last poll (`flask ra poll-bmkg`). Needs `sites.config.view`."
+      description: "On or off, the minimum magnitude kept (or felt by people), and the last poll (`flask ra poll-bmkg`). Each earthquake's alert radius follows its magnitude, e^(M / 1.01 - 0.13) km. Needs `sites.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -3366,7 +3366,6 @@ paths:
               properties:
                 enabled: { type: boolean, default: true }
                 min_magnitude: { type: number, minimum: 3.0, maximum: 9.0, default: 5.0, description: "Kept from this magnitude; felt earthquakes are kept whatever their magnitude." }
-                alert_radius_km: { type: integer, minimum: 10, maximum: 1000, default: 100, description: "BCM is emailed when an active building or branch with a pin is this near." }
       responses:
         "200":
           description: OK.
@@ -7387,8 +7386,8 @@ paths:
       description: |
         BMKG's earthquakes of the last `days` (7 by default, 1 to 30) that are relevant: of the
         minimum magnitude or more (5.0) or felt by people, newest first. Each lists the active
-        buildings and branches with a pin within the alert radius and the disasters declared
-        from it. `source` must be shown with the data (BMKG's terms). `stale` when the last good
+        buildings and branches with a pin within its alert radius (`alert_radius_km`, from its
+        magnitude, e^(M / 1.01 - 0.13) km, one decimal) and the disasters declared from it. `source` must be shown with the data (BMKG's terms). `stale` when the last good
         poll is older than 30 minutes. Needs `sites.access`, `ra.access` or
         `ra_branch.access`.
       security:
@@ -10161,7 +10160,6 @@ components:
       properties:
         enabled: { type: boolean }
         min_magnitude: { type: number, example: 5.0 }
-        alert_radius_km: { type: integer, example: 100 }
         polled_at: { type: string, format: date-time, nullable: true, description: The last poll where at least one feed answered. }
         poll_error: { type: string, nullable: true, description: The feeds the last poll couldn't read. }
         stale: { type: boolean, description: No good poll in the last 30 minutes. }
@@ -10181,6 +10179,7 @@ components:
         shakemap_url: { type: string, nullable: true }
         feeds: { type: array, items: { type: string, enum: [autogempa, gempaterkini, gempadirasakan] } }
         alerted_at: { type: string, format: date-time, nullable: true, description: When BCM was emailed about it. }
+        alert_radius_km: { type: number, example: 124.0, description: "How far it may be felt, from its magnitude, e^(M / 1.01 - 0.13) km." }
         nearby:
           type: array
           items:

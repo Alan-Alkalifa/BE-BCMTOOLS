@@ -52,12 +52,11 @@ class HazardTypesIn(Schema):
 
 
 class BmkgSettingsIn(Schema):
-    """Sites configuration > Earthquakes: BMKG's feed on or off, the minimum magnitude kept (or felt
-    by people), and how near a building or branch must be for BCM to be emailed."""
+    """Sites configuration > Earthquakes: BMKG's feed on or off, and the minimum magnitude kept (or
+    felt by people). How near a building must be follows each earthquake's magnitude."""
 
     enabled: bool = True
     min_magnitude: Decimal = Field(default=Decimal("5.0"), max_digits=3, decimal_places=1)
-    alert_radius_km: int = Field(default=100, ge=10, le=1000)
 
 
 class CrisisNoteIn(Schema):
