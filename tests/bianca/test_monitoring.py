@@ -163,6 +163,10 @@ def test_monitoring_overview_and_org_values(client, monitoring_setup):
     assert ov["cards"]["assessed"] == 1
     assert ov["cards"]["in_signoff"] == 1
     assert ov["cards"]["overdue_renewals"] == 1
+    ex_counts = [item["groups"] for item in ov["by_existing_status"]]
+    assert ex_counts == sorted(ex_counts, reverse=True)
+    op_counts = [item["groups"] for item in ov["by_open_status"]]
+    assert op_counts == sorted(op_counts, reverse=True)
     assert ov["cards"]["business_critical"] == 1
 
     orgs = client.get("/api/bianca/monitoring/org-values").json

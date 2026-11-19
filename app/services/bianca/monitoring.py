@@ -683,6 +683,47 @@ def overview(filters: Filters) -> dict:
             if app_at and app_at[:7] in month_counts:
                 month_counts[app_at[:7]] += 1
 
+    existing_order = ("overdue", "due_soon", "renewal_due", "approved", "no_final", "not_started")
+    existing_counts = {k: 0 for k in existing_order}
+    for r in rows:
+        if r["approved"]:
+            b = r.get("bucket")
+            if b == "overdue":
+                existing_counts["overdue"] += 1
+            elif b == "due_30":
+                existing_counts["due_soon"] += 1
+            elif b == "due_90":
+                existing_counts["renewal_due"] += 1
+            else:
+                existing_counts["approved"] += 1
+        elif r["open"]:
+            existing_counts["no_final"] += 1
+        else:
+            existing_counts["not_started"] += 1
+
+    open_order = ("in_signoff", "draft", "in_revision", "need_revision")
+    open_counts = {
+        "in_signoff": in_signoff,
+        "draft": drafts,
+        "in_revision": in_revision,
+        "need_revision": need_revision,
+    }
+
+    by_existing_status = [
+        {"status": key, "groups": existing_counts[key]}
+        for key in sorted(
+            existing_order,
+            key=lambda k: (-existing_counts[k], existing_order.index(k)),
+        )
+    ]
+    by_open_status = [
+        {"status": key, "groups": open_counts[key]}
+        for key in sorted(
+            open_order,
+            key=lambda k: (-open_counts[k], open_order.index(k)),
+        )
+    ]
+
     return {
         "cards": {
             "groups": len(rows),
@@ -700,6 +741,8 @@ def overview(filters: Filters) -> dict:
             "business_critical": by_category_map["Business Critical"],
             "stuck_approvals": stuck,
         },
+        "by_existing_status": by_existing_status,
+        "by_open_status": by_open_status,
         "by_category": [
             {"category": cat, "groups": by_category_map[cat]}
             for cat in ("Business Critical", "Important", "Others", "none")
