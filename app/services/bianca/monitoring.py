@@ -1104,6 +1104,9 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 "fin_loss_d1": float(losses[1] or 0) if len(losses) > 1 else 0,
                 "fin_loss_w1": float(losses[4] or 0) if len(losses) > 4 else 0,
                 "fin_loss_w4": float(losses[7] or 0) if len(losses) > 7 else 0,
+                "losses": [float(v or 0) for v in losses],
+                "regulatory_scores": list(fn.regulatory_scores or [1] * len(cfg.PERIODS)),
+                "customer_scores": list(fn.customer_scores or [1] * len(cfg.PERIODS)),
                 "reg_score_max": max(reg_scores) if reg_scores else 1,
                 "cust_score_max": max(cust_scores) if cust_scores else 1,
                 "total_staff": fn.total_staff or 0,
@@ -1202,6 +1205,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         "current_step_title": _step_title(role, cfg),
         "highest_category": calc.highest_category([fn.category for fn in bia.functions], cfg),
         "shortest_mtd": calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], cfg),
+        "periods": list(cfg.PERIODS),
         "loss_totals": {
             "fin_loss_4h": loss_totals[0] if len(loss_totals) > 0 else 0,
             "fin_loss_d1": loss_totals[1] if len(loss_totals) > 1 else 0,
