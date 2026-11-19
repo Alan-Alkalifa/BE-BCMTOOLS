@@ -1,8 +1,8 @@
 """Submit a BIA: the BCM Coordinator ("Dibuat oleh") finishes the draft and sends it on.
 
 Only a complete draft is submitted (the same check as the Excel upload). It becomes `in_approval`
-and waits for the first approver (`group_head`); the four sign-off boxes are made, the
-coordinator's already signed. Who the approvers are and how they decide is the approval step.
+and waits for the first assigned approver in its saved configuration. Each configured
+sign-off is recorded, with the coordinator's already signed.
 """
 
 from __future__ import annotations

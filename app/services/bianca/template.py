@@ -100,7 +100,7 @@ def build_template(user: User, cfg=None) -> bytes:
 
     sizes = _lists(sheets[L.LISTS], apps, places, cfg)
     _category(sheets[L.CATEGORY], cfg)
-    _sign(sheets[L.SIGN], user, sizes)
+    _sign(sheets[L.SIGN], user, sizes, cfg)
     _ra(sheets[L.RA], sizes, cfg)
     _part1(sheets[L.P1], sizes, cfg)
     _part2a(sheets[L.P2A], sizes, cfg)
@@ -189,7 +189,7 @@ def _meta(ws, user: User, cfg) -> None:
 # --- visible sheets -----------------------------------------------------------------------
 
 
-def _sign(ws, user: User, sizes) -> None:
+def _sign(ws, user: User, sizes, cfg) -> None:
     _title(
         ws,
         "BIANCA - Business Impact Analysis: Sign Off Page",
@@ -219,6 +219,32 @@ def _sign(ws, user: User, sizes) -> None:
             _validation(ws, _range(L.LISTS_FIXED["yes_no"], sizes["yes_no"]), f"D{row}")
         if kind == "location":
             _validation(ws, _range(L.LISTS_LOCATION_COL, sizes["places"]), f"D{row}")
+
+    row = L.SIGN_FIRST_ROW + len(L.SIGN_FIELDS) + 2
+    _head(ws, row, 2, "Approval template")
+    _head(ws, row, 4, "Signer selection")
+    modes = {
+        "creator": "Assessment creator",
+        "chosen": "Chosen by assessor",
+        "default": "Default signer",
+        "fixed": "Fixed signer",
+    }
+    for index, step in enumerate(cfg.SIGNOFF_STEPS, start=1):
+        title = _input(ws, row + index, 2, locked=True)
+        title.value = f"{index}. {step['title']}"
+        title.data_type = "s"
+        detail = _input(ws, row + index, 4, locked=True)
+        required = "Required" if step["required"] else "Optional"
+        detail.value = f"{step['code']} — {required} — {modes[step['signer_mode']]}"
+        detail.data_type = "s"
+        ws.row_dimensions[row + index].height = 32
+    note = ws.cell(row + len(cfg.SIGNOFF_STEPS) + 1, 2)
+    note.value = (
+        "Assign signers in the web BIA before submission. This is the saved template order."
+    )
+    note.alignment = WRAP
+    ws.merge_cells(start_row=note.row, start_column=2, end_row=note.row, end_column=4)
+    ws.row_dimensions[note.row].height = 32
 
 
 def _ra(ws, sizes, c) -> None:

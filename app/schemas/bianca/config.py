@@ -57,7 +57,7 @@ class MtdCategoryIn(Schema):
 
 
 class StepIn(Schema):
-    code: Literal[c.SIGNOFF_ROLES]
+    code: text(40) = Field(min_length=1, pattern=r"^[a-z][a-z0-9_]*$")
     title: Name
     required: bool = True
     signer_mode: Literal["creator", "chosen", "default", "fixed"]
@@ -106,7 +106,7 @@ class ConfigPayload(Schema):
     it_slots: int = Field(ge=1, le=4)
     dependency_slots: int = Field(ge=1, le=4)
     staff_grades: list[GradeIn] = Field(min_length=1, max_length=50)
-    signoff_steps: list[StepIn] = Field(min_length=4, max_length=4)
+    signoff_steps: list[StepIn] = Field(min_length=2, max_length=20)
     guides: dict[Code, text(20_000)] = Field(max_length=64)
 
     @model_validator(mode="after")
@@ -178,8 +178,8 @@ class ConfigPayload(Schema):
                 if grade.active:
                     occupied |= levels
         steps = self.signoff_steps
-        if {s.code for s in steps} != set(c.SIGNOFF_ROLES):
-            raise ValueError("Keep the four signature roles of the BIA workbook.")
+        if len({s.code for s in steps}) != len(steps):
+            raise ValueError("Sign-off step codes must be unique.")
         if steps[0].code != "bcm_coordinator" or steps[0].signer_mode != "creator":
             raise ValueError("The coordinator prepares/submits and must be the first step.")
         if not steps[0].required or any(s.signer_mode == "creator" for s in steps[1:]):
