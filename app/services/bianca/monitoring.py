@@ -1206,6 +1206,12 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         "highest_category": calc.highest_category([fn.category for fn in bia.functions], cfg),
         "shortest_mtd": calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], cfg),
         "periods": list(cfg.PERIODS),
+        "impact_reference": {
+            "loss_alert_idr": float(cfg.LOSS_ALERT_IDR),
+            "score_alert": int(cfg.SCORE_ALERT),
+            "financial_bands": list(cfg.payload.get("financial_bands") or []),
+            "impact_matrix": list(cfg.payload.get("impact_matrix") or []),
+        },
         "loss_totals": {
             "fin_loss_4h": loss_totals[0] if len(loss_totals) > 0 else 0,
             "fin_loss_d1": loss_totals[1] if len(loss_totals) > 1 else 0,
