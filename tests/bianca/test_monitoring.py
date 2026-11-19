@@ -584,3 +584,64 @@ def test_monitoring_uses_configured_list_labels(client, monitoring_setup):
     matched = next(g for g in groups if g["approved"] and g["approved"]["id"] == final_bia.id)
     assert matched["approved"]["shortest_mtd"] == "2 Jam"
 
+
+def test_renewal_detail_and_reminders_use_directory_coordinators(client, monitoring_setup):
+    from app.models import User
+    from app.services.bianca import reminders as bianca_reminders
+
+    coord = User(
+        username="coord_dir",
+        email="coord.live@cimbniaga.co.id",
+        display_name="Coord Directory",
+        employee_id="EMP-9001",
+        is_active=True,
+    )
+    alt = User(
+        username="alt_dir",
+        email="alt.live@cimbniaga.co.id",
+        display_name="Alt Directory",
+        employee_id="EMP-9002",
+        is_active=True,
+    )
+    db.session.add_all([coord, alt])
+    db.session.flush()
+
+    final_bia = db.session.get(BiancaAssessment, monitoring_setup["final_id"])
+    final_bia.bcm_coordinator_id = coord.id
+    final_bia.bcm_coordinator = "Old Snapshot Coord"
+    final_bia.bcm_coordinator_email = "old.coord@cimbniaga.co.id"
+    final_bia.bcm_alternate_id = alt.id
+    final_bia.bcm_alternate = "Old Snapshot Alt"
+    final_bia.bcm_alternate_email = "old.alt@cimbniaga.co.id"
+    db.session.commit()
+
+    # Reminders prefer live email from linked active directory users
+    assert bianca_reminders._coordinator_email(final_bia) == "coord.live@cimbniaga.co.id"
+    assert bianca_reminders._alternate_email(final_bia) == "alt.live@cimbniaga.co.id"
+
+    # Detail exposes coordinator and alternate directory user IDs
+    detail = client.get(f"/api/bianca/monitoring/assessments/{final_bia.id}").json
+    assert detail["coordinator"]["id"] == coord.id
+    assert detail["alt_coordinator"]["id"] == alt.id
+
+    # Renewal preserves directory links & refreshes from directory instead of overwriting with actor
+    gen = client.post(
+        "/api/bianca/monitoring/renewals/generate",
+        json={"ids": [final_bia.id]},
+    )
+    assert gen.status_code == 200
+    draft_id = gen.json["created"][0]["id"]
+    draft = db.session.get(BiancaAssessment, draft_id)
+    assert draft.bcm_coordinator_id == coord.id
+    assert draft.bcm_coordinator == "Coord Directory"
+    assert draft.bcm_coordinator_email == "coord.live@cimbniaga.co.id"
+    assert draft.bcm_alternate_id == alt.id
+    assert draft.bcm_alternate == "Alt Directory"
+    assert draft.bcm_alternate_email == "alt.live@cimbniaga.co.id"
+
+    # Inactive user falls back to stored string email in reminders
+    coord.is_active = False
+    db.session.commit()
+    assert bianca_reminders._coordinator_email(final_bia) == "old.coord@cimbniaga.co.id"
+
+

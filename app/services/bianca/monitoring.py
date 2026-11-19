@@ -944,10 +944,10 @@ def generate_renewals(source_ids: list[int], actor: User) -> dict:
             alt_location_id=src.alt_location_id,
             alt_floor=src.alt_floor,
             recovery_strategy=src.recovery_strategy,
-            bcm_coordinator=actor.display_name or src.bcm_coordinator,
-            bcm_coordinator_nik=actor.employee_id or src.bcm_coordinator_nik,
+            bcm_coordinator=src.bcm_coordinator,
+            bcm_coordinator_nik=src.bcm_coordinator_nik,
             bcm_coordinator_phone=src.bcm_coordinator_phone,
-            bcm_coordinator_email=actor.email or src.bcm_coordinator_email,
+            bcm_coordinator_email=src.bcm_coordinator_email,
             bcm_alternate=src.bcm_alternate,
             bcm_alternate_nik=src.bcm_alternate_nik,
             bcm_alternate_phone=src.bcm_alternate_phone,
@@ -983,6 +983,16 @@ def generate_renewals(source_ids: list[int], actor: User) -> dict:
             created_by_id=actor.id,
             updated_by_id=actor.id,
         )
+        if src.coordinator_user is not None and src.coordinator_user.is_active:
+            draft.bcm_coordinator_id = src.coordinator_user.id
+            assessments.copy_person(draft, "bcm_coordinator", src.coordinator_user)
+        elif not src.bcm_coordinator and actor is not None:
+            if actor.is_active:
+                draft.bcm_coordinator_id = actor.id
+            assessments.copy_person(draft, "bcm_coordinator", actor)
+        if src.alternate_user is not None and src.alternate_user.is_active:
+            draft.bcm_alternate_id = src.alternate_user.id
+            assessments.copy_person(draft, "bcm_alternate", src.alternate_user)
         db.session.add(draft)
         db.session.flush()
 
@@ -1404,12 +1414,14 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             "recovery_strategy": bia.recovery_strategy or "—",
         },
         "coordinator": {
+            "id": bia.bcm_coordinator_id,
             "name": bia.bcm_coordinator or "—",
             "nik": bia.bcm_coordinator_nik or "—",
             "email": bia.bcm_coordinator_email or "—",
             "phone": bia.bcm_coordinator_phone or "—",
         },
         "alt_coordinator": {
+            "id": bia.bcm_alternate_id,
             "name": bia.bcm_alternate or "—",
             "nik": bia.bcm_alternate_nik or "—",
             "email": bia.bcm_alternate_email or "—",
