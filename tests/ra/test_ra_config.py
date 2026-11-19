@@ -102,7 +102,7 @@ def test_formula_carries_the_texts_and_role_titles(ra):
         "licom",
         "chosen",
     ]
-    # The building approver signs first, and only an RA of a new building waiting for approvals.
+    # The building approver signs first, and only an RA of a new building waiting for approval.
     assert data["signoff_steps"][0] == {
         "code": "building_approval",
         "role": "building_approval",
