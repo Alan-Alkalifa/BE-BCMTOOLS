@@ -1168,12 +1168,12 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             if (stored_mtd_h is None or computed_mtd_h is None)
             else stored_mtd_h == computed_mtd_h
         )
-        effective_suggested = trigger["suggested_mtd"] or fn.suggested_mtd or "—"
+        saved_suggested = fn.suggested_mtd or "—"
         fn_items.append(
             {
                 "seq_no": fn.seq,
                 "name": fn.name,
-                "suggested_mtd": effective_suggested,
+                "suggested_mtd": saved_suggested,
                 "stored_suggested_mtd": fn.suggested_mtd or None,
                 "expected_mtd": fn.expected_mtd or "—",
                 "computed_suggested_mtd": trigger["suggested_mtd"],
@@ -1182,7 +1182,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 "suggested_triggers": trigger["triggers"],
                 "suggested_mtd_matches": suggested_matches,
                 "expected_within_suggested": calc.mtd_within_suggested(
-                    fn.expected_mtd, effective_suggested, cfg
+                    fn.expected_mtd, fn.suggested_mtd, cfg
                 ),
                 "category": fn.category or "Others",
                 "planned_capacity": fn.planned_capacity or "100%",
