@@ -10,7 +10,8 @@ import pytest
 
 from app.extensions import db
 from app.models import Permission, Role
-from app.services.bianca import config, imports, layout, template
+from app.services.bianca import config, imports, template, template_compact
+from app.services.bianca import layout_compact as layout
 from app.services.bianca.defaults import default_payload
 from app.services.bianca.reference import item_identity
 from tests.conftest import ALAN, RINA, make_user, sign_in
@@ -191,8 +192,13 @@ def test_structured_lists_round_trip_and_project_active_choices(admin):
     version = draft(client)
     items = version["list_items"]["frequencies"]
     daily = next(item for item in items if item["code"] == "Daily")
-    assert daily == {"code": "Daily", "label": "Daily", "text": None, "active": True,
-                     **item_identity("frequencies", "Daily")}
+    assert daily == {
+        "code": "Daily",
+        "label": "Daily",
+        "text": None,
+        "active": True,
+        **item_identity("frequencies", "Daily"),
+    }
 
     items = [
         {"code": "Weekly", "label": "Every week", "text": "Once per week", "active": True},
@@ -218,9 +224,12 @@ def test_structured_lists_round_trip_and_project_active_choices(admin):
     weekly = [item for item in changes if item["path"][:2] == ["frequencies", "Weekly"]]
     assert {item["path"][-1] for item in weekly} == {"label", "text", "@order"}
     assert all(len(item["path"]) >= 2 for item in changes)
-    assert next(item for item in changes if item["path"] == ["frequencies", "Daily", "active"])[
-        "current_value"
-    ] is False
+    assert (
+        next(item for item in changes if item["path"] == ["frequencies", "Daily", "active"])[
+            "current_value"
+        ]
+        is False
+    )
     assert (
         client.get("/api/bianca/lookups").json["list_items"]["frequencies"]
         == version["list_items"]["frequencies"]
@@ -293,9 +302,10 @@ def test_editing_recovery_does_not_change_other_guides_or_attestation(admin):
     assert changes[0]["path"] == ["guides", "recovery"]
     assert changes[0]["previous_value"] == original
     assert changes[0]["current_value"] == original + " tes tes"
-    assert response.json["payload"]["guides"]["attestation"] == version["payload"]["guides"][
-        "attestation"
-    ]
+    assert (
+        response.json["payload"]["guides"]["attestation"]
+        == version["payload"]["guides"]["attestation"]
+    )
 
 
 def test_personnel_export_is_styled_versioned_and_permission_checked(admin):
@@ -327,8 +337,12 @@ def test_personnel_export_is_styled_versioned_and_permission_checked(admin):
 def test_reference_metadata_cannot_change_choice_meaning(admin, issue):
     client, _ = admin
     version = draft(client)
-    body = {"name": version["name"], "revision": version["revision"],
-            "payload": deepcopy(version["payload"]), "list_items": deepcopy(version["list_items"])}
+    body = {
+        "name": version["name"],
+        "revision": version["revision"],
+        "payload": deepcopy(version["payload"]),
+        "list_items": deepcopy(version["list_items"]),
+    }
     if issue == "missing_score":
         body["payload"]["impact_matrix"][0]["score"] = 1
     else:
@@ -373,12 +387,12 @@ def test_dynamic_personnel_and_periods_round_trip_in_excel(admin):
         book[layout.P1].cell(dynamic.P1_FIRST_ROW, dynamic.P1_CUST_COL + offset, 2)
     out = io.BytesIO()
     book.save(out)
-    reading = imports.read_workbook(out.getvalue(), user)
+    reading = imports.read_workbook(out.getvalue(), None, user)
     assert not reading.errors
     assert reading.payload["personnel_counts"]["specialists"] == 5
     assert reading.payload["functions"][0]["loss"] == [0, 1, 2]
     assert reading.payload["config_version_id"] == cfg.version_id
-    legacy = imports.read_workbook(old_bytes, user)
+    legacy = imports.read_workbook(old_bytes, None, user)
     assert legacy.payload["config_version_id"] != cfg.version_id
     assert len(legacy.cfg.PERIODS) == 8
 
@@ -444,7 +458,7 @@ def test_configured_signers_and_order_are_snapshotted_at_submit(admin):
 
 def test_legacy_template_10_uses_baseline_not_active_version(admin):
     client, user = admin
-    wb = openpyxl.load_workbook(io.BytesIO(template.build_template(user)))
+    wb = openpyxl.load_workbook(io.BytesIO(template_compact.build_template(user)))
     wb[layout.META].cell(2, 2, "1.0")
     for row in (7, 8):
         wb[layout.META].cell(row, 1).value = None
@@ -454,7 +468,7 @@ def test_legacy_template_10_uses_baseline_not_active_version(admin):
     publish(client, save(client, version, payload).json)
     out = io.BytesIO()
     wb.save(out)
-    reading = imports.read_workbook(out.getvalue(), user)
+    reading = imports.read_workbook(out.getvalue(), None, user)
     assert not reading.errors
     assert reading.cfg.code == "V1" and len(reading.cfg.GRADES) == 5
 
@@ -485,7 +499,7 @@ def test_bia_config_openapi_references_resolve(app):
 
 def test_mismatched_workbook_configuration_headers_are_refused(admin):
     client, user = admin
-    wb = openpyxl.load_workbook(io.BytesIO(template.build_template(user)))
+    wb = openpyxl.load_workbook(io.BytesIO(template_compact.build_template(user)))
     version = draft(client)
     payload = deepcopy(version["payload"])
     payload["periods"] = ["Day 1", "Day 2", "Day 3"]
@@ -494,5 +508,20 @@ def test_mismatched_workbook_configuration_headers_are_refused(admin):
     wb[layout.META].cell(8, 2, active["code"])
     out = io.BytesIO()
     wb.save(out)
-    reading = imports.read_workbook(out.getvalue(), user)
+    reading = imports.read_workbook(out.getvalue(), None, user)
     assert any("headers" in error.message for error in reading.errors)
+
+
+def test_a_configuration_the_workbook_cant_hold_gets_the_compact_template(admin):
+    client, user = admin
+    assert template.fits_workbook(config.load())
+    v24 = openpyxl.load_workbook(io.BytesIO(template.build_template(user)))
+    assert "Part 1 Impact Assessment" in v24.sheetnames
+    assert v24["BIANCA"].cell(7, 1).value == "config_version_id"
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    payload["periods"] = ["Day 1", "Day 2", "Day 3"]
+    publish(client, save(client, version, payload).json)
+    assert not template.fits_workbook(config.load())
+    compact = openpyxl.load_workbook(io.BytesIO(template.build_template(user)))
+    assert layout.P1 in compact.sheetnames

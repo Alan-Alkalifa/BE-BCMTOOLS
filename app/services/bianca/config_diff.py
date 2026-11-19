@@ -42,8 +42,7 @@ def parameter_changes(
                 (
                     key
                     for key in ("code", "value", "score")
-                    if all_rows
-                    and all(isinstance(row, dict) and key in row for row in all_rows)
+                    if all_rows and all(isinstance(row, dict) and key in row for row in all_rows)
                 ),
                 None,
             )

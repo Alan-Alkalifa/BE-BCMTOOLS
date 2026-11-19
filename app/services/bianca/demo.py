@@ -30,11 +30,11 @@ STATES = (
     ("final", 405),  # overdue renewal (>365 days ago)
     ("final", 345),  # due within 30 days
     ("final", 300),  # due within 31-90 days
-    ("final", 75),   # active / not due yet
-    ("in_approval", 8),   # waiting > escalation threshold
-    ("in_approval", 2),   # recently submitted
-    ("returned", 5),      # need/in revision
-    ("draft", 1),         # work in progress
+    ("final", 75),  # active / not due yet
+    ("in_approval", 8),  # waiting > escalation threshold
+    ("in_approval", 2),  # recently submitted
+    ("returned", 5),  # need/in revision
+    ("draft", 1),  # work in progress
 )
 
 

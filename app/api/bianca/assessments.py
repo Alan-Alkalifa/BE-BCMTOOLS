@@ -205,3 +205,39 @@ def bianca_applications():
 def bianca_locations():
     rows = lookups.locations(request.args.get("q"))
     return jsonify(items=[lookups.location_dict(row) for row in rows])
+
+
+@api_bp.get("/bianca/org-options")
+@require_permission("bianca.access")
+def bianca_org_options():
+    """The organisation from the database as cascading lists: all directorates, the sub
+    directorates of `directorate` and the groups of `directorate` + `sub_directorate`."""
+    return jsonify(
+        lookups.org_options(
+            request.args.get("directorate", "").strip() or None,
+            request.args.get("sub_directorate", "").strip() or None,
+        )
+    )
+
+
+@api_bp.get("/bianca/main-location")
+@require_permission("bianca.access")
+def bianca_main_location():
+    """Where a Group works, from the database (the form fills Main location with it):
+    `location` null when nothing is known."""
+    found = lookups.main_location(
+        *(request.args.get(k, "").strip() or None for k in assessments.ORG_FIELDS)
+    )
+    if found is None:
+        return jsonify(location=None, floor=None, source=None)
+    row, floor, source = found
+    return jsonify(location=lookups.location_dict(row), floor=floor, source=source)
+
+
+@api_bp.get("/bianca/people")
+@require_permission("bianca.access")
+def bianca_people():
+    """Users to pick as BCM Coordinator or Alternate, with what the form fills from them
+    (name, NIK, phone, email). The people of `org_group` come first."""
+    rows = lookups.people(request.args.get("q"), request.args.get("org_group") or None)
+    return jsonify(items=[lookups.person_dict(row) for row in rows])

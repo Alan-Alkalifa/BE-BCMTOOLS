@@ -691,7 +691,10 @@ def bianca_seed_config():
 
 @bianca_group.command(
     "seed-demo",
-    help="Seed demo BIAs: one draft for --owner, or every active Group without a BIA yet.",
+    help="Seed demo BIAs. With --owner alone: one draft for that user. With --owner and "
+    "--count: COUNT demo BIAs for OWNER's Group (complete, incomplete and submitted ones, for "
+    "trying Manage). With --all-groups (or no --owner): one realistic BIA for every active "
+    "Group without a BIA yet (for Monitoring). Not in production.",
 )
 @click.option(
     "--owner",
@@ -703,11 +706,25 @@ def bianca_seed_config():
     is_flag=True,
     help="Seed one realistic demo BIA for every active org_group lacking any BIA yet.",
 )
-def bianca_seed_demo(owner: str | None, all_groups: bool):
+@click.option(
+    "--count",
+    default=None,
+    type=click.IntRange(1, 100),
+    help="With --owner: make this many demo BIAs for OWNER's Group (Manage).",
+)
+@click.option(
+    "--reset",
+    is_flag=True,
+    help="With --owner and --count: delete OWNER's earlier Manage demo BIAs first.",
+)
+def bianca_seed_demo(owner: str | None, all_groups: bool, count: int | None, reset: bool):
     from .errors import ValidationFailed
     from .services.bianca import demo
 
     _refuse_in_production("BIA demo data is not allowed in production.")
+    if owner and (count or reset) and not all_groups:
+        _seed_manage_demo(owner, count, reset)
+        return
     if all_groups or not owner:
         try:
             result = demo.seed_all_groups(fallback_owner=owner)
@@ -738,12 +755,38 @@ def bianca_seed_demo(owner: str | None, all_groups: bool):
     )
 
 
+def _seed_manage_demo(owner: str, count: int | None, reset: bool) -> None:
+    """`seed-demo --owner X --count N [--reset]`: N demo BIAs of X's Group (demo_manage)."""
+    from .errors import ValidationFailed
+    from .services.bianca import demo_manage
+
+    user = users.get_by_username(owner)
+    if user is None:
+        raise click.ClickException(f"No user {owner}.")
+    if not user.org_group:
+        raise click.ClickException(
+            f"{owner} has no Group (directorate, sub directorate, group) in the profile."
+        )
+    try:
+        if reset:
+            click.echo(f"{demo_manage.reset(user)} earlier demo BIAs deleted.")
+        made = demo_manage.seed(user, count or 10)
+    except ValidationFailed as error:
+        db.session.rollback()
+        raise click.ClickException(" ".join(error.details.values())) from error
+    db.session.commit()
+    click.echo(f"{len(made)} demo BIAs created for {owner}:")
+    for bia in made:
+        click.echo(f"  {bia.ref_no}  {bia.status:<12} {len(bia.functions)} functions")
+
+
 @bianca_group.command(
     "reset-demo", help="Delete the DEMO BIA assessments created by `flask bianca seed-demo`."
 )
 def bianca_reset_demo():
-    from .services.bianca import demo
+    from .services.bianca import demo, demo_manage
 
     _refuse_in_production("There is no demo data in production.")
-    removed = demo.reset()
+    removed = demo.reset() + demo_manage.reset_all()
+    db.session.commit()
     click.echo(f"Removed {removed} demo BIA assessment(s).")

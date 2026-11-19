@@ -50,6 +50,9 @@ BF_CATEGORY_BY_MTD = {
     "3 weeks": "Others",
     "4 weeks": "Others",
 }
+# The defaults of the MTD master (bianca_mtds): the workbook's lists, as seeded by the migration
+# and offered until BCM changes them in Master data > Master MTD. Not used by the forms: they
+# read the master.
 EXPECTED_MTD = tuple(BF_CATEGORY_BY_MTD)
 BF_CATEGORIES = ("Business Critical", "Important", "Others")
 # MST_MTD Time, "UpDownStream": the same, plus NA and SLA (Part 2b).

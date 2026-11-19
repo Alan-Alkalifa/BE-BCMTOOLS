@@ -2,8 +2,8 @@
 works out (category, DAAT, total staff, loss totals).
 
 Who can do what (every endpoint also needs `bianca.access`):
-- A BIA belongs to the Group of the user who creates it (directorate, sub directorate and group
-  are copied from the user's profile, never typed).
+- A BIA belongs to a Group (directorate, sub directorate and group), picked from the database
+  (lookups.org_options); a new BIA starts with the creator's own Group.
 - The creator edits and deletes it while it is a draft. Nobody edits a BIA in approval or final.
 - Holders of `bianca.view_all` open every BIA; everyone else the BIAs of their own Group.
 """
@@ -107,12 +107,17 @@ def next_ref_no(on: date) -> str:
     return f"{prefix}{number:04d}"
 
 
+ORG_FIELDS = ("directorate", "sub_directorate", "org_group")
+# The two people of the Sign Off Page, picked from the user directory (`<role>_id`).
+PEOPLE = {"bcm_coordinator": "BCM Coordinator", "bcm_alternate": "Alternate BCM Coordinator"}
+
+
 def create(
     data: AssessmentIn, user: User, input_method: str = "web", configuration=None
 ) -> BiancaAssessment:
-    if not user.org_group:
+    if not any(name in data.model_fields_set for name in ORG_FIELDS) and not user.org_group:
         raise ValidationFailed(
-            {"org_group": "Your profile has no Group, so a BIA can't be created for you."}
+            {"org_group": "Pick the Directorate, Sub Directorate and Group of the BIA."}
         )
     bia = BiancaAssessment(
         config_version_id=configuration.version_id if configuration else config.seed().id,
@@ -160,6 +165,23 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
         if name == "personnel_notes" and value is not None:
             value = {k: clean_text(v) if v else None for k, v in value.items()}
         setattr(bia, name, clean_text(value) if isinstance(value, str) else value)
+    if any(name in sent for name in ORG_FIELDS):
+        org = tuple(getattr(bia, name) for name in ORG_FIELDS)
+        if not lookups.org_exists(*org):
+            errors["org_group"] = (
+                "Pick the Directorate, Sub Directorate and Group from the list."
+                if all(org)
+                else "Pick the Directorate, Sub Directorate and Group."
+            )
+    for role, label in PEOPLE.items():
+        user_id = getattr(bia, f"{role}_id")
+        if user_id is None:
+            continue
+        person = db.session.get(User, user_id)
+        if person is None or not person.is_active:
+            errors[f"{role}_id"] = f"{label}: pick an active user from the directory."
+            continue
+        copy_person(bia, role, person)
     if "personnel_counts" in sent and data.personnel_counts is not None:
         for name in c.STAFF_GRADES:
             setattr(bia, name, data.personnel_counts.get(name))
@@ -178,6 +200,15 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
         db.session.flush()  # free the old (assessment, seq) slots before reusing them
         bia.functions = [_function(seq, item, cfg) for seq, item in enumerate(data.functions, 1)]
     _refresh(bia)
+
+
+def copy_person(bia: BiancaAssessment, role: str, person: User) -> None:
+    """The picked user's name, NIK, phone and email onto the BIA. What the directory has
+    replaces whatever was sent (the form shows it read-only); what it lacks stays as typed."""
+    found = lookups.person_dict(person)
+    for suffix, key in (("", "name"), ("_nik", "nik"), ("_phone", "phone"), ("_email", "email")):
+        if found[key]:
+            setattr(bia, f"{role}{suffix}", found[key])
 
 
 def _function(seq: int, item: FunctionIn, cfg=None) -> BiancaFunction:
@@ -346,6 +377,9 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
         for s in bia.signoffs
     ]
     data["main_location"] = _location(bia.main_location)
+    for role in PEOPLE:
+        person = bia.coordinator_user if role == "bcm_coordinator" else bia.alternate_user
+        data[f"{role}_user"] = lookups.person_dict(person) if person is not None else None
     data["alt_location"] = _location(bia.alt_location)
     data["total_staff"] = calc.total_staff(staff_counts(bia))
     data["loss_totals"] = totals

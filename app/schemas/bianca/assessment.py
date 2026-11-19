@@ -125,8 +125,11 @@ class AssessmentIn(Schema):
     """A BIA's content. On update, only the fields sent change; `functions`, when sent,
     replaces the whole list (the order is the Part 1 order, at most 30)."""
 
-    # Sign Off Page, section A. The organisation (directorate, sub directorate, group) is the
-    # signed-in user's: it is not sent.
+    # Sign Off Page, section A. The organisation is picked from the database (users' HR
+    # fields: Directorate > Sub Directorate > Group); left out on create, it is the user's own.
+    directorate: Name | None = None
+    sub_directorate: Name | None = None
+    org_group: Name | None = None
     config_version_id: int | None = Field(default=None, gt=0)
     personnel_counts: (
         dict[str, Annotated[int, Field(strict=True, ge=0, le=1_000_000)] | None] | None
@@ -139,6 +142,10 @@ class AssessmentIn(Schema):
     alt_location_id: int | None = None
     alt_floor: Name | None = None
     recovery_strategy: Long | None = None
+    # Picked from the user directory (/bianca/people); the user's name, NIK, phone and email
+    # then replace what is sent, except what the directory has nothing for. Null: typed.
+    bcm_coordinator_id: int | None = None
+    bcm_alternate_id: int | None = None
     bcm_coordinator: Name | None = None
     bcm_coordinator_nik: Medium | None = None
     bcm_coordinator_phone: Medium | None = None
