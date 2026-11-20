@@ -547,6 +547,8 @@ def scca_list_assessments():
         mine=request.args.get("mine") in {"1", "true"},
         needs_action=request.args.get("needs_action") in {"1", "true"},
         reason=request.args.get("reason") or None,
+        sort=request.args.get("sort") or None,
+        direction="asc" if request.args.get("dir") == "asc" else "desc",
     )
     return jsonify(
         items=[_summary(a) for a in page.items],

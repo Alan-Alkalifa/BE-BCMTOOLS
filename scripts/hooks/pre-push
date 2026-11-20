@@ -1,0 +1,4 @@
+#!/bin/sh
+# Refuses a push while the migrations have more than one head.
+# Turn it on once per clone:  git config core.hooksPath scripts/hooks
+exec python3 scripts/check_heads.py
