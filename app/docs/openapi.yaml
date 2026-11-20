@@ -7744,7 +7744,7 @@ paths:
       summary: Submit a BIA to approval
       description: |
         Only the creator, only a complete draft (`422` while a required value is empty). The BIA becomes
-        `in_approval`, the four sign-off boxes are made (the coordinator's signed) and it waits on the
+        `in_approval`, its configured sign-offs are recorded (the coordinator's signed) and it waits on the
         first assigned approver in its version's template. Required signers must be assigned;
         fixed/default signers come from that template. The first approver gets an email; they decide
         in BIANCA > Approval (`/approve`, `/reject`). Needs `bianca.access`.
@@ -8413,13 +8413,14 @@ components:
               requires_note: { type: boolean }
         signoff_steps:
           type: array
-          minItems: 4
-          maxItems: 4
+          minItems: 2
+          maxItems: 20
+          description: Ordered unique steps. The required coordinator is first and uses creator mode. The final approver is required.
           items:
             type: object
             required: [code, title, signer_mode]
             properties:
-              code: { type: string, enum: [bcm_coordinator, group_head, head_of, bcm_head] }
+              code: { type: string, minLength: 1, maxLength: 40, pattern: '^[a-z][a-z0-9_]*$' }
               title: { type: string }
               required: { type: boolean }
               signer_mode: { type: string, enum: [creator, chosen, default, fixed] }

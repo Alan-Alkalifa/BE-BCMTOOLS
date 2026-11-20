@@ -268,7 +268,7 @@ class BiancaDependency(db.Model):
 
 
 class BiancaSignoff(db.Model):
-    """One signature box of the Sign Off Page (constants.SIGNOFF_ROLES)."""
+    """One sign-off from the assessment's saved configuration template."""
 
     __tablename__ = "bianca_signoffs"
     __table_args__ = (UniqueConstraint("assessment_id", "role"),)

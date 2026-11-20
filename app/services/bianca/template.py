@@ -101,7 +101,7 @@ def build_template(org: Org, cfg: config.Configuration | None = None) -> bytes:
     package = XlsxPackage(_clean_template())
     ends = _lists(package, cfg)
     _resize_lists(package, ends)
-    _sign(package, org)
+    _sign(package, org, cfg)
     package.sheet(L.RA).set(L.RA_COMPLETED_CELL, None)  # the sample answered "Yes"
     package.set_properties(title=f"BIA {org.org_group or ''}".strip(), author="BIANCA - BCM Tools")
     return _finish(package.to_bytes(), org, cfg)
@@ -227,7 +227,7 @@ def _resize_lists(package: XlsxPackage, ends: dict[str, int]) -> None:
 # --- the Sign Off Page ---------------------------------------------------------------------
 
 
-def _sign(package: XlsxPackage, org: Org) -> None:
+def _sign(package: XlsxPackage, org: Org, cfg: config.Configuration) -> None:
     sheet = package.sheet(L.SIGN)
     for field, ref in L.ORG_CELLS.items():
         sheet.set(ref, getattr(org, field) or None)
@@ -240,6 +240,42 @@ def _sign(package: XlsxPackage, org: Org) -> None:
     for ref in L.FLOOR_LABEL_CELLS:
         sheet.set(ref, L.FLOOR_LABEL)
     _yes_no(sheet.root, " ".join(L.YES_NO_CELLS))
+
+    # Append the configured approval order after the workbook's original sign-off content.
+    row = max(sheet.rows(), default=0) + 2
+    modes = {
+        "creator": "Assessment creator",
+        "chosen": "Chosen by assessor",
+        "default": "Default signer",
+        "fixed": "Fixed signer",
+    }
+    rows = [("Approval template", "Signer selection")]
+    for index, step in enumerate(cfg.SIGNOFF_STEPS, start=1):
+        required = "Required" if step["required"] else "Optional"
+        rows.append(
+            (
+                f"{index}. {step['title']}",
+                f"{step['code']} \u2014 {required} \u2014 {modes[step['signer_mode']]}",
+            )
+        )
+    for offset, (title, detail) in enumerate(rows):
+        current = row + offset
+        sheet.set(f"B{current}", title)
+        sheet.set(f"D{current}", detail)
+        sheet.add_merge(f"B{current}:C{current}")
+        sheet.add_merge(f"D{current}:H{current}")
+        sheet.wrap(f"B{current}")
+        sheet.wrap(f"D{current}")
+        sheet.fit_row(current, minimum=32)
+    note = row + len(rows)
+    sheet.set(
+        f"B{note}",
+        "Assign signers in the web BIA before submission. This is the saved template order.",
+    )
+    sheet.add_merge(f"B{note}:H{note}")
+    sheet.wrap(f"B{note}")
+    sheet.fit_row(note, minimum=32)
+    package.set_print_area(L.SIGN, f"$B$1:$H${note}")
 
 
 def _yes_no(root, cells: str) -> None:

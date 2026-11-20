@@ -312,15 +312,7 @@ def update(version_id: int, data, actor: User) -> BiancaConfigVersion:
     payload["list_items"] = updated_list_items(
         row.payload, payload, data.model_dump(include={"list_items"})["list_items"]
     )
-    base = db.session.get(BiancaConfigVersion, row.based_on_id)
-    if base:
-        missing = {g["code"] for g in base.payload["staff_grades"]} - {
-            g["code"] for g in payload["staff_grades"]
-        }
-        if missing:
-            raise ValidationFailed(
-                {"staff_grades": "Deactivate published categories instead of deleting them."}
-            )
+    # Categories belong to this version; existing BIAs retain their published configuration.
     for step in payload["signoff_steps"]:
         if step["user_id"] and (problem := signer_problem(step["user_id"])):
             raise ValidationFailed({"signoff_steps": problem})
