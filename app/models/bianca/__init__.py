@@ -10,6 +10,7 @@ from .assessment import (
     BiancaSignoff,
 )
 from .config import BiancaConfigVersion
+from .organization import OrganizationUnit
 
 __all__ = [
     "BiancaConfigVersion",
@@ -20,4 +21,5 @@ __all__ = [
     "BiancaFunction",
     "BiancaItDependency",
     "BiancaSignoff",
+    "OrganizationUnit",
 ]

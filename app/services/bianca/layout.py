@@ -180,9 +180,10 @@ SYSTEM_NA = "NA"
 # The lists of the BIA configuration (Administration > BIA configuration), each a column of a
 # list sheet from `first row`: (sheet, column, first row, configuration list).
 CONFIG_LISTS = (
+    ("MST_MTD Time", "C", 4, "SUGGESTED_MTD"),
     ("MST_MTD Time", "D", 4, "EXPECTED_MTD"),  # Part 2a, Expected MTD
     ("MST_MTD Time", "E", 4, "DEPENDENCY_MTD"),  # Part 2b, upstream / downstream MTD
-    ("MST_Generic Value", "E", 4, "PERCENTAGES"),
+    ("MST_Generic Value", "E", 4, "GENERIC_VALUES"),
     ("MST_Generic Value", "F", 4, "UPSTREAM_CAPACITY"),
     ("MST_Generic Value", "G", 4, "DOWNSTREAM_CAPACITY"),
     ("MST_Generic Value", "H", 4, "EXPECTED_SUPPORT_CAPACITY"),

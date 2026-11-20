@@ -30,7 +30,7 @@ from ...models.bianca import constants as c
 from ..admin import rbac
 from ..sanitize import append_safe
 from ..scca.workdays import local_today, now_utc, working_days_between
-from . import assessments, attachments, config
+from . import assessments, attachments, config, lookups
 from . import calculator as calc
 from . import settings as bianca_settings
 from .reference import ATTESTATION
@@ -346,12 +346,8 @@ def _load_group_rows(filters: Filters) -> list[dict]:
 
     # Include active user groups that have no BIA yet when the user can monitor all.
     if _can_monitor_all(filters.permissions):
-        user_orgs = db.session.execute(
-            db.select(User.directorate, User.sub_directorate, User.org_group)
-            .where(User.is_active.is_(True), User.org_group.is_not(None))
-            .distinct()
-        ).all()
-        for d_name, s_name, g_name in user_orgs:
+        paths = lookups.organization_paths()
+        for d_name, s_name, g_name in db.session.execute(db.select(paths)):
             clean_g = (g_name or "").strip()
             if clean_g and clean_g not in by_group:
                 by_group[clean_g] = []

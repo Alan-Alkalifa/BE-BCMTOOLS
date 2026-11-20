@@ -1,12 +1,11 @@
 """BIANCA masters from the database: application systems (`applications`), office locations
-(`ra_locations`), the organisation (Directorate > Sub Directorate > Group, as the HR fields of
-`users` list it) and the people who can be BCM Coordinator (`users`). Nothing here comes from
+(`ra_locations`), the organisation (Directorate > Sub Directorate > Group, from Master data and active HR profiles) and the people who can be BCM Coordinator (`users`). Nothing here comes from
 the Excel workbook."""
 
 from sqlalchemy import case, func, or_
 
 from ...extensions import db
-from ...models import Application, RaLocation, RaOccupantUnit, User
+from ...models import Application, OrganizationUnit, RaLocation, RaOccupantUnit, User
 
 
 def applications(q: str | None = None, limit: int = 50):
@@ -70,52 +69,47 @@ def location_dict(row: RaLocation) -> dict:
 # --- Organisation (Directorate > Sub Directorate > Group) ---------------------------------
 
 
-def _distinct(column, *conditions) -> list[str]:
-    query = (
-        db.select(column)
-        .where(User.is_active.is_(True), column.is_not(None), column != "", *conditions)
-        .distinct()
-        .order_by(column)
+def organization_paths():
+    """Current master and HR paths. Older profiles can have a missing parent."""
+    master = db.select(
+        OrganizationUnit.directorate, OrganizationUnit.sub_directorate, OrganizationUnit.org_group
     )
-    return list(db.session.scalars(query).all())
+    hr = db.select(User.directorate, User.sub_directorate, User.org_group).where(
+        User.is_active.is_(True)
+    )
+    return master.union(hr).subquery()
 
 
 def org_options(directorate: str | None = None, sub_directorate: str | None = None) -> dict:
-    """The organisation as cascading lists: every directorate, the sub directorates of the
-    chosen directorate and the groups of the chosen sub directorate."""
-    out = {"directorates": _distinct(User.directorate), "sub_directorates": [], "groups": []}
+    paths = organization_paths().c
+
+    def choices(column, *conditions):
+        query = db.select(column).distinct().where(column != "", *conditions).order_by(column)
+        return list(db.session.scalars(query))
+
+    out = {"directorates": choices(paths.directorate), "sub_directorates": [], "groups": []}
     if directorate:
-        out["sub_directorates"] = _distinct(User.sub_directorate, User.directorate == directorate)
+        out["sub_directorates"] = choices(paths.sub_directorate, paths.directorate == directorate)
         if sub_directorate:
-            out["groups"] = _distinct(
-                User.org_group,
-                User.directorate == directorate,
-                User.sub_directorate == sub_directorate,
+            out["groups"] = choices(
+                paths.org_group, paths.directorate == directorate,
+                paths.sub_directorate == sub_directorate,
             )
     return out
 
 
 def org_options_groups() -> list[str]:
-    """Every Group of the organisation (the upstream / downstream names of the template)."""
-    return _distinct(User.org_group)
+    group = organization_paths().c.org_group
+    return list(db.session.scalars(db.select(group).distinct().where(group != "").order_by(group)))
 
 
 def org_exists(directorate: str | None, sub_directorate: str | None, group: str | None) -> bool:
     if not (directorate and sub_directorate and group):
         return False
-    return (
-        db.session.scalar(
-            db.select(User.id)
-            .where(
-                User.is_active.is_(True),
-                User.directorate == directorate,
-                User.sub_directorate == sub_directorate,
-                User.org_group == group,
-            )
-            .limit(1)
-        )
-        is not None
-    )
+    p = organization_paths().c
+    return bool(db.session.scalar(db.select(db.exists().where(
+        p.directorate == directorate, p.sub_directorate == sub_directorate, p.org_group == group
+    ))))
 
 
 # --- Main location of a Group -------------------------------------------------------------

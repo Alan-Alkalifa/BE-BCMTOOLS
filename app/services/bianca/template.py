@@ -36,6 +36,7 @@ from ..reports.xlsx_editor import NS, XlsxPackage
 from ..reports.xlsx_template import _add_sheets, _drop_calc_chain, _full_calc_on_load, _serialise
 from . import config, lookups, template_compact
 from . import layout as L
+from .reference import workbook_guidance
 
 MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 M = f"{{{NS['m']}}}"
@@ -82,13 +83,15 @@ def fits_workbook(cfg: config.Configuration) -> bool:
     """Whether the BIA workbook ver 2.4 can hold this configuration: its eight impact periods,
     its five personnel grades, four IT and four non-IT rows per function, 30 functions. A
     configuration that changed that structure gets the compact template (template_compact.py)."""
-    workbook_grades = set(L.RA_GRADE_CELLS)
+    from .defaults import default_payload
+
+    workbook_grades = default_payload()["staff_grades"]
     return (
         tuple(cfg.PERIODS) == tuple(c.PERIODS)
-        and {grade["code"] for grade in cfg.GRADES if grade["active"]} <= workbook_grades
+        and [grade for grade in cfg.GRADES if grade["active"]] == workbook_grades
         and cfg.IT_SLOTS == c.IT_SLOTS
         and cfg.DEPENDENCY_SLOTS == c.DEPENDENCY_SLOTS
-        and cfg.MAX_FUNCTIONS <= c.MAX_FUNCTIONS
+        and cfg.MAX_FUNCTIONS == c.MAX_FUNCTIONS
     )
 
 
@@ -101,6 +104,7 @@ def build_template(org: Org, cfg: config.Configuration | None = None) -> bytes:
     package = XlsxPackage(_clean_template())
     ends = _lists(package, cfg)
     _resize_lists(package, ends)
+    _impact_rules(package, cfg, ends["MST_MTD Time!C"])
     _sign(package, org, cfg)
     package.sheet(L.RA).set(L.RA_COMPLETED_CELL, None)  # the sample answered "Yes"
     package.set_properties(title=f"BIA {org.org_group or ''}".strip(), author="BIANCA - BCM Tools")
@@ -189,6 +193,25 @@ def _lists(package: XlsxPackage, cfg: config.Configuration) -> dict[str, int]:
     return ends
 
 
+def _impact_rules(package: XlsxPackage, cfg: config.Configuration, last_mtd: int) -> None:
+    root = package.sheet(L.P1).root
+    for rule in root.iter(f"{M}dataValidation"):
+        formula = rule.find(f"{M}formula1")
+        if formula is None:
+            continue
+        if rule.get("sqref") == "U10:U69":
+            # Standard Excel list validation requires a name or INDIRECT across sheets.
+            formula.text = f"""INDIRECT("'MST_MTD Time'!$C$4:$C${last_mtd}")"""
+        elif formula.text == '"3,2,1"':
+            formula.text = '"' + ",".join(str(score) for score in reversed(cfg.SCORES)) + '"'
+    thresholds = {"D10:K69": cfg.LOSS_ALERT_IDR, "M10:T69": cfg.SCORE_ALERT}
+    for block in root.iter(f"{M}conditionalFormatting"):
+        threshold = thresholds.get(block.get("sqref"))
+        if threshold is not None:
+            for formula in block.iter(f"{M}formula"):
+                formula.text = str(threshold)
+
+
 def _resize_lists(package: XlsxPackage, ends: dict[str, int]) -> None:
     """Point the drop-downs and lookups that read a list sheet at its new length."""
     rules = [
@@ -229,6 +252,8 @@ def _resize_lists(package: XlsxPackage, ends: dict[str, int]) -> None:
 
 def _sign(package: XlsxPackage, org: Org, cfg: config.Configuration) -> None:
     sheet = package.sheet(L.SIGN)
+    sheet.set("D43", cfg.GUIDES.get("attestation", ""))
+    sheet.wrap("D43")
     for field, ref in L.ORG_CELLS.items():
         sheet.set(ref, getattr(org, field) or None)
     # A floor box under each building, in the building box's style.
@@ -317,7 +342,7 @@ def _finish(data: bytes, org: Org, cfg: config.Configuration) -> bytes:
         cfg.code,
     )
     rows = [list(row) for row in zip(L.META_ROWS, values, strict=True)]
-    added = _add_sheets(members, {L.META: rows})
+    added = _add_sheets(members, {L.META: rows, "BIA Configuration": workbook_guidance(cfg)})
     workbook = etree.fromstring(members["xl/workbook.xml"])
     for sheet in workbook.iterfind("m:sheets/m:sheet", NS):
         if sheet.get("name") == L.META:

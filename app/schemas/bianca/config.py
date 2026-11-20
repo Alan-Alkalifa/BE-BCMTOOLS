@@ -95,6 +95,9 @@ class ConfigPayload(Schema):
     impact_matrix: list[ImpactScore] = Field(min_length=3, max_length=3)
     yes_no: list[str]
     system_usage: list[text(32)] = Field(min_length=1, max_length=3)
+    alternate_site_by_category: dict[
+        Literal["Business Critical", "Important", "Others"], list[text(128)]
+    ]
     alt_site_strategies: list[text(128)] = Field(min_length=1, max_length=50)
     frequencies: list[text(64)] = Field(min_length=1, max_length=64)
     scores: list[int] = Field(min_length=1, max_length=3)
@@ -107,10 +110,16 @@ class ConfigPayload(Schema):
     dependency_slots: int = Field(ge=1, le=4)
     staff_grades: list[GradeIn] = Field(min_length=1, max_length=50)
     signoff_steps: list[StepIn] = Field(min_length=2, max_length=20)
-    guides: dict[Code, text(20_000)] = Field(max_length=64)
+    guides: dict[Code, text(20_000)] = Field(max_length=128)
 
     @model_validator(mode="after")
     def valid_relationships(self):
+        if set(self.alternate_site_by_category) != set(c.BF_CATEGORIES):
+            raise ValueError("Define alternate site recommendations for each business category.")
+        for choices in self.alternate_site_by_category.values():
+            active = set(self.alt_site_strategies)
+            if len(set(choices)) != len(choices) or not set(choices) <= active:
+                raise ValueError("Choose unique, active alternate sites for each business category.")
         lists = [
             self.periods,
             self.suggested_mtd,

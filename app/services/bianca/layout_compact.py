@@ -178,6 +178,8 @@ LISTS_FIXED = {  # name -> column; the values are written from row 2
     "frequency": "O",
     "scores": "P",
     "downstream_capacity": "Q",
+    "expected_support_capacity": "R",
+    "groups": "S",
 }
 SYSTEM_OTHERS, SYSTEM_NA = "Others", "NA"
 
