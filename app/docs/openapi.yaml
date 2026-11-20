@@ -77,6 +77,127 @@ tags:
     description: Users, roles and permissions, menus, email settings and the audit log. Each needs its `admin.*` permission.
 
 paths:
+  /api/masterdata/organization:
+    get:
+      tags: [BIANCA]
+      summary: List organization units
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`.
+        Returns available hierarchy paths by default. The detailed register includes HR and
+        BIA units with their metadata and availability.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - name: details
+          in: query
+          description: Set to `1` to return the detailed register.
+          schema: { type: string, enum: ["1"] }
+      responses:
+        "200":
+          description: Organization units.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      anyOf:
+                        - { $ref: "#/components/schemas/OrganizationPath" }
+                        - { $ref: "#/components/schemas/OrganizationRegisterUnit" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [BIANCA]
+      summary: Add a BIA organization unit
+      description: Needs `masterdata.organization.manage`. Any parent must be available.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrganizationUnitInput" }
+      responses:
+        "201":
+          description: The new unit and its ID.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/OrganizationUnitInput" }
+                  - type: object
+                    properties:
+                      id: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    put:
+      tags: [BIANCA]
+      summary: Update an organization unit
+      description: |
+        Needs `masterdata.organization.manage`. Use the current path to identify the unit.
+        BIA units can be renamed within their parent. HR controls the names and status of HR units.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path, unit]
+              properties:
+                path: { $ref: "#/components/schemas/OrganizationPath" }
+                unit: { $ref: "#/components/schemas/OrganizationUnitInput" }
+      responses:
+        "200":
+          description: Updated organization register entry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationRegisterUnit" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/organization/people:
+    get:
+      tags: [BIANCA]
+      summary: Search for organization unit owners
+      description: Needs `masterdata.organization.manage`. Returns up to 20 active directory users.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, description: Part of a name, schema: { type: string } }
+      responses:
+        "200":
+          description: Directory users matching the search.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/OrganizationOwner" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/masterdata/organization/export.xlsx:
+    get:
+      tags: [BIANCA]
+      summary: Download the organization register
+      description: Needs `masterdata.access` or `masterdata.organization.manage`.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Excel workbook with Directorate, Sub Directorate and Group sheets.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/admin/bianca-config/versions:
     get:
       tags: [BIANCA]
@@ -8819,6 +8940,44 @@ components:
 
 
   schemas:
+    OrganizationPath:
+      type: object
+      required: [directorate]
+      properties:
+        directorate: { type: string, minLength: 1, maxLength: 255 }
+        sub_directorate: { type: string, maxLength: 255, default: "" }
+        org_group: { type: string, maxLength: 255, default: "" }
+    OrganizationUnitInput:
+      allOf:
+        - { $ref: "#/components/schemas/OrganizationPath" }
+        - type: object
+          properties:
+            code: { type: string, maxLength: 64, nullable: true }
+            description: { type: string, maxLength: 2000, nullable: true }
+            owner_id: { type: integer, minimum: 1, nullable: true }
+            is_active: { type: boolean, default: true }
+    OrganizationRegisterUnit:
+      allOf:
+        - { $ref: "#/components/schemas/OrganizationPath" }
+        - type: object
+          properties:
+            id: { type: integer, nullable: true }
+            level: { type: string, enum: [directorate, sub_directorate, org_group] }
+            code: { type: string, nullable: true }
+            description: { type: string, nullable: true }
+            owner: { $ref: "#/components/schemas/OrganizationOwner" }
+            source: { type: string, enum: [hr, bia] }
+            current_hr: { type: boolean }
+            is_active: { type: boolean }
+            available: { type: boolean }
+    OrganizationOwner:
+      type: object
+      nullable: true
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        email: { type: string, nullable: true }
+
     BiancaConfigLists:
       type: object
       description: Choice metadata keyed by list name. ID is stable per code within a list. Value equals code; these choices are stored as strings. Workbook Yes/No IDs are 1/0. Omit derived ID/value on new or changed codes.
