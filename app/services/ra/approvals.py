@@ -2,7 +2,7 @@
 (four-eyes), and the emails that keep them moving.
 
 - A new building (or branch), a building's deactivation and a declared disaster wait for a
-  user with `ra.location.approve` other than who asked (BCM admin may decide their own).
+  user with `sites.approve` other than who asked (BCM admin may decide their own).
 - When one starts waiting, every approver but the requester is emailed at once.
 - `flask ra run-reminders` (every 30 minutes) then reminds the approvers:
   - a building after `reminder_after_days` working days, then every `reminder_every_days`, and

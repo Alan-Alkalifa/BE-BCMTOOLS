@@ -369,14 +369,15 @@ def test_generate_annual_reviews_from_renewals(ra):
         "Not a final RA.",
     ]
     draft = ra.get(f"{ASSESSMENTS}/{result['created'][0]['id']}").json
-    # Nina generated it: she is its assessor and LIC, Dede its LICOM; the ratings came along.
+    # Nina generated it: she is its assessor and LIC, Dede its LICOM. An annual review starts
+    # unrated: the earlier cycle's ratings don't come along.
     assert (draft["created_by"], draft["lic_name"], draft["lic_phone"]) == (
         NINA["name"], NINA["name"], "0815-5555-6666"
     )  # fmt: skip
     assert (draft["reason"], draft["status"]) == ("annual_review", "draft")
     assert (draft["licom_user"]["id"], draft["licom_phone"]) == (dede, "0817-7777-8888")
     assert draft["renewal_of"]["id"] == griya_final["id"]
-    assert len(draft["ratings"]) == 33
+    assert draft["ratings"] == []
     assert (
         db.session.scalars(db.select(AuditEvent).filter_by(event="ra.renewal_generated"))
         .one()

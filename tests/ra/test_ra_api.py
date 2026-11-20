@@ -53,7 +53,7 @@ def create(client, location_id=None, **fields):
 
 
 def final_ra(client, location_id: int, period_year=2024, due="2027-01-01") -> dict:
-    """A final RA of the location from an earlier period, still in force (renewal not due):
+    """A final RA of the location from an earlier period, still current (renewal not due):
     what an Annual review or a Structural change follows, as in SCCA. Made as it was then: a New
     building can't be dated in an earlier year today."""
     from app.services.ra import assessments as ra_assessments
@@ -222,7 +222,7 @@ def test_create_validation(ra):
     assert again.status_code == 422
     assert "period_year" in again.json["details"]
 
-    # A Structural change follows a final RA in force (as SCCA's System change).
+    # A Structural change follows a current final RA (as SCCA's System change).
     row = db.session.get(RaAssessment, first["id"])
     row.status, row.due_date = "approved", date(2027, 1, 1)
     db.session.commit()

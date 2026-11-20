@@ -110,7 +110,7 @@ LOCATION_APPROVAL_STATUSES = ("pending", "approved", "rejected")
 LOCATION_APPROVAL_ACTIONS = ("register", "deactivate")
 CRISIS_ACTIONS = ("declared", "updated", "note", "closed", "reopened")
 CRISIS_MAX_RADIUS_M = 200_000
-# Every hazard is a disaster or an incident (RaHazardType, Administration > RA configuration >
+# Every hazard is a disaster or an incident (RaHazardType, Administration > Sites configuration >
 # Disaster or incident): each has its own menu (Monitoring, Manage, Approval). A hazard without a
 # row is a disaster when it is in DISASTER_CATEGORY (Natural disasters, H01-H09), else an incident.
 CRISIS_TYPES = ("disaster", "incident")

@@ -41,6 +41,8 @@ from .crisis import (
     PlaybookIn,
     PlaybookStepIn,
     RejectIn,
+    WaqiSettingsIn,
+    WeatherSettingsIn,
 )
 from .imports import ImportAssessment, ImportLocation, ImportOptions
 from .location import (
@@ -76,6 +78,8 @@ __all__ = [
     "AirQualitySettingsIn",
     "DibiSettingsIn",
     "OutbreakSettingsIn",
+    "WaqiSettingsIn",
+    "WeatherSettingsIn",
     "CrisisCloseIn",
     "CrisisCreate",
     "HazardTypesIn",

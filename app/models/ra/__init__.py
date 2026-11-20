@@ -14,6 +14,7 @@ from .assessment import (
     RaAssessment,
     RaAttachment,
     RaDiagram,
+    RaMigrationRun,
     RaNotice,
     RaRating,
     RaSettings,
@@ -75,6 +76,7 @@ from .constants import (
     TEAM_SIGNER_MODES,
 )
 from .crisis import (
+    RaAirDaily,
     RaAirQuality,
     RaCrisisEvent,
     RaCrisisUpdate,
@@ -84,6 +86,7 @@ from .crisis import (
     RaPastDisaster,
     RaPlaybook,
     RaPlaybookStep,
+    RaWeatherWarning,
 )
 from .location import (
     RaCallTreeEntry,
@@ -100,6 +103,7 @@ __all__ = [
     "RENEWAL_STATUSES",
     "SCOPED_REASONS",
     "RaAccessRule",
+    "RaAirDaily",
     "RaAirQuality",
     "ALTERNATE_COUNT",
     "CALL_TREE_FIELDS",
@@ -155,6 +159,7 @@ __all__ = [
     "RaLocation",
     "RaLocationCounter",
     "RaDiagram",
+    "RaMigrationRun",
     "RaMitigationExample",
     "RaNotice",
     "RaOccupantUnit",
@@ -168,6 +173,7 @@ __all__ = [
     "RaSignoff",
     "RaSignoffEvent",
     "RaStepSigner",
+    "RaWeatherWarning",
     "SIGNOFF_ACTIONS",
     "REPORT_BOXES",
     "SIGNER_MODES",

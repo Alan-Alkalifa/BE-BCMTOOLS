@@ -70,6 +70,13 @@ class RaAssessment(db.Model):
     # final approval: an approved RA's PDF and Excel show it, not today's profile. Cleared when
     # the RA goes back to draft. JSON without DEFAULT (MySQL).
     profile_snapshot: Mapped[dict | None] = mapped_column(JSON)
+    # Brought in from a signed workbook by Administration > RA migration (as SCCA's): when, by
+    # which run, and the day its last signer signed on paper (a final one).
+    migrated_at: Mapped[datetime | None] = mapped_column(DateTime)
+    migration_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ra_migration_runs.id", ondelete="SET NULL"), index=True
+    )
+    approved_outside_on: Mapped[date | None] = mapped_column(Date)
     # The latest return to draft, shown until the assessment is submitted again.
     returned_at: Mapped[datetime | None] = mapped_column(DateTime)
     returned_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
@@ -132,6 +139,10 @@ class RaRating(db.Model):
     residual_reputation: Mapped[int | None] = mapped_column(SmallInteger)
     residual_infrastructure: Mapped[int | None] = mapped_column(SmallInteger)
     action_plan: Mapped[str | None] = mapped_column(Text)
+    # The years the assessor reviewed the hazard's past occurrences over (DIBI, WHO, OpenAQ on
+    # the hazard page), from and to, both included. Empty: the last RaSettings.dibi_years years.
+    review_from_year: Mapped[int | None] = mapped_column(SmallInteger)
+    review_to_year: Mapped[int | None] = mapped_column(SmallInteger)
     # No longer asked for or shown (2 Nov 2026); kept so earlier values are not lost.
     cim_ref_no: Mapped[str | None] = mapped_column(String(64))
 
@@ -269,16 +280,15 @@ class RaSettings(db.Model):
     # BCM is told after M hours, at any hour (buildings follow the sign-off rules above).
     incident_reminder_hours: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     incident_escalate_hours: Mapped[int] = mapped_column(Integer, default=4, server_default="4")
-    # BMKG earthquakes (services/ra/bmkg.py, RA configuration > Earthquakes): kept from this
+    # BMKG earthquakes (services/ra/bmkg.py, Sites configuration > Earthquakes): kept from this
     # magnitude, or when felt; BCM is emailed when a building or branch is within the radius.
     bmkg_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     bmkg_min_magnitude: Mapped[Decimal] = mapped_column(
         Numeric(3, 1), default=Decimal("5.0"), server_default="5.0"
     )
-    bmkg_alert_radius_km: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
     bmkg_polled_at: Mapped[datetime | None] = mapped_column(DateTime)
     bmkg_poll_error: Mapped[str | None] = mapped_column(Text)
-    # Past disasters from BNPB's DIBI (services/ra/dibi.py, RA configuration > Past disasters):
+    # Past disasters from BNPB's DIBI (services/ra/dibi.py, Sites configuration > Past disasters):
     # read every N days, the last N years, and which DIBI category counts for which hazard.
     dibi_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     dibi_every_days: Mapped[int] = mapped_column(Integer, default=7, server_default="7")
@@ -303,6 +313,19 @@ class RaSettings(db.Model):
     openaq_every_days: Mapped[int] = mapped_column(Integer, default=7, server_default="7")
     openaq_tried_at: Mapped[datetime | None] = mapped_column(DateTime)
     openaq_error: Mapped[str | None] = mapped_column(Text)
+    # BMKG's weather early warnings (services/ra/weather.py): read every 10 minutes with the
+    # earthquake poll, kept as history, counted for one hazard (H06, Cuaca ekstrem).
+    weather_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    weather_hazard: Mapped[str] = mapped_column(String(8), default="H06", server_default="H06")
+    weather_polled_at: Mapped[datetime | None] = mapped_column(DateTime)
+    weather_tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    weather_poll_error: Mapped[str | None] = mapped_column(Text)
+    # WAQI's air quality stations (services/ra/waqi.py), read live and never stored: a building
+    # within waqi_radius_km of a station whose AQI is waqi_threshold or more is affected.
+    waqi_radius_km: Mapped[Decimal] = mapped_column(
+        Numeric(5, 1), default=Decimal("5.0"), server_default="5.0"
+    )
+    waqi_threshold: Mapped[int] = mapped_column(Integer, default=101, server_default="101")
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
@@ -337,3 +360,25 @@ class RaDiagram(db.Model):
     )
 
     updated_by = relationship("User")
+
+
+class RaMigrationRun(db.Model):
+    """One run of Administration > RA migration: who, when, and what happened to each workbook
+    (`result`: imported / skipped / failed rows). `undone_at`: the run was reversed."""
+
+    __tablename__ = "ra_migration_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    imported: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    skipped: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    failed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    result: Mapped[list | None] = mapped_column(JSON)
+    # False while workbooks are still being added.
+    finished: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime)
+    undone_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+    created_by = relationship("User", foreign_keys=[created_by_id])
+    undone_by = relationship("User", foreign_keys=[undone_by_id])
