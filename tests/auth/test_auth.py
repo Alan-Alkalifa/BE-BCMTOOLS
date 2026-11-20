@@ -198,6 +198,7 @@ def test_menu_follows_permissions(app, client):
     ]
     assert [child["route"] for child in tree[2]["children"]] == [
         "/bianca/manage",
+        "/bianca/approval",
     ]
     assert [child["route"] for child in tree[3]["children"]] == [
         "/ra/monitoring",

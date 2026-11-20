@@ -16,6 +16,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     Numeric,
     SmallInteger,
     String,
@@ -23,7 +24,8 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects import mysql
+from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
 
 from ...extensions import db
 
@@ -76,6 +78,8 @@ class BiancaAssessment(db.Model):
     bcm_coordinator: Mapped[str | None] = mapped_column(String(255))
     bcm_coordinator_nik: Mapped[str | None] = mapped_column(String(64))
     bcm_coordinator_phone: Mapped[str | None] = mapped_column(String(64))
+    # Only when the number above no longer works (not in the workbook: web form only).
+    bcm_coordinator_phone_2: Mapped[str | None] = mapped_column(String(64))
     bcm_coordinator_email: Mapped[str | None] = mapped_column(String(255))
     bcm_alternate: Mapped[str | None] = mapped_column(String(255))
     bcm_alternate_nik: Mapped[str | None] = mapped_column(String(64))
@@ -134,6 +138,11 @@ class BiancaAssessment(db.Model):
     )
     signoffs: Mapped[list["BiancaSignoff"]] = relationship(
         order_by="BiancaSignoff.id", cascade="all, delete-orphan"
+    )
+    attachments: Mapped[list["BiancaAttachment"]] = relationship(
+        back_populates="assessment",
+        cascade="all, delete-orphan",
+        order_by="BiancaAttachment.id",
     )
     events: Mapped[list["BiancaApprovalEvent"]] = relationship(
         order_by="BiancaApprovalEvent.id", cascade="all, delete-orphan"
@@ -307,3 +316,27 @@ class BiancaApprovalEvent(db.Model):
     actor = relationship("User", foreign_keys=[actor_id])
     from_user = relationship("User", foreign_keys=[from_user_id])
     to_user = relationship("User", foreign_keys=[to_user_id])
+
+
+class BiancaAttachment(db.Model):
+    """A file kept with a BIA: today the Group's organisation structure (RA Questionnaire)."""
+
+    __tablename__ = "bianca_attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("bianca_assessments.id", ondelete="CASCADE"), index=True
+    )
+    purpose: Mapped[str] = mapped_column(String(32))
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = deferred(
+        mapped_column(LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql"), nullable=False)
+    )
+    uploaded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    assessment = relationship("BiancaAssessment", back_populates="attachments")
+    uploaded_by = relationship("User")

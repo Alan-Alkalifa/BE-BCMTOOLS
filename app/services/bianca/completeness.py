@@ -178,6 +178,8 @@ def problems(bia) -> list[str]:
 def warnings(bia) -> list[str]:
     cfg = config.load(bia)
     found: list[str] = []
+    if bia.id and not any(row.purpose == "org_structure" for row in bia.attachments):
+        found.append("RA Questionnaire > The Group's organisation structure isn't attached yet.")
     for number, fn in enumerate(bia.functions, 1):
         where = f"Function {number} ({fn.name})"
         if calc.mtd_within_suggested(fn.expected_mtd, fn.suggested_mtd, cfg) is False:

@@ -366,16 +366,11 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     data["personnel_counts"] = staff_counts(bia)
     data["personnel_notes"] = bia.personnel_notes or {"staff_others": bia.staff_others_note}
     data["signoff_users"] = bia.signoff_users or {}
-    data["signoffs"] = [
-        {
-            "role": s.role,
-            "name": s.name,
-            "user_id": s.user_id,
-            "status": s.status,
-            "decided_at": s.decided_at.isoformat() + "Z" if s.decided_at else None,
-        }
-        for s in bia.signoffs
-    ]
+    from . import approval, attachments
+
+    data["org_structure"] = attachments.attachment_dict(bia, attachments.org_structure(bia))
+    data["signoffs"] = approval.signoff_rows(bia)
+    data["can_decide"] = approval.can_decide(bia, user)
     data["main_location"] = _location(bia.main_location)
     for role in PEOPLE:
         person = bia.coordinator_user if role == "bcm_coordinator" else bia.alternate_user
