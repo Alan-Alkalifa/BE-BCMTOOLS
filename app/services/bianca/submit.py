@@ -28,7 +28,7 @@ def assignments(bia: BiancaAssessment, cfg=None) -> tuple[dict, list[str]]:
         if not user_id:
             if step["required"]:
                 problems.append(f"Choose the signer for {step['title']}.")
-        elif problem := config.signer_problem(user_id):
+        elif problem := config.signer_problem(user_id, step.get("bcm_role")):
             problems.append(f"{step['title']}: {problem}")
         selected[step["code"]] = user_id
     return selected, problems

@@ -77,6 +77,64 @@ tags:
     description: Users, roles and permissions, menus, email settings and the audit log. Each needs its `admin.*` permission.
 
 paths:
+  /api/masterdata/bcm-roles:
+    get:
+      tags: [BIANCA]
+      summary: List operational appointments and their directory profiles
+      description: Needs masterdata.bcm_roles.view or masterdata.bcm_roles.manage.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ name: role, in: query, schema: { type: string, enum: [bcm_head, bcm_admin, bcm_coordinator] } }]
+      responses:
+        "200": { description: Assignment list including inactive appointments. }
+    post:
+      tags: [BIANCA]
+      summary: Add an operational assignment to an existing user
+      description: Needs masterdata.bcm_roles.manage. Does not grant permissions.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BcmAssignmentIn" }
+      responses:
+        "201": { description: Saved assignment. }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/masterdata/bcm-roles/{assignment_id}:
+    put:
+      tags: [BIANCA]
+      summary: Edit or deactivate an operational assignment
+      description: Needs masterdata.bcm_roles.manage. Submitted sign-offs retain their assignees.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: assignment_id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BcmAssignmentIn" }
+      responses:
+        "200": { description: Updated assignment. }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/masterdata/bcm-roles/people:
+    get:
+      tags: [BIANCA]
+      summary: Search active directory users for an appointment
+      security: [{ sessionCookie: [] }]
+      parameters: [{ name: q, in: query, schema: { type: string } }]
+      responses:
+        "200": { description: Matching active users. Requires masterdata.bcm_roles.manage. }
+  /api/bianca/bcm-roles/{role}/candidates:
+    get:
+      tags: [BIANCA]
+      summary: Search eligible signers with an active mapping and BIA access
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: role, in: path, required: true, schema: { type: string, enum: [bcm_head, bcm_admin, bcm_coordinator] } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Matching eligible signers. }
   /api/masterdata/organization:
     get:
       tags: [BIANCA]
@@ -9220,8 +9278,17 @@ components:
               title: { type: string }
               required: { type: boolean }
               signer_mode: { type: string, enum: [creator, chosen, default, fixed] }
+              bcm_role: { type: string, nullable: true, enum: [bcm_head, bcm_admin, bcm_coordinator, null], description: Optional operational role filter for non-creator steps. }
               user_id: { type: integer, nullable: true }
         guides: { type: object, additionalProperties: { type: string, maxLength: 20000 } }
+    BcmAssignmentIn:
+      type: object
+      required: [role, user_id]
+      properties:
+        role: { type: string, enum: [bcm_head, bcm_admin, bcm_coordinator] }
+        user_id: { type: integer, minimum: 1 }
+        description: { type: string, maxLength: 500, nullable: true }
+        is_active: { type: boolean, default: true }
     SealedEnvelope:
       type: object
       description: |

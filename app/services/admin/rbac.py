@@ -76,6 +76,8 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         " need RA edit rights)",
     ),
     "masterdata.organization.manage": ("masterdata", "Add units to the organization structure"),
+    "masterdata.bcm_roles.view": ("masterdata", "View operational BCM role assignments"),
+    "masterdata.bcm_roles.manage": ("masterdata", "Manage operational BCM role assignments"),
     "masterdata.access": (
         "masterdata",
         "See Administration > Master data, the page that lists the masters (each master keeps"
@@ -583,6 +585,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "masterdata.access",
     ),
     (
+        "masterdata.bcm_roles",
+        "Mapping BCM Roles",
+        "i-lucide-users",
+        "/masterdata/bcm-roles",
+        "admin.masterdata",
+        25,
+        "masterdata.bcm_roles.view",
+    ),
+    (
         "masterdata.structure",
         "Organization structure",
         "i-lucide-network",
@@ -820,6 +831,7 @@ SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
     # Task Management spans every module: any module's access opens it.
     "admin": {
         "masterdata.access": ("masterdata.organization.manage",),
+        "masterdata.bcm_roles.view": ("masterdata.bcm_roles.manage",),
         "scca.application.view": ("scca.application.manage",),
     },
     "tasks": {"scca.access": ("ra.access", "ra_branch.access")},

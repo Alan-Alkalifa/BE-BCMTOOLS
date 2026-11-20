@@ -7,6 +7,7 @@ from typing import Annotated, Literal, get_args
 from pydantic import Field, TypeAdapter, model_validator
 
 from ...models.bianca import constants as c
+from ...models.bianca.bcm_role import BcmRole
 from ...services.bianca.reference import item_identity, supplementary_payload
 from ..common import Name, Schema, text
 
@@ -76,6 +77,7 @@ class StepIn(Schema):
     title: Name
     required: bool = True
     signer_mode: Literal["creator", "chosen", "default", "fixed"]
+    bcm_role: BcmRole | None = None
     user_id: int | None = Field(default=None, gt=0)
 
 
@@ -260,6 +262,8 @@ class ConfigPayload(Schema):
             raise ValueError("Sign-off step codes must be unique.")
         if steps[0].code != "bcm_coordinator" or steps[0].signer_mode != "creator":
             raise ValueError("The coordinator prepares/submits and must be the first step.")
+        if steps[0].bcm_role is not None:
+            raise ValueError("The creator step cannot restrict approvers by BCM role.")
         if not steps[0].required or any(s.signer_mode == "creator" for s in steps[1:]):
             raise ValueError("Only the first, required coordinator step uses the creator.")
         if not steps[-1].required:
