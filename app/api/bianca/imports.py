@@ -43,6 +43,8 @@ def bianca_import_template():
             raise ValidationFailed(
                 {"org_group": "Pick the Directorate, Sub Directorate and Group from the list."}
             )
+        if (problem := assessments.own_group_problem(args, current_user())) is not None:
+            raise ValidationFailed({"org_group": problem})
         org = template.OrgUnit(*args)
     elif bia is not None:
         org = bia

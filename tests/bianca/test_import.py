@@ -108,12 +108,23 @@ def upload(client, wb, url="/api/bianca/imports", name="whatever.xlsx"):
     return client.post(url, data={"file": (buffer, name)}, content_type=MIME)
 
 
+def attach_org_structure(client, bia_id):
+    """Submit needs the Group's organisation structure, attached on the web."""
+    url = f"/api/bianca/assessments/{bia_id}/org-structure"
+    response = client.post(url, data={"file": (io.BytesIO(b"%PDF-1.4 org"), "org.pdf")})
+    assert response.status_code == 200, response.json
+
+
 def test_a_complete_template_makes_a_draft_whatever_the_file_is_called(client_a):
     response = upload(client_a, fill(template(client_a)), name="my copy (3).xlsx")
     assert response.status_code == 201, response.json["problems"]
     body = response.json
     assert body["status"] == "draft" and body["input_method"] == "excel"
-    assert body["problems"] == [] and body["import_result"]["can_import"] is True
+    assert body["import_result"]["can_import"] is True
+    # All but the organisation structure, attached on the web (Submit needs it).
+    assert body["problems"] == [
+        "RA Questionnaire > The Group's organisation structure is required."
+    ]
     assert (body["org_group"], body["main_location"]["code"]) == ("Group A", "HO-0001")
     assert body["total_staff"] == 15 and body["loss_totals"][0] == 1_000_000
     assert body["staff_others_note"] == "Contractors"
@@ -154,6 +165,7 @@ def test_a_file_that_is_not_the_template_is_refused(client_a):
 
 def test_a_template_for_a_picked_group_makes_a_bia_of_that_group(client_a):
     make_user(RINA, directorate="Dir B", sub_directorate="Sub B", org_group="Group B")
+    sign_in(client_a, ALAN, roles=("bcm_admin",))  # only a BCM Admin picks another Group
     response = client_a.get(
         "/api/bianca/imports/template",
         query_string={"directorate": "Dir B", "sub_directorate": "Sub B", "org_group": "Group B"},
@@ -178,10 +190,16 @@ def test_a_template_for_a_group_not_in_the_list_is_refused(client_a):
 def test_a_template_of_another_group_cannot_replace_a_draft(client_a):
     make_user(RINA, directorate="Dir B", sub_directorate="Sub B", org_group="Group B")
     draft = client_a.post("/api/bianca/assessments", json={}).json
+    sign_in(client_a, ALAN, roles=("bcm_admin",))
     other = client_a.get(
         "/api/bianca/imports/template",
         query_string={"directorate": "Dir B", "sub_directorate": "Sub B", "org_group": "Group B"},
     )
+    sign_in(client_a, ALAN)
+    # A BCM User can't make a BIA of another Group from it either.
+    made = upload(client_a, fill(openpyxl.load_workbook(io.BytesIO(other.data))))
+    assert made.status_code == 422
+    assert any("your own Group" in p["message"] for p in made.json["problems"])
     url = f"/api/bianca/assessments/{draft['id']}/import"
     for path in (url, url + "/preview"):
         wb = fill(openpyxl.load_workbook(io.BytesIO(other.data)))
@@ -270,6 +288,10 @@ def test_submit_sends_a_complete_bia_to_approval(client_a):
             "signoff_users": {role: signer.id for role in c.APPROVER_ROLES},
         },
     )
+    response = client_a.post(f"/api/bianca/assessments/{bia['id']}/submit")
+    assert response.status_code == 422  # the organisation structure isn't attached yet
+    assert "organisation structure" in response.json["details"]["bia"]
+    attach_org_structure(client_a, bia["id"])
     response = client_a.post(f"/api/bianca/assessments/{bia['id']}/submit")
     assert response.status_code == 200, response.json
     assert (response.json["status"], response.json["pending_role"]) == ("in_approval", "group_head")

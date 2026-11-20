@@ -866,6 +866,7 @@ def generate_renewals(source_ids: list[int], actor: User) -> dict:
             bcm_alternate=src.bcm_alternate,
             bcm_alternate_nik=src.bcm_alternate_nik,
             bcm_alternate_phone=src.bcm_alternate_phone,
+            bcm_alternate_phone_2=src.bcm_alternate_phone_2,
             bcm_alternate_email=src.bcm_alternate_email,
             ra_considers_bc=src.ra_considers_bc,
             ra_tools=src.ra_tools,

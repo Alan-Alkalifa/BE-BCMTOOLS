@@ -108,6 +108,47 @@ def next_ref_no(on: date) -> str:
 
 
 ORG_FIELDS = ("directorate", "sub_directorate", "org_group")
+
+
+def picks_any_group(user: User | None) -> bool:
+    """Whether `user` may make a BIA for any Group: holders of `bianca.view_all` (BCM Admin,
+    BCM Management, the Administrator). Everyone else makes the BIA of their own Group, as their
+    profile has it, and can't change it."""
+    from ..admin import rbac
+
+    return user is not None and VIEW_ALL in rbac.permission_codes(user)
+
+
+def own_group_problem(org: tuple, user: User | None) -> str | None:
+    """Why `user` can't use the Group `org` (None when it may)."""
+    if picks_any_group(user):
+        return None
+    if user is None or not user.org_group:
+        return "Your profile has no Group yet. Ask the administrator to set it to make a BIA."
+    own = (user.directorate, user.sub_directorate, user.org_group)
+    if tuple(value or None for value in org) != tuple(value or None for value in own):
+        return (
+            f"A BIA is made for your own Group ({user.org_group}); only a BCM Admin can pick"
+            " another Group."
+        )
+    return None
+
+
+def _check_org(data: AssessmentIn, current: tuple, user: User | None) -> None:
+    """A user who doesn't pick any Group keeps the BIA on their own Group."""
+    sent = data.model_fields_set
+    if not any(name in sent for name in ORG_FIELDS):
+        return
+    wanted = tuple(
+        getattr(data, name) if name in sent else value
+        for name, value in zip(ORG_FIELDS, current, strict=True)
+    )
+    if tuple(v or None for v in wanted) == tuple(v or None for v in current) and all(current):
+        return  # unchanged
+    if (problem := own_group_problem(wanted, user)) is not None:
+        raise ValidationFailed({"org_group": problem})
+
+
 # The two people of the Sign Off Page, picked from the user directory (`<role>_id`).
 PEOPLE = {"bcm_coordinator": "BCM Coordinator", "bcm_alternate": "Alternate BCM Coordinator"}
 
@@ -116,9 +157,11 @@ def create(
     data: AssessmentIn, user: User, input_method: str = "web", configuration=None
 ) -> BiancaAssessment:
     if not any(name in data.model_fields_set for name in ORG_FIELDS) and not user.org_group:
+        problem = own_group_problem((None, None, None), user)
         raise ValidationFailed(
-            {"org_group": "Pick the Directorate, Sub Directorate and Group of the BIA."}
+            {"org_group": problem or "Pick the Directorate, Sub Directorate and Group of the BIA."}
         )
+    _check_org(data, (None, None, None), user)
     bia = BiancaAssessment(
         config_version_id=configuration.version_id if configuration else config.seed().id,
         ref_no=next_ref_no(date.today()),
@@ -137,6 +180,7 @@ def create(
 
 
 def update(bia: BiancaAssessment, data: AssessmentIn, user: User) -> BiancaAssessment:
+    _check_org(data, tuple(getattr(bia, name) for name in ORG_FIELDS), user)
     apply(bia, data)
     bia.updated_by_id = user.id
     db.session.flush()
@@ -173,6 +217,10 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
                 if all(org)
                 else "Pick the Directorate, Sub Directorate and Group."
             )
+    if bia.bcm_coordinator_id is not None and bia.bcm_coordinator_id == bia.bcm_alternate_id:
+        errors["bcm_alternate_id"] = (
+            "The Alternate BCM Coordinator must be another person than the BCM Coordinator."
+        )
     for role, label in PEOPLE.items():
         user_id = getattr(bia, f"{role}_id")
         if user_id is None:
@@ -204,7 +252,9 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
 
 def copy_person(bia: BiancaAssessment, role: str, person: User) -> None:
     """The picked user's name, NIK, phone and email onto the BIA. What the directory has
-    replaces whatever was sent (the form shows it read-only); what it lacks stays as typed."""
+    replaces whatever was sent (the form shows these read-only, so they come from the directory);
+    what it lacks stays as it was (an Excel upload's value). A phone the directory lacks, or one
+    no longer active, goes in the additional phone: the one box the form leaves open."""
     found = lookups.person_dict(person)
     for suffix, key in (("", "name"), ("_nik", "nik"), ("_phone", "phone"), ("_email", "email")):
         if found[key]:

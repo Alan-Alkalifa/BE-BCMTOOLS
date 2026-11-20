@@ -12,7 +12,15 @@ from ...extensions import db
 from ...models import BiancaAssessment
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn, DecisionIn
-from ...services.bianca import approval, assessments, attachments, config, lookups, submit
+from ...services.bianca import (
+    approval,
+    assessments,
+    attachments,
+    config,
+    export,
+    lookups,
+    submit,
+)
 from ...services.bianca import calculator as calc
 from .. import api_bp
 
@@ -164,6 +172,31 @@ def bianca_remove_org_structure(bia_id: int):
     return jsonify(_detail(bia))
 
 
+# --- Export to the BIA workbook -------------------------------------------------------------
+
+
+@api_bp.get("/bianca/assessments/<int:bia_id>/export")
+@require_permission("bianca.access")
+def bianca_export(bia_id: int):
+    """The BIA written into the BIA workbook (Template BIA Ver 2.4): all its functions, or those
+    numbered in `functions` (1-based, comma separated)."""
+    bia = _get(bia_id)
+    raw = request.args.get("functions", "").strip()
+    try:
+        numbers = [int(part) for part in raw.split(",") if part.strip()] if raw else None
+    except ValueError:
+        raise ValidationFailed({"functions": "Give the function numbers, e.g. 1,3."}) from None
+    functions = export.pick_functions(bia, numbers)
+    data = export.build_export(bia, numbers)
+    return send_file(
+        BytesIO(data),
+        mimetype=export.MIME_TYPE,
+        as_attachment=True,
+        download_name=export.export_filename(bia, functions),
+        max_age=0,
+    )
+
+
 # --- Approval -------------------------------------------------------------------------------
 
 
@@ -253,8 +286,23 @@ def bianca_calculate():
                     ),
                 }
             )
+        # Part 2b: why each upstream / downstream needs a justification (none: it doesn't).
+        dependencies = [
+            {
+                side: calc.dependency_needs_justification(
+                    fn.planned_capacity,
+                    fn.expected_mtd,
+                    getattr(row, f"{side}_capacity"),
+                    getattr(row, f"{side}_mtd"),
+                    cfg,
+                )
+                for side in ("up", "down")
+            }
+            for row in fn.dependencies
+        ]
         out_functions.append(
             {
+                "dependencies": dependencies,
                 "category": calc.category_for(fn.expected_mtd, cfg),
                 "within_suggested_mtd": calc.mtd_within_suggested(
                     fn.expected_mtd, fn.suggested_mtd, cfg
@@ -303,6 +351,8 @@ def bianca_lookups():
             "sub_directorate": current_user().sub_directorate,
             "org_group": current_user().org_group,
         },
+        # Only these users pick the Group of a BIA; the others' BIA is their own Group's.
+        can_pick_group=assessments.picks_any_group(current_user()),
     )
 
 

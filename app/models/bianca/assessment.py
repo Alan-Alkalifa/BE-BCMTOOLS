@@ -84,6 +84,7 @@ class BiancaAssessment(db.Model):
     bcm_alternate: Mapped[str | None] = mapped_column(String(255))
     bcm_alternate_nik: Mapped[str | None] = mapped_column(String(64))
     bcm_alternate_phone: Mapped[str | None] = mapped_column(String(64))
+    bcm_alternate_phone_2: Mapped[str | None] = mapped_column(String(64))  # as the coordinator's
     bcm_alternate_email: Mapped[str | None] = mapped_column(String(255))
 
     # Risk assessment questions of the Sign Off Page.
@@ -265,6 +266,9 @@ class BiancaDependency(db.Model):
     down_sla: Mapped[str | None] = mapped_column(String(64))
     down_outsourced: Mapped[str | None] = mapped_column(String(3))
     down_material: Mapped[str | None] = mapped_column(String(3))
+    # Why a lower capacity or a longer MTD than the function's is accepted (Part 2b note *).
+    up_justification: Mapped[str | None] = mapped_column(Text)
+    down_justification: Mapped[str | None] = mapped_column(Text)
 
 
 class BiancaSignoff(db.Model):

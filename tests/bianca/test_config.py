@@ -465,7 +465,7 @@ def test_seed_command_preserves_existing_payload(admin, app):
 
 
 def test_configured_signers_and_order_are_snapshotted_at_submit(admin):
-    from tests.bianca.test_import import fill, upload
+    from tests.bianca.test_import import attach_org_structure, fill, upload
 
     client, _ = admin
     signer = make_user(RINA, directorate="Other", sub_directorate="Other", org_group="Other")
@@ -494,6 +494,7 @@ def test_configured_signers_and_order_are_snapshotted_at_submit(admin):
     bia = upload(client, fill(wb)).json
     assert bia["config_version_id"] == published["id"]
     assert bia["approval_problems"] == []
+    attach_org_structure(client, bia["id"])
     submitted = client.post(f"/api/bianca/assessments/{bia['id']}/submit").json
     assert submitted["pending_role"] == "head_of"
     assert all(s["user_id"] == signer.id for s in submitted["signoffs"][1:])

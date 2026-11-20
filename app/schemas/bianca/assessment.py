@@ -73,6 +73,9 @@ class DependencyIn(Schema):
     down_sla: Medium | None = None
     down_outsourced: YesNo | None = None
     down_material: YesNo | None = None
+    # Asked when the capacity is lower or the MTD longer than the function's.
+    up_justification: Long | None = None
+    down_justification: Long | None = None
 
 
 class FunctionIn(Schema):
@@ -154,6 +157,7 @@ class AssessmentIn(Schema):
     bcm_alternate: Name | None = None
     bcm_alternate_nik: Medium | None = None
     bcm_alternate_phone: Medium | None = None
+    bcm_alternate_phone_2: Medium | None = None
     bcm_alternate_email: Medium | None = None
     ra_considers_bc: bool | None = None
     ra_tools: Long | None = None

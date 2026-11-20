@@ -436,8 +436,14 @@ def _build(data: bytes, user: User, bia: BiancaAssessment | None):
         for field_name, message in error.details.items():
             reading.error(f"{field_name}: {message}")
         return None, reading
-    for message in completeness.problems(bia):
+    for message in completeness.problems(bia, files=False):
         reading.error(message)
+    if completeness.ORG_STRUCTURE_MISSING in completeness.problems(bia):
+        reading.problems.append(
+            Problem(
+                "warning", "Attach the Group's organisation structure on the web before Submit."
+            )
+        )
     for message in completeness.warnings(bia):
         reading.problems.append(Problem("warning", message))
     return bia, reading

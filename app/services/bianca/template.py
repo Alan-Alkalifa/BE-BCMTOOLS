@@ -25,6 +25,7 @@ from __future__ import annotations
 import io
 import re
 import zipfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import cache
 from typing import NamedTuple, Protocol
@@ -92,9 +93,13 @@ def fits_workbook(cfg: config.Configuration) -> bool:
     )
 
 
-def build_template(org: Org, cfg: config.Configuration | None = None) -> bytes:
+def build_template(
+    org: Org,
+    cfg: config.Configuration | None = None,
+    fill: Callable[[XlsxPackage], None] | None = None,
+) -> bytes:
     """The workbook for `org`, with the lists of `cfg` (the active BIA configuration when
-    left out)."""
+    left out). `fill` writes a BIA into it (export.py); without it, the template is blank."""
     cfg = cfg or config.load()
     if not fits_workbook(cfg):
         return template_compact.build_template(org, cfg)  # type: ignore[arg-type]
@@ -103,6 +108,8 @@ def build_template(org: Org, cfg: config.Configuration | None = None) -> bytes:
     _resize_lists(package, ends)
     _sign(package, org)
     package.sheet(L.RA).set(L.RA_COMPLETED_CELL, None)  # the sample answered "Yes"
+    if fill is not None:
+        fill(package)
     package.set_properties(title=f"BIA {org.org_group or ''}".strip(), author="BIANCA - BCM Tools")
     return _finish(package.to_bytes(), org, cfg)
 
