@@ -151,6 +151,7 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
     """Copy what was sent onto the BIA. Fields left out are kept; `functions`, when sent,
     replaces the whole list."""
     sent = data.model_fields_set
+    saved_org = tuple(getattr(bia, name) for name in ORG_FIELDS)
     cfg = config.load(bia)
     if data.config_version_id is not None and data.config_version_id != cfg.version_id:
         from werkzeug.exceptions import Conflict
@@ -167,7 +168,7 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
         setattr(bia, name, clean_text(value) if isinstance(value, str) else value)
     if any(name in sent for name in ORG_FIELDS):
         org = tuple(getattr(bia, name) for name in ORG_FIELDS)
-        if not lookups.org_exists(*org):
+        if (bia.id is None or saved_org != org) and not lookups.org_exists(*org):
             errors["org_group"] = (
                 "Pick the Directorate, Sub Directorate and Group from the list."
                 if all(org)
@@ -189,10 +190,17 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
         counts = dict(bia.personnel_counts or {})
         counts.update({name: getattr(bia, name) for name in c.STAFF_GRADES if name in sent})
         bia.personnel_counts = counts
-    for field, label in (("main_location_id", "Main location"), ("alt_location_id", "Alternate")):
+    for prefix, label in (("main", "Main location"), ("alt", "Alternate location")):
+        field, floor = f"{prefix}_location_id", f"{prefix}_floor"
+        mode = getattr(bia, f"{prefix}_location_mode")
         value = getattr(bia, field)
-        if value is not None and lookups.location_by_id(value) is None:
-            errors[field] = f"{label} location doesn't exist."
+        if mode == "work_from_home":
+            setattr(bia, field, None)
+            setattr(bia, floor, None)
+        elif mode == "hyspace" and value is None:
+            setattr(bia, floor, None)
+        elif value is not None and lookups.location_by_id(value) is None:
+            errors[field] = f"{label} doesn't exist."
     if errors:
         raise ValidationFailed(errors)
     if "functions" in sent and data.functions is not None:

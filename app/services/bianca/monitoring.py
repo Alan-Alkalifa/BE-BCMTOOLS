@@ -155,8 +155,16 @@ def _renewal_bucket(days_left: int | None) -> str | None:
 
 
 def _location_building(bia: BiancaAssessment, which: str) -> str:
-    loc = bia.main_location if which == "main" else bia.alt_location
-    floor = bia.main_floor if which == "main" else bia.alt_floor
+    loc = getattr(bia, f"{which}_location")
+    floor = getattr(bia, f"{which}_floor")
+    mode = getattr(bia, f"{which}_location_mode")
+    if mode:
+        label = config.load(bia).OFFICE_LOCATION_LABELS[mode]
+        if mode == "work_from_home":
+            return label
+        if not loc:
+            return f"{label} (site not specified)"
+        return f"{label}: {loc.name} ({floor})" if floor else f"{label}: {loc.name}"
     if not loc:
         return floor or "—"
     return f"{loc.name} ({floor})" if floor else loc.name
@@ -866,8 +874,10 @@ def generate_renewals(source_ids: list[int], actor: User) -> dict:
             org_group=src.org_group,
             group_description=src.group_description,
             main_location_id=src.main_location_id,
+            main_location_mode=src.main_location_mode,
             main_floor=src.main_floor,
             alt_location_id=src.alt_location_id,
+            alt_location_mode=src.alt_location_mode,
             alt_floor=src.alt_floor,
             recovery_strategy=src.recovery_strategy,
             bcm_coordinator=actor.display_name or src.bcm_coordinator,

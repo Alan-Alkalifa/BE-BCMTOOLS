@@ -16,10 +16,6 @@ HEADER_REQUIRED = {
     "sub_directorate": "Sub Directorate",
     "org_group": "Group",
     "group_description": "Group description",
-    "main_location_id": "Main location",
-    "main_floor": "Main location floor",
-    "alt_location_id": "Alternate location",
-    "alt_floor": "Alternate location floor",
     "recovery_strategy": "Recovery strategy",
     "bcm_coordinator": "BCM Coordinator name",
     "bcm_coordinator_nik": "BCM Coordinator NIK",
@@ -82,6 +78,12 @@ def problems(bia) -> list[str]:
     for field, label in HEADER_REQUIRED.items():
         if _blank(getattr(bia, field)):
             found.append(f"Sign Off / RA Questionnaire > {label} is required.")
+    for side, label in (("main", "Main location"), ("alt", "Alternate location")):
+        if getattr(bia, f"{side}_location_mode") is None:
+            if getattr(bia, f"{side}_location_id") is None:
+                found.append(f"Sign Off / RA Questionnaire > {label} is required.")
+            if _blank(getattr(bia, f"{side}_floor")):
+                found.append(f"Sign Off / RA Questionnaire > {label} floor is required.")
     if bia.ra_considers_bc is False and bia.ra_controls_included is False:
         if _blank(bia.ra_justification):
             found.append("Sign Off Page > Risk assessment justification is required.")

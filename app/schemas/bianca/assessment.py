@@ -8,7 +8,7 @@ check (services/bianca/completeness.py), made when it is submitted or uploaded.
 
 import math
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
 
@@ -138,8 +138,10 @@ class AssessmentIn(Schema):
     signoff_users: dict[str, int | None] | None = None
     group_description: Long | None = None
     main_location_id: int | None = None
+    main_location_mode: Literal["work_from_home", "hyspace"] | None = None
     main_floor: Name | None = None
     alt_location_id: int | None = None
+    alt_location_mode: Literal["work_from_home", "hyspace"] | None = None
     alt_floor: Name | None = None
     recovery_strategy: Long | None = None
     # Picked from the user directory (/bianca/people); the user's name, NIK, phone and email

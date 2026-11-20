@@ -77,6 +77,65 @@ def extra_grade(payload):
     return payload
 
 
+def test_expected_mtd_master_projects_contexts_and_keeps_existing_version(admin):
+    client, _ = admin
+    previous = client.post("/api/bianca/assessments", json=GROUP).json
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    payload["mtd_options"] = [
+        {
+            "code": "IT2",
+            "label": "Two hours",
+            "value": "2 hours",
+            "category": "Business Critical",
+            "use_non_it": False,
+        },
+        {"code": "NA", "label": "Not applicable", "value": "NA", "use_it": False},
+        {
+            "code": "SLA",
+            "label": "According to SLA",
+            "value": "SLA",
+            "use_it": False,
+            "active": False,
+        },
+    ]
+    saved = save(client, version, payload)
+    assert saved.status_code == 200, saved.json
+    publish(client, saved.json)
+    active = client.get("/api/bianca/lookups").json
+    assert active["expected_mtd"] == [{"value": "2 hours", "category": "Business Critical"}]
+    assert active["dependency_mtd"] == ["NA"]
+    assert active["list_items"]["dependency_mtd"][0]["label"] == "Not applicable"
+    old = client.get("/api/bianca/lookups", query_string={"assessment_id": previous["id"]}).json
+    assert "SLA" in old["dependency_mtd"] and len(old["expected_mtd"]) > 1
+    exported = client.get("/api/bianca/imports/template", query_string=GROUP)
+    mtd = openpyxl.load_workbook(io.BytesIO(exported.data))["MST_MTD Time"]
+    assert mtd["D4"].value == "2 hours" and mtd["D5"].value is None
+    assert mtd["E4"].value == "NA" and mtd["E5"].value is None
+
+
+def test_suggested_mtd_is_mapped_by_horizon_not_option_position(admin):
+    client, _ = admin
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    payload["suggested_mtd"].reverse()
+    payload["suggested_mtd_by_period"] = {"Day 2": "1 week"}
+    saved = save(client, version, payload)
+    assert saved.status_code == 200, saved.json
+    publish(client, saved.json)
+    for loss, expected in [
+        ([0, 4_000_000_001], "1 day"),
+        ([0, 0, 4_000_000_001], "1 week"),
+        ([0, 4_000_000_000], "4 weeks"),
+    ]:
+        calculated = client.post(
+            "/api/bianca/calculate",
+            json={"functions": [{"name": "Payments", "loss": loss + [0] * (8 - len(loss))}]},
+        )
+        assert calculated.status_code == 200, calculated.json
+        assert calculated.json["functions"][0]["recommended_suggested_mtd"] == expected
+
+
 @pytest.mark.parametrize("compact", [False, True])
 def test_download_uses_published_impact_and_recovery_parameters(admin, compact):
     client, _ = admin
@@ -87,6 +146,7 @@ def test_download_uses_published_impact_and_recovery_parameters(admin, compact):
     payload["score_alert"] = 2
     payload["percentages"].append("65%")
     payload["expected_support_capacity"] = ["65%"]
+    payload["office_location_labels"]["work_from_home"] = "Remote work"
     if compact:
         payload["max_functions"] -= 1
     response = save(client, version, payload)
@@ -100,9 +160,20 @@ def test_download_uses_published_impact_and_recovery_parameters(admin, compact):
     assert guidance["BIA configuration"] == published["code"]
     assert float(guidance["Financial loss alert (IDR)"]) == 123_000_000
     assert int(guidance["Impact score alert"]) == 2
+    assert "Remote work" in guidance["Office location types"]
 
     if compact:
         lists = workbook[layout.LISTS]
+        assert [lists["E2"].value, lists["E3"].value] == ["Remote work", "Hyspace"]
+        sign = workbook[layout.SIGN]
+        sign.cell(layout.sign_row("main_location_id"), 4, "Remote work")
+        sign.cell(layout.sign_row("alt_location_id"), 4, "Hyspace")
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        read = imports.read_workbook(buffer.getvalue())
+        assert not read.errors
+        assert read.payload["main_location_mode"] == "work_from_home"
+        assert read.payload["alt_location_mode"] == "hyspace"
         mtd_col = layout.LISTS_FIXED["suggested_mtd"]
         recovery_col = layout.LISTS_FIXED["expected_support_capacity"]
         impact = workbook[layout.P1]
@@ -117,12 +188,13 @@ def test_download_uses_published_impact_and_recovery_parameters(admin, compact):
             for rule in workbook[layout.P3].data_validations.dataValidation
         )
     else:
+        assert workbook[workbook_layout.OFFICES]["C4"].value == "Remote work"
         impact = workbook[workbook_layout.P1]
         assert workbook[workbook_layout.MTD_TIME]["C12"].value == "5 weeks"
         assert workbook["MST_Generic Value"]["H4"].value == "65%"
         assert workbook["MST_Generic Value"]["H5"].value is None
         assert any(
-            rule.formula1 == 'INDIRECT("\'MST_MTD Time\'!$C$4:$C$12")'
+            rule.formula1 == "INDIRECT(\"'MST_MTD Time'!$C$4:$C$12\")"
             for rule in impact.data_validations.dataValidation
         )
         recovery = XlsxPackage(response.data).sheet(workbook_layout.P3).root

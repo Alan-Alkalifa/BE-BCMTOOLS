@@ -53,10 +53,12 @@ class BiancaAssessment(db.Model):
         ForeignKey("ra_locations.id", ondelete="RESTRICT"), index=True
     )
     main_floor: Mapped[str | None] = mapped_column(String(64))
+    main_location_mode: Mapped[str | None] = mapped_column(String(16))
     alt_location_id: Mapped[int | None] = mapped_column(
         ForeignKey("ra_locations.id", ondelete="RESTRICT"), index=True
     )
     alt_floor: Mapped[str | None] = mapped_column(String(64))
+    alt_location_mode: Mapped[str | None] = mapped_column(String(16))
     recovery_strategy: Mapped[str | None] = mapped_column(Text)
 
     # The BCM Coordinator and Alternate, picked from the user directory: their name, NIK, phone

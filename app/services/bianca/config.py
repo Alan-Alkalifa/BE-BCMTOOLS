@@ -47,6 +47,19 @@ def list_items(payload: dict) -> dict:
     stored = payload.get("list_items", {})
     rows = {}
     for key in LIST_KEYS:
+        if key == "dependency_mtd" and payload.get("mtd_options") is not None:
+            rows[key] = [
+                {
+                    "code": row["value"],
+                    "label": row["label"],
+                    "text": row["description"],
+                    "active": row["active"],
+                    **item_identity(key, row["value"]),
+                }
+                for row in payload["mtd_options"]
+                if row["use_non_it"]
+            ]
+            continue
         source = stored.get(key)
         if source is None:
             source = [default_list_item(code) for code in payload[key]]
@@ -309,9 +322,10 @@ def start(actor: User) -> BiancaConfigVersion:
 def update(version_id: int, data, actor: User) -> BiancaConfigVersion:
     row = editable(version_id, data.revision)
     payload = data.payload.model_dump()
-    payload["list_items"] = updated_list_items(
-        row.payload, payload, data.model_dump(include={"list_items"})["list_items"]
-    )
+    changes = data.model_dump(include={"list_items"})["list_items"]
+    if payload.get("mtd_options") is not None:
+        changes.pop("dependency_mtd", None)
+    payload["list_items"] = updated_list_items(row.payload, payload, changes)
     # Categories belong to this version; existing BIAs retain their published configuration.
     for step in payload["signoff_steps"]:
         if step["user_id"] and (problem := signer_problem(step["user_id"])):

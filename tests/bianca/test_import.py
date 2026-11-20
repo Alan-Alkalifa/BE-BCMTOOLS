@@ -125,6 +125,33 @@ def test_a_complete_template_makes_a_draft_whatever_the_file_is_called(client_a)
     assert any("negative" in w for w in legacy["daat_warnings"])
 
 
+@pytest.mark.parametrize("hyspace_site", [None, "Menara (HO-0002)"])
+def test_import_keeps_special_locations_without_requiring_floors(client_a, hyspace_site):
+    wb = fill(template(client_a))
+    sign = wb[L.SIGN]
+    sign["G12"], sign["G13"] = "Work From Home", None
+    sign["G17"] = f"Hyspace: {hyspace_site}" if hyspace_site else "Hyspace"
+    sign["G18"] = None
+    response = upload(client_a, wb)
+    assert response.status_code == 201, response.json
+    result = response.json
+    assert not result["problems"]
+    assert result["main_location_mode"] == "work_from_home" and result["main_location"] is None
+    assert result["alt_location_mode"] == "hyspace"
+    assert (result["alt_location"] or {}).get("code") == ("HO-0002" if hyspace_site else None)
+
+
+def test_work_from_home_discards_old_building_and_floor_on_web(client_a):
+    draft = upload(client_a, fill(template(client_a))).json
+    endpoint = f"/api/bianca/assessments/{draft['id']}"
+    response = client_a.put(endpoint, json={"main_location_mode": "work_from_home"})
+    assert response.status_code == 200, response.json
+    assert response.json["main_location"] is None and response.json["main_floor"] is None
+    assert not response.json["problems"]
+    back = client_a.put(endpoint, json={"main_location_mode": None})
+    assert any("Main location floor is required" in issue for issue in back.json["problems"])
+
+
 def test_an_empty_cell_stops_the_upload_and_says_what(client_a):
     wb = fill(template(client_a))
     wb[L.SIGN]["G23"] = None

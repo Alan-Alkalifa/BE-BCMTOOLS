@@ -207,6 +207,7 @@ def bianca_calculate():
         out_functions.append(
             {
                 "category": calc.category_for(fn.expected_mtd, cfg),
+                "recommended_suggested_mtd": calc.suggested_for_impact(fn, cfg),
                 "within_suggested_mtd": calc.mtd_within_suggested(
                     fn.expected_mtd, fn.suggested_mtd, cfg
                 ),

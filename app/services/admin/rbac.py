@@ -658,7 +658,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "masterdata.capacity",
         "Planned capacity",
         "i-lucide-chart-pie",
-        "/admin/bianca-config?tab=lists&list=percentages",
+        "/admin/bianca-config?tab=lists&list=capacity",
         "admin.masterdata",
         120,
         "bianca.config.view",

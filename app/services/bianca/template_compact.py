@@ -26,7 +26,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from ...models import User
-from . import config, lookups
+from . import config, location_choices, lookups
 from . import layout_compact as L
 from .layout_compact import for_config
 from .reference import workbook_guidance
@@ -97,7 +97,7 @@ def _number_rule(ws, cells: str, kind: str = "whole") -> None:
 def build_template(user: User, cfg=None) -> bytes:
     cfg = cfg or config.load()
     apps = lookups.applications(limit=5000)
-    places = lookups.locations(limit=5000)
+    places = location_choices.office_rows(lookups.locations(limit=5000), cfg)
     book = Workbook()
     book.remove(book.active)
     sheets = {name: book.create_sheet(name) for name in L.NEEDED_SHEETS}
@@ -149,8 +149,8 @@ def _lists(ws, apps, places, c) -> dict[str, int]:
         ws.cell(i, 3, row.rpo or "")
     ws.cell(2, 1, L.SYSTEM_NA)
     ws.cell(3, 1, L.SYSTEM_OTHERS)
-    for i, row in enumerate(places, 2):
-        ws.cell(i, 5, lookups.location_dict(row)["label"])
+    for i, (label, _) in enumerate(places, 2):
+        ws.cell(i, 5, label).data_type = "s"
     values = {
         "yes_no": c.YES_NO,
         "suggested_mtd": c.SUGGESTED_MTD,
