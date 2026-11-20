@@ -494,7 +494,11 @@ def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
         open_row = row["open"]
         if st in ("approved", "final") and not row["approved"]:
             return False
+        if st == "valid" and not (row["approved"] and row.get("bucket") != "overdue"):
+            return False
         if st == "none" and row["approved"] is not None:
+            return False
+        if st == "not_started" and (row["approved"] is not None or open_row is not None):
             return False
         if st in ("in_signoff", "in_approval") and (
             not open_row or open_row["status"] != "in_signoff"
@@ -859,7 +863,7 @@ def _rollup_rows(rows: list[dict], bottlenecks_by_gid: dict[int, list[dict]]) ->
         "returned": [],
         "stuck": [],
         "due_soon": [],
-        "no_final": [],
+        "not_started": [],
     }
 
     categories: list[str | None] = []
@@ -888,10 +892,9 @@ def _rollup_rows(rows: list[dict], bottlenecks_by_gid: dict[int, list[dict]]) ->
                 status_counts["approved"] += 1
         elif op is not None:
             status_counts["no_final"] += 1
-            alert_groups["no_final"].append(gname)
         else:
             status_counts["not_started"] += 1
-            alert_groups["no_final"].append(gname)
+            alert_groups["not_started"].append(gname)
 
         if op is not None:
             open_counts["total"] += 1
@@ -934,7 +937,7 @@ def _rollup_rows(rows: list[dict], bottlenecks_by_gid: dict[int, list[dict]]) ->
         ("returned", "error"),
         ("stuck", "error"),
         ("due_soon", "warning"),
-        ("no_final", "neutral"),
+        ("not_started", "neutral"),
     )
     alert_items = [
         {
@@ -951,7 +954,7 @@ def _rollup_rows(rows: list[dict], bottlenecks_by_gid: dict[int, list[dict]]) ->
 
     if alert_counts["overdue"] or alert_counts["returned"] or alert_counts["stuck"]:
         severity = "error"
-    elif alert_counts["due_soon"] or alert_counts["no_final"]:
+    elif alert_counts["due_soon"]:
         severity = "warning"
     else:
         severity = "ok"
@@ -1000,7 +1003,7 @@ def _directorate_sort_key(item: dict, sort: str) -> tuple:
         -ac["returned"],
         -ac["stuck"],
         -ac["due_soon"],
-        -ac["no_final"],
+        -ac["not_started"],
         is_unassigned,
         name.lower(),
     )
@@ -1016,13 +1019,13 @@ def _group_urgency_key(row: dict, bottlenecks_by_gid: dict[int, list[dict]]) -> 
     is_returned = 1 if _is_returned_open(op) else 0
     is_stuck = 1 if any(b.get("level") == "escalated" for b in g_bots) else 0
     is_due_soon = 1 if (app and bucket == "due_30") else 0
-    is_no_final = 1 if app is None else 0
+    is_not_started = 1 if (app is None and op is None) else 0
     return (
         -is_overdue,
         -is_returned,
         -is_stuck,
         -is_due_soon,
-        -is_no_final,
+        -is_not_started,
         row["group"]["name"].lower(),
     )
 
@@ -1032,7 +1035,7 @@ def _build_needs_action(
 ) -> list[dict]:
     """Build prioritized actionable items across a Directorate for the Needs Action panel."""
     items: list[dict] = []
-    priority_order = {"overdue": 0, "returned": 1, "stuck": 2, "due_soon": 3, "no_final": 4}
+    priority_order = {"overdue": 0, "returned": 1, "stuck": 2, "due_soon": 3, "not_started": 4}
 
     for r in rows:
         g = r["group"]
@@ -1143,29 +1146,24 @@ def _build_needs_action(
                     }
                 )
 
-        if app is None:
-            summary = (
-                f"No final BIA yet ({op.get('ref_no') or 'draft'} in progress)"
-                if op
-                else "No BIA submitted yet"
-            )
+        if app is None and op is None:
             items.append(
                 {
-                    "kind": "no_final",
+                    "kind": "not_started",
                     "severity": "neutral",
                     "group_id": gid,
                     "group_name": g["name"],
                     "sub_directorate": sub_name,
-                    "bia_id": op["id"] if op else None,
-                    "ref_no": op.get("ref_no") if op else None,
+                    "bia_id": None,
+                    "ref_no": None,
                     "approved_id": None,
-                    "open_id": op["id"] if op else None,
-                    "open_ref_no": op.get("ref_no") if op else None,
+                    "open_id": None,
+                    "open_ref_no": None,
                     "can_generate": False,
                     "can_remind_renewal": False,
                     "can_remind_approval": False,
                     "days": None,
-                    "summary": summary,
+                    "summary": "No BIA submitted yet",
                 }
             )
 
@@ -1227,6 +1225,20 @@ def directorates(
     out["total_directorates"] = all_dir_count
     out["total_groups"] = sum(d["group_count"] for d in filtered_items)
     out["attention_directorates"] = attention_dir_count
+    overall = _rollup_rows(rows, bots)
+    out["summary"] = {
+        "total_groups": overall["group_count"],
+        "valid_final": overall["coverage"]["valid_final"],
+        "overdue": overall["alert_counts"]["overdue"],
+        "returned": overall["alert_counts"]["returned"],
+        "stuck": overall["alert_counts"]["stuck"],
+        "due_soon": overall["alert_counts"]["due_soon"],
+        "not_started": overall["alert_counts"]["not_started"],
+        "as_of": local_today().isoformat(),
+    }
+    out["escalation_days"] = int(
+        bianca_settings.get().get("escalate_after_days", ESCALATION_DAYS)
+    )
     return out
 
 
@@ -1350,6 +1362,9 @@ def directorate_detail(
         "needs_action": _build_needs_action(dir_rows, dir_bots),
         "sub_directorates": sub_items,
         "directorates": switcher_list,
+        "escalation_days": int(
+            bianca_settings.get().get("escalate_after_days", ESCALATION_DAYS)
+        ),
     }
 
 
