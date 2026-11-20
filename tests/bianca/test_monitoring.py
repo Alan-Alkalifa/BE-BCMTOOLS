@@ -531,6 +531,7 @@ def test_monitoring_detail_exposes_triggers_mtd_check_and_guides(client, monitor
     assert "peak_loss" in body["loss_totals"]
     assert "peak_period" in body["loss_totals"]
     assert "events" in body
+    assert "org_structure" in body
     assert "peak_loss" in fn
     assert "alt_site_strategy_code" in fn
     if fn["it_dependencies"]:

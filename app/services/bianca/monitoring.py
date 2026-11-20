@@ -30,7 +30,7 @@ from ...models.bianca import constants as c
 from ..admin import rbac
 from ..sanitize import append_safe
 from ..scca.workdays import local_today, now_utc, working_days_between
-from . import assessments, config
+from . import assessments, attachments, config
 from . import calculator as calc
 from . import settings as bianca_settings
 from .reference import ATTESTATION
@@ -2021,6 +2021,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         "functions": fn_items,
         "signoffs": signoffs,
         "events": events,
+        "org_structure": attachments.attachment_dict(bia, attachments.org_structure(bia)),
     }
 
 
