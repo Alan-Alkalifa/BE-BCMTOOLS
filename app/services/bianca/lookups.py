@@ -62,7 +62,7 @@ def location_dict(row: RaLocation) -> dict:
         "kind": row.kind,
         "city": row.city,
         "province": row.province,
-        "address": row.address,
+        "address": row.address,  # the Sign Off Page's "Alamat Lengkap"
     }
 
 

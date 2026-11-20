@@ -54,6 +54,8 @@ def test_build_hierarchy_without_hr_users(client):
     assert lookups.org_exists("New", "Area", "Team")
 
     sign_in(client, RINA)
+    assert client.post("/api/bianca/assessments", json=path).status_code == 422
+    sign_in(client, ALAN, roles=("administrator",))
     response = client.post("/api/bianca/assessments", json=path)
     assert response.status_code == 201, response.json
     assert response.json["status"] == "draft"

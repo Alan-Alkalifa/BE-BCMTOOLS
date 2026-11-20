@@ -7,7 +7,8 @@ application and office-location masters are NOT here: they come from the databas
 """
 
 # The workbook has room for 30 business functions (rows 10-69 of Part 1, two rows each).
-MAX_FUNCTIONS = 30
+MAX_FUNCTIONS = 30  # the rows of the Excel template
+MAX_FUNCTIONS_WEB = 500  # the web form: no practical limit
 # Part 2a gives each function four IT-application rows, Part 2b four dependency rows.
 IT_SLOTS = 4
 DEPENDENCY_SLOTS = 4

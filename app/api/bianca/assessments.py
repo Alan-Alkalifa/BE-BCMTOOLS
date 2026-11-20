@@ -1,15 +1,26 @@
 """BIANCA Manage: the list, and create / read / edit / delete of a BIA draft, plus the
 masters the form picks from (application systems and office locations, from the database)."""
 
-from flask import abort, jsonify, request
+from io import BytesIO
+
+from flask import abort, jsonify, request, send_file
 from werkzeug.exceptions import Conflict
 
 from ...auth import current_permissions, current_user, require_permission
+from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaAssessment
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn, DecisionIn
-from ...services.bianca import approval, assessments, config, lookups, submit
+from ...services.bianca import (
+    approval,
+    assessments,
+    attachments,
+    config,
+    export,
+    lookups,
+    submit,
+)
 from ...services.bianca import calculator as calc
 from .. import api_bp
 
@@ -115,6 +126,77 @@ def bianca_submit_assessment(bia_id: int):
     return jsonify(_detail(bia))
 
 
+# --- RA Questionnaire: the Group's organisation structure ---------------------------------
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/org-structure")
+@require_permission("bianca.access")
+def bianca_upload_org_structure(bia_id: int):
+    """Attach the Group's current organisation structure to a draft (replaces the one it had)."""
+    bia = _get(bia_id, edit=True)
+    upload = request.files.get("file")
+    data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
+    if len(data) > attachments.MAX_BYTES:
+        raise ValidationFailed({"file": "Use a file of 10 MB or less."})
+    attachments.store_org_structure(bia, current_user(), upload.filename if upload else None, data)
+    db.session.commit()
+    return jsonify(_detail(bia))
+
+
+@api_bp.get("/bianca/assessments/<int:bia_id>/org-structure")
+@require_permission("bianca.access")
+def bianca_org_structure(bia_id: int):
+    """Download the organisation structure attached to a BIA."""
+    bia = _get(bia_id)
+    row = attachments.org_structure(bia)
+    if row is None:
+        abort(404)
+    response = send_file(
+        BytesIO(row.data),
+        mimetype=row.content_type,
+        as_attachment=True,
+        download_name=row.filename,
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@api_bp.delete("/bianca/assessments/<int:bia_id>/org-structure")
+@require_permission("bianca.access")
+def bianca_remove_org_structure(bia_id: int):
+    """Remove the organisation structure from a draft."""
+    bia = _get(bia_id, edit=True)
+    attachments.remove_org_structure(bia, current_user())
+    db.session.commit()
+    return jsonify(_detail(bia))
+
+
+# --- Export to the BIA workbook -------------------------------------------------------------
+
+
+@api_bp.get("/bianca/assessments/<int:bia_id>/export")
+@require_permission("bianca.access")
+def bianca_export(bia_id: int):
+    """The BIA written into the BIA workbook (Template BIA Ver 2.4): all its functions, or those
+    numbered in `functions` (1-based, comma separated)."""
+    bia = _get(bia_id)
+    raw = request.args.get("functions", "").strip()
+    try:
+        numbers = [int(part) for part in raw.split(",") if part.strip()] if raw else None
+    except ValueError:
+        raise ValidationFailed({"functions": "Give the function numbers, e.g. 1,3."}) from None
+    functions = export.pick_functions(bia, numbers)
+    data = export.build_export(bia, numbers)
+    return send_file(
+        BytesIO(data),
+        mimetype=export.MIME_TYPE,
+        as_attachment=True,
+        download_name=export.export_filename(bia, functions),
+        max_age=0,
+    )
+
+
 # --- Approval -------------------------------------------------------------------------------
 
 
@@ -204,8 +286,23 @@ def bianca_calculate():
                     ),
                 }
             )
+        # Part 2b: why each upstream / downstream needs a justification (none: it doesn't).
+        dependencies = [
+            {
+                side: calc.dependency_needs_justification(
+                    fn.planned_capacity,
+                    fn.expected_mtd,
+                    getattr(row, f"{side}_capacity"),
+                    getattr(row, f"{side}_mtd"),
+                    cfg,
+                )
+                for side in ("up", "down")
+            }
+            for row in fn.dependencies
+        ]
         out_functions.append(
             {
+                "dependencies": dependencies,
                 "category": calc.category_for(fn.expected_mtd, cfg),
                 "recommended_suggested_mtd": calc.suggested_for_impact(fn, cfg),
                 "within_suggested_mtd": calc.mtd_within_suggested(
@@ -255,6 +352,8 @@ def bianca_lookups():
             "sub_directorate": current_user().sub_directorate,
             "org_group": current_user().org_group,
         },
+        # Only these users pick the Group of a BIA; the others' BIA is their own Group's.
+        can_pick_group=assessments.picks_any_group(current_user()),
     )
 
 

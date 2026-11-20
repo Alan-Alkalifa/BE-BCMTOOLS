@@ -18,7 +18,7 @@ from ...extensions import db
 from ...models import BiancaAssessment, User
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn
-from . import assessments, config, lookups, submit
+from . import assessments, attachments, config, lookups, submit
 
 DEMO_MARK = "[DEMO] "
 FUNCTIONS = (
@@ -212,6 +212,10 @@ def _signers(owner: User) -> dict[str, int]:
     return {step["code"]: people[i % len(people)] for i, step in enumerate(steps)}
 
 
+# A tiny placeholder for the demo BIAs' organisation structure.
+DEMO_ORG_PDF = b"%PDF-1.4\n% BIANCA demo organisation structure\n"
+
+
 def seed(owner: User, count: int = 10) -> list[BiancaAssessment]:
     """Make `count` demo BIAs owned by `owner` (their Group), from the database masters."""
     config.seed()  # the BIA configuration (its first version, if there is none yet)
@@ -235,6 +239,11 @@ def seed(owner: User, count: int = 10) -> list[BiancaAssessment]:
             owner,
             input_method="excel" if index % 3 == 2 else "web",
         )
+        if kind != "incomplete":
+            # Submit needs the Group's organisation structure: a placeholder file.
+            attachments.store_org_structure(
+                bia, owner, "demo-organisation-structure.pdf", DEMO_ORG_PDF
+            )
         if kind == "submitted":
             submit.submit(bia, owner)
         made.append(bia)

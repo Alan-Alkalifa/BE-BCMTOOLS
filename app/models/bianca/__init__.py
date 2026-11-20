@@ -3,6 +3,7 @@
 from .assessment import (
     BiancaApprovalEvent,
     BiancaAssessment,
+    BiancaAttachment,
     BiancaDependency,
     BiancaFunction,
     BiancaItDependency,
@@ -15,6 +16,7 @@ __all__ = [
     "BiancaConfigVersion",
     "BiancaApprovalEvent",
     "BiancaAssessment",
+    "BiancaAttachment",
     "BiancaDependency",
     "BiancaFunction",
     "BiancaItDependency",

@@ -164,9 +164,9 @@ def validate_content(data, cfg: Configuration) -> None:
         "alt_site_strategy": cfg.ALT_SITE_STRATEGIES,
         "frequency": cfg.FREQUENCIES,
     }
+    # No limit on the number of functions in the web form: `max_functions` is how many the
+    # Excel template has rows for.
     functions = data.functions or []
-    if len(functions) > cfg.MAX_FUNCTIONS:
-        errors["functions"] = f"At most {cfg.MAX_FUNCTIONS} functions are allowed."
     for i, fn in enumerate(functions):
         prefix = f"functions.{i}"
         for field, allowed in choices.items():

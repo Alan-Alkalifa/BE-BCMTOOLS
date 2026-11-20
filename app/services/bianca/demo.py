@@ -23,7 +23,10 @@ from ...schemas.bianca.assessment import AssessmentIn
 from ..auth import users as user_service
 from ..scca.demo import _sub_working
 from ..scca.workdays import now_utc
-from . import assessments, config
+from . import assessments, attachments, config
+
+# A tiny placeholder for the demo BIAs' organisation structure.
+DEMO_ORG_PDF = b"%PDF-1.4\n% BIANCA demo organisation structure\n"
 
 DEMO_PREFIX = "DEMO BIA:"
 STATES = (
@@ -427,6 +430,8 @@ def seed_all_groups(fallback_owner: str | None = None) -> dict:
         )
         payload = _build_payload(g_name, seq, rep, coord_email or "", cfg, locs, apps)
         bia = assessments.create(payload, rep, configuration=cfg)
+        # Submit needs the Group's organisation structure: a placeholder file.
+        attachments.store_org_structure(bia, rep, "demo-organisation-structure.pdf", DEMO_ORG_PDF)
         kind, age_days = STATES[seq % len(STATES)]
         _apply_state(bia, kind, age_days, rep, cfg, now)
         db.session.flush()
