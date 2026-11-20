@@ -1940,6 +1940,15 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 }
                 for row in (cfg.payload.get("expected_mtd") or [])
             ],
+            "alternate_site_by_category": {
+                category: [
+                    _list_label(labels, "alt_site_strategies", s, s)
+                    for s in strategies
+                ]
+                for category, strategies in (
+                    getattr(cfg, "ALTERNATE_SITE_BY_CATEGORY", None) or {}
+                ).items()
+            },
         },
         "guides": {
             "attestation": ATTESTATION,
