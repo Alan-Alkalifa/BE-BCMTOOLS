@@ -147,7 +147,7 @@ def validate_content(data, cfg: Configuration) -> None:
         "suggested_mtd": cfg.SUGGESTED_MTD,
         "expected_mtd": cfg.EXPECTED_MTD,
         "planned_capacity": cfg.PERCENTAGES,
-        "recovery_level": cfg.PERCENTAGES,
+        "recovery_level": cfg.EXPECTED_SUPPORT_CAPACITY,
         "alt_site_strategy": cfg.ALT_SITE_STRATEGIES,
         "frequency": cfg.FREQUENCIES,
     }

@@ -1,6 +1,8 @@
 """Reference-only additions from BIA_terisi.xlsx; never rewrite published JSON."""
 
+import json
 from copy import deepcopy
+from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 from ...models.bianca import constants as c
@@ -8,6 +10,15 @@ from ...models.bianca import constants as c
 
 def supplementary_payload(payload: dict) -> dict:
     result = deepcopy(payload)
+    defaults = {
+        "Business Critical": ["Dedicated BCP Site", "Split Operations for BAU Activities"],
+        "Important": ["Reciprocal BCP Site"],
+        "Others": ["Work from Home/ Place with Internet/ Office Network Connection"],
+    }
+    result.setdefault("alternate_site_by_category", {
+        category: [s for s in choices if s in result.get("alt_site_strategies", [])]
+        for category, choices in defaults.items()
+    })
     capacities = result.get("upstream_capacity", [])
     for key in ("generic_values", "downstream_capacity", "expected_support_capacity"):
         result.setdefault(key, list(capacities))
@@ -112,6 +123,7 @@ def reference_list_items(payload: dict) -> dict:
 
 
 REFERENCE_GUIDES = {
+    **json.loads(Path(__file__).with_name("field_notes.json").read_text(encoding="utf-8")),
     "expected_mtd": "Select an Expected MTD equal to or shorter than the Suggested MTD, "
     "based on business and regulatory requirements. MTD includes time to declare BCP/DRP "
     "activation and time to recover the business function.",
@@ -166,3 +178,18 @@ ATTESTATION = "\n\n".join(
         ),
     ]
 )
+
+
+def workbook_guidance(cfg) -> list[list]:
+    """The saved version's guidance, including the impact matrices shown on the web."""
+    rows = [["BIA configuration", cfg.code],
+            ["Financial loss alert (IDR)", cfg.LOSS_ALERT_IDR],
+            ["Impact score alert", cfg.SCORE_ALERT]]
+    rows.extend([key.replace("_", " ").capitalize(), value] for key, value in cfg.GUIDES.items())
+    rows.extend([category + " alternate sites", ", ".join(strategies)]
+                for category, strategies in cfg.ALTERNATE_SITE_BY_CATEGORY.items())
+    rows.extend([band["label"], band["description"]] for band in cfg.FINANCIAL_BANDS)
+    for impact in cfg.IMPACT_MATRIX:
+        rows.append([f"Regulatory impact {impact['score']}", impact["regulatory"]])
+        rows.append([f"Customer impact {impact['score']}", impact["customer"]])
+    return rows

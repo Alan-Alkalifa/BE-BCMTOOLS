@@ -29,6 +29,7 @@ from ...models import User
 from . import config, lookups
 from . import layout_compact as L
 from .layout_compact import for_config
+from .reference import workbook_guidance
 
 MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 RED = "B0170F"
@@ -70,15 +71,14 @@ def _range(column: str, count: int) -> str:
     return f"{L.LISTS}!${column}$2:${column}${count + 1}"
 
 
-def _validation(ws, formula: str, cells: str, *, prompt: str | None = None) -> None:
-    rule = DataValidation(type="list", formula1=f"={formula}", allow_blank=True)
+def _validation(ws, source: str, cells: str, *, allow_custom: bool = False) -> None:
+    # A list on another sheet must be referenced indirectly in standard Excel validation.
+    rule = DataValidation(type="list", formula1=f'INDIRECT("{source}")', allow_blank=True)
     rule.error, rule.errorTitle, rule.showErrorMessage = (
         "Pick a value from the list.",
         "Value",
-        True,
+        not allow_custom,
     )
-    if prompt:
-        rule.prompt, rule.showInputMessage = prompt, True
     ws.add_data_validation(rule)
     rule.add(cells)
 
@@ -112,6 +112,15 @@ def build_template(user: User, cfg=None) -> bytes:
     _one_row(sheets[L.P3], "Part 3 - Recovery strategies", L.P3_FIELDS, sizes, cfg)
     _one_row(sheets[L.P4], "Part 4 - Critical timings", L.P4_FIELDS, sizes, cfg)
     _meta(sheets[L.META], user, cfg)
+    guidance = book.create_sheet("BIA Configuration")
+    guidance.column_dimensions["A"].width = 34
+    guidance.column_dimensions["B"].width = 100
+    for row, (label, value) in enumerate(workbook_guidance(cfg), 1):
+        guidance.cell(row, 1, label)
+        cell = guidance.cell(row, 2, value)
+        if isinstance(value, str):
+            cell.data_type = "s"
+        cell.alignment = WRAP
 
     for name in (L.CATEGORY, L.LISTS, L.META):
         sheets[name].sheet_state = "hidden"
@@ -150,6 +159,8 @@ def _lists(ws, apps, places, c) -> dict[str, int]:
         "percentages": c.PERCENTAGES,
         "capacity": c.UPSTREAM_CAPACITY,
         "downstream_capacity": c.DOWNSTREAM_CAPACITY,
+        "expected_support_capacity": c.EXPECTED_SUPPORT_CAPACITY,
+        "groups": ["NA", *lookups.org_options_groups()],
         "system_usage": c.SYSTEM_USAGE,
         "alt_site": c.ALT_SITE_STRATEGIES,
         "frequency": c.FREQUENCIES,
@@ -160,7 +171,10 @@ def _lists(ws, apps, places, c) -> dict[str, int]:
         column = L.LISTS_FIXED[name]
         ws[f"{column}1"] = name
         for i, item in enumerate(items, 2):
-            ws[f"{column}{i}"] = item
+            cell = ws[f"{column}{i}"]
+            cell.value = item
+            if isinstance(item, str):
+                cell.data_type = "s"
         sizes[name] = len(items)
     return sizes
 
@@ -217,6 +231,7 @@ def _sign(ws, user: User, sizes, cfg) -> None:
         cell = _input(ws, row, 4, locked=kind == "locked")
         if kind == "locked":
             cell.value = own[field]
+            cell.data_type = "s"
         if kind == "long":
             ws.row_dimensions[row].height = 48
         if kind == "yesno":
@@ -476,6 +491,11 @@ def _part2b(ws, sizes, c) -> None:
         ws, _range(L.LISTS_FIXED["percentages"], sizes["percentages"]), span("planned_capacity")
     )
     for side in ("up", "down"):
+        # Internal groups are suggestions. External dependencies can still be entered.
+        _validation(
+            ws, _range(L.LISTS_FIXED["groups"], sizes["groups"]),
+            span(f"{side}_name"), allow_custom=True,
+        )
         capacity = "capacity" if side == "up" else "downstream_capacity"
         _validation(ws, _range(L.LISTS_FIXED[capacity], sizes[capacity]), span(f"{side}_capacity"))
         _validation(
@@ -519,7 +539,7 @@ def _one_row(ws, title: str, fields, sizes, c) -> None:
     last = L.ONE_ROW_FIRST + c.MAX_FUNCTIONS - 1
     span = lambda key: f"{L.col(cols[key])}{L.ONE_ROW_FIRST}:{L.col(cols[key])}{last}"  # noqa: E731
     for key, source in (
-        ("recovery_level", "percentages"),
+        ("recovery_level", "expected_support_capacity"),
         ("alt_site_strategy", "alt_site"),
         ("frequency", "frequency"),
     ):

@@ -11,9 +11,11 @@ import pytest
 from app.extensions import db
 from app.models import BiancaConfigVersion, Permission, Role
 from app.services.bianca import config, imports, template, template_compact
+from app.services.bianca import layout as workbook_layout
 from app.services.bianca import layout_compact as layout
 from app.services.bianca.defaults import default_payload
 from app.services.bianca.reference import item_identity
+from app.services.reports.xlsx_editor import XlsxPackage
 from tests.conftest import ALAN, RINA, make_user, sign_in
 
 BASE = "/api/admin/bianca-config/versions"
@@ -73,6 +75,69 @@ def extra_grade(payload):
         }
     )
     return payload
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_download_uses_published_impact_and_recovery_parameters(admin, compact):
+    client, _ = admin
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    payload["suggested_mtd"].append("5 weeks")
+    payload["loss_alert_idr"] = 123_000_000
+    payload["score_alert"] = 2
+    payload["percentages"].append("65%")
+    payload["expected_support_capacity"] = ["65%"]
+    if compact:
+        payload["max_functions"] -= 1
+    response = save(client, version, payload)
+    assert response.status_code == 200, response.json
+    published = publish(client, response.json)
+
+    response = client.get("/api/bianca/imports/template", query_string=GROUP)
+    assert response.status_code == 200, response.json
+    workbook = openpyxl.load_workbook(io.BytesIO(response.data))
+    guidance = dict(workbook["BIA Configuration"].values)
+    assert guidance["BIA configuration"] == published["code"]
+    assert float(guidance["Financial loss alert (IDR)"]) == 123_000_000
+    assert int(guidance["Impact score alert"]) == 2
+
+    if compact:
+        lists = workbook[layout.LISTS]
+        mtd_col = layout.LISTS_FIXED["suggested_mtd"]
+        recovery_col = layout.LISTS_FIXED["expected_support_capacity"]
+        impact = workbook[layout.P1]
+        assert lists[f"{mtd_col}10"].value == "5 weeks"
+        assert lists[f"{recovery_col}2"].value == "65%"
+        assert any(
+            rule.formula1 == f'INDIRECT("Lists!${mtd_col}$2:${mtd_col}$10")'
+            for rule in impact.data_validations.dataValidation
+        )
+        assert any(
+            rule.formula1 == f'INDIRECT("Lists!${recovery_col}$2:${recovery_col}$2")'
+            for rule in workbook[layout.P3].data_validations.dataValidation
+        )
+    else:
+        impact = workbook[workbook_layout.P1]
+        assert workbook[workbook_layout.MTD_TIME]["C12"].value == "5 weeks"
+        assert workbook["MST_Generic Value"]["H4"].value == "65%"
+        assert workbook["MST_Generic Value"]["H5"].value is None
+        assert any(
+            rule.formula1 == 'INDIRECT("\'MST_MTD Time\'!$C$4:$C$12")'
+            for rule in impact.data_validations.dataValidation
+        )
+        recovery = XlsxPackage(response.data).sheet(workbook_layout.P3).root
+        assert any(
+            element.text == "'MST_Generic Value'!$H$4:$H$4"
+            for element in recovery.iter(f"{{{template.XM}}}f")
+        )
+
+    thresholds = {
+        float(rule.formula[0])
+        for block in impact.conditional_formatting
+        for rule in impact.conditional_formatting[block]
+        if rule.type == "cellIs"
+    }
+    assert {123_000_000, 2} <= thresholds
 
 
 def test_seed_is_frozen_and_idempotent(admin):

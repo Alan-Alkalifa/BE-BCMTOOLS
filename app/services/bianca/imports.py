@@ -382,11 +382,21 @@ def read_workbook(
 ) -> Reading:
     """Read a filled BIA workbook. For a new BIA its Group is the workbook's (`bia` None); into
     an existing BIA, the workbook must be for that BIA's Group. A compact template (1.x, made
-    for a configuration the BIA workbook can't hold) is read by imports_compact, for the
-    uploader's (`user`) or the BIA's Group."""
+    for a configuration the BIA workbook cannot hold) uses the same organization rules."""
     book = open_book(data)
     if imports_compact.L.P1 in book.sheetnames and L.P1 not in book.sheetnames:
-        return imports_compact.read_workbook(data, bia or user)  # type: ignore[return-value]
+        # Match the full template: an existing assessment keeps its organization.
+        # A new assessment may select any complete path in the BIA organization master.
+        result = imports_compact.read_workbook(data, bia)
+        if result.is_template and not result.errors and bia is None:
+            org = _org(book, _meta(book))
+            if not lookups.org_exists(*org):
+                result.error(
+                    "The organization of this template is unavailable. Choose its group again."
+                )
+            else:
+                result.payload.update(dict(zip(assessments.ORG_FIELDS, org, strict=True)))
+        return result  # type: ignore[return-value]
     reading = Reading()
     if (message := _template_problem(book, bia)) is not None:
         reading.error(message)
