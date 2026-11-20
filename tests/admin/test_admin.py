@@ -133,17 +133,20 @@ def test_roles_crud_and_permission_changes_reach_holders(admin, app):
     items = admin.get("/api/admin/permissions").json["items"]
     perms = [p["code"] for p in items]
     assert "scca.view_all" in perms and "admin.audit.view" in perms
-    # The Sites group: its menu, Master building, declaring and approving.
-    sites = sorted(p["code"] for p in items if p["module"] == "location")
+    # The Sites group: its menu, Master building, declaring, approving and its configuration.
+    sites = sorted(p["code"] for p in items if p["module"] == "sites")
     assert sites == [
-        "location.access",
-        "location.master",
-        "ra.disaster.declare",
-        "ra.disaster.update",
-        "ra.incident.declare",
-        "ra.incident.update",
-        "ra.location.approve",
+        "sites.access",
+        "sites.approve",
+        "sites.config.manage",
+        "sites.config.view",
+        "sites.disaster.declare",
+        "sites.disaster.update",
+        "sites.incident.declare",
+        "sites.incident.update",
+        "sites.master",
     ]
+    assert not [code for code in perms if code.startswith("location.")]
 
     created = admin.post(
         "/api/admin/roles", json={"name": "Auditor", "permissions": ["admin.audit.view"]}

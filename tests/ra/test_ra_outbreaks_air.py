@@ -14,8 +14,8 @@ from tests.ra.ra_seed import seed_ra_formula
 from tests.ra.test_ra_api import create_location
 
 AT = datetime(2026, 11, 17, 3, 0)
-WHO = "/api/admin/ra-config/outbreaks"
-AIR = "/api/admin/ra-config/air-quality"
+WHO = "/api/admin/sites-config/outbreaks"
+AIR = "/api/admin/sites-config/air-quality"
 
 
 @pytest.fixture
@@ -342,3 +342,95 @@ def test_the_building_map_lists_air_quality_the_worst_first(ra):
         "sangat_tidak_sehat",
         "berbahaya",
     ]
+
+
+# --- review years ------------------------------------------------------------------------------
+
+
+def test_each_hazard_keeps_its_review_years(ra):
+    from tests.ra.test_ra_api import ASSESSMENTS, create
+
+    assessment = create(ra)
+    url = f"{ASSESSMENTS}/{assessment['id']}/ratings"
+    years = {"code": "H01", "review_from_year": 2018, "review_to_year": 2025}
+    saved = ra.put(url, json={"ratings": [years]})
+    assert saved.status_code == 200, saved.json
+    row = next(item for item in saved.json["ratings"] if item["code"] == "H01")
+    assert (row["review_from_year"], row["review_to_year"]) == (2018, 2025)
+    swapped = {**years, "review_from_year": 2025, "review_to_year": 2018}
+    backwards = ra.put(url, json={"ratings": [swapped]})
+    assert backwards.json["details"] == {
+        "ratings.H01.review_to_year": "Cannot be before the from year."
+    }
+    later = ra.put(url, json={"ratings": [{"code": "H01", "review_to_year": 2100}]})
+    assert "ratings.H01.review_to_year" in later.json["details"]
+
+
+def test_the_hazard_page_counts_over_the_review_years(ra, monkeypatch):
+    from app.services.ra import dibi
+
+    monkeypatch.setattr(dibi, "now", lambda: AT)
+    monkeypatch.setattr(outbreaks, "now", lambda: AT)
+    rows = {
+        year: [{"id": f"f{year}", "dt": f"{year}-02-01", "kabupaten": "Kota Adm. Jakarta Selatan",
+                "kategori_bencana": "Banjir", "is_bencana": True}]
+        for year in (2015, 2020, 2022, 2023)
+    }  # fmt: skip
+    dibi.sync(lambda year: rows.get(year, []), at=AT, years=sorted(rows))
+    outbreaks.sync(lambda: ITEMS, at=AT)
+    building = create_location(ra, name="Griya")
+    url = f"/api/ra/locations/{building['id']}/past-disasters"
+    # Without years: the last 10, this one included (2017 to 2026).
+    plain = ra.get(url).json
+    assert (plain["from_year"], plain["to_year"], plain["held_from"]) == (2017, 2026, 2015)
+    assert plain["hazards"]["H01"]["events"] == 3
+    picked = ra.get(f"{url}?from=2022&to=2023").json
+    assert (picked["from"], picked["to"], picked["years"]) == ("2022-01-01", "2023-12-31", 2)
+    assert picked["hazards"]["H01"]["events"] == 2
+    assert picked["outbreaks"]["events"] == 1  # measles, April 2023
+    assert (picked["air"]["from_year"], picked["air"]["to_year"]) == (2022, 2023)
+    assert ra.get(f"{url}?from=2024&to=2020").json["details"] == {
+        "to": "Cannot be before the from year."
+    }
+    assert ra.get(f"{url}?from=abc").status_code == 422
+
+
+def test_who_news_on_the_map_filters_by_year(ra):
+    outbreaks.sync(lambda: ITEMS, at=AT)
+    report = ra.get("/api/ra/outbreaks?from=2019&to=2023").json
+    assert [item["id"] for item in report["items"]] == [
+        "2023-DON462",
+        "27-february-2019-polio-indonesia-en",
+    ]
+    assert (report["matching"], report["total"], report["from_year"], report["to_year"]) == (
+        2,
+        6,
+        2019,
+        2023,
+    )
+    assert (report["first_year"], report["last_year"]) == (2004, 2024)
+
+
+def test_openaq_days_are_kept_per_station_and_counted_by_year(ra):
+    one, two = jakarta(ra, "One"), jakarta(ra, "Two")
+    days = [day(date(2025, 6, 1), 70), day(date(2025, 6, 2), 30), day(date(2026, 1, 3), 90)]
+    fake = FakeOpenAQ([station(4, 2500)], days)
+    assert air_quality.sync(fake, at=AT).read == 2
+    # One station near both: its days were read once.
+    assert [call[0] for call in fake.calls].count("/v3/sensors/40/days") == 1
+    from app.models import RaAirDaily
+
+    assert db.session.scalar(db.select(db.func.count()).select_from(RaAirDaily)) == 3
+
+    year_2025 = air_quality.view(_loc(one), from_year=2025, to_year=2025)
+    assert (year_2025["days"], year_2025["unhealthy_days"], year_2025["worst"]) == (
+        2,
+        1,
+        {"value": 70.0, "on": "2025-06-01"},
+    )
+    assert air_quality.view(_loc(two))["unhealthy_days"] == 2
+
+    trend = ra.get(f"/api/ra/air-quality/{two['id']}/days?from=2026&to=2026").json
+    assert trend["items"] == [{"day": "2026-01-03", "value": 90.0}]
+    assert (trend["station"], trend["threshold"]) == ("Station 4", 55.4)
+    assert ra.get("/api/ra/air-quality/999/days").status_code == 404

@@ -30,7 +30,7 @@ from ...extensions import db
 from ...models import RaOutbreakNews, User
 from ..admin import audit
 from . import admin_config
-from .dibi import historical_rating
+from .dibi import historical_rating, year_range
 
 DEFAULT_BASE_URL = "https://www.who.int"
 FEED = "/api/news/diseaseoutbreaknews"
@@ -38,6 +38,7 @@ ITEM_URL = "https://www.who.int/emergencies/disease-outbreak-news/item/"
 SOURCE = "WHO Disease Outbreak News"
 SOURCE_URL = "https://www.who.int/emergencies/disease-outbreak-news"
 REPORT = 20
+REPORT_YEARS_LIMIT = 200
 PAGE = 100
 EVERY = timedelta(days=1)
 RETRY_AFTER = timedelta(hours=6)
@@ -231,16 +232,20 @@ def sync_if_due(feeder: Feeder | None = None, at: datetime | None = None) -> int
 # --- the hazard page's suggestion --------------------------------------------------------------
 
 
-def view(at: datetime | None = None) -> dict:
-    """The country's outbreak news in the window, for the hazard RaSettings.who_hazard."""
+def view(
+    at: datetime | None = None, from_year: int | None = None, to_year: int | None = None
+) -> dict:
+    """The country's outbreak news over the review years, for the hazard RaSettings.who_hazard."""
     at = at or now()
     settings = admin_config.settings()
-    years = settings.dibi_years
-    start = (at - timedelta(days=round(365.25 * years))).date()
+    from_year, to_year, start, end = year_range(from_year, to_year, at)
     country, _id = _country()
     rows = db.session.scalars(
         db.select(RaOutbreakNews)
-        .where(RaOutbreakNews.occurred_on >= start, RaOutbreakNews.occurred_on <= at.date())
+        .where(
+            RaOutbreakNews.occurred_on >= start.date(),
+            RaOutbreakNews.occurred_on <= end.date(),
+        )
         .order_by(RaOutbreakNews.occurred_on.desc(), RaOutbreakNews.id)
     ).all()
     return {
@@ -248,9 +253,11 @@ def view(at: datetime | None = None) -> dict:
         "enabled": bool(settings.who_enabled),
         "synced_at": _iso(settings.who_synced_at),
         "country": country,
-        "years": years,
-        "from": start.isoformat(),
-        "to": at.date().isoformat(),
+        "years": to_year - from_year + 1,
+        "from_year": from_year,
+        "to_year": to_year,
+        "from": start.date().isoformat(),
+        "to": end.date().isoformat(),
         "events": len(rows),
         "rating": historical_rating(len(rows)),
         "items": [
@@ -263,15 +270,26 @@ def view(at: datetime | None = None) -> dict:
 # --- the building map's report ------------------------------------------------------------------
 
 
-def report(limit: int = REPORT) -> dict:
-    """The country's latest outbreak news, newest first, for the building map's WHO tab."""
+def report(limit: int = REPORT, from_year: int | None = None, to_year: int | None = None) -> dict:
+    """The country's outbreak news, newest first, for the building map's WHO tab: the latest
+    `limit`, or every item of the years asked for (at most REPORT_YEARS_LIMIT)."""
     settings = admin_config.settings()
     country, _id = _country()
+    statement = db.select(RaOutbreakNews)
+    filtered = from_year is not None or to_year is not None
+    if from_year is not None:
+        statement = statement.where(RaOutbreakNews.occurred_on >= date(from_year, 1, 1))
+    if to_year is not None:
+        statement = statement.where(RaOutbreakNews.occurred_on <= date(to_year, 12, 31))
+    matching = db.session.scalar(db.select(db.func.count()).select_from(statement.subquery()))
     rows = db.session.scalars(
-        db.select(RaOutbreakNews)
-        .order_by(RaOutbreakNews.occurred_on.desc(), RaOutbreakNews.id)
-        .limit(limit)
+        statement.order_by(RaOutbreakNews.occurred_on.desc(), RaOutbreakNews.id).limit(
+            REPORT_YEARS_LIMIT if filtered else limit
+        )
     ).all()
+    first, last = db.session.execute(
+        db.select(db.func.min(RaOutbreakNews.occurred_on), db.func.max(RaOutbreakNews.occurred_on))
+    ).one()
     return {
         "enabled": bool(settings.who_enabled),
         "synced_at": _iso(settings.who_synced_at),
@@ -279,6 +297,11 @@ def report(limit: int = REPORT) -> dict:
         "country": country,
         "hazard_code": settings.who_hazard,
         "total": db.session.scalar(db.select(db.func.count(RaOutbreakNews.id))),
+        "matching": matching,
+        "from_year": from_year,
+        "to_year": to_year,
+        "first_year": first.year if first else None,
+        "last_year": last.year if last else None,
         "items": [
             {
                 "id": row.id,
@@ -294,7 +317,7 @@ def report(limit: int = REPORT) -> dict:
     }
 
 
-# --- RA configuration > Past disasters --------------------------------------------------------
+# --- Sites configuration > Past disasters --------------------------------------------------------
 
 
 def status_view(settings=None) -> dict:

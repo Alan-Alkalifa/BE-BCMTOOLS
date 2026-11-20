@@ -71,11 +71,12 @@ def app():
     app = create_app(
         {
             "TESTING": True,
-            # No scheduled read of DIBI, WHO or OpenAQ from `flask ra run-reminders` in tests.
+            # No scheduled read of DIBI, WHO, OpenAQ or BMKG's weather warnings in tests.
             "DIBI_SCHEDULED": False,
             "WHO_DON_SCHEDULED": False,
             "OPENAQ_SCHEDULED": False,
             "OPENAQ_API_KEY": "",
+            "WEATHER_SCHEDULED": False,
             "SESSION_TYPE": "cachelib",
             "SESSION_CACHELIB": SimpleCache(),
         }

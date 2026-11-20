@@ -14,7 +14,7 @@ from ...models.ra import (
     RATING_TEXT_FIELDS,
 )
 from ...schemas.ra import DivisionIn, RatingsIn
-from ...services.ra import assessments, diagrams, divisions, texts
+from ...services.ra import assessments, diagrams, divisions, texts, waqi
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, LOCATION_READ
 from ...services.ra.calculator import hazard_issues, hazard_warnings, rate_hazard
 from ...services.ra.formula import active_version, load_config
@@ -145,12 +145,14 @@ def ra_calculate():
 @api_bp.get("/ra/map-settings")
 @require_permission(*LOCATION_READ)
 def ra_map_settings():
-    """Where the map tiles come from (set per environment on the backend)."""
+    """Where the map tiles come from (set per environment on the backend), and whether WAQI's
+    air quality stations can be shown (a WAQI token is set)."""
     config = current_app.config
     return jsonify(
         tile_url=config["MAP_TILE_URL"],
         attribution=config["MAP_TILE_ATTRIBUTION"],
         max_zoom=config["MAP_MAX_ZOOM"],
+        waqi_enabled=bool(waqi.token()),
     )
 
 

@@ -32,10 +32,10 @@ from flask import current_app
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaAirQuality, RaLocation, User
+from ...models import RaAirDaily, RaAirQuality, RaLocation, User
 from ..admin import audit
 from . import admin_config
-from .dibi import historical_rating
+from .dibi import historical_rating, year_range
 
 DEFAULT_BASE_URL = "https://api.openaq.org"
 PM25 = 2  # OpenAQ's parameter id for PM2.5
@@ -221,8 +221,25 @@ def daily_values(
     return sorted(days.items())
 
 
-def read_location(client: Client, location: RaLocation, at: datetime) -> RaAirQuality:
-    """Read one building and keep the result (its row is replaced)."""
+def keep_days(sensor_id: int, values: list[tuple[date, float]], start: date, end: date) -> None:
+    """The sensor's days read replace those kept between `start` and `end`."""
+    db.session.execute(
+        db.delete(RaAirDaily).where(
+            RaAirDaily.sensor_id == sensor_id, RaAirDaily.day >= start, RaAirDaily.day <= end
+        )
+    )
+    db.session.add_all(
+        RaAirDaily(sensor_id=sensor_id, day=day, value=round(Decimal(str(value)), 1))
+        for day, value in values
+    )
+
+
+def read_location(
+    client: Client, location: RaLocation, at: datetime, read: dict | None = None
+) -> RaAirQuality:
+    """Read one building and keep the result (its row is replaced) and its station's days
+    (ra_air_daily). `read`: the sensors' days read in this run, so a station near several
+    buildings is read once."""
     settings = admin_config.settings()
     threshold = Decimal(settings.openaq_threshold)
     row = db.session.get(RaAirQuality, location.id) or RaAirQuality(location_id=location.id)
@@ -250,7 +267,14 @@ def read_location(client: Client, location: RaLocation, at: datetime) -> RaAirQu
     for name, value in station.items():
         setattr(row, name, value)
     start = (at - timedelta(days=round(365.25 * settings.dibi_years))).date()
-    values = daily_values(client, station["sensor_id"], start, at.date())
+    sensor = station["sensor_id"]
+    if read is not None and sensor in read:
+        values = read[sensor]
+    else:
+        values = daily_values(client, sensor, start, at.date())
+        keep_days(sensor, values, start, at.date())
+        if read is not None:
+            read[sensor] = values
     if not values:
         row.error = "The station has no daily PM2.5 average in the window."
         return row
@@ -311,11 +335,12 @@ def sync(
     at = at or now()
     result = SyncResult()
     error = None
+    read: dict[int, list] = {}
     try:
         client = client or http_client()
         for location in locations if locations is not None else due_locations(at, limit):
             try:
-                read_location(client, location, at)
+                read_location(client, location, at, read)
                 db.session.commit()
                 result.read += 1
             except StopReading:
@@ -355,8 +380,11 @@ def sync_if_due(client: Client | None = None, at: datetime | None = None) -> Syn
 # --- the hazard page's suggestion --------------------------------------------------------------
 
 
-def view(location: RaLocation) -> dict:
+def view(location: RaLocation, from_year: int | None = None, to_year: int | None = None) -> dict:
+    """The building's station and its days above the threshold over the review years (the last
+    dibi_years years without them), counted from the days kept."""
     settings = admin_config.settings()
+    from_year, to_year, start, end = year_range(from_year, to_year)
     row = db.session.get(RaAirQuality, location.id)
     has_point = location.latitude is not None and location.longitude is not None
     base = {
@@ -368,35 +396,85 @@ def view(location: RaLocation) -> dict:
         "station": None,
         "distance_km": None,
         "threshold": float(settings.openaq_threshold),
+        "from_year": from_year,
+        "to_year": to_year,
         "days": 0,
         "unhealthy_days": 0,
         "rating": None,
         "from": None,
         "to": None,
+        "held_from": None,
         "worst": None,
         "latest": None,
         "error": None,
     }
     if row is None or row.threshold is None:
         return base
-    return {
+    threshold = float(row.threshold)
+    view = {
         **base,
         "read_at": _iso(row.read_at),
         "station": row.station_name,
         "distance_km": round(row.distance_m / 1000, 1) if row.distance_m is not None else None,
-        "threshold": float(row.threshold) if row.threshold is not None else base["threshold"],
-        "days": row.days,
-        "unhealthy_days": row.unhealthy_days,
-        "rating": historical_rating(row.unhealthy_days),
-        "from": _iso(row.first_on),
-        "to": _iso(row.last_on),
-        "worst": {"value": float(row.worst_value), "on": _iso(row.worst_on)}
-        if row.worst_value is not None
-        else None,
+        "threshold": threshold,
         "latest": {"value": float(row.latest_value), "on": _iso(row.last_on)}
         if row.latest_value is not None
         else None,
         "error": row.error,
+    }
+    if row.sensor_id is None:
+        return view
+    days = db.session.execute(
+        db.select(RaAirDaily.day, RaAirDaily.value)
+        .where(
+            RaAirDaily.sensor_id == row.sensor_id,
+            RaAirDaily.day >= start.date(),
+            RaAirDaily.day <= end.date(),
+        )
+        .order_by(RaAirDaily.day)
+    ).all()
+    held = db.session.scalar(
+        db.select(db.func.min(RaAirDaily.day)).where(RaAirDaily.sensor_id == row.sensor_id)
+    )
+    unhealthy = sum(1 for _day, value in days if float(value) > threshold)
+    worst = max(days, key=lambda item: item[1]) if days else None
+    return {
+        **view,
+        "days": len(days),
+        "unhealthy_days": unhealthy,
+        "rating": historical_rating(unhealthy),
+        "from": _iso(days[0][0]) if days else None,
+        "to": _iso(days[-1][0]) if days else None,
+        "held_from": _iso(held),
+        "worst": {"value": float(worst[1]), "on": _iso(worst[0])} if worst else None,
+    }
+
+
+def trend(location: RaLocation, from_year: int | None = None, to_year: int | None = None) -> dict:
+    """The daily PM2.5 averages at the building's station over the years asked for (the last
+    dibi_years years without them), for the building map's chart."""
+    from_year, to_year, start, end = year_range(from_year, to_year)
+    row = db.session.get(RaAirQuality, location.id)
+    settings = admin_config.settings()
+    days = []
+    if row is not None and row.sensor_id is not None:
+        days = db.session.execute(
+            db.select(RaAirDaily.day, RaAirDaily.value)
+            .where(
+                RaAirDaily.sensor_id == row.sensor_id,
+                RaAirDaily.day >= start.date(),
+                RaAirDaily.day <= end.date(),
+            )
+            .order_by(RaAirDaily.day)
+        ).all()
+    return {
+        "location_id": location.id,
+        "station": row.station_name if row else None,
+        "distance_km": round(row.distance_m / 1000, 1) if row and row.distance_m else None,
+        "threshold": float(row.threshold if row and row.threshold else settings.openaq_threshold),
+        "from_year": from_year,
+        "to_year": to_year,
+        "items": [{"day": _iso(day), "value": float(value)} for day, value in days],
     }
 
 
@@ -471,7 +549,7 @@ def report(places: list[RaLocation]) -> dict:
     }
 
 
-# --- RA configuration > Past disasters --------------------------------------------------------
+# --- Sites configuration > Past disasters --------------------------------------------------------
 
 
 def status_view(settings=None, at: datetime | None = None) -> dict:

@@ -18,6 +18,7 @@ from .bianca import (
 )
 from .ra import (
     RaAccessRule,
+    RaAirDaily,
     RaAirQuality,
     RaAssessment,
     RaAttachment,
@@ -34,6 +35,7 @@ from .ra import (
     RaHazardType,
     RaLocation,
     RaLocationCounter,
+    RaMigrationRun,
     RaMitigationExample,
     RaNetworkUnit,
     RaNotice,
@@ -50,6 +52,7 @@ from .ra import (
     RaSignoff,
     RaSignoffEvent,
     RaStepSigner,
+    RaWeatherWarning,
 )
 from .scca import (
     SccaAccessRule,
@@ -88,6 +91,7 @@ __all__ = [
     "BiancaSignoff",
     "OrganizationUnit",
     "RaAccessRule",
+    "RaAirDaily",
     "RaAirQuality",
     "RaAssessment",
     "RaAttachment",
@@ -107,6 +111,7 @@ __all__ = [
     "RaHazardType",
     "RaLocation",
     "RaLocationCounter",
+    "RaMigrationRun",
     "RaMitigationExample",
     "RaNotice",
     "RaOccupantUnit",
@@ -120,6 +125,7 @@ __all__ = [
     "RaSignoff",
     "RaSignoffEvent",
     "RaStepSigner",
+    "RaWeatherWarning",
     "AuditEvent",
     "EmailOutbox",
     "Menu",

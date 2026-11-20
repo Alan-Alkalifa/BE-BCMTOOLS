@@ -14,7 +14,7 @@ dashboard and the chart, one year at a time (the chart answers at most 50 000 ro
   replaces that year's rows (ra_past_disasters).
 - `history(location)` counts a building's disasters per hazard over the window. The building's
   city is matched to DIBI's kabupaten (regency_key). A DIBI category counts for the hazard
-  RaSettings.dibi_hazards maps it to (DEFAULT_HAZARDS until BCM changes it in RA configuration >
+  RaSettings.dibi_hazards maps it to (DEFAULT_HAZARDS until BCM changes it in Sites configuration >
   Past disasters). The count gives the rating of the workbook's Historical of occurrence scale
   (historical_rating).
 """
@@ -439,7 +439,7 @@ def read_file(name: str, content: bytes) -> list[dict]:
 def import_records(
     records: list[dict], actor: User | None = None, at: datetime | None = None
 ) -> dict:
-    """Keep a DIBI download's records (RA configuration > Past disasters > Import), by id: a
+    """Keep a DIBI download's records (Sites configuration > Past disasters > Import), by id: a
     record already kept is replaced, and nothing else is removed (a download can be partial)."""
     at = at or now()
     rows = {}
@@ -530,20 +530,43 @@ def match(location: RaLocation) -> str | None:
     return None
 
 
-def history(location: RaLocation, at: datetime | None = None) -> dict:
-    """The building's disasters per hazard in the window, with the suggested rating."""
+def year_range(
+    from_year: int | None = None, to_year: int | None = None, at: datetime | None = None
+) -> tuple[int, int, datetime, datetime]:
+    """The review years, both included, and the moments they start and end (the end not after
+    `at`). Without them: the last RaSettings.dibi_years years, this one included."""
+    at = at or now()
+    to_year = min(to_year or at.year, at.year)
+    if from_year is None:
+        from_year = to_year - admin_config.settings().dibi_years + 1
+    from_year = min(from_year, to_year)
+    end = min(datetime(to_year, 12, 31, 23, 59, 59), at)
+    return from_year, to_year, datetime(from_year, 1, 1), end
+
+
+def history(
+    location: RaLocation,
+    at: datetime | None = None,
+    from_year: int | None = None,
+    to_year: int | None = None,
+) -> dict:
+    """The building's disasters per hazard over the review years (the last dibi_years years
+    without them), with the rating of the workbook's scale."""
     at = at or now()
     settings = admin_config.settings()
-    years = settings.dibi_years
-    start = at - timedelta(days=round(365.25 * years))
+    from_year, to_year, start, end = year_range(from_year, to_year, at)
     key = match(location)
+    held = db.session.scalar(db.select(db.func.min(RaPastDisaster.year)))
     view = {
         "enabled": bool(settings.dibi_enabled),
         "synced_at": _iso(settings.dibi_synced_at),
         "city": location.city,
-        "years": years,
+        "years": to_year - from_year + 1,
+        "from_year": from_year,
+        "to_year": to_year,
         "from": start.date().isoformat(),
-        "to": at.date().isoformat(),
+        "to": end.date().isoformat(),
+        "held_from": held,
         "regency": None,
         "province": None,
         "hazards": {},
@@ -555,7 +578,7 @@ def history(location: RaLocation, at: datetime | None = None) -> dict:
             RaPastDisaster.regency_key == key,
             RaPastDisaster.is_disaster.is_(True),
             RaPastDisaster.occurred_at >= start,
-            RaPastDisaster.occurred_at <= at,
+            RaPastDisaster.occurred_at <= end,
         )
     ).all()
     sample = db.session.scalars(
@@ -585,7 +608,7 @@ def history(location: RaLocation, at: datetime | None = None) -> dict:
     return view
 
 
-# --- RA configuration > Past disasters --------------------------------------------------------
+# --- Sites configuration > Past disasters --------------------------------------------------------
 
 
 def _iso(moment: datetime | None) -> str | None:

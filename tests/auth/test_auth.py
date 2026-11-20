@@ -263,9 +263,19 @@ def test_menu_follows_permissions(app, client):
         "admin.scca_config",
         "admin.scca_migration",
         "admin.ra_config",
+        "admin.ra_migration",
+        "admin.sites_config",
         "admin.audit",
         "admin.bianca-config",
     ]
+    sign_in(client, ALAN, roles=["bcm_admin"])
+    tree = client.get("/api/me/menu").json["items"]
+    admin = next(item for item in tree if item["code"] == "admin")
+    master_data = next(child for child in admin["children"] if child["code"] == "admin.masterdata")
+    assert any(
+        child["code"] == "masterdata.building" and child["route"] == "/masterdata/masterbuilding"
+        for child in master_data["children"]
+    )
 
 
 def test_photo_upload(app, client):
