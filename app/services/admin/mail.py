@@ -21,7 +21,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import EmailOutbox, SmtpProvider, User
 from ...models.admin.mail import SMTP_KINDS, SMTP_SECURITY
-from . import secrets
+from . import mail_layout, secrets
 
 logger = logging.getLogger(__name__)
 
@@ -148,26 +148,8 @@ def delete_provider(row: SmtpProvider) -> None:
 def layout(
     title: str, body_html: str, action_url: str | None = None, action_label: str = "Open BCM Tools"
 ) -> str:
-    """The HTML frame every BCM Tools email uses."""
-    button = (
-        f'<p style="margin:24px 0"><a href="{escape(action_url)}" style="background:#b0170f;'
-        "color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:4px;"
-        f'font-weight:600;display:inline-block">{escape(action_label)}</a></p>'
-        if action_url
-        else ""
-    )
-    return (
-        '<div style="background:#f4f5f7;padding:24px;font-family:Segoe UI,Arial,sans-serif;'
-        'color:#1f2937">'
-        '<div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;'
-        'border-radius:6px;overflow:hidden">'
-        '<div style="background:#790008;color:#ffffff;padding:14px 24px;font-weight:600">'
-        "BCM Tools · CIMB Niaga</div>"
-        f'<div style="padding:24px"><h1 style="font-size:18px;margin:0 0 12px">{escape(title)}</h1>'
-        f"{body_html}{button}</div>"
-        '<div style="padding:12px 24px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280">'
-        "This email was sent by BCM Tools. Internal use only.</div></div></div>"
-    )
+    """The HTML frame every BCM Tools email uses (see mail_layout.py)."""
+    return mail_layout.render(title, body_html, action_url, action_label)
 
 
 def _message(settings: SmtpProvider, row: EmailOutbox) -> EmailMessage:
@@ -180,6 +162,16 @@ def _message(settings: SmtpProvider, row: EmailOutbox) -> EmailMessage:
     message["Message-ID"] = make_msgid(domain=settings.from_address.split("@")[-1])
     message.set_content("This email needs an HTML-capable mail client.")
     message.add_alternative(row.html_body, subtype="html")
+    if f"cid:{mail_layout.LOGO_CID}" in row.html_body:
+        # The logo travels inside the message, so it shows without loading remote images.
+        message.get_body(("html",)).add_related(
+            mail_layout.LOGO_PATH.read_bytes(),
+            "image",
+            "png",
+            cid=f"<{mail_layout.LOGO_CID}>",
+            filename="cimb-niaga-logo.png",
+            disposition="inline",
+        )
     return message
 
 

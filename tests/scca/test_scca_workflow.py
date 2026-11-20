@@ -176,6 +176,12 @@ def test_monitoring_counts_applications_and_agrees_with_its_views(signed_in, mai
     assert len(bottlenecks["step_averages"]) == 9
     assert sum(r["applications"] for r in overview["by_category"]) == 1
 
+    assert "sub_directorate" in omni and "sub_directorate" in renewals["items"][0]
+    by_name = signed_in.get("/api/scca/monitoring/register?sort=application_name&dir=desc").json
+    names = [r["application_name"] for r in by_name["items"]]
+    assert names == sorted(names, key=str.lower, reverse=True)
+    by_step = signed_in.get("/api/scca/monitoring/register?sort=current_step&dir=asc").json
+    assert len(by_step["items"]) == register["total"]  # empty values sort last, none dropped
     hr = signed_in.get("/api/scca/monitoring/register?q=portal").json["items"]
     assert [r["application_name"] for r in hr] == ["HR Portal"]
     assert (
