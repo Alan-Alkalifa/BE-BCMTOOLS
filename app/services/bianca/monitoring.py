@@ -1984,6 +1984,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             "nik": bia.bcm_coordinator_nik or "—",
             "email": bia.bcm_coordinator_email or "—",
             "phone": bia.bcm_coordinator_phone or "—",
+            "phone_2": bia.bcm_coordinator_phone_2 or None,
         },
         "alt_coordinator": {
             "id": bia.bcm_alternate_id,
