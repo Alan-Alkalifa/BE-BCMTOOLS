@@ -1810,6 +1810,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 "fin_loss_d1": float(losses[1] or 0) if len(losses) > 1 else 0,
                 "fin_loss_w1": float(losses[4] or 0) if len(losses) > 4 else 0,
                 "fin_loss_w4": float(losses[-1] or 0) if losses else 0,
+                "peak_loss": float(losses[-1] or 0) if losses else 0,
                 "losses": [float(v or 0) for v in losses],
                 "regulatory_scores": reg_list,
                 "customer_scores": cust_list,
@@ -1825,6 +1826,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 "alt_site_strategy": _list_label(
                     labels, "alt_site_strategies", fn.alt_site_strategy
                 ),
+                "alt_site_strategy_code": fn.alt_site_strategy,
                 "bcp_seats_current": fn.seats_current or 0,
                 "bcp_seats_required": fn.seats_required or 0,
                 "equipment": {
@@ -1883,15 +1885,18 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         )
 
     staff_counts = assessments.staff_counts(bia)
+    notes_map = bia.personnel_notes or {}
     personnel_breakdown = [
         {
             "code": code,
             "label": label,
             "count": int(staff_counts.get(code) or 0),
+            "note": notes_map.get(code)
+            or (bia.staff_others_note if code == "staff_others" else None),
         }
         for code, label in cfg.STAFF_GRADES.items()
     ]
-    others_note = (bia.personnel_notes or {}).get("staff_others") or bia.staff_others_note
+    others_note = notes_map.get("staff_others") or bia.staff_others_note
     loss_totals = calc.loss_totals([fn.loss or [] for fn in bia.functions], cfg)
     role = bia.pending_role if bia.status == "in_approval" else None
     users_by_org, dir_leaders, sub_leaders = _load_user_directory()
@@ -1904,6 +1909,21 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         dir_leaders,
         sub_leaders,
     )
+    period_labels = [_list_label(labels, "periods", p, p) for p in cfg.PERIODS]
+    events = [
+        {
+            "action": ev.action,
+            "role": ev.role,
+            "role_title": _step_title(ev.role, cfg) if ev.role else None,
+            "actor": ev.actor.display_name if ev.actor else None,
+            "note": ev.note,
+            "created_at": ev.created_at.isoformat() + "Z" if ev.created_at else None,
+        }
+        for ev in sorted(
+            bia.events,
+            key=lambda item: (item.created_at or now_utc(), item.id or 0),
+        )
+    ]
     return {
         "id": bia.id,
         "ref_no": bia.ref_no or f"BIA-{bia.id}",
@@ -1933,12 +1953,20 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             )
             or None
         ),
-        "periods": [_list_label(labels, "periods", p, p) for p in cfg.PERIODS],
+        "periods": period_labels,
         "impact_reference": {
             "loss_alert_idr": float(cfg.LOSS_ALERT_IDR),
             "score_alert": int(cfg.SCORE_ALERT),
+            "scores": list(getattr(cfg, "SCORES", (1, 2, 3))),
             "financial_bands": list(cfg.payload.get("financial_bands") or []),
             "impact_matrix": list(cfg.payload.get("impact_matrix") or []),
+            "expected_mtd": [
+                {
+                    "value": _list_label(labels, "dependency_mtd", row["value"], row["value"]),
+                    "category": row["category"],
+                }
+                for row in (cfg.payload.get("expected_mtd") or [])
+            ],
         },
         "guides": {
             "attestation": ATTESTATION,
@@ -1949,6 +1977,8 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             "fin_loss_d1": loss_totals[1] if len(loss_totals) > 1 else 0,
             "fin_loss_w1": loss_totals[4] if len(loss_totals) > 4 else 0,
             "fin_loss_w4": loss_totals[-1] if loss_totals else 0,
+            "peak_loss": loss_totals[-1] if loss_totals else 0,
+            "peak_period": period_labels[-1] if period_labels else None,
         },
         "notes": {
             "ra_justification": bia.ra_justification,
@@ -1989,13 +2019,19 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             "considered_bc": _list_label(
                 labels, "yes_no", "Yes" if bia.ra_considers_bc else "No", "No"
             ),
+            "considered_bc_flag": bool(bia.ra_considers_bc),
             "tools_used": bia.ra_tools or "—",
             "controls_included": _list_label(
                 labels, "yes_no", "Yes" if bia.ra_controls_included else "No", "No"
             ),
+            "controls_included_flag": bool(bia.ra_controls_included),
+            "ra_justification_required": (
+                bia.ra_considers_bc is False and bia.ra_controls_included is False
+            ),
             "location_ra_completed": _list_label(
                 labels, "yes_no", "Yes" if bia.ra_completed else "No", "No"
             ),
+            "location_ra_completed_flag": bool(bia.ra_completed),
             "senior_mgmt": int(staff_counts.get("staff_senior", bia.staff_senior) or 0),
             "middle_mgmt": int(staff_counts.get("staff_middle", bia.staff_middle) or 0),
             "executive_mgr": int(staff_counts.get("staff_manager", bia.staff_manager) or 0),
@@ -2007,6 +2043,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         },
         "functions": fn_items,
         "signoffs": signoffs,
+        "events": events,
     }
 
 

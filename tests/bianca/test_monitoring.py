@@ -525,6 +525,14 @@ def test_monitoring_detail_exposes_triggers_mtd_check_and_guides(client, monitor
     assert "equipment" in fn
     assert "description" in fn
     assert "considered_bc" in body["ra_questionnaire"]
+    assert "ra_justification_required" in body["ra_questionnaire"]
+    assert "scores" in body["impact_reference"]
+    assert "expected_mtd" in body["impact_reference"]
+    assert "peak_loss" in body["loss_totals"]
+    assert "peak_period" in body["loss_totals"]
+    assert "events" in body
+    assert "peak_loss" in fn
+    assert "alt_site_strategy_code" in fn
     if fn["it_dependencies"]:
         assert "is_other" in fn["it_dependencies"][0]
         assert "workaround_gap_required" in fn["it_dependencies"][0]
