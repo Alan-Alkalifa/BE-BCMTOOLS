@@ -204,7 +204,10 @@ def _build(data: AssessmentCreate, version, location: RaLocation, user: User | N
     prefix = f"{REF_PREFIXES[version.kind]}-{assessment.period_year}-"
     assessment.ref_no = next_ref_no(RaAssessment.ref_no, prefix)
     if source is not None:
-        _copy_children(assessment, source)
+        # An annual review rates every hazard anew, from nothing. A structural change starts
+        # from the earlier cycle's ratings.
+        if assessment.reason != "annual_review":
+            _copy_children(assessment, source)
         signoff.copy_signers(assessment, source)
     signoff.prefill(assessment)
     if data.signoffs is not None:
@@ -282,9 +285,15 @@ def check_ratings(items: list[RatingIn], codes: set[str], kind: str) -> None:
     gross impacts and no separate after-mitigation probability)."""
     errors = {}
     unused = set(RATING_INPUTS) - set(KIND_INPUTS[kind])
+    this_year = local_today().year
     for item in items:
         if item.code not in codes:
             errors[f"ratings.{item.code}"] = "Unknown hazard."
+        start, end = item.review_from_year, item.review_to_year
+        if start is not None and end is not None and start > end:
+            errors[f"ratings.{item.code}.review_to_year"] = "Cannot be before the from year."
+        if end is not None and end > this_year:
+            errors[f"ratings.{item.code}.review_to_year"] = f"Cannot be after {this_year}."
         for name in sorted(unused & item.model_fields_set):
             if getattr(item, name) is not None:
                 errors[f"ratings.{item.code}.{name}"] = "Not rated in a branch assessment."
@@ -517,8 +526,12 @@ def _copy_source(source_id: int | None, location: RaLocation) -> RaAssessment | 
     return source
 
 
+REVIEW_YEARS = ("review_from_year", "review_to_year")
+
+
 def _copy_children(assessment: RaAssessment, source: RaAssessment) -> None:
-    """Ratings, matched by hazard code in case the formula version changed. Contacts,
+    """Ratings (with their review years), matched by hazard code in case the formula version
+    changed. Not for an annual review, which starts unrated. Contacts,
     occupants, the recovery team and the call tree belong to the location, so all cycles
     already share them."""
     hazards = {hazard.code: hazard for hazard in assessment.formula_version.hazards}
@@ -527,7 +540,8 @@ def _copy_children(assessment: RaAssessment, source: RaAssessment) -> None:
         if hazard is None:
             continue
         inputs = KIND_INPUTS[assessment.formula_version.kind]
-        values = {name: getattr(row, name) for name in (*inputs, *RATING_TEXT_FIELDS)}
+        names = (*inputs, *RATING_TEXT_FIELDS, *REVIEW_YEARS)
+        values = {name: getattr(row, name) for name in names}
         assessment.ratings.append(RaRating(hazard=hazard, **values))
 
 

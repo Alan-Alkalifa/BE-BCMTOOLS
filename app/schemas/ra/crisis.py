@@ -46,18 +46,17 @@ class CrisisCreate(CrisisUpdate):
 
 
 class HazardTypesIn(Schema):
-    """Administration > RA configuration > Disaster or incident: hazard code -> type."""
+    """Administration > Sites configuration > Disaster or incident: hazard code -> type."""
 
     types: dict[str, Literal[CRISIS_TYPES]]
 
 
 class BmkgSettingsIn(Schema):
-    """RA configuration > Earthquakes: BMKG's feed on or off, the minimum magnitude kept (or felt
-    by people), and how near a building or branch must be for BCM to be emailed."""
+    """Sites configuration > Earthquakes: BMKG's feed on or off, and the minimum magnitude kept (or
+    felt by people). How near a building must be follows each earthquake's magnitude."""
 
     enabled: bool = True
     min_magnitude: Decimal = Field(default=Decimal("5.0"), max_digits=3, decimal_places=1)
-    alert_radius_km: int = Field(default=100, ge=10, le=1000)
 
 
 class CrisisNoteIn(Schema):
@@ -90,7 +89,7 @@ class PlaybookIn(Schema):
 
 
 class DibiSettingsIn(Schema):
-    """RA configuration > Past disasters: BNPB's DIBI read on schedule or not, every how many
+    """Sites configuration > Past disasters: BNPB's DIBI read on schedule or not, every how many
     days, the last how many years, and the RA hazard each DIBI category counts for (None: no
     hazard)."""
 
@@ -101,7 +100,7 @@ class DibiSettingsIn(Schema):
 
 
 class OutbreakSettingsIn(Schema):
-    """RA configuration > Past disasters: WHO's outbreak news read daily or not, and the RA
+    """Sites configuration > Past disasters: WHO's outbreak news read daily or not, and the RA
     hazard it counts for."""
 
     enabled: bool = True
@@ -109,7 +108,7 @@ class OutbreakSettingsIn(Schema):
 
 
 class AirQualitySettingsIn(Schema):
-    """RA configuration > Past disasters: OpenAQ read or not, the RA hazard its unhealthy days
+    """Sites configuration > Past disasters: OpenAQ read or not, the RA hazard its unhealthy days
     count for, the daily PM2.5 average above which a day counts, and every how many days a
     building is read again."""
 
@@ -117,3 +116,19 @@ class AirQualitySettingsIn(Schema):
     hazard_code: text(8, min_length=1) = "H10"
     threshold: float = 55.4
     every_days: int = 7
+
+
+class WaqiSettingsIn(Schema):
+    """Sites configuration > Past disasters: the area around a WAQI station, in km, and the AQI
+    from which a building inside it counts as affected."""
+
+    radius_km: float = Field(5.0, ge=0.5, le=50)
+    threshold: int = Field(101, ge=1, le=500)
+
+
+class WeatherSettingsIn(Schema):
+    """Sites configuration > Past disasters: BMKG's weather warnings read or not, and the RA hazard
+    their history counts for."""
+
+    enabled: bool = True
+    hazard_code: text(8, min_length=1) = "H06"

@@ -109,7 +109,7 @@ def _of_type(type_: str):
 
 
 def set_hazard_types(data: HazardTypesIn, actor: User | None) -> dict[str, str]:
-    """Administration > RA configuration > Disaster or incident: the type of each hazard sent.
+    """Administration > Sites configuration > Disaster or incident: the type of each hazard sent.
     Audited with what changed."""
     known = hazards()
     unknown = sorted(set(data.types) - set(known))

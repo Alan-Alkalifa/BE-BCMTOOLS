@@ -32,14 +32,15 @@ RA_GROUPS = {
     "configuration": ("ra.config_%", "ra.division_%", "ra.settings_updated",
                       "ra.signer_default_changed", "ra.guidebook_updated",
                       "ra.hazard_types_updated", "ra.dibi_%", "ra.outbreak_%",
-                      "ra.air_quality_%"),
+                      "ra.air_quality_%", "ra.weather_%", "ra.bmkg_%", "ra.waqi_%"),
 }  # fmt: skip
 
 
 def _ra_activity(query, term: str):
     """Every `ra.*` event: buildings and their profile, RAs and their sign-off, disasters,
-    approvals and reminders, RA configuration. `building_id` shows one building with its RAs
-    and disasters; `q` searches the user, the building, its ID and the RA or disaster ref."""
+    approvals and reminders, RA and Sites configuration. `building_id` shows one building with
+    its RAs and disasters; `q` searches the user, the building, its ID and the RA or disaster
+    ref."""
     query = query.where(AuditEvent.event.like("ra.%"))
     if group := RA_GROUPS.get(request.args.get("group", "")):
         query = query.where(or_(*(AuditEvent.event.like(pattern) for pattern in group)))

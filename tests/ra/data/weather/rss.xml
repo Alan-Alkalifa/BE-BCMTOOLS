@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:atom="http://www.w3.org/2005/Atom" version="2.0">
+<channel>
+<title>Peringatan Dini Cuaca BMKG</title>
+<item>
+<title>Hujan Lebat disertai Petir di DI Yogyakarta</title>
+<link>https://www.bmkg.go.id/alerts/nowcast/id/CYG20261118001_alert.xml</link>
+<guid isPermaLink="false">2.49.0.1.360.0.2026.11.18.03.34.001</guid>
+</item>
+<item>
+<title>Hujan Lebat disertai Petir di Sulawesi Utara</title>
+<link>https://www.bmkg.go.id/alerts/nowcast/id/CSR20261118002_alert.xml</link>
+<guid isPermaLink="false">2.49.0.1.360.0.2026.11.18.03.71.002</guid>
+</item>
+<item>
+<title>Broken</title>
+<link>https://www.bmkg.go.id/alerts/nowcast/id/CXX20261118009_alert.xml</link>
+<guid isPermaLink="false">2.49.0.1.360.0.2026.11.18.03.99.009</guid>
+</item>
+</channel>
+</rss>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+<identifier>2.49.0.1.360.0.2026.11.18.03.71.002</identifier>
+<sender>cuaca.ekstrem@bmkg.go.id</sender>
+<sent>2026-11-18T11:39:00+08:00</sent>
+<status>Actual</status>
+<msgType>Alert</msgType>
+<scope>Public</scope>
+<info>
+<language>id</language>
+<category>Met</category>
+<event>Hujan Lebat dan Petir</event>
+<urgency>Immediate</urgency>
+<severity>Moderate</severity>
+<certainty>Observed</certainty>
+<effective>2026-11-18T11:51:00+08:00</effective>
+<expires>2026-11-18T13:50:00+08:00</expires>
+<headline>Hujan Lebat disertai Petir di Sulawesi Utara</headline>
+<description>Hujan lebat disertai petir akan terjadi di SONDER, SULUUN TARERAN.</description>
+<area>
+<areaDesc>Sulawesi Utara</areaDesc>
+<polygon>1.20,124.70 1.30,124.70 1.30,124.80 1.20,124.80 1.20,124.70</polygon>
+</area>
+</info>
+</alert>

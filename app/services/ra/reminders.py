@@ -6,7 +6,7 @@ Scheduler).
   `reminder_every_days`; a reminder sent from the BCM board counts as one. After
   `escalate_after_days` the signer, BCM (everyone with `ra.manage`) and the extra addresses
   get one escalation email.
-- The approved RA in force of each active building gets renewal notices
+- The current approved RA of each active building gets renewal notices
   `renewal_notice_days` before its renewal date (until a new assessment is started), and an
   overdue notice every `overdue_repeat_days` once the date has passed and no renewal is
   approved.

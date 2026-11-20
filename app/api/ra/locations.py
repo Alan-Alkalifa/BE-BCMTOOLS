@@ -18,7 +18,15 @@ from ...schemas.ra import (
     RecoveryTeamIn,
     RejectIn,
 )
-from ...services.ra import air_quality, dibi, locations, outbreaks, regions, scope
+from ...services.ra import (
+    air_quality,
+    dibi,
+    locations,
+    outbreaks,
+    regions,
+    scope,
+    weather,
+)
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE, APPROVE, LOCATION_READ
 from .. import api_bp
 from .common import (
@@ -31,6 +39,7 @@ from .common import (
     location_summary,
     require_kind,
     visible_kind,
+    year_args,
 )
 
 
@@ -173,13 +182,17 @@ def ra_get_location(location_id: int):
 def ra_location_past_disasters(location_id: int):
     """The disasters BNPB's DIBI recorded in the building's regency over the window, per RA
     hazard, with the suggested Historical of occurrence rating (services/ra/dibi.py), and the
-    same from WHO's outbreak news (outbreaks) and OpenAQ's air quality (air)."""
+    same from WHO's outbreak news (outbreaks), OpenAQ's air quality (air) and BMKG's weather
+    warnings (weather). `?from=&to=` are
+    the review years (the last dibi_years years without them)."""
     location = get_location(location_id, "location")
+    start, end = year_args()
     return jsonify(
         {
-            **dibi.history(location),
-            "outbreaks": outbreaks.view(),
-            "air": air_quality.view(location),
+            **dibi.history(location, from_year=start, to_year=end),
+            "outbreaks": outbreaks.view(from_year=start, to_year=end),
+            "air": air_quality.view(location, from_year=start, to_year=end),
+            "weather": weather.view(location, from_year=start, to_year=end),
         }
     )
 

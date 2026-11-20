@@ -2,9 +2,9 @@
 
 The modules a user sees (`tabs`): SCCA with `scca.access`, RA HO with `ra.access`, RA Branch with
 `ra_branch.access`, and Sites (disasters and incidents waiting for approval) for whoever approves
-them (`ra.location.approve` or a manage permission). A building waiting for approval is in RA HO
+them (`sites.approve` or a manage permission). A building waiting for approval is in RA HO
 or RA Branch, by its type (buildings are added with their RA), only for who opens Administration
-> Master building (`location.master`), where it is reviewed.
+> Master building (`sites.master`), where it is reviewed.
 
 In each module the user sees, by role:
 - **BCM of the module** (`overseen`): every SCCA in approval and its renewals (`scca.monitor` or
@@ -39,7 +39,7 @@ from .scca.workdays import local_today, now_utc
 
 MODULES = ("scca", "ra", "ra_branch", "sites")
 TYPES = ("signoff", "renewal", "building", "disaster", "incident")
-# Waiting for approval: decided by whoever approves (ra.location.approve or a manage permission).
+# Waiting for approval: decided by whoever approves (sites.approve or a manage permission).
 APPROVAL_TYPES = ("building", "disaster", "incident")
 CRISIS_TYPES = ("disaster", "incident")
 RA_MODULES = {"head_office": "ra", "branch": "ra_branch"}
@@ -202,7 +202,7 @@ def _ra_renewal(row: ra_monitoring.LocationRow, user: User) -> dict:
 
 
 def _responsible(assessment: RaAssessment | None, user: User) -> bool:
-    """The LIC, the LICOM or the creator of the RA in force: they get its renewal notices."""
+    """The LIC, the LICOM or the creator of the current RA: they get its renewal notices."""
     if assessment is None:
         return False
     return user.id in {
