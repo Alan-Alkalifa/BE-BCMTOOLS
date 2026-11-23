@@ -156,6 +156,10 @@ class BiancaAssessment(db.Model):
         order_by="BiancaApprovalEvent.id", cascade="all, delete-orphan"
     )
 
+    comments: Mapped[list["BiancaComment"]] = relationship(
+        order_by="[BiancaComment.created_at, BiancaComment.id]", cascade="all, delete-orphan"
+    )
+
     @property
     def in_revision(self) -> bool:
         """A draft an approver rejected, not resubmitted yet."""
