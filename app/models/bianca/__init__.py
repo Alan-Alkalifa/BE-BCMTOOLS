@@ -12,11 +12,13 @@ from .assessment import (
 )
 from .bcm_role import BcmRoleAssignment
 from .config import BiancaConfigVersion
+from .mtd import BiancaMtd
 from .organization import OrganizationUnit
 
 __all__ = [
     "BcmRoleAssignment",
     "BiancaConfigVersion",
+    "BiancaMtd",
     "BiancaApprovalEvent",
     "BiancaAssessment",
     "BiancaAttachment",

@@ -12,6 +12,7 @@ from ...models.bianca.bcm_role import BcmRoleAssignment
 from ...schemas.bianca.config import FIXED_LIST_KEYS, LIST_KEYS, ConfigPayload
 from ..admin import audit, rbac
 from ..scca.workdays import now_utc
+from . import mtd_master
 from .config_diff import parameter_changes
 from .defaults import default_payload
 from .reference import (
@@ -317,7 +318,8 @@ def start(actor: User) -> BiancaConfigVersion:
         status="draft",
         slot="draft",
         revision=1,
-        payload=supplementary_payload(base.payload),
+        # The MTD choices come from Master data > Master MTD, not from the base version.
+        payload=mtd_master.apply(base.payload),
         based_on_id=base.id,
         created_by_id=actor.id,
     )
@@ -336,6 +338,9 @@ def update(version_id: int, data, actor: User) -> BiancaConfigVersion:
     if payload.get("mtd_options") is not None:
         changes.pop("dependency_mtd", None)
     payload["list_items"] = updated_list_items(row.payload, payload, changes)
+    # The MTD choices are read-only here: they follow Master data > Master MTD.
+    payload = mtd_master.apply(payload)
+    _check_rule(payload)
     # Categories belong to this version; existing BIAs retain their published configuration.
     for step in payload["signoff_steps"]:
         if step.get("bcm_role") is None:
@@ -359,11 +364,30 @@ def update(version_id: int, data, actor: User) -> BiancaConfigVersion:
     return row
 
 
+def _check_rule(payload: dict) -> None:
+    """The Suggested MTD rule may only name a Suggested MTD that Master MTD keeps active."""
+    active = set(payload["suggested_mtd"])
+    used = [*payload["suggested_mtd_by_period"].values(), payload["suggested_mtd_fallback"]]
+    missing = sorted({value for value in used if value and value not in active})
+    if missing:
+        raise ValidationFailed(
+            {
+                "suggested_mtd_by_period": "The Suggested MTD rule uses "
+                + ", ".join(missing)
+                + ", no longer active in Master data > Master MTD. Choose another Suggested"
+                " MTD in Impact and MTD > Suggested MTD rule."
+            }
+        )
+
+
 def action(version_id: int, revision: int, operation: str, actor: User):
     # Always lock the active row first, including publish, to serialize against start().
     current = active_version(lock=True)
     row = editable(version_id, revision)
     if operation in {"request", "publish"}:
+        # Submitted and published with the Master MTD of that moment.
+        row.payload = mtd_master.apply(row.payload)
+        _check_rule(row.payload)
         ConfigPayload.model_validate({k: v for k, v in row.payload.items() if k != "list_items"})
         for step in row.payload["signoff_steps"]:
             if step["user_id"] and (

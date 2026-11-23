@@ -468,7 +468,7 @@ def test_the_same_menu_label_can_be_used_in_different_groups(admin):
 
 def test_master_data_holds_only_its_own_masters(admin):
     # A database from before the change still has the shortcuts into the BIA configuration;
-    # `sync` removes them, so Master data keeps the three masters it owns.
+    # `sync` removes them, so Master data keeps the masters it owns.
     group = db.session.scalars(db.select(Menu).filter_by(code="admin.masterdata")).one()
     db.session.add(
         Menu(
@@ -489,6 +489,7 @@ def test_master_data_holds_only_its_own_masters(admin):
         "masterdata.structure",
         "masterdata.bcm_roles",
         "masterdata.building",
+        "masterdata.mtd",
     ]
     # The BIA configuration and Applications keep their own Administration menus.
     codes = {child["code"] for child in administration["children"]}
