@@ -8315,6 +8315,39 @@ paths:
               schema: { type: object, additionalProperties: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/org-unit:
+    get:
+      tags: [BIANCA]
+      summary: A Group in Master data
+      description: |
+        What Master data > Organization structure says of a Group: `description`, the BIA's Group description
+        (null when the Group has none, and the form lets it be typed). Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: sub_directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: org_group
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  description: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/bianca/main-location:
     get:
       tags: [BIANCA]

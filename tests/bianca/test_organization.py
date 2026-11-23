@@ -107,3 +107,37 @@ def test_hr_mapping_and_excel_export(client):
     assert not lookups.org_exists("Bank", "Operations", "HR Group")
     sign_in(client, ALAN, roles=("bcm_user",))
     assert client.get(f"{API}/export.xlsx").status_code == 403
+
+
+def test_the_bia_looks_up_the_group_in_master_data(client):
+    """The Group's description in Master data is the BIA's (typed only when the master has none);
+    Part 2b's upstream / downstream names offer the master's Groups."""
+    from app.extensions import db
+    from app.models import OrganizationUnit
+
+    make_user(RINA, directorate="Bank", sub_directorate="Operations", org_group="Existing")
+    sign_in(client, ALAN, roles=("administrator",))
+    group = {"directorate": "Bank", "sub_directorate": "Operations", "org_group": "Payments"}
+    assert client.post(API, json=group).status_code == 201
+    unit = db.session.scalar(db.select(OrganizationUnit).filter_by(**group))
+    unit.description = "  Runs the bank's payments.  "
+    db.session.commit()
+
+    assert client.get("/api/bianca/org-unit", query_string=group).json == {
+        "description": "Runs the bank's payments."
+    }
+    other = {**group, "org_group": "Unknown"}
+    assert client.get("/api/bianca/org-unit", query_string=other).json == {"description": None}
+    assert "Payments" in client.get("/api/bianca/lookups").json["org_groups"]
+
+    bia = client.post(
+        "/api/bianca/assessments", json={**group, "group_description": "Typed by hand"}
+    ).json
+    assert bia["group_description"] == "Runs the bank's payments."
+
+    unit.description = None
+    db.session.commit()
+    bia = client.put(
+        f"/api/bianca/assessments/{bia['id']}", json={"group_description": "Typed by hand"}
+    ).json
+    assert bia["group_description"] == "Typed by hand"

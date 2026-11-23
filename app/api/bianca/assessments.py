@@ -460,6 +460,8 @@ def bianca_lookups():
         },
         # Only these users pick the Group of a BIA; the others' BIA is their own Group's.
         can_pick_group=assessments.picks_any_group(current_user()),
+        # Part 2b's upstream / downstream names: the workbook's Master Group sheet.
+        org_groups=lookups.org_options_groups(),
     )
 
 
@@ -486,6 +488,18 @@ def bianca_org_options():
         lookups.org_options(
             request.args.get("directorate", "").strip() or None,
             request.args.get("sub_directorate", "").strip() or None,
+        )
+    )
+
+
+@api_bp.get("/bianca/org-unit")
+@require_permission("bianca.access")
+def bianca_org_unit():
+    """What Master data > Organization structure says of a Group: its description (null when
+    it has none, and the BIA's Group description is typed)."""
+    return jsonify(
+        description=lookups.org_description(
+            *(request.args.get(k, "").strip() or None for k in assessments.ORG_FIELDS)
         )
     )
 
