@@ -9,11 +9,14 @@ from .auth.user import User
 from .bianca import (
     BiancaApprovalEvent,
     BiancaAssessment,
+    BiancaAttachment,
+    BiancaComment,
     BiancaConfigVersion,
     BiancaDependency,
     BiancaFunction,
     BiancaItDependency,
     BiancaSignoff,
+    OrganizationUnit,
 )
 from .ra import (
     RaAccessRule,
@@ -84,10 +87,13 @@ __all__ = [
     "Application",
     "BiancaApprovalEvent",
     "BiancaAssessment",
+    "BiancaAttachment",
+    "BiancaComment",
     "BiancaDependency",
     "BiancaFunction",
     "BiancaItDependency",
     "BiancaSignoff",
+    "OrganizationUnit",
     "RaAccessRule",
     "RaAirDaily",
     "RaAirQuality",

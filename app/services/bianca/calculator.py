@@ -71,6 +71,57 @@ def category_for(expected_mtd, cfg=None) -> str | None:
     return (cfg or c).BF_CATEGORY_BY_MTD.get(_clean(expected_mtd))
 
 
+def highest_category(categories: list[str | None], cfg=None) -> str | None:
+    """Most critical Business Function Category of a BIA."""
+    tiers = c.BF_CATEGORIES
+    present = {cat for cat in categories if cat in tiers}
+    for tier in tiers:
+        if tier in present:
+            return tier
+    return None
+
+
+def suggested_for_impact(fn, cfg) -> str | None:
+    """Recommend by horizon identity. A display-list reorder never changes the rule."""
+    losses = fn.loss or []
+    regulatory, customer = fn.regulatory_scores or [], fn.customer_scores or []
+    if not any(value is not None for values in (losses, regulatory, customer) for value in values):
+        return None
+    choices = cfg.SUGGESTED_MTD
+    mappings = getattr(cfg, "SUGGESTED_MTD_BY_PERIOD", {})
+    for index, period in enumerate(cfg.PERIODS):
+        if (
+            (index < len(losses) and loss_alert(losses[index], cfg))
+            or (index < len(regulatory) and regulatory[index] == cfg.SCORE_ALERT)
+            or (index < len(customer) and customer[index] == cfg.SCORE_ALERT)
+        ):
+            if period in mappings:
+                return mappings[period]
+            duration = re.sub(r"^(day|week) (\d+)$", r"\2 \1", period.strip(), flags=re.I)
+            hours = mtd_hours(duration, cfg)
+            return next(
+                (
+                    choice
+                    for choice in choices
+                    if hours is not None and mtd_hours(choice, cfg) == hours
+                ),
+                None,
+            )
+    return getattr(cfg, "SUGGESTED_MTD_FALLBACK", None) or (
+        "4 weeks" if "4 weeks" in choices else None
+    )
+
+
+def shortest_mtd(mtds: list[str | None], cfg=None) -> str | None:
+    """Shortest Expected MTD among a BIA's business functions."""
+    best: tuple[float, str] | None = None
+    for raw in mtds:
+        hrs = mtd_hours(raw, cfg)
+        if hrs is not None and (best is None or hrs < best[0]):
+            best = (hrs, _clean(raw))
+    return best[1] if best is not None else None
+
+
 def mtd_within_suggested(expected_mtd, suggested_mtd, cfg=None) -> bool | None:
     """Part 2a: 'Expected MTD should be equal or shorter than the Suggested MTD'.
 
@@ -80,6 +131,55 @@ def mtd_within_suggested(expected_mtd, suggested_mtd, cfg=None) -> bool | None:
     if expected is None or suggested is None:
         return None
     return expected <= suggested
+
+
+def suggested_mtd_trigger(
+    losses: list[float | None] | None,
+    regulatory_scores: list[int | None] | None,
+    customer_scores: list[int | None] | None,
+    cfg=None,
+) -> dict:
+    """Part 1 rule: first period exceeding LOSS_ALERT_IDR or reaching SCORE_ALERT.
+
+    Falls back to the last configured Suggested MTD (e.g. '4 weeks') when no period qualifies.
+    """
+    conf = cfg or c
+    periods = list(conf.PERIODS)
+    suggested_list = list(conf.SUGGESTED_MTD)
+    loss_limit = float(conf.LOSS_ALERT_IDR)
+    score_limit = int(conf.SCORE_ALERT)
+    losses = losses or []
+    regulatory_scores = regulatory_scores or []
+    customer_scores = customer_scores or []
+
+    for idx, period in enumerate(periods):
+        reasons: list[str] = []
+        loss_val = losses[idx] if idx < len(losses) else None
+        reg_val = regulatory_scores[idx] if idx < len(regulatory_scores) else None
+        cust_val = customer_scores[idx] if idx < len(customer_scores) else None
+        if loss_val is not None and float(loss_val) > loss_limit:
+            reasons.append("loss")
+        if reg_val is not None and int(reg_val) >= score_limit:
+            reasons.append("regulatory")
+        if cust_val is not None and int(cust_val) >= score_limit:
+            reasons.append("customer")
+        if reasons:
+            return {
+                "period_index": idx,
+                "period": period,
+                "suggested_mtd": suggested_list[idx] if idx < len(suggested_list) else period,
+                "triggers": reasons,
+            }
+
+    fallback_idx = len(periods) - 1 if periods else None
+    fallback_period = periods[-1] if periods else None
+    fallback_mtd = suggested_list[-1] if suggested_list else fallback_period
+    return {
+        "period_index": fallback_idx,
+        "period": fallback_period,
+        "suggested_mtd": fallback_mtd,
+        "triggers": [],
+    }
 
 
 # --- RTO and RPO as the application master holds them -------------------------------------
@@ -191,7 +291,7 @@ def workaround_gap_required(expected_mtd, rto, workaround, system_usage, cfg=Non
     return (
         rto_hours > mtd
         and _clean(workaround).lower() == "no"
-        and _clean(system_usage) == c.FULL_DEPENDENCY
+        and _clean(system_usage) == (cfg or c).FULL_DEPENDENCY
     )
 
 

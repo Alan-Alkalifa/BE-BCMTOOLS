@@ -8,7 +8,7 @@ check (services/bianca/completeness.py), made when it is submitted or uploaded.
 
 import math
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
 
@@ -73,6 +73,9 @@ class DependencyIn(Schema):
     down_sla: Medium | None = None
     down_outsourced: YesNo | None = None
     down_material: YesNo | None = None
+    # Asked when the capacity is lower or the MTD longer than the function's.
+    up_justification: Long | None = None
+    down_justification: Long | None = None
 
 
 class FunctionIn(Schema):
@@ -125,8 +128,11 @@ class AssessmentIn(Schema):
     """A BIA's content. On update, only the fields sent change; `functions`, when sent,
     replaces the whole list (the order is the Part 1 order, at most 30)."""
 
-    # Sign Off Page, section A. The organisation (directorate, sub directorate, group) is the
-    # signed-in user's: it is not sent.
+    # Sign Off Page, section A. The organisation is picked from the database (users' HR
+    # fields: Directorate > Sub Directorate > Group); left out on create, it is the user's own.
+    directorate: Name | None = None
+    sub_directorate: Name | None = None
+    org_group: Name | None = None
     config_version_id: int | None = Field(default=None, gt=0)
     personnel_counts: (
         dict[str, Annotated[int, Field(strict=True, ge=0, le=1_000_000)] | None] | None
@@ -135,17 +141,25 @@ class AssessmentIn(Schema):
     signoff_users: dict[str, int | None] | None = None
     group_description: Long | None = None
     main_location_id: int | None = None
+    main_location_mode: Literal["work_from_home", "hyspace"] | None = None
     main_floor: Name | None = None
     alt_location_id: int | None = None
+    alt_location_mode: Literal["work_from_home", "hyspace"] | None = None
     alt_floor: Name | None = None
     recovery_strategy: Long | None = None
+    # Picked from the user directory (/bianca/people); the user's name, NIK, phone and email
+    # then replace what is sent, except what the directory has nothing for. Null: typed.
+    bcm_coordinator_id: int | None = None
+    bcm_alternate_id: int | None = None
     bcm_coordinator: Name | None = None
     bcm_coordinator_nik: Medium | None = None
     bcm_coordinator_phone: Medium | None = None
+    bcm_coordinator_phone_2: Medium | None = None
     bcm_coordinator_email: Medium | None = None
     bcm_alternate: Name | None = None
     bcm_alternate_nik: Medium | None = None
     bcm_alternate_phone: Medium | None = None
+    bcm_alternate_phone_2: Medium | None = None
     bcm_alternate_email: Medium | None = None
     ra_considers_bc: bool | None = None
     ra_tools: Long | None = None
@@ -165,7 +179,9 @@ class AssessmentIn(Schema):
     justification_customer: Long | None = None
     justification_rto: Long | None = None
     justification_dependency: Long | None = None
-    functions: list[FunctionIn] | None = Field(default=None, max_length=c.MAX_FUNCTIONS)
+    # As many functions as the Group has (the Excel template has rows for 30); the bound only
+    # keeps a request to a sane size.
+    functions: list[FunctionIn] | None = Field(default=None, max_length=c.MAX_FUNCTIONS_WEB)
 
     @field_validator("bcm_coordinator_email", "bcm_alternate_email")
     @classmethod
@@ -175,3 +191,9 @@ class AssessmentIn(Schema):
         if not _EMAIL.fullmatch(value.strip()):
             raise ValueError("Enter a valid email address.")
         return value.strip()
+
+
+class DecisionIn(Schema):
+    """Approve (an optional note) or return for changes (the reason is required)."""
+
+    note: text(2_000) | None = None

@@ -1,0 +1,58 @@
+"""BIA register: live HR paths with optional BIA metadata, plus BIA-owned units."""
+
+from ...extensions import db
+from ...models import OrganizationUnit, User
+from . import lookups
+
+FIELDS = ("directorate", "sub_directorate", "org_group")
+
+
+def path_of(row):
+    return tuple(getattr(row, field) or "" for field in FIELDS)
+
+
+def depth(path):
+    return 3 if path[1] and path[2] else 2 if path[1] else 1
+
+
+def prefixes(path):
+    if path[0]:
+        for size in range(1, depth(path) + 1):
+            yield (*path[:size], *("",) * (3 - size))
+
+
+def register():
+    """Return one row per level, even for HR units without a saved BIA mapping."""
+    paths = (
+        db.select(User.directorate, User.sub_directorate, User.org_group)
+        .where(User.is_active.is_(True), User.directorate != "")
+        .distinct()
+    )
+    hr = {unit for row in db.session.execute(paths) for unit in prefixes(path_of(row))}
+    paths = lookups.organization_paths()
+    available = {
+        unit for row in db.session.execute(db.select(paths)) for unit in prefixes(path_of(row))
+    }
+    query = db.select(OrganizationUnit, User).outerjoin(User, OrganizationUnit.owner_id == User.id)
+    saved = {path_of(row): (row, owner) for row, owner in db.session.execute(query)}
+    all_paths = hr | {unit for path in saved for unit in prefixes(path)}
+    rows = {}
+    for path in sorted(all_paths, key=lambda parts: tuple(p.casefold() for p in parts)):
+        row, owner = saved.get(path, (None, None))
+        rows[path] = {
+            **dict(zip(FIELDS, path, strict=True)),
+            "level": FIELDS[depth(path) - 1],
+            "id": row.id if row else None,
+            "code": row.code if row else None,
+            "description": row.description if row else None,
+            "owner": (
+                {"id": owner.id, "name": owner.display_name or owner.username, "email": owner.email}
+                if owner
+                else None
+            ),
+            "source": "hr" if path in hr or (row and row.hr_overlay) else "bia",
+            "current_hr": path in hr,
+            "is_active": path in hr or (row.is_active if row else path in available),
+            "available": path in available,
+        }
+    return rows

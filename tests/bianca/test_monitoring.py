@@ -1,0 +1,746 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app.extensions import db
+from app.models import (
+    Application,
+    BiancaAssessment,
+    BiancaDependency,
+    BiancaFunction,
+    BiancaItDependency,
+    BiancaSignoff,
+    RaLocation,
+)
+from tests.conftest import ALAN, RINA, make_user, sign_in
+
+GROUP_A = {
+    "directorate": "Operations & IT",
+    "sub_directorate": "IT Infrastructure",
+    "org_group": "Core Banking Operations",
+}
+
+
+@pytest.fixture
+def monitoring_setup(app, client):
+    user = make_user(ALAN, roles=("bcm_admin",), **GROUP_A)
+    sign_in(client, ALAN, roles=("bcm_admin",))
+
+    loc = RaLocation(
+        name="Graha CIMB Niaga",
+        code="HO-0001",
+        kind="head_office",
+        address="Jl. Jend. Sudirman Kav. 58",
+        city="Jakarta Selatan",
+    )
+    app_row = Application(
+        application_code="RIB",
+        application_name="Retail Internet Banking",
+        rto_hours="4 hrs",
+        rpo="LST",
+    )
+    db.session.add_all([loc, app_row])
+    db.session.flush()
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    # 1. Final BIA from 400 days ago -> overdue renewal
+    final_bia = BiancaAssessment(
+        ref_no="BIA-2025-0001",
+        directorate=GROUP_A["directorate"],
+        sub_directorate=GROUP_A["sub_directorate"],
+        org_group=GROUP_A["org_group"],
+        group_description="Core banking settlement and RTGS",
+        main_location_id=loc.id,
+        main_floor="12th Floor",
+        recovery_strategy="Split Operations for BAU Activities",
+        bcm_coordinator="Alan Alkalifa",
+        bcm_coordinator_nik="EMP-001",
+        bcm_coordinator_email=ALAN["email"],
+        bcm_alternate="Rina Putri",
+        staff_senior=1,
+        staff_middle=3,
+        staff_manager=8,
+        staff_non_staff=12,
+        ra_considers_bc=True,
+        ra_tools="ORMS",
+        ra_controls_included=True,
+        ra_completed=True,
+        status="final",
+        created_by_id=user.id,
+        created_at=now - timedelta(days=405),
+        submitted_at=now - timedelta(days=402),
+        finalised_at=now - timedelta(days=400),
+    )
+    db.session.add(final_bia)
+    db.session.flush()
+
+    fn = BiancaFunction(
+        assessment_id=final_bia.id,
+        seq=1,
+        name="RTGS High Value Settlement",
+        loss=[5_000_000_000, 10_000_000_000, 0, 0, 0, 0, 0, 0],
+        regulatory_scores=[3, 3, 3, 3, 3, 3, 3, 3],
+        customer_scores=[2, 3, 3, 3, 3, 3, 3, 3],
+        suggested_mtd="4 hours",
+        expected_mtd="2 hours",
+        category="Business Critical",
+        planned_capacity="100%",
+        total_staff=24,
+        staff_required=16,
+        recovery_level="100%",
+        alt_site_strategy="Dedicated BCP Site",
+        seats_current=12,
+        seats_required=16,
+        vital_record="Daily RTGS Ledger",
+        vital_record_location="BSD DRC Vault",
+        frequency="Daily",
+        critical_timings="14:00 - 16:30 WIB",
+        critical_activity="BI-RTGS Cut-off Settlement",
+    )
+    db.session.add(fn)
+    db.session.flush()
+
+    db.session.add(
+        BiancaItDependency(
+            function_id=fn.id,
+            seq=1,
+            application_id=app_row.id,
+            application_name=app_row.application_name,
+            rto="4 hrs",
+            rpo="LST",
+            workaround="No",
+            backlog_hours=1,
+            system_usage="Full Dependency",
+            gaps="RTO 4h exceeds Expected MTD 2h",
+            daat_hours=-3,
+        )
+    )
+    db.session.add(
+        BiancaDependency(
+            function_id=fn.id,
+            seq=1,
+            up_name="Treasury Front Office",
+            up_capacity="100%",
+            up_mtd="2 hours",
+            up_sla="Yes",
+            up_outsourced="No",
+            up_material="Yes",
+        )
+    )
+
+    # 2. In-approval BIA for a second group -> shows up in bottlenecks
+    pending_bia = BiancaAssessment(
+        ref_no="BIA-2026-0002",
+        directorate="Operations & IT",
+        sub_directorate="Digital Banking",
+        org_group="Digital Channels Group",
+        status="in_approval",
+        pending_role="group_head",
+        created_by_id=user.id,
+        created_at=now - timedelta(days=10),
+        submitted_at=now - timedelta(days=8),
+    )
+    db.session.add(pending_bia)
+    db.session.flush()
+    db.session.add(
+        BiancaSignoff(
+            assessment_id=pending_bia.id,
+            role="group_head",
+            name="Budi Santoso",
+            designation="Group Head Digital",
+            status="pending",
+            pending_since=now - timedelta(days=8),
+            reminders_sent=2,
+        )
+    )
+    db.session.commit()
+    return {"final_id": final_bia.id, "pending_id": pending_bia.id}
+
+
+def test_monitoring_overview_and_org_values(client, monitoring_setup):
+    ov = client.get("/api/bianca/monitoring/overview").json
+    assert ov["cards"]["groups"] == 2
+    assert ov["cards"]["assessed"] == 1
+    assert ov["cards"]["in_signoff"] == 1
+    assert ov["cards"]["overdue_renewals"] == 1
+    ex_counts = [item["groups"] for item in ov["by_existing_status"]]
+    assert ex_counts == sorted(ex_counts, reverse=True)
+    op_counts = [item["groups"] for item in ov["by_open_status"]]
+    assert op_counts == sorted(op_counts, reverse=True)
+    assert ov["cards"]["business_critical"] == 1
+
+    orgs = client.get("/api/bianca/monitoring/org-values").json
+    assert "Operations & IT" in orgs["directorates"]
+    assert "Core Banking Operations" in orgs["groups"]
+
+
+def test_monitoring_register_and_history(client, monitoring_setup):
+    reg = client.get("/api/bianca/monitoring/register").json
+    assert reg["total"] == 2
+    core_row = next(r for r in reg["items"] if r["group"]["name"] == "Core Banking Operations")
+    assert core_row["group_status"] == "approved"
+    assert core_row["group_status_label"] == "Final"
+    assert core_row["group_users"][0]["name"] == ALAN["name"]
+    assert core_row["group_users"][0]["directorate"] == GROUP_A["directorate"]
+    assert core_row["group_users"][0]["sub_directorate"] == GROUP_A["sub_directorate"]
+
+    # Directorate-level D-1 user in a separate unit should still surface in `directorate_users`.
+    dir_head = make_user(
+        {"email": "dir.ops@example.com", "name": "Darma Director"},
+        roles=("bcm_user",),
+        directorate=GROUP_A["directorate"],
+        sub_directorate="OTAAI Office Sub",
+        org_group="OTAAI Office",
+    )
+    dir_head.org_level = "D-1"
+    db.session.commit()
+    reg_with_dir = client.get("/api/bianca/monitoring/register").json
+    core_row_2 = next(
+        r for r in reg_with_dir["items"] if r["group"]["name"] == "Core Banking Operations"
+    )
+    assert any(u["name"] == "Darma Director" for u in core_row_2["directorate_users"])
+    assert core_row["approved"]["highest_category"] == "Business Critical"
+    assert core_row["approved"]["shortest_mtd"] == "2 hours"
+    pending_row = next(r for r in reg["items"] if r["group"]["name"] == "Digital Channels Group")
+    assert pending_row["group_status"] == "in_signoff"
+    assert pending_row["group_status_label"] == "In approval"
+
+    hist = client.get(f"/api/bianca/monitoring/history?group_id={core_row['group']['id']}").json
+    assert hist["total"] == 1
+    assert hist["items"][0]["mark"] == "current"
+
+
+def test_monitoring_renewals_and_generate(client, monitoring_setup):
+    ren = client.get("/api/bianca/monitoring/renewals").json
+    assert ren["counts"]["overdue"] == 1
+    assert ren["total"] == 1
+
+    gen = client.post(
+        "/api/bianca/monitoring/renewals/generate",
+        json={"ids": [monitoring_setup["final_id"]]},
+    )
+    assert gen.status_code == 200
+    body = gen.json
+    assert len(body["created"]) == 1
+    assert body["created"][0]["renews"] == "BIA-2025-0001"
+
+    # Calling generate a second time skips because a draft is now open for the group.
+    again = client.post(
+        "/api/bianca/monitoring/renewals/generate",
+        json={"ids": [monitoring_setup["final_id"]]},
+    ).json
+    assert len(again["skipped"]) == 1
+
+
+def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
+    bot = client.get("/api/bianca/monitoring/bottlenecks").json
+    assert bot["total"] == 1
+    assert bot["items"][0]["ref_no"] == "BIA-2026-0002"
+    assert bot["items"][0]["step"] == "group_head"
+    assert bot["items"][0]["coordinator"] == "Alan Alkalifa"
+
+    steps = client.get("/api/bianca/monitoring/step-averages").json
+    assert len(steps["items"]) == 3
+
+    detail = client.get(
+        f"/api/bianca/monitoring/assessments/{monitoring_setup['final_id']}"
+    ).json
+    assert detail["ref_no"] == "BIA-2025-0001"
+    assert detail["created_by"] == ALAN["name"]
+    assert detail["group_users"][0]["name"] == ALAN["name"]
+    assert detail["highest_category"] == "Business Critical"
+    assert detail["ra_questionnaire"]["total_staff"] == 24
+    assert detail["functions"][0]["it_dependencies"][0]["daat"] == "-3 hours"
+
+    xlsx = client.get("/api/bianca/monitoring/export.xlsx")
+    assert xlsx.status_code == 200
+    assert xlsx.mimetype == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    from io import BytesIO
+
+    import openpyxl
+
+    wb = openpyxl.load_workbook(BytesIO(xlsx.data))
+    ws = wb.active
+    assert ws["A1"].value == "BIANCA Monitoring Register"
+    assert ws["A5"].value == "Group"
+    assert ws.freeze_panes == "A6"
+    assert ws.auto_filter.ref is not None
+    headers = [ws.cell(5, col).value for col in range(1, ws.max_column + 1)]
+    open_status_col = headers.index("Open Status") + 1
+    group_status_col = headers.index("Status") + 1
+    group_users_col = headers.index("BIA Users (Group)") + 1
+    assert ws.column_dimensions["A"].width >= 15
+    statuses = [ws.cell(r, open_status_col).value for r in range(6, ws.max_row + 1)]
+    assert "In approval" in statuses
+    assert "in_signoff" not in statuses
+    group_statuses = [ws.cell(r, group_status_col).value for r in range(6, ws.max_row + 1)]
+    assert "Overdue" in group_statuses
+    assert "In progress (No final BIA)" in group_statuses
+    all_users = [ws.cell(r, group_users_col).value for r in range(6, ws.max_row + 1)]
+    assert ALAN["name"] in all_users
+
+
+def test_bianca_reminder_settings_get_and_save(client, monitoring_setup):
+    initial = client.get("/api/bianca/settings").json
+    assert initial["reminder_after_days"] == 3
+    assert initial["escalate_after_days"] == 5
+
+    saved = client.put(
+        "/api/bianca/settings",
+        json={
+            "reminders_enabled": True,
+            "reminder_after_days": 2,
+            "reminder_every_days": 1,
+            "escalate_after_days": 4,
+            "escalate_to_supervisor": True,
+            "extra_escalation_emails": ["bcm.team@cimbniaga.co.id"],
+            "renewal_notice_days": [90, 30, 14],
+            "overdue_repeat_days": 14,
+            "window_start_hour": 8,
+            "window_end_hour": 18,
+        },
+    )
+    assert saved.status_code == 200
+    body = saved.json
+    assert body["reminder_after_days"] == 2
+    assert body["escalate_after_days"] == 4
+    assert body["extra_escalation_emails"] == ["bcm.team@cimbniaga.co.id"]
+    assert body["updated_by"] == "Alan Alkalifa"
+
+    run_res = client.post("/api/bianca/settings/run-reminders")
+    assert run_res.status_code == 200
+    run_body = run_res.json
+    assert run_body["escalated"] >= 1
+    assert run_body["overdue_notices"] >= 1
+
+    # Manual approval reminder (Monitoring > Approval)
+    manual_app = client.post(
+        "/api/bianca/monitoring/bottlenecks/remind",
+        json={"ids": [monitoring_setup["pending_id"]]},
+    )
+    assert manual_app.status_code == 200
+    assert len(manual_app.json["reminded"]) == 1
+    assert manual_app.json["reminded"][0]["reminders_sent"] >= 3
+
+    # Manual renewal reminder (Monitoring > Renewals)
+    manual_ren = client.post(
+        "/api/bianca/monitoring/renewals/remind",
+        json={"ids": [monitoring_setup["final_id"]]},
+    )
+    assert manual_ren.status_code == 200
+    assert len(manual_ren.json["reminded"]) == 1
+
+    # Regular bcm_user cannot change reminder settings or nudge cross-group
+    sign_in(client, RINA, roles=("bcm_user",))
+    assert client.put("/api/bianca/settings", json={}).status_code == 403
+    assert (
+        client.post(
+            "/api/bianca/monitoring/bottlenecks/remind",
+            json={"ids": [monitoring_setup["pending_id"]]},
+        ).status_code
+        == 403
+    )
+
+
+def test_monitoring_reflects_versioned_bianca_config(client, monitoring_setup, outbox):
+    from app.models import BiancaConfigVersion
+    from app.services.bianca.defaults import default_payload
+
+    payload = default_payload()
+    payload["hours_per_day"] = 8
+    payload["staff_grades"].append(
+        {
+            "code": "specialists",
+            "label": "Specialist Support",
+            "min_level": 12,
+            "max_level": 13,
+            "active": True,
+            "requires_note": False,
+        }
+    )
+    payload["signoff_steps"] = [
+        step for step in payload["signoff_steps"] if step["code"] != "head_of"
+    ]
+    for step in payload["signoff_steps"]:
+        if step["code"] == "group_head":
+            step["title"] = "Division Head Custom"
+
+    custom = BiancaConfigVersion(
+        code="V2",
+        name="Custom hours & personnel",
+        status="active",
+        slot=None,
+        revision=1,
+        payload=payload,
+    )
+    db.session.add(custom)
+    db.session.flush()
+
+    pending = db.session.get(BiancaAssessment, monitoring_setup["pending_id"])
+    pending.config_version_id = custom.id
+    pending.bcm_coordinator_email = ALAN["email"]
+    pending.personnel_counts = {
+        "staff_senior": 2,
+        "staff_middle": 4,
+        "staff_manager": 6,
+        "staff_non_staff": 10,
+        "staff_others": 2,
+        "specialists": 5,
+    }
+    pending.personnel_notes = {"staff_others": "Outsourced ops"}
+    fn = BiancaFunction(
+        assessment_id=pending.id,
+        seq=1,
+        name="Custom MTD Function",
+        loss=[0] * 8,
+        regulatory_scores=[1] * 8,
+        customer_scores=[1] * 8,
+        suggested_mtd="1 day",
+        expected_mtd="1 day",  # 8 hours under V2 instead of 24 hours
+        category="Important",
+    )
+    db.session.add(fn)
+    db.session.flush()
+    db.session.add(
+        BiancaItDependency(
+            function_id=fn.id,
+            seq=1,
+            application_name="Core Payment",
+            rto="6 hours",
+            rpo="LST",
+            workaround="No",
+            backlog_hours=0,
+            system_usage="Full Dependency",
+        )
+    )
+    db.session.commit()
+
+    detail = client.get(f"/api/bianca/monitoring/assessments/{pending.id}").json
+    assert detail["config_version"] == "V2"
+    assert detail["current_step_title"] == "Division Head Custom"
+    assert detail["functions"][0]["it_dependencies"][0]["daat"] == "2 hours"
+    breakdown = {g["code"]: g for g in detail["ra_questionnaire"]["personnel_breakdown"]}
+    assert breakdown["specialists"]["label"] == "Specialist Support (U12–U13)"
+    assert breakdown["specialists"]["count"] == 5
+    assert detail["ra_questionnaire"]["total_staff"] == 29
+    assert detail["ra_questionnaire"]["others_note"] == "Outsourced ops"
+    assert [s["role"] for s in detail["signoffs"]] == ["bcm_coordinator", "group_head", "bcm_head"]
+    assert detail["signoffs"][1]["title"] == "Division Head Custom"
+
+    bot = client.get("/api/bianca/monitoring/bottlenecks").json
+    assert bot["items"][0]["step_title"] == "Division Head Custom"
+
+    # Reminder emails should also carry the configured custom step title.
+    manual_app = client.post(
+        "/api/bianca/monitoring/bottlenecks/remind",
+        json={"ids": [pending.id]},
+    )
+    assert manual_app.status_code == 200
+    assert "Division Head Custom" in outbox[-1].get_body(("html",)).get_content()
+
+
+def test_seed_demo_all_groups_gives_every_group_a_bia(app, client, monitoring_setup):
+    from app.services.bianca import demo
+
+    make_user(
+        RINA,
+        roles=("bcm_user",),
+        directorate="Risk Management",
+        sub_directorate="Enterprise Risk",
+        org_group="Enterprise Risk Management",
+    )
+    res = app.test_cli_runner().invoke(args=["bianca", "seed-demo", "--all-groups"])
+    assert res.exit_code == 0, res.output
+    reg = client.get("/api/bianca/monitoring/register").json
+    er_row = next(
+        r for r in reg["items"] if r["group"]["name"] == "Enterprise Risk Management"
+    )
+    assert er_row["assessment_count"] == 1
+    assert er_row["group_status"] != "not_started"
+    # Second run is idempotent.
+    second = demo.seed_all_groups()
+    assert second["created"] == []
+    # Reset removes only seeded demo BIAs.
+    assert demo.reset() == 1
+
+
+def test_suggested_mtd_trigger_rules():
+    from app.services.bianca import calculator as calc
+    from app.services.bianca.config import Configuration
+    from app.services.bianca.defaults import default_payload
+
+    # Financial loss triggers first at Day 2 (index 2 -> '2 days')
+    res = calc.suggested_mtd_trigger(
+        [1e9, 2e9, 5e9, 6e9, 7e9, 8e9, 9e9, 10e9],
+        [1, 1, 2, 2, 2, 2, 2, 2],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+    )
+    assert res["period_index"] == 2
+    assert res["suggested_mtd"] == "2 days"
+    assert res["triggers"] == ["loss"]
+
+    # Multiple triggers at Day 1 (index 1 -> '1 day')
+    res2 = calc.suggested_mtd_trigger(
+        [1e9, 5e9, 6e9, 6e9, 6e9, 6e9, 6e9, 6e9],
+        [1, 3, 3, 3, 3, 3, 3, 3],
+        [1, 3, 3, 3, 3, 3, 3, 3],
+    )
+    assert res2["period_index"] == 1
+    assert res2["suggested_mtd"] == "1 day"
+    assert res2["triggers"] == ["loss", "regulatory", "customer"]
+
+    # Fallback when nothing exceeds threshold
+    res3 = calc.suggested_mtd_trigger([0] * 8, [1] * 8, [1] * 8)
+    assert res3["period_index"] == 7
+    assert res3["suggested_mtd"] == "4 weeks"
+    assert res3["triggers"] == []
+
+    # Respects custom parameterized cfg threshold
+    payload = default_payload()
+    payload["loss_alert_idr"] = 1_000_000_000
+    custom_cfg = Configuration(payload, code="V9")
+    res4 = calc.suggested_mtd_trigger([2e9] + [2e9] * 7, [1] * 8, [1] * 8, custom_cfg)
+    assert res4["period_index"] == 0
+    assert res4["suggested_mtd"] == "4 hours"
+    assert res4["triggers"] == ["loss"]
+
+
+def test_monitoring_detail_exposes_triggers_mtd_check_and_guides(client, monitoring_setup):
+    res = client.get(f"/api/bianca/monitoring/assessments/{monitoring_setup['final_id']}")
+    assert res.status_code == 200
+    body = res.json
+    assert "guides" in body
+    assert body["guides"].get("suggested_mtd")
+    assert body["guides"].get("recovery")
+    assert body["guides"].get("attestation")
+    fn = body["functions"][0]
+    assert "computed_suggested_mtd" in fn
+    assert "suggested_trigger_index" in fn
+    assert "suggested_triggers" in fn
+    assert "suggested_mtd_matches" in fn
+    assert "expected_within_suggested" in fn
+    assert "prioritization_strategy" in fn
+    assert "outstanding_strategy" in fn
+    assert "equipment" in fn
+    assert "description" in fn
+    assert "considered_bc" in body["ra_questionnaire"]
+    assert "ra_justification_required" in body["ra_questionnaire"]
+    assert "scores" in body["impact_reference"]
+    assert "expected_mtd" in body["impact_reference"]
+    assert "peak_loss" in body["loss_totals"]
+    assert "peak_period" in body["loss_totals"]
+    assert "events" in body
+    assert "org_structure" in body
+    assert "peak_loss" in fn
+    assert "alt_site_strategy_code" in fn
+    if fn["it_dependencies"]:
+        assert "is_other" in fn["it_dependencies"][0]
+        assert "workaround_gap_required" in fn["it_dependencies"][0]
+    if fn["non_it_dependencies"]:
+        assert "alignment_warnings" in fn["non_it_dependencies"][0]
+
+
+def test_monitoring_uses_configured_list_labels(client, monitoring_setup):
+    from app.models import BiancaConfigVersion
+    from app.services.bianca import config as bianca_config
+    from app.services.bianca.defaults import default_payload
+
+    payload = default_payload()
+    items = bianca_config.list_items(payload)
+    items["periods"][0]["label"] = "0–4 Jam"
+    items["suggested_mtd"][0]["label"] = "4 Jam (Kritis)"
+    for row in items["dependency_mtd"]:
+        if row["code"] == "2 hours":
+            row["label"] = "2 Jam"
+    for row in items["system_usage"]:
+        if row["code"] == "Full Dependency":
+            row["label"] = "Ketergantungan Penuh"
+    for row in items["yes_no"]:
+        if row["code"] == "Yes":
+            row["label"] = "Ya"
+        elif row["code"] == "No":
+            row["label"] = "Tidak"
+    payload["list_items"] = items
+
+    custom = BiancaConfigVersion(
+        code="V3",
+        name="Custom labels",
+        status="active",
+        slot=None,
+        revision=1,
+        payload=payload,
+    )
+    db.session.add(custom)
+    db.session.flush()
+
+    final_bia = db.session.get(BiancaAssessment, monitoring_setup["final_id"])
+    final_bia.config_version_id = custom.id
+    db.session.commit()
+
+    detail = client.get(f"/api/bianca/monitoring/assessments/{final_bia.id}").json
+    assert detail["periods"][0] == "0–4 Jam"
+    assert detail["shortest_mtd"] == "2 Jam"
+    fn = detail["functions"][0]
+    assert fn["suggested_mtd"] == "4 Jam (Kritis)"
+    assert fn["expected_mtd"] == "2 Jam"
+    assert fn["expected_within_suggested"] is True
+    assert fn["it_dependencies"][0]["system_usage"] == "Ketergantungan Penuh"
+    assert fn["it_dependencies"][0]["workaround"] == "Tidak"
+    assert detail["ra_questionnaire"]["considered_bc"] == "Ya"
+
+    groups = client.get("/api/bianca/monitoring/register").json["items"]
+    matched = next(g for g in groups if g["approved"] and g["approved"]["id"] == final_bia.id)
+    assert matched["approved"]["shortest_mtd"] == "2 Jam"
+
+
+def test_renewal_detail_and_reminders_use_directory_coordinators(client, monitoring_setup):
+    from app.models import User
+    from app.services.bianca import reminders as bianca_reminders
+
+    coord = User(
+        username="coord_dir",
+        email="coord.live@cimbniaga.co.id",
+        display_name="Coord Directory",
+        employee_id="EMP-9001",
+        is_active=True,
+    )
+    alt = User(
+        username="alt_dir",
+        email="alt.live@cimbniaga.co.id",
+        display_name="Alt Directory",
+        employee_id="EMP-9002",
+        is_active=True,
+    )
+    db.session.add_all([coord, alt])
+    db.session.flush()
+
+    final_bia = db.session.get(BiancaAssessment, monitoring_setup["final_id"])
+    final_bia.bcm_coordinator_id = coord.id
+    final_bia.bcm_coordinator = "Old Snapshot Coord"
+    final_bia.bcm_coordinator_email = "old.coord@cimbniaga.co.id"
+    final_bia.bcm_alternate_id = alt.id
+    final_bia.bcm_alternate = "Old Snapshot Alt"
+    final_bia.bcm_alternate_email = "old.alt@cimbniaga.co.id"
+    db.session.commit()
+
+    # Reminders prefer live email from linked active directory users
+    assert bianca_reminders._coordinator_email(final_bia) == "coord.live@cimbniaga.co.id"
+    assert bianca_reminders._alternate_email(final_bia) == "alt.live@cimbniaga.co.id"
+
+    # Detail exposes coordinator and alternate directory user IDs
+    detail = client.get(f"/api/bianca/monitoring/assessments/{final_bia.id}").json
+    assert detail["coordinator"]["id"] == coord.id
+    assert detail["alt_coordinator"]["id"] == alt.id
+
+    # Renewal preserves directory links & refreshes from directory instead of overwriting with actor
+    gen = client.post(
+        "/api/bianca/monitoring/renewals/generate",
+        json={"ids": [final_bia.id]},
+    )
+    assert gen.status_code == 200
+    draft_id = gen.json["created"][0]["id"]
+    draft = db.session.get(BiancaAssessment, draft_id)
+    assert draft.bcm_coordinator_id == coord.id
+    assert draft.bcm_coordinator == "Coord Directory"
+    assert draft.bcm_coordinator_email == "coord.live@cimbniaga.co.id"
+    assert draft.bcm_alternate_id == alt.id
+    assert draft.bcm_alternate == "Alt Directory"
+    assert draft.bcm_alternate_email == "alt.live@cimbniaga.co.id"
+
+    # Inactive user falls back to stored string email in reminders
+    coord.is_active = False
+    db.session.commit()
+    assert bianca_reminders._coordinator_email(final_bia) == "old.coord@cimbniaga.co.id"
+
+
+def test_monitoring_directorates_and_detail_hierarchy(client, monitoring_setup):
+    from urllib.parse import quote
+
+    from app.services.scca.workdays import now_utc
+
+    # Add a Directorate with &, comma, and slash that is fully compliant (no alerts)
+    special_dir = "Operations, Technology & AI / Cloud"
+    compliant = BiancaAssessment(
+        ref_no="BIA-2026-9901",
+        directorate=special_dir,
+        sub_directorate="Platform & Infra",
+        org_group="Cloud Engineering",
+        status="final",
+        finalised_at=now_utc() - timedelta(days=30),
+        created_at=now_utc() - timedelta(days=35),
+    )
+    db.session.add(compliant)
+    db.session.flush()
+    db.session.add(
+        BiancaFunction(
+            assessment_id=compliant.id,
+            seq=1,
+            name="Cloud Ops",
+            loss=[0] * 8,
+            regulatory_scores=[1] * 8,
+            customer_scores=[1] * 8,
+            suggested_mtd="4 weeks",
+            expected_mtd="1 week",
+            category="Important",
+        )
+    )
+    db.session.commit()
+
+    # Default sort: urgent first (overdue / no_final before all-on-track)
+    res = client.get("/api/bianca/monitoring/directorates")
+    assert res.status_code == 200
+    body = res.json
+    assert body["total_directorates"] >= 2
+    assert body["attention_directorates"] >= 1
+    names = [d["name"] for d in body["items"]]
+    assert special_dir in names
+    # The compliant special_dir has no alerts, so it should appear after urgent ones
+    special_row = next(d for d in body["items"] if d["name"] == special_dir)
+    assert special_row["severity"] == "ok"
+    assert special_row["needs_attention"] is False
+    assert special_row["coverage"]["valid_final"] == 1
+    assert special_row["coverage"]["total"] == 1
+    assert special_row["alerts"] == []
+
+    # attention_only excludes all-on-track directorates
+    att = client.get("/api/bianca/monitoring/directorates?attention_only=1").json
+    assert all(d["needs_attention"] for d in att["items"])
+    assert special_dir not in [d["name"] for d in att["items"]]
+
+    # sort=name orders alphabetically
+    by_name = client.get("/api/bianca/monitoring/directorates?sort=name").json["items"]
+    alpha_names = [d["name"] for d in by_name if d["name"] != "—"]
+    assert alpha_names == sorted(alpha_names, key=str.lower)
+
+    # Detail for special characters directorate
+    det_special = client.get(
+        f"/api/bianca/monitoring/directorates/detail?name={quote(special_dir, safe='')}"
+    )
+    assert det_special.status_code == 200
+    ds = det_special.json
+    assert ds["exists"] is True
+    assert ds["name"] == special_dir
+    assert ds["needs_action"] == []
+    assert len(ds["sub_directorates"]) == 1
+    assert ds["sub_directorates"][0]["name"] == "Platform & Infra"
+    assert len(ds["sub_directorates"][0]["groups"]) == 1
+    assert ds["sub_directorates"][0]["groups"][0]["group"]["name"] == "Cloud Engineering"
+    assert any(d["name"] == special_dir for d in ds["directorates"])
+
+    # Detail for a Directorate with overdue/warning exposes needs_action
+    urgent_dir = att["items"][0]["name"]
+    det_urgent = client.get(
+        f"/api/bianca/monitoring/directorates/detail?name={quote(urgent_dir, safe='')}"
+    )
+    assert det_urgent.status_code == 200
+    du = det_urgent.json
+    assert len(du["needs_action"]) >= 1
+    assert du["summary"]["needs_attention"] is True
+
+    # Missing name returns 422
+    bad = client.get("/api/bianca/monitoring/directorates/detail")
+    assert bad.status_code == 422
+
+
+

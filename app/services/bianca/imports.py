@@ -1,14 +1,16 @@
-"""Upload Excel: a BIA read from the BIANCA template.
+"""Upload Excel: a BIA read from the BIA workbook (Template BIA Ver 2.4).
 
-The file must be the template BIANCA gave out (`template.py`), whatever it is called: that is
-read from its content (the hidden `BIANCA` sheet, the sheets and their headers), never from the
-filename. It must be the template of the uploader's own Group. Every cell the form requires
-must be filled (the same check as Submit, `completeness.problems`); while anything is missing
-or wrong the upload is refused and lists what, with the sheet and cell where it can.
+The file is recognised by its content, never its name: the workbook's sheets and Part 1 headers,
+and the hidden `BIANCA` sheet of the template BIANCA gives out (template.py), which carries the
+Group it was downloaded for. A copy of the workbook filled without that sheet is read too, its
+Group then taken from the Sign Off Page (D7, D8, G8). The Group must be in the organisation
+list; uploaded into a draft, it must be the draft's. Cells are read where layout.py says.
 
-Not taken from the file: what the workbook works out (category, totals, DAAT), the RTO and RPO
-of an application system picked from the master (they come from the database), the status.
-Values are never corrected silently: a value that can't be read is a problem, not a guess.
+Every cell the form requires must be filled (the same check as Submit, `completeness.problems`);
+while anything is missing or wrong the upload is refused and lists what, with the sheet and cell
+where it can. Not taken from the file: what the workbook works out (category, totals, DAAT), the
+RTO and RPO of an application system picked from the list (they come from the database), the
+status. Values are never corrected silently: a value that can't be read is a problem.
 """
 
 from __future__ import annotations
@@ -21,9 +23,10 @@ from pydantic import ValidationError
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaAssessment, BiancaConfigVersion, User
+from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn
 from ..scca.imports import MAX_BYTES, open_book
-from . import assessments, completeness, config, lookups
+from . import assessments, completeness, config, imports_compact, location_choices, lookups
 from . import layout as L
 
 CODE_SUFFIX = re.compile(r"\(([^()]+)\)\s*$")
@@ -82,30 +85,53 @@ def _value(sheet, ref: str):
 
 
 def _meta(book) -> dict[str, str | None]:
+    if L.META not in book.sheetnames:
+        return {}
     sheet = book[L.META]
     return {_text(sheet.cell(i, 1).value) or "": _text(sheet.cell(i, 2).value) for i in range(1, 9)}
 
 
-def _template_problem(book, user: User) -> str | None:
+def _org(book, meta: dict) -> tuple[str | None, str | None, str | None]:
+    """The template's Group: from the BIANCA sheet, or (a copy of the workbook filled without
+    it) from the Sign Off Page."""
+    if meta:
+        keys = ("directorate", "sub directorate", "group")
+        return tuple(meta.get(key) or None for key in keys)  # type: ignore[return-value]
+    sign = book[L.SIGN]
+    return tuple(_value(sign, ref) for ref in L.ORG_CELLS.values())  # type: ignore[return-value]
+
+
+def _template_problem(book, bia: BiancaAssessment | None) -> str | None:
     missing = [name for name in L.NEEDED_SHEETS if name not in book.sheetnames]
     if missing:
-        return "This isn't the BIANCA template: it has no " + ", ".join(missing) + " sheet."
+        return "This isn't the BIA workbook: it has no " + ", ".join(missing) + " sheet."
     meta = _meta(book)
-    if meta.get("template") != L.TEMPLATE_ID:
-        return "This isn't the BIANCA template. Download it again from Manage BIA."
-    if meta.get("version") not in {"1.0", L.TEMPLATE_VERSION}:
+    if meta:
+        if meta.get("template") != L.TEMPLATE_ID:
+            return "This isn't the BIANCA template. Download it again from Manage BIA."
+        if meta.get("version") != L.TEMPLATE_VERSION:
+            return (
+                f"This is an older BIANCA template (version {meta.get('version')}); the current "
+                f"one is the BIA workbook ver {L.TEMPLATE_VERSION}. Download it again."
+            )
+    title = _text(book[L.P1]["B1"].value) or ""
+    header = _text(book[L.P1]["B7"].value) or ""
+    if "BUSINESS IMPACT ANALYSIS" not in title.upper() or "BUSINESS FUNCTION" not in header.upper():
+        return "This isn't the BIA workbook (Part 1 was restructured). Download the template."
+    made = _org(book, meta)
+    group = made[2] or "-"
+    if bia is not None:
+        own = (bia.directorate, bia.sub_directorate, bia.org_group)
+        if made != tuple(x or None for x in own):
+            return (
+                f"This workbook is for Group {group}, not for this BIA's Group "
+                f"({bia.org_group or '-'}). Download the template from this BIA."
+            )
+    elif not lookups.org_exists(*made):
+        where = "of this template" if meta else "on the Sign Off Page (D7, D8, G8)"
         return (
-            f"This is version {meta.get('version')} of the template; "
-            f"the current one is {L.TEMPLATE_VERSION}. Download it again."
-        )
-    if _text(book[L.P1].cell(L.P1_HEADER_ROW, L.P1_NAME_COL).value) != "Business function":
-        return "The template was restructured (Part 1 headers changed). Download it again."
-    own = (user.directorate, user.sub_directorate, user.org_group)
-    made = (meta.get("directorate"), meta.get("sub directorate"), meta.get("group"))
-    if tuple(x or None for x in made) != tuple(x or None for x in own):
-        return (
-            f"This template was made for Group {meta.get('group') or '-'}, not for your Group "
-            f"({user.org_group}). Download your own template."
+            f"The Directorate, Sub Directorate and Group {where} ({group}) aren't in the "
+            "organisation list. Download the template for your Group."
         )
     return None
 
@@ -115,10 +141,6 @@ def _template_problem(book, user: User) -> str | None:
 
 def _yes_no(value):
     return YES_NO.get(value.lower()) if value else None
-
-
-def _ref(col: int | str, row: int) -> str:
-    return f"{L.col(col) if isinstance(col, int) else col}{row}"
 
 
 def _clean(name: str, value):
@@ -141,146 +163,160 @@ def _label_code(label: str | None) -> str | None:
     return match.group(1).strip() if match else None
 
 
-def _location(reading: Reading, sheet, row: int, label: str | None) -> int | None:
-    if not label:
-        return None
-    code = _label_code(label)
-    place = next((p for p in lookups.locations(code or label, limit=50) if p.code == code), None)
-    if place is None:
-        reading.error(
-            f"Location '{label}' isn't in the office location list.", sheet.title, f"D{row}"
-        )
-        return None
-    return place.id
-
-
 def _read_header(reading: Reading, book) -> None:
-    L = reading.layout
-    sheet = book[L.SIGN]
+    sign = book[L.SIGN]
     data: dict = {}
-    for name, _, kind in L.SIGN_FIELDS:
-        if kind == "locked":
-            continue
-        row = L.sign_row(name)
-        raw = _value(sheet, f"{L.SIGN_VALUE_COL}{row}")
+    selected_locations: dict = {}
+    for name, (ref, kind) in L.SIGN_CELLS.items():
+        raw = _value(sign, ref)
         if kind == "yesno":
             data[name] = _yes_no(raw)
             if raw and data[name] is None:
-                reading.error("Pick Yes or No.", L.SIGN, f"D{row}")
+                reading.error("Pick Yes or No.", L.SIGN, ref)
         elif kind == "location":
-            data[name] = _location(reading, sheet, row, raw)
+            try:
+                selected_locations.update(location_choices.read_choice(raw, name, reading.cfg))
+            except ValueError as exc:
+                reading.error(str(exc), L.SIGN, ref)
         else:
-            data[name] = raw
+            value = sign[ref].value
+            if isinstance(value, float) and value.is_integer():
+                value = int(value)
+            data[name] = str(value).strip() if raw else None  # a phone or NIK may be a number
     ra = book[L.RA]
+    for name, ref in L.RA_GRADE_CELLS.items():
+        data[name] = _clean(name, ra[ref].value)
+    note = _value(ra, L.RA_OTHERS_NOTE_CELL) or ""
+    if note.lower() != L.RA_OTHERS_LABEL.lower():
+        note = re.sub(r"^others\s*(\(please specify\))?\s*[:\-]?\s*", "", note, flags=re.I)
+        data["staff_others_note"] = note or None
+    # The head counts per grade of the BIA configuration (the workbook has these five).
+    known = {grade["code"] for grade in reading.cfg.GRADES} if reading.cfg else set()
     data["personnel_counts"] = {
-        name: _clean("staff_count", ra[f"{L.RA_VALUE_COL}{row}"].value)
-        for name, row in L.RA_GRADE_ROWS.items()
-    }
-    data["personnel_notes"] = {name: _value(ra, f"E{row}") for name, row in L.RA_GRADE_ROWS.items()}
-    data["staff_others_note"] = _value(ra, L.RA_OTHERS_NOTE)
-    raw = _value(ra, f"{L.RA_VALUE_COL}{L.RA_COMPLETED_ROW}")
+        name: data[name] for name in L.RA_GRADE_CELLS if name in known
+    } or None
+    if data.get("staff_others_note") and "staff_others" in known:
+        data["personnel_notes"] = {"staff_others": data["staff_others_note"]}
+    raw = _value(ra, L.RA_COMPLETED_CELL)
     data["ra_completed"] = _yes_no(raw)
     if raw and data["ra_completed"] is None:
-        reading.error("Pick Yes or No.", L.RA, f"D{L.RA_COMPLETED_ROW}")
+        reading.error("Pick Yes or No.", L.RA, L.RA_COMPLETED_CELL)
+    for name, (sheet, ref) in L.NOTE_CELLS.items():
+        data[name] = _value(book[sheet], ref)
+    # Someone in the user directory (by email, else NIK) is linked as if picked on the web.
+    for role in assessments.PEOPLE:
+        person = lookups.find_person(data.get(f"{role}_email"), data.get(f"{role}_nik"))
+        if person is not None:
+            data[f"{role}_id"] = person.id
     reading.payload.update({k: v for k, v in data.items() if v is not None})
+    reading.payload.update(selected_locations)
+    for prefix in ("main", "alt"):
+        reading.payload[f"{prefix}_floor"] = data.get(f"{prefix}_floor")
+
+
+def _cells(sheet, row: int, columns) -> list:
+    return [sheet[f"{column}{row}"].value for column in columns]
 
 
 def _read_function(reading: Reading, book, index: int) -> dict | None:
-    L, c = reading.layout, reading.cfg
+    from .reference import imported_frequency
+
     p1 = book[L.P1]
-    row = L.P1_FIRST_ROW + index
-    name = _text(p1.cell(row, L.P1_NAME_COL).value)
+    row = L.p1_row(index)
+    name = _value(p1, f"{L.P1_NAME_COL}{row}")
     if name is None:
         _check_orphans(reading, book, index)
         return None
-    count = len(c.PERIODS)
 
-    def span(start: int):
-        cells = [p1.cell(row, start + i).value for i in range(count)]
-        return [_clean("loss", v) if not isinstance(v, str) else _text(v) for v in cells]
+    def numbers(values):
+        return [_clean("loss", v) if not isinstance(v, str) else _text(v) for v in values]
 
     fn: dict = {
         "name": name,
-        "loss": span(L.P1_LOSS_COL),
-        "regulatory_scores": span(L.P1_REG_COL),
-        "customer_scores": span(L.P1_CUST_COL),
-        "suggested_mtd": _text(p1.cell(row, L.P1_SUGGESTED_COL).value),
+        "loss": numbers(_cells(p1, row, L.P1_LOSS_COLS)),
+        "regulatory_scores": numbers(_cells(p1, row, L.P1_SCORE_COLS)),
+        "customer_scores": numbers(_cells(p1, row + 1, L.P1_SCORE_COLS)),
+        "suggested_mtd": _value(p1, f"{L.P1_SUGGESTED_COL}{row}"),
     }
     fn.update(_read_part2a(reading, book, index))
-    fn.update(_read_part2b(reading, book, index))
-    for sheet_name, fields in ((L.P3, L.P3_FIELDS), (L.P4, L.P4_FIELDS)):
+    fn.update(_read_part2b(book, index))
+    for sheet_name, first, columns in ((L.P3, L.P3_FIRST_ROW, L.P3_COLS),
+                                       (L.P4, L.P4_FIRST_ROW, L.P4_COLS)):  # fmt: skip
         sheet = book[sheet_name]
-        for key, column in L.one_row_cols(fields).items():
-            fn[key] = _clean(key, sheet.cell(L.ONE_ROW_FIRST + index, column).value)
+        for key, column in columns.items():
+            fn[key] = _clean(key, sheet[f"{column}{first + index}"].value)
+    fn["frequency"] = imported_frequency(fn.get("frequency"), reading.cfg)
     return {k: v for k, v in fn.items() if v is not None}
 
 
+def _application(reading: Reading, label: str, ref: str) -> dict | None:
+    if label.upper() == L.SYSTEM_NA:
+        return {"application_name": "NA"}
+    code = _label_code(label)
+    apps = lookups.applications(code or label, limit=50)
+    app = next(
+        (a for a in apps if (a.application_code == code if code else a.application_name == label)),
+        None,
+    )
+    if app is None:
+        reading.error(f"System '{label}' isn't in the application list.", L.P2A, ref)
+        return None
+    return {"application_id": app.id}
+
+
 def _read_part2a(reading: Reading, book, index: int) -> dict:
-    L, c = reading.layout, reading.cfg
-    sheet, cols = book[L.P2A], L.P2A_COLS
-    top = L.block_row(index)
-    out: dict = {"expected_mtd": _text(sheet.cell(top, cols["expected_mtd"]).value)}
+    sheet = book[L.P2A]
+    top = L.p2a_row(index)
+    out: dict = {"expected_mtd": _value(sheet, f"{L.P2A_EXPECTED_COL}{top}")}
     rows = []
     for slot in range(c.IT_SLOTS):
-        r = L.block_row(index, slot)
-
-        def cell(key, r=r):
-            return sheet.cell(r, cols[key]).value
-
-        system = _text(cell("application"))
-        if system is None:
-            if any(_text(cell(k)) for k in ("workaround", "backlog_hours", "system_usage", "gaps")):
-                reading.error(
-                    "Pick the IT application system for this row.",
-                    L.P2A, _ref(cols["application"], r),
-                )  # fmt: skip
-            continue
-        row: dict = {
-            "workaround": _text(cell("workaround")),
-            "backlog_hours": _clean("backlog_hours", cell("backlog_hours")),
-            "system_usage": _text(cell("system_usage")),
-            "gaps": _text(cell("gaps")),
-        }
-        if system.upper() == L.SYSTEM_NA.upper():
-            row["application_name"] = "NA"
-        elif system.lower() == L.SYSTEM_OTHERS.lower():
-            row.update(
-                application_name=_text(cell("other_name")), is_other=True,
-                rto=_text(cell("other_rto")), rpo=_text(cell("other_rpo")),
-            )  # fmt: skip
-        else:
-            code = _label_code(system)
-            app = next((a for a in lookups.applications(code, limit=50)
-                        if a.application_code == code), None) if code else None  # fmt: skip
-            if app is None:
-                reading.error(
-                    f"System '{system}' isn't in the application list.",
-                    L.P2A, _ref(cols["application"], r),
-                )  # fmt: skip
+        r = L.p2a_row(index, slot)
+        for columns, others in ((L.P2A_LISTED, False), (L.P2A_OTHERS, True)):
+            values = {key: sheet[f"{column}{r}"].value for key, column in columns.items()}
+            key = "application_name" if others else "application"
+            label = _text(values.pop(key))
+            if label is None:
+                if any(_text(v) for v in values.values()):
+                    where = "Others (column O)" if others else "the system (column G)"
+                    reading.error(f"Fill {where} for this row.", L.P2A, f"{columns[key]}{r}")
                 continue
-            row["application_id"] = app.id
-        rows.append({k: v for k, v in row.items() if v is not None})
+            row: dict = {
+                "workaround": _text(values.get("workaround")),
+                "backlog_hours": _clean("backlog_hours", values.get("backlog_hours")),
+                "system_usage": _text(values.get("system_usage")),
+                "gaps": _text(values.get("gaps")),
+            }
+            if others:
+                row.update(
+                    application_name=label, is_other=True,
+                    rto=_text(values.get("rto")), rpo=_text(values.get("rpo")),
+                )  # fmt: skip
+            else:
+                system = _application(reading, label, f"{columns[key]}{r}")
+                if system is None:
+                    continue
+                row.update(system)
+            rows.append({k: v for k, v in row.items() if v is not None})
+    if len(rows) > c.IT_SLOTS:
+        reading.error(
+            f"Function {index + 1} has {len(rows)} IT systems; BIANCA keeps up to {c.IT_SLOTS}.",
+            L.P2A, f"G{top}",
+        )  # fmt: skip
+        rows = rows[: c.IT_SLOTS]
     out["it_dependencies"] = rows
     return out
 
 
-def _read_part2b(reading: Reading, book, index: int) -> dict:
-    L, c = reading.layout, reading.cfg
-    sheet, cols = book[L.P2B], L.P2B_COLS
-    top = L.dependency_block_row(index)
+def _read_part2b(book, index: int) -> dict:
+    sheet = book[L.P2B]
+    top = L.p2b_row(index)
     out: dict = {
-        "planned_capacity": _clean(
-            "planned_capacity", sheet.cell(top, cols["planned_capacity"]).value
-        )
+        "planned_capacity": _clean("planned_capacity", sheet[f"{L.P2B_CAPACITY_COL}{top}"].value)
     }
     rows = []
     for slot in range(c.DEPENDENCY_SLOTS):
-        r = L.dependency_block_row(index, slot)
-        row = {
-            key: _clean(key, sheet.cell(r, col).value)
-            for key, col in cols.items()
-            if key.startswith(("up_", "down_"))
-        }
+        r = L.p2b_row(index, slot)
+        row = {key: _clean(key, sheet[f"{column}{r}"].value) for key, column in L.P2B_COLS.items()}
         row = {k: v for k, v in row.items() if v is not None}
         if row:
             rows.append(row)
@@ -289,74 +325,89 @@ def _read_part2b(reading: Reading, book, index: int) -> dict:
 
 
 def _check_orphans(reading: Reading, book, index: int) -> None:
-    """Data on a function row whose name (Part 1, column B) is empty."""
-    L = reading.layout
-    checks = (
-        (L.P1, [L.P1_FIRST_ROW + index], range(L.P1_LOSS_COL, L.P1_SUGGESTED_COL + 1)),
-        (L.P3, [L.ONE_ROW_FIRST + index], range(3, 3 + len(L.P3_FIELDS))),
-        (L.P4, [L.ONE_ROW_FIRST + index], range(3, 3 + len(L.P4_FIELDS))),
-    )
-    for name, rows, columns in checks:
-        for r in rows:
-            for col in columns:
-                if _text(book[name].cell(r, col).value) is not None:
-                    reading.error(
-                        f"Row for function {index + 1} has data but no function name "
-                        "(Part 1, column B).",
-                        name, _ref(col, r),
-                    )  # fmt: skip
-                    return
+    """Data on a function whose name (Part 1, column C) is empty."""
+    row = L.p1_row(index)
+    places = [
+        (L.P1, [f"{col}{row}" for col in (*L.P1_LOSS_COLS, *L.P1_SCORE_COLS, L.P1_SUGGESTED_COL)]
+         + [f"{col}{row + 1}" for col in L.P1_SCORE_COLS]),
+        (L.P2A, [f"{col}{L.p2a_row(index, s)}" for s in range(c.IT_SLOTS)
+                 for col in ("E", *L.P2A_LISTED.values(), *L.P2A_OTHERS.values())]),
+        (L.P2B, [f"{col}{L.p2b_row(index, s)}" for s in range(c.DEPENDENCY_SLOTS)
+                 for col in (L.P2B_CAPACITY_COL, *L.P2B_COLS.values())]),
+        (L.P3, [f"{col}{L.P3_FIRST_ROW + index}" for col in L.P3_COLS.values()]),
+        (L.P4, [f"{col}{L.P4_FIRST_ROW + index}" for col in L.P4_COLS.values()]),
+    ]  # fmt: skip
+    for name, refs in places:
+        sheet = book[name]
+        for ref in refs:
+            if _text(sheet[ref].value) is not None:
+                reading.error(
+                    f"Function {index + 1} has data but no name (Part 1, cell "
+                    f"{L.P1_NAME_COL}{row}).",
+                    name, ref,
+                )  # fmt: skip
+                return
 
 
-def read_workbook(data: bytes, user: User) -> Reading:
+def _load_config(reading: Reading, book, bia: BiancaAssessment | None) -> None:
+    """The BIA configuration the workbook was made with (the BIANCA sheet records it): its
+    lists are what the cells are checked against. Into a BIA, it must be that BIA's version; a
+    copy of the workbook without the BIANCA sheet is read with the BIA's (or the active) one."""
+    meta = _meta(book)
+    version_id = meta.get("config_version_id")
+    if version_id and version_id.isdigit() and int(version_id) > 0:
+        version = db.session.get(BiancaConfigVersion, int(version_id))
+        if version is None or version.status not in {"active", "retired"}:
+            reading.error(
+                "The BIA configuration this template was made with isn't available. "
+                "Download the template again."
+            )
+            return
+        if bia is not None and bia.config_version_id not in (None, version.id):
+            reading.error(
+                "This template was made with another BIA configuration than this BIA's. "
+                "Download the template from this BIA."
+            )
+            return
+        reading.cfg = config.Configuration(version.payload, version.id, version.code)
+    else:
+        reading.cfg = config.load(bia)
+    reading.payload["config_version_id"] = reading.cfg.version_id
+
+
+def read_workbook(
+    data: bytes, bia: BiancaAssessment | None = None, user: User | None = None
+) -> Reading:
+    """Read a filled BIA workbook. For a new BIA its Group is the workbook's (`bia` None); into
+    an existing BIA, the workbook must be for that BIA's Group. A compact template (1.x, made
+    for a configuration the BIA workbook cannot hold) uses the same organization rules."""
     book = open_book(data)
+    if imports_compact.L.P1 in book.sheetnames and L.P1 not in book.sheetnames:
+        # Match the full template: an existing assessment keeps its organization.
+        # A new assessment may select any complete path in the BIA organization master.
+        result = imports_compact.read_workbook(data, bia)
+        if result.is_template and not result.errors and bia is None:
+            org = _org(book, _meta(book))
+            if not lookups.org_exists(*org):
+                result.error(
+                    "The organization of this template is unavailable. Choose its group again."
+                )
+            else:
+                result.payload.update(dict(zip(assessments.ORG_FIELDS, org, strict=True)))
+        return result  # type: ignore[return-value]
     reading = Reading()
-    if (message := _template_problem(book, user)) is not None:
+    if (message := _template_problem(book, bia)) is not None:
         reading.error(message)
         return reading
     reading.is_template = True
-    meta = _meta(book)
-    version_id = meta.get("config_version_id")
-    if meta.get("version") == "1.0" or version_id in (None, "0"):
-        version = (
-            db.session.scalar(
-                db.select(BiancaConfigVersion).where(BiancaConfigVersion.code == "V1")
-            )
-            or config.seed()
-        )
-    else:
-        version = (
-            db.session.get(BiancaConfigVersion, int(version_id))
-            if version_id and version_id.isdigit()
-            else None
-        )
-    if version is None or version.status not in {"active", "retired"}:
-        reading.error("The workbook's published configuration version is unavailable.")
+    if bia is None:
+        org = _org(book, _meta(book))
+        reading.payload.update(dict(zip(assessments.ORG_FIELDS, org, strict=True)))
+    _load_config(reading, book, bia)
+    if reading.errors:
         return reading
-    reading.cfg = config.Configuration(version.payload, version.id, version.code)
-    reading.layout = L.for_config(reading.cfg)
-    if meta.get("version") == L.TEMPLATE_VERSION:
-        if meta.get("config_version") != version.code:
-            reading.error("The workbook configuration code and ID do not match.")
-            return reading
-        for i, period in enumerate(reading.cfg.PERIODS):
-            for start in (
-                reading.layout.P1_LOSS_COL,
-                reading.layout.P1_REG_COL,
-                reading.layout.P1_CUST_COL,
-            ):
-                if _text(book[L.P1].cell(L.P1_HEADER_ROW, start + i).value) != period:
-                    reading.error("The impact headers do not match the workbook configuration.")
-                    return reading
-        for code, row in reading.layout.RA_GRADE_ROWS.items():
-            if _text(book[L.RA].cell(row, 2).value) != reading.cfg.STAFF_GRADES[code]:
-                reading.error("The personnel categories do not match the workbook configuration.")
-                return reading
-    reading.payload["config_version_id"] = version.id
     _read_header(reading, book)
-    functions = [
-        fn for i in range(reading.cfg.MAX_FUNCTIONS) if (fn := _read_function(reading, book, i))
-    ]
+    functions = [fn for i in range(c.MAX_FUNCTIONS) if (fn := _read_function(reading, book, i))]
     reading.payload["functions"] = functions
     return reading
 
@@ -375,7 +426,7 @@ def _schema_problems(error: ValidationError) -> list[Problem]:
 def _build(data: bytes, user: User, bia: BiancaAssessment | None):
     """Read the file and put it on a new draft (or `bia`); returns (bia, reading). Nothing is
     committed: the caller commits or rolls back."""
-    reading = read_workbook(data, user)
+    reading = read_workbook(data, bia, user)
     if reading.errors:
         return None, reading
     try:
@@ -393,8 +444,14 @@ def _build(data: bytes, user: User, bia: BiancaAssessment | None):
         for field_name, message in error.details.items():
             reading.error(f"{field_name}: {message}")
         return None, reading
-    for message in completeness.problems(bia):
+    for message in completeness.problems(bia, files=False):
         reading.error(message)
+    if completeness.ORG_STRUCTURE_MISSING in completeness.problems(bia):
+        reading.problems.append(
+            Problem(
+                "warning", "Attach the Group's organisation structure on the web before Submit."
+            )
+        )
     for message in completeness.warnings(bia):
         reading.problems.append(Problem("warning", message))
     return bia, reading
@@ -411,8 +468,9 @@ def summary(reading: Reading, bia: BiancaAssessment | None) -> dict:
     }
 
 
-def preview(data: bytes, user: User, bia: BiancaAssessment | None = None) -> dict:
-    bia, reading = _build(data, user, bia)
+def preview(data: bytes, user: User, into: BiancaAssessment | None = None) -> dict:
+    """What an import would do, without keeping anything (`into`: the BIA it would replace)."""
+    bia, reading = _build(data, user, into)
     db.session.rollback()
     return summary(reading, bia)
 

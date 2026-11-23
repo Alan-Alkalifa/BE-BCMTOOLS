@@ -12,11 +12,10 @@ from . import calculator as calc
 from . import config
 
 HEADER_REQUIRED = {
+    "directorate": "Directorate",
+    "sub_directorate": "Sub Directorate",
+    "org_group": "Group",
     "group_description": "Group description",
-    "main_location_id": "Main location",
-    "main_floor": "Main location floor",
-    "alt_location_id": "Alternate location",
-    "alt_floor": "Alternate location floor",
     "recovery_strategy": "Recovery strategy",
     "bcm_coordinator": "BCM Coordinator name",
     "bcm_coordinator_nik": "BCM Coordinator NIK",
@@ -60,7 +59,12 @@ def _blank(value) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
-def problems(bia) -> list[str]:
+ORG_STRUCTURE_MISSING = "RA Questionnaire > The Group's organisation structure is required."
+
+
+def problems(bia, files: bool = True) -> list[str]:
+    """What Submit needs and the BIA lacks. `files=False` leaves out the attached files (an Excel
+    import can't carry them; they're attached on the web)."""
     from .assessments import staff_counts
 
     cfg = config.load(bia)
@@ -76,9 +80,20 @@ def problems(bia) -> list[str]:
             and _blank(notes.get(grade["code"]))
         ):
             found.append(f"RA Questionnaire > Please specify the {grade['label']} grade.")
+    if files and not any(row.purpose == "org_structure" for row in bia.attachments):
+        found.append(ORG_STRUCTURE_MISSING)
     for field, label in HEADER_REQUIRED.items():
+        # A phone no longer active (or missing from the directory) is given in the additional one.
+        if field.endswith("_phone") and not _blank(getattr(bia, f"{field}_2", None)):
+            continue
         if _blank(getattr(bia, field)):
             found.append(f"Sign Off / RA Questionnaire > {label} is required.")
+    for side, label in (("main", "Main location"), ("alt", "Alternate location")):
+        if getattr(bia, f"{side}_location_mode") is None:
+            if getattr(bia, f"{side}_location_id") is None:
+                found.append(f"Sign Off / RA Questionnaire > {label} is required.")
+            if _blank(getattr(bia, f"{side}_floor")):
+                found.append(f"Sign Off / RA Questionnaire > {label} floor is required.")
     if bia.ra_considers_bc is False and bia.ra_controls_included is False:
         if _blank(bia.ra_justification):
             found.append("Sign Off Page > Risk assessment justification is required.")
@@ -87,7 +102,7 @@ def problems(bia) -> list[str]:
     if not bia.functions:
         found.append("Add at least one business function.")
 
-    rto_note = dependency_note = False
+    rto_note = False
     for number, fn in enumerate(bia.functions, 1):
         where = f"Function {number} ({fn.name})"
         for field, label in FUNCTION_REQUIRED.items():
@@ -133,14 +148,13 @@ def problems(bia) -> list[str]:
                     "(RTO > MTD, no workaround, full dependency)."
                 )
             rto_note = rto_note or bool(calc.rto_reaches_mtd(fn.expected_mtd, row.rto, cfg))
-        if not fn.dependencies:
-            found.append(f"{where} > Part 2b > Add an upstream/downstream row (or NA).")
-        for slot, row in enumerate(fn.dependencies, 1):
-            here = f"{where} > Part 2b > Row {slot}"
-            for side, label in (("up", "Upstream"), ("down", "Downstream")):
-                if _blank(getattr(row, f"{side}_name")):
-                    found.append(f"{here} > {label} name is required.")
-                    continue
+        # Part 2b: the upstreams and the downstreams, each list on its own (NA when there's none).
+        for side, label in (("up", "Upstream"), ("down", "Downstream")):
+            entries = [row for row in fn.dependencies if not _blank(getattr(row, f"{side}_name"))]
+            if not entries:
+                found.append(f"{where} > Part 2b > Add an {label.lower()} (NA when there is none).")
+            for number, row in enumerate(entries, 1):
+                here = f"{where} > Part 2b > {label} {number}"
                 if getattr(row, f"{side}_name").strip().upper() == "NA":
                     continue
                 for field, text in (
@@ -151,23 +165,26 @@ def problems(bia) -> list[str]:
                     ("material", "material"),
                 ):
                     if _blank(getattr(row, f"{side}_{field}")):
-                        found.append(f"{here} > {label} {text} is required.")
-                if calc.dependency_needs_justification(
+                        found.append(f"{here} > {text[0].upper()}{text[1:]} is required.")
+                reasons = calc.dependency_needs_justification(
                     fn.planned_capacity,
                     fn.expected_mtd,
                     getattr(row, f"{side}_capacity"),
                     getattr(row, f"{side}_mtd"),
                     cfg,
+                )
+                # Justified on its row (web), or in the sheet's one box (an Excel upload).
+                if (
+                    reasons
+                    and _blank(getattr(row, f"{side}_justification"))
+                    and _blank(bia.justification_dependency)
                 ):
-                    dependency_note = True
+                    found.append(
+                        f"{here} > Justification is required: " + " ".join(reasons).lower()
+                    )
     if rto_note and _blank(bia.justification_rto):
         found.append(
             "Part 2a note > RTO justification is required (an RTO reaches the Expected MTD)."
-        )
-    if dependency_note and _blank(bia.justification_dependency):
-        found.append(
-            "Part 2b note > Justification is required (a capacity is lower or an MTD longer "
-            "than the function's)."
         )
     return found
 

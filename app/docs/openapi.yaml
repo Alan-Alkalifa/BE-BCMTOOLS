@@ -77,6 +77,185 @@ tags:
     description: Users, roles and permissions, menus, email settings and the audit log. Each needs its `admin.*` permission.
 
 paths:
+  /api/masterdata/bcm-roles:
+    get:
+      tags: [BIANCA]
+      summary: List operational appointments and their directory profiles
+      description: Needs masterdata.bcm_roles.view or masterdata.bcm_roles.manage.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ name: role, in: query, schema: { type: string, enum: [bcm_head, bcm_admin, bcm_coordinator] } }]
+      responses:
+        "200": { description: Assignment list including inactive appointments. }
+    post:
+      tags: [BIANCA]
+      summary: Add an operational assignment to an existing user
+      description: Needs masterdata.bcm_roles.manage. Does not grant permissions.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BcmAssignmentIn" }
+      responses:
+        "201": { description: Saved assignment. }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/masterdata/bcm-roles/{assignment_id}:
+    put:
+      tags: [BIANCA]
+      summary: Edit or deactivate an operational assignment
+      description: Needs masterdata.bcm_roles.manage. Submitted sign-offs retain their assignees.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: assignment_id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BcmAssignmentIn" }
+      responses:
+        "200": { description: Updated assignment. }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/masterdata/bcm-roles/people:
+    get:
+      tags: [BIANCA]
+      summary: Search active directory users for an appointment
+      security: [{ sessionCookie: [] }]
+      parameters: [{ name: q, in: query, schema: { type: string } }]
+      responses:
+        "200": { description: Matching active users. Requires masterdata.bcm_roles.manage. }
+  /api/bianca/bcm-roles/{role}/candidates:
+    get:
+      tags: [BIANCA]
+      summary: Search eligible signers with an active mapping and BIA access
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: role, in: path, required: true, schema: { type: string, enum: [bcm_head, bcm_admin, bcm_coordinator] } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Matching eligible signers. }
+  /api/masterdata/organization:
+    get:
+      tags: [BIANCA]
+      summary: List organization units
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`.
+        Returns available hierarchy paths by default. The detailed register includes HR and
+        BIA units with their metadata and availability.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - name: details
+          in: query
+          description: Set to `1` to return the detailed register.
+          schema: { type: string, enum: ["1"] }
+      responses:
+        "200":
+          description: Organization units.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      anyOf:
+                        - { $ref: "#/components/schemas/OrganizationPath" }
+                        - { $ref: "#/components/schemas/OrganizationRegisterUnit" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [BIANCA]
+      summary: Add a BIA organization unit
+      description: Needs `masterdata.organization.manage`. Any parent must be available.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrganizationUnitInput" }
+      responses:
+        "201":
+          description: The new unit and its ID.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/OrganizationUnitInput" }
+                  - type: object
+                    properties:
+                      id: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    put:
+      tags: [BIANCA]
+      summary: Update an organization unit
+      description: |
+        Needs `masterdata.organization.manage`. Use the current path to identify the unit.
+        BIA units can be renamed within their parent. HR controls the names and status of HR units.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path, unit]
+              properties:
+                path: { $ref: "#/components/schemas/OrganizationPath" }
+                unit: { $ref: "#/components/schemas/OrganizationUnitInput" }
+      responses:
+        "200":
+          description: Updated organization register entry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationRegisterUnit" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/organization/people:
+    get:
+      tags: [BIANCA]
+      summary: Search for organization unit owners
+      description: Needs `masterdata.organization.manage`. Returns up to 20 active directory users.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, description: Part of a name, schema: { type: string } }
+      responses:
+        "200":
+          description: Directory users matching the search.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/OrganizationOwner" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/masterdata/organization/export.xlsx:
+    get:
+      tags: [BIANCA]
+      summary: Download the organization register
+      description: Needs `masterdata.access` or `masterdata.organization.manage`.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Excel workbook with Directorate, Sub Directorate and Group sheets.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/admin/bianca-config/versions:
     get:
       tags: [BIANCA]
@@ -2745,7 +2924,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: RaConfigVersion
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
@@ -2766,7 +2945,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: RaConfigVersion
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2790,7 +2969,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: RaConfigVersion
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2836,7 +3015,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: RaConfigVersion
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2864,7 +3043,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: RaConfigVersion
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2892,7 +3071,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: RaConfigVersion
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2939,7 +3118,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: RaConfigVersion
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -3012,7 +3191,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: RaConfigVersion
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -3056,7 +3235,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: RaConfigVersion
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -3079,7 +3258,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: RaConfigVersion
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -3102,7 +3281,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: RaConfigVersion
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -7942,7 +8121,10 @@ paths:
       tags: [BIANCA]
       summary: Create a BIA draft
       description: |
-        Creates a draft. Directorate, Sub Directorate and Group are the signed-in user's and can't be sent.
+        Creates a draft. Directorate, Sub Directorate and Group are picked from `/api/bianca/org-options` (`422` for
+        a combination not in it); left out, they are the signed-in user's.
+        `bcm_coordinator_id` / `bcm_alternate_id`: a user from `/api/bianca/people`; their name, NIK, phone and
+        email replace what is sent, except what the directory lacks (`422` for an inactive or unknown user).
         Every field is optional; completeness is checked on submit. Needs `bianca.create`.
         Uses the active configuration version. Personnel uses `personnel_counts` (stable grade code to
         nonnegative integer or null) and `personnel_notes` (code to note). Legacy five staff fields
@@ -8115,15 +8297,112 @@ paths:
               schema: { type: object, additionalProperties: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/org-options:
+    get:
+      tags: [BIANCA]
+      summary: Organisation lists (Directorate > Sub Directorate > Group)
+      description: |
+        Distinct values from the HR fields of active users: every directorate, the sub directorates of `directorate`
+        and the groups of `directorate` + `sub_directorate`. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: sub_directorate
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/main-location:
+    get:
+      tags: [BIANCA]
+      summary: Main location of a Group
+      description: |
+        From the database: a location registered to the Group, else a building whose occupants list the Group (with
+        its floor), else the office most of the Group's people work at. `location` is null when nothing is known.
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: sub_directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: org_group
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/people:
+    get:
+      tags: [BIANCA]
+      summary: People to pick as BCM Coordinator
+      description: |
+        Active users by name, email, NIP or username, the people of `org_group` first, with name, NIK, phone and
+        email for the form to fill. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+        - name: org_group
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/bianca/imports/template:
     get:
       tags: [BIANCA]
       summary: Download the BIA upload template
       description: |
-        The BIA workbook for the signed-in user's Group, with the application systems and locations of the
-        database in its drop-downs. Needs `bianca.create`; `422` when the user has no Group.
+        The BIA workbook for a Group picked from the organisation list (`directorate`, `sub_directorate`,
+        `org_group`) or, without them, the signed-in user's Group, with the application systems and locations of
+        the database in its drop-downs. Needs `bianca.create`; `422` for a Group not in the list, or no Group.
       security:
         - sessionCookie: []
+      parameters:
+        - name: directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: sub_directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: org_group
+          in: query
+          required: false
+          schema: { type: string }
       responses:
         "200":
           description: "The workbook, `BIANCA_BIA-template_<group>.xlsx`."
@@ -8138,7 +8417,7 @@ paths:
       tags: [BIANCA]
       summary: Read a filled BIA template without saving
       description: |
-        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of the user's own Group, recognised
+        The file (`file`, .xlsx, 10 MB or less) must be a BIANCA template of a Group in the organisation list, recognised
         by its content whatever it is called. Every required cell must be filled.
         Returns `can_import` and `problems` (level, message, sheet, cell). Needs `bianca.create`.
       security:
@@ -8164,7 +8443,7 @@ paths:
       tags: [BIANCA]
       summary: Make a BIA draft from a filled template
       description: |
-        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of the user's own Group, recognised
+        The file (`file`, .xlsx, 10 MB or less) must be a BIANCA template of a Group in the organisation list, recognised
         by its content whatever it is called. Every required cell must be filled.
         `422` with `problems` while anything is missing or wrong; nothing is saved then. Needs `bianca.create`.
       security:
@@ -8190,7 +8469,7 @@ paths:
       tags: [BIANCA]
       summary: Read a filled template for an open draft
       description: |
-        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of the user's own Group, recognised
+        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of this BIA's Group, recognised
         by its content whatever it is called. Every required cell must be filled.
         Needs `bianca.access`; only the creator, only a draft.
       security:
@@ -8223,7 +8502,7 @@ paths:
       tags: [BIANCA]
       summary: Replace an open draft's content from a filled template
       description: |
-        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of the user's own Group, recognised
+        The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of this BIA's Group, recognised
         by its content whatever it is called. Every required cell must be filled.
         Needs `bianca.access`; only the creator, only a draft.
       security:
@@ -8257,10 +8536,10 @@ paths:
       summary: Submit a BIA to approval
       description: |
         Only the creator, only a complete draft (`422` while a required value is empty). The BIA becomes
-        `in_approval`, the four sign-off boxes are made (the coordinator's signed) and it waits on the
+        `in_approval`, its configured sign-offs are recorded (the coordinator's signed) and it waits on the
         first assigned approver in its version's template. Required signers must be assigned;
-        fixed/default signers come from that template. Assessment approve/reject execution is separate.
-        Needs `bianca.access`.
+        fixed/default signers come from that template. The first approver gets an email; they decide
+        in BIANCA > Approval (`/approve`, `/reject`). Needs `bianca.access`.
       security:
         - sessionCookie: []
       parameters:
@@ -8279,6 +8558,645 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/report.pdf:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [BIANCA]
+      summary: Download a BIA as a PDF report
+      description: |
+        The whole BIA: Sign Off Page (with the Business Function Criticality), RA Questionnaire,
+        every business function's Part 1 to Part 4, the notes for all functions and where its
+        approval stands. Anyone who can open the BIA. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The PDF.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/assessments/{bia_id}/renew:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      tags: [BIANCA]
+      summary: Start the renewal of a final BIA
+      description: |
+        A new draft copied from this final BIA (its attachments and justifications too), owned by
+        the final BIA's owner and linked to it (`renewal_of`). Its owner, someone of its Group
+        who can create BIAs, or BCM Admin. Refused (422) while the Group has a BIA open. Needs
+        `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "201":
+          description: The new draft, as the BIA detail.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/comments:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [BIANCA]
+      summary: Review comments on a BIA
+      description: |
+        The comments of every tab (`sign`, `ra`, `functions`, `appendix`, `approval`), oldest
+        first, and whether the reader may comment. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The comments.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+                  can_comment: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [BIANCA]
+      summary: Comment on a tab of a BIA
+      description: |
+        Any approver of the BIA, on any tab, while it is in approval. The comment is logged in
+        the BIA's activity. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tab, body]
+              properties:
+                tab: { type: string, enum: [sign, ra, functions, appendix, approval] }
+                body: { type: string, maxLength: 4000 }
+      responses:
+        "201":
+          description: The comments, with the new one.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/export:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+      - name: functions
+        in: query
+        required: false
+        description: The functions to export, by number (1-based, comma separated). All when left out.
+        schema: { type: string, example: "1,3" }
+    get:
+      tags: [BIANCA]
+      summary: Export a BIA to the BIA workbook
+      description: |
+        The BIA written into the BIA workbook (Template BIA Ver 2.4), its layout, formulas and
+        drop-downs unchanged: the Sign Off Page, the RA Questionnaire and the chosen functions
+        (up to 30, the workbook's rows) in their order. Part 2b's justifications of each
+        upstream / downstream go into the sheet's one note box. Anyone who can open the BIA.
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/org-structure:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [BIANCA]
+      summary: Download the Group's organisation structure of a BIA
+      description: |
+        The file attached on the RA Questionnaire (the workbook asks for the Group's current
+        organisation structure). Anyone who can open the BIA. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The file, as uploaded.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [BIANCA]
+      summary: Attach the Group's organisation structure to a draft
+      description: |
+        Multipart `file`: PDF, PNG, JPG, PowerPoint, Word, Excel or Visio (.vsdx), 10 MB at most,
+        checked by its content. Replaces the one the BIA had. Only the BCM Coordinator of a
+        draft. Returns the BIA. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: The BIA, with `org_structure`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [BIANCA]
+      summary: Remove the organisation structure from a draft
+      description: Only the BCM Coordinator of a draft. Returns the BIA. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The BIA, without `org_structure`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/bianca/assessments/{bia_id}/approve:
+    post:
+      tags: [BIANCA]
+      summary: Approve the current sign-off step of a BIA
+      description: |
+        Only the signer of the step the BIA waits on (`pending_role`). An optional `note`. The next
+        step with a signer becomes the pending one and its signer gets an email; after the last
+        step the BIA is `final` and its BCM Coordinator is told. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 2000, nullable: true }
+      responses:
+        "200":
+          description: The BIA, as `GET /api/bianca/assessments/{bia_id}` returns it.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/reject:
+    post:
+      tags: [BIANCA]
+      summary: Return a BIA for changes
+      description: |
+        Only the signer of the current step. The `note` (the reason) is required. The BIA goes back
+        to its BCM Coordinator as a draft in revision (`in_revision`), who gets an email, fixes it
+        and submits it again. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 2000, nullable: true }
+      responses:
+        "200":
+          description: The BIA, as `GET /api/bianca/assessments/{bia_id}` returns it.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/approvals/inbox:
+    get:
+      tags: [BIANCA]
+      summary: BIAs waiting for my sign-off
+      description: |
+        BIAs in approval whose current step is the signed-in user's, the longest waiting first.
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: One page of rows (`items`, `page`, `per_page`, `total`, `pages`).
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/approvals/upcoming:
+    get:
+      tags: [BIANCA]
+      summary: BIAs coming to me later
+      description: |
+        BIAs in approval where the signed-in user signs a later step. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: One page of rows (`items`, `page`, `per_page`, `total`, `pages`).
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/approvals/history:
+    get:
+      tags: [BIANCA]
+      summary: My BIA approval history
+      description: |
+        What the signed-in user submitted, approved or returned, the newest first. Needs
+        `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - name: action
+          in: query
+          schema: { type: string, enum: [submitted, approved, rejected] }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: One page of rows (`items`, `page`, `per_page`, `total`, `pages`).
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/monitoring/org-values:
+    get:
+      tags: [BIANCA]
+      summary: Distinct directorates, sub-directorates and groups in BIA Monitoring
+      description: |
+        Distinct organisation filter choices visible to the signed-in user in BIA Monitoring.
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/monitoring/overview:
+    get:
+      tags: [BIANCA]
+      summary: BIA Monitoring Overview KPIs and charts
+      description: |
+        Group coverage cards, criticality distribution (`by_category`) and monthly approval counts
+        (`approved_per_month`). Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/monitoring/renewals:
+    get:
+      tags: [BIANCA]
+      summary: Annual BIA renewals due or overdue
+      description: |
+        Groups whose latest final BIA is overdue or due within 90 days (`overdue`, `due_30`, `due_90`).
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/monitoring/renewals/generate:
+    post:
+      tags: [BIANCA]
+      summary: Generate annual review drafts from final BIAs
+      description: |
+        Clones each selected final BIA (`ids`) into a new draft BIA for the current year, skipping any
+        group that already has an open draft or approval. Needs `bianca.create`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  items: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/monitoring/renewals/remind:
+    post:
+      tags: [BIANCA]
+      summary: Send manual renewal / overdue reminders
+      description: |
+        Sends a manual renewal or overdue notice email to the BCM Coordinator and Alternate of each
+        selected final BIA (`ids`). Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  items: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/monitoring/register:
+    get:
+      tags: [BIANCA]
+      summary: BIA Monitoring group register (List tab)
+      description: |
+        One row per Group with its latest final BIA, open BIA, highest category, shortest MTD and
+        coordinator names. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/monitoring/history:
+    get:
+      tags: [BIANCA]
+      summary: BIA history of one Group
+      description: |
+        All BIAs of a single Group (`group_id`), newest first, marking the latest final BIA as `current`
+        and earlier final BIAs as `replaced`. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: group_id
+          in: query
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/monitoring/bottlenecks:
+    get:
+      tags: [BIANCA]
+      summary: BIAs waiting in approval (Approval tab)
+      description: |
+        BIAs with `status = in_approval`, ordered by longest working days waiting at the current step.
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/monitoring/bottlenecks/remind:
+    post:
+      tags: [BIANCA]
+      summary: Send manual approval reminders (nudge signers)
+      description: |
+        Sends a manual reminder email to the pending signer of each selected BIA (`ids`), increments
+        `reminders_sent`, and records a `nudged` approval event. Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  items: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/monitoring/step-averages:
+    get:
+      tags: [BIANCA]
+      summary: Average working days per BIA sign-off step
+      description: |
+        Average working days spent at each approver step (`group_head`, `head_of`, `bcm_head`).
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/monitoring/assessments/{bia_id}:
+    get:
+      tags: [BIANCA]
+      summary: Read-only 6-tab BIA Monitoring detail view
+      description: |
+        Returns the full BIA formatted for the 6-tab Monitoring detail page (Details & personnel, Impact
+        assessment, IT & non-IT dependencies, Recovery strategies, Critical timings, Sign-off).
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/monitoring/export.xlsx:
+    get:
+      tags: [BIANCA]
+      summary: Export the BIA Monitoring group register to Excel
+      description: |
+        Downloads `bianca-monitoring-register.xlsx` for the filtered or selected groups.
+        Needs `bianca.report.download`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: "The Excel workbook (`bianca-monitoring-register.xlsx`)."
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/settings:
+    get:
+      tags: [BIANCA]
+      summary: Get BIANCA reminder, escalation and renewal notice settings
+      description: |
+        Returns the active reminder thresholds, escalation rules, renewal notice days and weekday sending
+        window (WIB). Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [BIANCA]
+      summary: Save BIANCA reminder, escalation and renewal notice settings
+      description: |
+        Validates and saves the live BIANCA reminder, escalation, renewal notice and sending window rules.
+        Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/settings/run-reminders:
+    post:
+      tags: [BIANCA]
+      summary: Trigger BIANCA reminders, escalations and renewal notices immediately
+      description: |
+        Runs the BIANCA reminder engine immediately (ignoring the weekday sending window) and returns
+        counts of reminders, escalations, renewal notices and overdue notices sent. Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
 components:
   securitySchemes:
@@ -8290,6 +9208,44 @@ components:
 
 
   schemas:
+    OrganizationPath:
+      type: object
+      required: [directorate]
+      properties:
+        directorate: { type: string, minLength: 1, maxLength: 255 }
+        sub_directorate: { type: string, maxLength: 255, default: "" }
+        org_group: { type: string, maxLength: 255, default: "" }
+    OrganizationUnitInput:
+      allOf:
+        - { $ref: "#/components/schemas/OrganizationPath" }
+        - type: object
+          properties:
+            code: { type: string, maxLength: 64, nullable: true }
+            description: { type: string, maxLength: 2000, nullable: true }
+            owner_id: { type: integer, minimum: 1, nullable: true }
+            is_active: { type: boolean, default: true }
+    OrganizationRegisterUnit:
+      allOf:
+        - { $ref: "#/components/schemas/OrganizationPath" }
+        - type: object
+          properties:
+            id: { type: integer, nullable: true }
+            level: { type: string, enum: [directorate, sub_directorate, org_group] }
+            code: { type: string, nullable: true }
+            description: { type: string, nullable: true }
+            owner: { $ref: "#/components/schemas/OrganizationOwner" }
+            source: { type: string, enum: [hr, bia] }
+            current_hr: { type: boolean }
+            is_active: { type: boolean }
+            available: { type: boolean }
+    OrganizationOwner:
+      type: object
+      nullable: true
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        email: { type: string, nullable: true }
+
     BiancaConfigLists:
       type: object
       description: Choice metadata keyed by list name. ID is stable per code within a list. Value equals code; these choices are stored as strings. Workbook Yes/No IDs are 1/0. Omit derived ID/value on new or changed codes.
@@ -8422,18 +9378,28 @@ components:
               requires_note: { type: boolean }
         signoff_steps:
           type: array
-          minItems: 4
-          maxItems: 4
+          minItems: 2
+          maxItems: 20
+          description: Ordered unique steps. The required coordinator is first and uses creator mode. The final approver is required.
           items:
             type: object
             required: [code, title, signer_mode]
             properties:
-              code: { type: string, enum: [bcm_coordinator, group_head, head_of, bcm_head] }
+              code: { type: string, minLength: 1, maxLength: 40, pattern: '^[a-z][a-z0-9_]*$' }
               title: { type: string }
               required: { type: boolean }
               signer_mode: { type: string, enum: [creator, chosen, default, fixed] }
+              bcm_role: { type: string, nullable: true, enum: [bcm_head, bcm_admin, bcm_coordinator, null], description: Optional operational role filter for non-creator steps. }
               user_id: { type: integer, nullable: true }
         guides: { type: object, additionalProperties: { type: string, maxLength: 20000 } }
+    BcmAssignmentIn:
+      type: object
+      required: [role, user_id]
+      properties:
+        role: { type: string, enum: [bcm_head, bcm_admin, bcm_coordinator] }
+        user_id: { type: integer, minimum: 1 }
+        description: { type: string, maxLength: 500, nullable: true }
+        is_active: { type: boolean, default: true }
     SealedEnvelope:
       type: object
       description: |

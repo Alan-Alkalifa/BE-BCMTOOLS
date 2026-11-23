@@ -4,9 +4,10 @@ import math
 import re
 from typing import Annotated, Literal, get_args
 
-from pydantic import Field, model_validator
+from pydantic import Field, TypeAdapter, model_validator
 
 from ...models.bianca import constants as c
+from ...models.bianca.bcm_role import BcmRole
 from ...services.bianca.reference import item_identity, supplementary_payload
 from ..common import Name, Schema, text
 
@@ -56,11 +57,27 @@ class MtdCategoryIn(Schema):
     category: Literal["Business Critical", "Important", "Others"]
 
 
+class MtdOption(Schema):
+    code: Code = Field(min_length=1)
+    value: text(16) = Field(min_length=1)
+    label: Name = Field(min_length=1)
+    description: text(2000) | None = None
+    category: Literal["Business Critical", "Important", "Others"] | None = None
+    use_it: bool = True
+    use_non_it: bool = True
+    active: bool = True
+
+
+MtdOptions = Annotated[list[MtdOption], Field(max_length=66)]
+_mtd_options = TypeAdapter(MtdOptions)
+
+
 class StepIn(Schema):
-    code: Literal[c.SIGNOFF_ROLES]
+    code: text(40) = Field(min_length=1, pattern=r"^[a-z][a-z0-9_]*$")
     title: Name
     required: bool = True
     signer_mode: Literal["creator", "chosen", "default", "fixed"]
+    bcm_role: BcmRole | None = None
     user_id: int | None = Field(default=None, gt=0)
 
 
@@ -80,12 +97,29 @@ class ConfigPayload(Schema):
     @model_validator(mode="before")
     @classmethod
     def legacy_reference_defaults(cls, value):
-        return supplementary_payload(value) if isinstance(value, dict) else value
+        if not isinstance(value, dict):
+            return value
+        data = supplementary_payload(value)
+        if data.get("mtd_options") is not None:
+            options = _mtd_options.validate_python(data["mtd_options"])
+            data["expected_mtd"] = [
+                {"value": option.value, "category": option.category}
+                for option in options
+                if option.active and option.use_it
+            ]
+            data["dependency_mtd"] = [
+                option.value for option in options if option.active and option.use_non_it
+            ]
+        return data
 
     periods: list[Name] = Field(min_length=1, max_length=24)
     suggested_mtd: list[text(16)] = Field(min_length=1, max_length=64)
     expected_mtd: list[MtdCategoryIn] = Field(min_length=1, max_length=64)
     dependency_mtd: list[text(16)] = Field(min_length=1, max_length=66)
+    mtd_options: MtdOptions | None = None
+    suggested_mtd_by_period: dict[Name, text(16)] = Field(default_factory=dict, max_length=24)
+    suggested_mtd_fallback: text(16) | None = None
+    office_location_labels: dict[Literal["work_from_home", "hyspace"], Name]
     percentages: list[text(8)] = Field(min_length=1, max_length=101)
     upstream_capacity: list[text(8)] = Field(min_length=1, max_length=103)
     generic_values: list[text(8)] = Field(min_length=1, max_length=103)
@@ -95,6 +129,9 @@ class ConfigPayload(Schema):
     impact_matrix: list[ImpactScore] = Field(min_length=3, max_length=3)
     yes_no: list[str]
     system_usage: list[text(32)] = Field(min_length=1, max_length=3)
+    alternate_site_by_category: dict[
+        Literal["Business Critical", "Important", "Others"], list[text(128)]
+    ]
     alt_site_strategies: list[text(128)] = Field(min_length=1, max_length=50)
     frequencies: list[text(64)] = Field(min_length=1, max_length=64)
     scores: list[int] = Field(min_length=1, max_length=3)
@@ -105,12 +142,57 @@ class ConfigPayload(Schema):
     max_functions: int = Field(ge=1, le=30)
     it_slots: int = Field(ge=1, le=4)
     dependency_slots: int = Field(ge=1, le=4)
+    # How long a final BIA stays valid before it is due for review (renewal), in months.
+    review_period_months: int = Field(default=12, ge=1, le=60)
     staff_grades: list[GradeIn] = Field(min_length=1, max_length=50)
-    signoff_steps: list[StepIn] = Field(min_length=4, max_length=4)
-    guides: dict[Code, text(20_000)] = Field(max_length=64)
+    signoff_steps: list[StepIn] = Field(min_length=2, max_length=20)
+    guides: dict[Code, text(20_000)] = Field(max_length=128)
 
     @model_validator(mode="after")
     def valid_relationships(self):
+        labels = self.office_location_labels
+        if (
+            set(labels) != {"work_from_home", "hyspace"}
+            or len({value.casefold() for value in labels.values()}) != 2
+            or any(not value or ":" in value for value in labels.values())
+            or labels["work_from_home"].casefold() == "hyspace"
+            or labels["hyspace"].casefold() == "work from home"
+        ):
+            raise ValueError("Use distinct labels for Work From Home and Hyspace, without colons.")
+        if self.mtd_options is not None:
+            if len({row.code.casefold() for row in self.mtd_options}) != len(self.mtd_options):
+                raise ValueError("MTD option codes must be unique.")
+            if len({row.value for row in self.mtd_options}) != len(self.mtd_options):
+                raise ValueError("MTD workbook values must be unique.")
+            for option in self.mtd_options:
+                if option.value in {"NA", "SLA"}:
+                    if option.category is not None or option.use_it:
+                        raise ValueError("NA and SLA cannot be used as categorized IT durations.")
+                elif not re.fullmatch(r"[1-9]\d*(?:\.\d+)? (?:hour|day|week)s?", option.value):
+                    raise ValueError(
+                        f"Use a positive MTD duration such as '4 hours': {option.value}."
+                    )
+                elif option.use_it and option.category is None:
+                    raise ValueError(f"Choose an IT category for {option.value}.")
+        if (
+            not set(self.suggested_mtd_by_period) <= set(self.periods)
+            or not set(self.suggested_mtd_by_period.values()) <= set(self.suggested_mtd)
+            or (
+                self.suggested_mtd_fallback is not None
+                and self.suggested_mtd_fallback not in self.suggested_mtd
+            )
+        ):
+            raise ValueError(
+                "Map active impact periods to active Suggested MTD choices, including the fallback."
+            )
+        if set(self.alternate_site_by_category) != set(c.BF_CATEGORIES):
+            raise ValueError("Define alternate site recommendations for each business category.")
+        for choices in self.alternate_site_by_category.values():
+            active = set(self.alt_site_strategies)
+            if len(set(choices)) != len(choices) or not set(choices) <= active:
+                raise ValueError(
+                    "Choose unique, active alternate sites for each business category."
+                )
         lists = [
             self.periods,
             self.suggested_mtd,
@@ -178,10 +260,12 @@ class ConfigPayload(Schema):
                 if grade.active:
                     occupied |= levels
         steps = self.signoff_steps
-        if {s.code for s in steps} != set(c.SIGNOFF_ROLES):
-            raise ValueError("Keep the four signature roles of the BIA workbook.")
+        if len({s.code for s in steps}) != len(steps):
+            raise ValueError("Sign-off step codes must be unique.")
         if steps[0].code != "bcm_coordinator" or steps[0].signer_mode != "creator":
             raise ValueError("The coordinator prepares/submits and must be the first step.")
+        if steps[0].bcm_role is not None:
+            raise ValueError("The creator step cannot restrict approvers by BCM role.")
         if not steps[0].required or any(s.signer_mode == "creator" for s in steps[1:]):
             raise ValueError("Only the first, required coordinator step uses the creator.")
         if not steps[-1].required:
@@ -205,6 +289,8 @@ class ConfigUpdate(Schema):
     @model_validator(mode="after")
     def validate_list_items(self):
         for key, items in self.list_items.items():
+            if key == "dependency_mtd" and self.payload.mtd_options is not None:
+                continue  # derived from the unified master, including its metadata
             codes = [item.code for item in items]
             if len(set(codes)) != len(codes):
                 raise ValueError(f"{key}: each list item must have a unique code.")

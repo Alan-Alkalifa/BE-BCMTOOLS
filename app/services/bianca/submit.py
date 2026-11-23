@@ -1,8 +1,8 @@
 """Submit a BIA: the BCM Coordinator ("Dibuat oleh") finishes the draft and sends it on.
 
 Only a complete draft is submitted (the same check as the Excel upload). It becomes `in_approval`
-and waits for the first approver (`group_head`); the four sign-off boxes are made, the
-coordinator's already signed. Who the approvers are and how they decide is the approval step.
+and waits for the first assigned approver in its saved configuration. Each configured
+sign-off is recorded, with the coordinator's already signed.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaApprovalEvent, BiancaAssessment, BiancaSignoff, User
 from ..scca.workdays import now_utc
-from . import assessments, completeness, config
+from . import approval, assessments, completeness, config
 
 
 def assignments(bia: BiancaAssessment, cfg=None) -> tuple[dict, list[str]]:
@@ -28,7 +28,7 @@ def assignments(bia: BiancaAssessment, cfg=None) -> tuple[dict, list[str]]:
         if not user_id:
             if step["required"]:
                 problems.append(f"Choose the signer for {step['title']}.")
-        elif problem := config.signer_problem(user_id):
+        elif problem := config.signer_problem(user_id, step.get("bcm_role")):
             problems.append(f"{step['title']}: {problem}")
         selected[step["code"]] = user_id
     return selected, problems
@@ -74,4 +74,7 @@ def submit(bia: BiancaAssessment, user: User) -> BiancaAssessment:
         BiancaApprovalEvent(action="submitted", role=cfg.SIGNOFF_ROLES[0], actor_id=user.id)
     )
     db.session.flush()
+    first = next((s for s in bia.signoffs if s.role == pending_role), None)
+    if first is not None:
+        approval.notify_turn(bia, first, cfg)
     return bia

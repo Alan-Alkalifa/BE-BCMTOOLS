@@ -7,7 +7,8 @@ from flask import jsonify, request, send_file
 
 from ...auth import current_user, require_permission
 from ...errors import ValidationFailed
-from ...services.bianca import config, imports, template
+from ...extensions import db
+from ...services.bianca import activity, assessments, config, imports, lookups, template
 from .. import api_bp
 from .assessments import _detail, _get
 
@@ -16,7 +17,7 @@ def _user_with_group():
     user = current_user()
     if not user.org_group:
         raise ValidationFailed(
-            {"org_group": "Your profile has no Group, so a BIA can't be made for you."}
+            {"org_group": "Your profile has no Group: pick one for the template."}
         )
     return user
 
@@ -31,23 +32,38 @@ def _upload() -> bytes:
 @api_bp.get("/bianca/imports/template")
 @require_permission("bianca.create")
 def bianca_import_template():
-    """The empty BIA workbook for the signed-in user's Group, with the application systems and
-    office locations of the database in its drop-downs."""
-    user = _user_with_group()
+    """The empty BIA workbook for a Group (`directorate`, `sub_directorate`, `org_group`, picked
+    from the organisation list; with `assessment_id`, that BIA's Group; left out, the signed-in
+    user's own Group), with the database's application systems and office locations and the
+    lists of the BIA configuration (the BIA's own version, or the active one) in its drop-downs."""
     assessment_id = request.args.get("assessment_id", type=int)
-    cfg = config.load(_get(assessment_id)) if assessment_id else config.load()
+    bia = _get(assessment_id) if assessment_id else None
+    args = [request.args.get(k, "").strip() or None for k in assessments.ORG_FIELDS]
+    if any(args):
+        if not lookups.org_exists(*args):
+            raise ValidationFailed(
+                {"org_group": "Pick the Directorate, Sub Directorate and Group from the list."}
+            )
+        if (problem := assessments.own_group_problem(args, current_user())) is not None:
+            raise ValidationFailed({"org_group": problem})
+        org = template.OrgUnit(*args)
+    elif bia is not None:
+        org = bia
+    else:
+        org = _user_with_group()
+    cfg = config.load(bia) if bia is not None else config.load()
     return send_file(
-        io.BytesIO(template.build_template(user, cfg)),
+        io.BytesIO(template.build_template(org, cfg)),
         mimetype=template.MIME_TYPE,
         as_attachment=True,
-        download_name=template.template_filename(user),
+        download_name=template.template_filename(org),
     )
 
 
 @api_bp.post("/bianca/imports/preview")
 @require_permission("bianca.create")
 def bianca_import_preview():
-    return jsonify(imports.preview(_upload(), _user_with_group()))
+    return jsonify(imports.preview(_upload(), current_user()))
 
 
 @api_bp.post("/bianca/imports")
@@ -55,11 +71,13 @@ def bianca_import_preview():
 def bianca_import_create():
     """Makes a draft from the workbook; 422 with the list of problems while anything is
     missing or wrong."""
-    bia, result = imports.import_new(_upload(), _user_with_group())
+    bia, result = imports.import_new(_upload(), current_user())
     if bia is None:
         return jsonify(
             error="import_failed", message="The workbook can't be imported.", **result
         ), 422
+    activity.log(bia, "uploaded", current_user())
+    db.session.commit()
     return jsonify(**_detail(bia), import_result=result), 201
 
 
@@ -67,7 +85,7 @@ def bianca_import_create():
 @require_permission("bianca.access")
 def bianca_import_into_preview(bia_id: int):
     bia = _get(bia_id, edit=True)
-    return jsonify(imports.preview(_upload(), _user_with_group(), bia))
+    return jsonify(imports.preview(_upload(), current_user(), bia))
 
 
 @api_bp.post("/bianca/assessments/<int:bia_id>/import")
@@ -75,9 +93,11 @@ def bianca_import_into_preview(bia_id: int):
 def bianca_import_into(bia_id: int):
     """Replaces an open draft's content with the workbook's."""
     bia = _get(bia_id, edit=True)
-    done, result = imports.import_into(bia, _upload(), _user_with_group())
+    done, result = imports.import_into(bia, _upload(), current_user())
     if not done:
         return jsonify(
             error="import_failed", message="The workbook can't be imported.", **result
         ), 422
+    activity.log(bia, "uploaded", current_user())
+    db.session.commit()
     return jsonify(**_detail(bia), import_result=result)

@@ -198,6 +198,7 @@ def test_menu_follows_permissions(app, client):
     ]
     assert [child["route"] for child in tree[2]["children"]] == [
         "/bianca/manage",
+        "/bianca/approval",
     ]
     assert [child["route"] for child in tree[3]["children"]] == [
         "/ra/monitoring",
@@ -257,7 +258,7 @@ def test_menu_follows_permissions(app, client):
         "admin.roles",
         "admin.menus",
         "admin.mail",
-        "admin.buildings",
+        "admin.masterdata",
         "admin.applications",
         "admin.scca_config",
         "admin.scca_migration",
@@ -267,6 +268,14 @@ def test_menu_follows_permissions(app, client):
         "admin.audit",
         "admin.bianca-config",
     ]
+    sign_in(client, ALAN, roles=["bcm_admin"])
+    tree = client.get("/api/me/menu").json["items"]
+    admin = next(item for item in tree if item["code"] == "admin")
+    master_data = next(child for child in admin["children"] if child["code"] == "admin.masterdata")
+    assert any(
+        child["code"] == "masterdata.building" and child["route"] == "/masterdata/masterbuilding"
+        for child in master_data["children"]
+    )
 
 
 def test_photo_upload(app, client):

@@ -8,6 +8,7 @@ from werkzeug.exceptions import Conflict, Forbidden, NotFound
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaAssessment, BiancaConfigVersion, User
+from ...models.bianca.bcm_role import BcmRoleAssignment
 from ...schemas.bianca.config import FIXED_LIST_KEYS, LIST_KEYS, ConfigPayload
 from ..admin import audit, rbac
 from ..scca.workdays import now_utc
@@ -47,6 +48,19 @@ def list_items(payload: dict) -> dict:
     stored = payload.get("list_items", {})
     rows = {}
     for key in LIST_KEYS:
+        if key == "dependency_mtd" and payload.get("mtd_options") is not None:
+            rows[key] = [
+                {
+                    "code": row["value"],
+                    "label": row["label"],
+                    "text": row["description"],
+                    "active": row["active"],
+                    **item_identity(key, row["value"]),
+                }
+                for row in payload["mtd_options"]
+                if row["use_non_it"]
+            ]
+            continue
         source = stored.get(key)
         if source is None:
             source = [default_list_item(code) for code in payload[key]]
@@ -118,10 +132,18 @@ def load(bia: BiancaAssessment | None = None) -> Configuration:
     return Configuration(row.payload, row.id, row.code) if row else Configuration(default_payload())
 
 
-def signer_problem(user_id: int) -> str | None:
+def signer_problem(user_id: int, bcm_role: str | None = None) -> str | None:
     user = db.session.get(User, user_id)
     if user is None or not user.is_active or "bianca.access" not in rbac.permission_codes(user):
         return "Choose an active user with BIANCA access."
+    if bcm_role and not db.session.scalar(
+        db.select(BcmRoleAssignment.id).where(
+            BcmRoleAssignment.user_id == user_id,
+            BcmRoleAssignment.role == bcm_role,
+            BcmRoleAssignment.is_active.is_(True),
+        )
+    ):
+        return f"Choose a user with an active {bcm_role.replace('_', ' ').upper()} assignment."
     return None
 
 
@@ -147,13 +169,13 @@ def validate_content(data, cfg: Configuration) -> None:
         "suggested_mtd": cfg.SUGGESTED_MTD,
         "expected_mtd": cfg.EXPECTED_MTD,
         "planned_capacity": cfg.PERCENTAGES,
-        "recovery_level": cfg.PERCENTAGES,
+        "recovery_level": cfg.EXPECTED_SUPPORT_CAPACITY,
         "alt_site_strategy": cfg.ALT_SITE_STRATEGIES,
         "frequency": cfg.FREQUENCIES,
     }
+    # No limit on the number of functions in the web form: `max_functions` is how many the
+    # Excel template has rows for.
     functions = data.functions or []
-    if len(functions) > cfg.MAX_FUNCTIONS:
-        errors["functions"] = f"At most {cfg.MAX_FUNCTIONS} functions are allowed."
     for i, fn in enumerate(functions):
         prefix = f"functions.{i}"
         for field, allowed in choices.items():
@@ -207,10 +229,11 @@ def validate_content(data, cfg: Configuration) -> None:
     }:
         errors["personnel_notes"] = "Unknown personnel category."
     if data.signoff_users is not None:
+        step_roles = {s["code"]: s.get("bcm_role") for s in cfg.SIGNOFF_STEPS}
         for code, user_id in data.signoff_users.items():
             if code not in cfg.SIGNOFF_ROLES or code == "bcm_coordinator":
                 errors[f"signoff_users.{code}"] = "Unknown or creator-assigned sign-off role."
-            elif user_id is not None and (problem := signer_problem(user_id)):
+            elif user_id is not None and (problem := signer_problem(user_id, step_roles[code])):
                 errors[f"signoff_users.{code}"] = problem
     if errors:
         raise ValidationFailed(errors)
@@ -279,13 +302,15 @@ def start(actor: User) -> BiancaConfigVersion:
         .with_for_update()
     ):
         raise Conflict("A draft already exists.")
-    latest = db.session.scalar(
-        db.select(BiancaConfigVersion.id)
-        .order_by(BiancaConfigVersion.id.desc())
-        .limit(1)
-        .with_for_update()
-    )
-    number = (latest or 0) + 1
+    # IDs can have gaps after discarded drafts; version codes follow the active code.
+    number = int(base.code.removeprefix("V")) + 1
+    while (
+        db.session.scalar(
+            db.select(BiancaConfigVersion.id).where(BiancaConfigVersion.code == f"V{number}")
+        )
+        is not None
+    ):
+        number += 1
     row = BiancaConfigVersion(
         code=f"V{number}",
         name=f"BIA configuration V{number}",
@@ -307,20 +332,15 @@ def start(actor: User) -> BiancaConfigVersion:
 def update(version_id: int, data, actor: User) -> BiancaConfigVersion:
     row = editable(version_id, data.revision)
     payload = data.payload.model_dump()
-    payload["list_items"] = updated_list_items(
-        row.payload, payload, data.model_dump(include={"list_items"})["list_items"]
-    )
-    base = db.session.get(BiancaConfigVersion, row.based_on_id)
-    if base:
-        missing = {g["code"] for g in base.payload["staff_grades"]} - {
-            g["code"] for g in payload["staff_grades"]
-        }
-        if missing:
-            raise ValidationFailed(
-                {"staff_grades": "Deactivate published categories instead of deleting them."}
-            )
+    changes = data.model_dump(include={"list_items"})["list_items"]
+    if payload.get("mtd_options") is not None:
+        changes.pop("dependency_mtd", None)
+    payload["list_items"] = updated_list_items(row.payload, payload, changes)
+    # Categories belong to this version; existing BIAs retain their published configuration.
     for step in payload["signoff_steps"]:
-        if step["user_id"] and (problem := signer_problem(step["user_id"])):
+        if step.get("bcm_role") is None:
+            step.pop("bcm_role", None)  # keep legacy diffs free of null-only changes
+        if step["user_id"] and (problem := signer_problem(step["user_id"], step.get("bcm_role"))):
             raise ValidationFailed({"signoff_steps": problem})
     before = deepcopy(row.payload)
     row.payload, row.name, row.notes = payload, data.name, data.notes
@@ -346,7 +366,9 @@ def action(version_id: int, revision: int, operation: str, actor: User):
     if operation in {"request", "publish"}:
         ConfigPayload.model_validate({k: v for k, v in row.payload.items() if k != "list_items"})
         for step in row.payload["signoff_steps"]:
-            if step["user_id"] and (problem := signer_problem(step["user_id"])):
+            if step["user_id"] and (
+                problem := signer_problem(step["user_id"], step.get("bcm_role"))
+            ):
                 raise ValidationFailed({"signoff_steps": problem})
     if operation == "request":
         if row.requested_by_id:

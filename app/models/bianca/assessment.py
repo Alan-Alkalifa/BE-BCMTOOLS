@@ -16,6 +16,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     Numeric,
     SmallInteger,
     String,
@@ -23,7 +24,8 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects import mysql
+from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
 
 from ...extensions import db
 
@@ -53,19 +55,38 @@ class BiancaAssessment(db.Model):
         ForeignKey("ra_locations.id", ondelete="RESTRICT"), index=True
     )
     main_floor: Mapped[str | None] = mapped_column(String(64))
+    main_location_mode: Mapped[str | None] = mapped_column(String(16))
     alt_location_id: Mapped[int | None] = mapped_column(
         ForeignKey("ra_locations.id", ondelete="RESTRICT"), index=True
     )
     alt_floor: Mapped[str | None] = mapped_column(String(64))
+    alt_location_mode: Mapped[str | None] = mapped_column(String(16))
     recovery_strategy: Mapped[str | None] = mapped_column(Text)
 
+    # The BCM Coordinator and Alternate, picked from the user directory: their name, NIK, phone
+    # and email below are copies from that user (services/bianca/assessments.py), typed only
+    # where the directory has nothing. No user: typed (an older BIA, or an Excel upload naming
+    # someone who isn't a user).
+    bcm_coordinator_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "users.id", name="fk_bianca_assessments_bcm_coordinator_id", ondelete="SET NULL"
+        ),
+        index=True,
+    )
+    bcm_alternate_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", name="fk_bianca_assessments_bcm_alternate_id", ondelete="SET NULL"),
+        index=True,
+    )
     bcm_coordinator: Mapped[str | None] = mapped_column(String(255))
     bcm_coordinator_nik: Mapped[str | None] = mapped_column(String(64))
     bcm_coordinator_phone: Mapped[str | None] = mapped_column(String(64))
+    # Only when the number above no longer works (not in the workbook: web form only).
+    bcm_coordinator_phone_2: Mapped[str | None] = mapped_column(String(64))
     bcm_coordinator_email: Mapped[str | None] = mapped_column(String(255))
     bcm_alternate: Mapped[str | None] = mapped_column(String(255))
     bcm_alternate_nik: Mapped[str | None] = mapped_column(String(64))
     bcm_alternate_phone: Mapped[str | None] = mapped_column(String(64))
+    bcm_alternate_phone_2: Mapped[str | None] = mapped_column(String(64))  # as the coordinator's
     bcm_alternate_email: Mapped[str | None] = mapped_column(String(255))
 
     # Risk assessment questions of the Sign Off Page.
@@ -102,6 +123,10 @@ class BiancaAssessment(db.Model):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
     finalised_at: Mapped[datetime | None] = mapped_column(DateTime)
 
+    # The final BIA this draft renews (Start renewal, or BCM's renewals in Monitoring).
+    renewal_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bianca_assessments.id", ondelete="SET NULL"), index=True
+    )
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -111,13 +136,21 @@ class BiancaAssessment(db.Model):
 
     main_location = relationship("RaLocation", foreign_keys=[main_location_id])
     alt_location = relationship("RaLocation", foreign_keys=[alt_location_id])
+    coordinator_user = relationship("User", foreign_keys=[bcm_coordinator_id])
+    alternate_user = relationship("User", foreign_keys=[bcm_alternate_id])
     created_by = relationship("User", foreign_keys=[created_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])
+    renewal_of = relationship("BiancaAssessment", remote_side=[id], foreign_keys=[renewal_of_id])
     functions: Mapped[list["BiancaFunction"]] = relationship(
         order_by="BiancaFunction.seq", cascade="all, delete-orphan"
     )
     signoffs: Mapped[list["BiancaSignoff"]] = relationship(
         order_by="BiancaSignoff.id", cascade="all, delete-orphan"
+    )
+    attachments: Mapped[list["BiancaAttachment"]] = relationship(
+        back_populates="assessment",
+        cascade="all, delete-orphan",
+        order_by="BiancaAttachment.id",
     )
     events: Mapped[list["BiancaApprovalEvent"]] = relationship(
         order_by="BiancaApprovalEvent.id", cascade="all, delete-orphan"
@@ -240,10 +273,13 @@ class BiancaDependency(db.Model):
     down_sla: Mapped[str | None] = mapped_column(String(64))
     down_outsourced: Mapped[str | None] = mapped_column(String(3))
     down_material: Mapped[str | None] = mapped_column(String(3))
+    # Why a lower capacity or a longer MTD than the function's is accepted (Part 2b note *).
+    up_justification: Mapped[str | None] = mapped_column(Text)
+    down_justification: Mapped[str | None] = mapped_column(Text)
 
 
 class BiancaSignoff(db.Model):
-    """One signature box of the Sign Off Page (constants.SIGNOFF_ROLES)."""
+    """One sign-off from the assessment's saved configuration template."""
 
     __tablename__ = "bianca_signoffs"
     __table_args__ = (UniqueConstraint("assessment_id", "role"),)
@@ -291,3 +327,45 @@ class BiancaApprovalEvent(db.Model):
     actor = relationship("User", foreign_keys=[actor_id])
     from_user = relationship("User", foreign_keys=[from_user_id])
     to_user = relationship("User", foreign_keys=[to_user_id])
+
+
+class BiancaAttachment(db.Model):
+    """A file kept with a BIA: today the Group's organisation structure (RA Questionnaire)."""
+
+    __tablename__ = "bianca_attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("bianca_assessments.id", ondelete="CASCADE"), index=True
+    )
+    purpose: Mapped[str] = mapped_column(String(32))
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = deferred(
+        mapped_column(LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql"), nullable=False)
+    )
+    uploaded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    assessment = relationship("BiancaAssessment", back_populates="attachments")
+    uploaded_by = relationship("User")
+
+
+class BiancaComment(db.Model):
+    """A review comment on one tab of a BIA, written by its approvers while it is in approval."""
+
+    __tablename__ = "bianca_comments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("bianca_assessments.id", ondelete="CASCADE"), index=True
+    )
+    tab: Mapped[str] = mapped_column(String(16))
+    role: Mapped[str | None] = mapped_column(String(40))
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    author = relationship("User", foreign_keys=[author_id])
