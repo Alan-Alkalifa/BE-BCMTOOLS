@@ -218,6 +218,9 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
                 if all(org)
                 else "Pick the Directorate, Sub Directorate and Group."
             )
+    # Master data > Organization structure describes the Group: its description is the BIA's.
+    if description := lookups.org_description(*(getattr(bia, name) for name in ORG_FIELDS)):
+        bia.group_description = description
     if bia.bcm_coordinator_id is not None and bia.bcm_coordinator_id == bia.bcm_alternate_id:
         errors["bcm_alternate_id"] = (
             "The Alternate BCM Coordinator must be another person than the BCM Coordinator."

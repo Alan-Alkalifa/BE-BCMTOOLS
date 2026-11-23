@@ -119,6 +119,24 @@ def org_options_groups() -> list[str]:
     return list(db.session.scalars(db.select(group).distinct().where(group != "").order_by(group)))
 
 
+def org_description(
+    directorate: str | None, sub_directorate: str | None, group: str | None
+) -> str | None:
+    """The Group's description in Master data > Organization structure; None when it has none
+    (the BIA's Group description is then typed)."""
+    if not (directorate and sub_directorate and group):
+        return None
+    text = db.session.scalar(
+        db.select(OrganizationUnit.description).where(
+            OrganizationUnit.directorate == directorate,
+            OrganizationUnit.sub_directorate == sub_directorate,
+            OrganizationUnit.org_group == group,
+            OrganizationUnit.is_active.is_(True),
+        )
+    )
+    return text.strip() or None if text else None
+
+
 def org_exists(directorate: str | None, sub_directorate: str | None, group: str | None) -> bool:
     if not (directorate and sub_directorate and group):
         return False
