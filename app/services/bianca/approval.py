@@ -191,8 +191,18 @@ def _url(path: str) -> str:
     return current_app.config.get("PUBLIC_BASE_URL", "http://localhost:3000").rstrip("/") + path
 
 
-def _send(to: str | None, subject: str, lines: list[str], bia, cfg, link: str, label: str):
-    if not to or "@" not in to:
+def _send(
+    to: str | list[str] | None,
+    subject: str,
+    lines: list[str],
+    bia,
+    cfg,
+    link: str,
+    label: str,
+):
+    raw = [to] if isinstance(to, str) else list(to or [])
+    recipients = sorted({e.strip().lower() for e in raw if e and "@" in e})
+    if not recipients:
         return False
     cat = calc.highest_category([fn.category for fn in bia.functions], cfg) or "Not rated"
     body = "".join(f"<p>{line}</p>" for line in lines) + (
@@ -202,9 +212,9 @@ def _send(to: str | None, subject: str, lines: list[str], bia, cfg, link: str, l
         f"<b>Highest criticality:</b> {escape(cat)}</p>"
     )
     try:
-        return bool(mail.send([to], subject, mail.layout(subject, body, _url(link), label)))
+        return bool(mail.send(recipients, subject, mail.layout(subject, body, _url(link), label)))
     except Exception as error:  # noqa: BLE001 - an email never blocks a decision
-        logger.warning("Could not send the BIANCA approval email to %s: %s", to, error)
+        logger.warning("Could not send the BIANCA approval email to %s: %s", recipients, error)
         return False
 
 
@@ -228,9 +238,16 @@ def notify_turn(bia: BiancaAssessment, step: BiancaSignoff, cfg=None) -> bool:
 
 
 def _notify_owner(bia, subject, lines, cfg, link: str | None = None) -> bool:
+    from . import organization
+
+    recipients: list[str] = []
     owner = bia.created_by
+    if owner and owner.email:
+        recipients.append(owner.email)
+    if (assigned := organization.assigned_owner_email(bia)):
+        recipients.append(assigned)
     return _send(
-        owner.email if owner else None,
+        recipients,
         subject,
         lines,
         bia,
