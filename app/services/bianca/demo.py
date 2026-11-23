@@ -135,7 +135,7 @@ def _build_payload(group_name: str, seq: int, owner: User, coord_email: str, cfg
         "bcm_coordinator_nik": owner.employee_id or f"EMP-{1000 + owner.id}",
         "bcm_coordinator_email": coord_email,
         "bcm_coordinator_phone": "0812-0000-1000",
-        "bcm_alternate_id": owner.id if owner.is_active else None,
+        "bcm_alternate_id": None,
         "bcm_alternate": owner.display_name or owner.username,
         "bcm_alternate_nik": owner.employee_id or f"EMP-{1000 + owner.id}",
         "bcm_alternate_email": coord_email,
