@@ -83,9 +83,14 @@ NO = {"tidak", "no", "t", "n"}
 
 @dataclass
 class Warning:
+    """A note on the workbook. `error`: a required input is missing or can't be read, as SCCA's
+    import says, and the workbook can't be imported until it is fixed. `warning`: imported, or
+    left for the form (e.g. a hazard not rated yet)."""
+
     sheet: str
     cell: str | None
     message: str
+    level: str = "warning"
 
 
 @dataclass
@@ -130,6 +135,13 @@ class Workbook:
 
     def warn(self, sheet: str, cell: str | None, message: str) -> None:
         self.warnings.append(Warning(sheet, cell, message))
+
+    def error(self, sheet: str, cell: str | None, message: str) -> None:
+        self.warnings.append(Warning(sheet, cell, message, "error"))
+
+    @property
+    def errors(self) -> list[Warning]:
+        return [note for note in self.warnings if note.level == "error"]
 
     @property
     def assessment_date(self) -> date | None:
@@ -285,6 +297,18 @@ def _read_front(sheet: _Sheet, result: Workbook, layout: dict) -> None:
         result.region = sheet(layout["region"])
     result.lic = _person(sheet(layout["lic"]))
     result.licom = _person(sheet(layout["licom"]))
+    # Required on the front page, as SCCA's header: the import stops until they are filled in.
+    required = [
+        ("name", result.name, "Building name"),
+        ("address", result.address, "Address"),
+        ("region", result.region, "Region"),
+        ("lic", result.lic and result.lic.name, "LIC name"),
+        ("licom", result.licom and result.licom.name, "LICOM name"),
+        ("licom", result.licom and result.licom.phone, "LICOM phone"),
+    ]
+    for key, value, label in required:
+        if layout[key] and not _value(value):
+            result.error(FRONT, layout[key], f"{label}: required.")
     for box, ref in enumerate(layout["boxes"], start=1):
         text = sheet(ref)
         if not text:
@@ -296,6 +320,13 @@ def _read_front(sheet: _Sheet, result: Workbook, layout: dict) -> None:
             key, _, value = line.partition(":")
             if key.strip().lower() in ("name", "designation", "date") and _:
                 found[key.strip().lower()] = _value(_text(value)) or None
+        if found.get("date") and _date(found["date"]) is None:
+            result.error(
+                FRONT,
+                ref,
+                f'Sign-off box {box}: "{_short(found["date"])}" is not a date. '
+                "Use e.g. 16-Sep-2026.",
+            )
         result.signers.append(
             Signer(
                 box=box,
@@ -400,11 +431,11 @@ def _add_contact(result: Workbook, contact: dict, cell: str, label: str) -> None
     if missing:
         words = {"name": "name", "phone": "phone", "group_name": "group", "floor": "floor"}
         missing_text = _either([words.get(key, key) for key in missing])
-        result.warn(
+        result.error(
             FRONT,
             cell,
             f"{label}{' (' + contact['name'] + ')' if contact.get('name') else ''} has no "
-            f"{missing_text}: left out.",
+            f"{missing_text}: required.",
         )
         return
     result.contacts.append({key: value for key, value in contact.items() if value is not None})
@@ -423,10 +454,10 @@ def _read_ratings(sheet: _Sheet, result: Workbook, layout: dict) -> None:
                 text = sheet(f"P{number}")  # typed over the =Q formula
             rating = _rating(text)
             if rating is False:
-                result.warn(
+                result.error(
                     RATING,
                     f"{column}{number}",
-                    f'Hazard {no}: "{text}" isn\'t N/A or a rating of 1 to 5. Left empty.',
+                    f'Hazard {no}: "{_short(text)}" is not a rating. Use N/A or 1 to 5.',
                 )
                 rating = None
             values[name] = rating
@@ -461,10 +492,10 @@ def _read_occupants(book, result: Workbook) -> None:
             ("G", "pregnant_count"),
         ):
             if _value(row[column]) and unit[key] is None:
-                result.warn(
+                result.error(
                     OCCUPANTS,
                     f"{column}{number}",
-                    f'{row["D"]}: "{row[column]}" isn\'t a number. Left empty.',
+                    f'{row["D"]}: "{_short(row[column])}" is not a number.',
                 )
         for key in ("disabled_count", "pregnant_count"):
             if (
@@ -472,10 +503,10 @@ def _read_occupants(book, result: Workbook) -> None:
                 and unit["employee_count"] is not None
                 and unit[key] > unit["employee_count"]
             ):
-                result.warn(
+                result.error(
                     OCCUPANTS,
                     f"D{number}",
-                    f"{row['D']}: more {key.split('_')[0]} employees than employees. Left empty.",
+                    f"{row['D']}: more {key.split('_')[0]} employees than employees.",
                 )
                 unit[key] = None
         units.append(unit)
@@ -585,7 +616,8 @@ def _read_team(sheet: _Sheet, result: Workbook) -> None:
             "mobile": mobile or "-",
             "home_phone": _value(row["J"]),
         }
-        # Text counts ("Sesuai dokumen BCP masing-masing"); a blank role, name or mobile is "-".
+        # Text counts ("Sesuai dokumen BCP masing-masing"); a blank role, name or mobile is "-"
+        # (the workbook often points elsewhere, e.g. "Sesuai Tab LRP (front)" for the wardens).
         missing = [w for w, v in (("role", this_role), ("name", name), ("mobile", mobile)) if not v]
         if missing:
             result.warn(
@@ -924,6 +956,8 @@ def preview(data: bytes, filename: str | None, user: User | None) -> dict:
         "risk_summary": result.risk_summary,
         "missing": _missing(result),
         "warnings": [asdict(item) for item in result.warnings],
+        "errors": len(result.errors),
+        "can_import": not result.errors,
     }
 
 
@@ -981,6 +1015,20 @@ def _existing_view(location: RaLocation | None, year: int) -> dict | None:
 # --- import ----------------------------------------------------------------------------------
 
 
+def _refuse_errors(result: Workbook) -> None:
+    """As SCCA's import: a workbook with a missing required input is not imported."""
+    if result.errors:
+        raise ValidationFailed(
+            {
+                "file": "Fix the workbook and upload it again: "
+                + " ".join(
+                    f"[{note.sheet}{' ' + note.cell if note.cell else ''}] {note.message}"
+                    for note in result.errors[:8]
+                )
+            }
+        )
+
+
 def parse_options(raw: str | None) -> ImportOptions:
     try:
         return ImportOptions.model_validate_json(raw or "{}")
@@ -1034,6 +1082,7 @@ def run_import(
         raise ValidationFailed(
             {"file": "The workbook changed between the review and the import. Upload it again."}
         )
+    _refuse_errors(result)
     try:
         profile = _profile_items(result)
         ratings = rating_items(result)

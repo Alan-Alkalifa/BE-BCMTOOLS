@@ -480,27 +480,35 @@ def test_renewal_notices_go_once_and_stop_with_a_renewal(ra, mails):
     assert reminders.run(noon).renewal_notices == 0  # a renewal is being worked on
 
 
-def test_version_codes_are_numbered_per_kind(admin):
-    """Codes like V.04 (what the migration renames 2025-r4 to) are unique per kind."""
+def test_version_codes_are_numbered_per_kind_like_sccas(admin):
+    """Codes like V.4 are unique per kind and given when the draft starts (V.5), with the name
+    after the tool, as SCCA's. The draft's name and notes change, its code doesn't."""
     for row in db.session.scalars(db.select(RaFormulaVersion)):
-        row.code = "V.04"
+        row.code = "V.4"
+        row.name = f"{'RA Branch Tools' if row.kind == 'branch' else 'RA HO Tools'} V.4"
     db.session.commit()
     created = draft(admin)
-    assert created["code"] == "V.05"
-    # Both kinds have V.04: the kind picks one.
-    assert admin.get(f"{VERSIONS}/V.04").status_code == 422
-    assert admin.get(f"{VERSIONS}/V.04?kind=branch").json["kind"] == "branch"
-    branch = admin.get("/api/ra/formula?version=V.04&kind=branch").json
+    assert (created["code"], created["name"]) == ("V.5", "RA HO Tools V.5")
+    # Both kinds have V.4: the kind picks one.
+    assert admin.get(f"{VERSIONS}/V.4").status_code == 422
+    assert admin.get(f"{VERSIONS}/V.4?kind=branch").json["kind"] == "branch"
+    branch = admin.get("/api/ra/formula?version=V.4&kind=branch").json
     assert branch["kind"] == "branch"
-    # The draft's code is edited on the Versions tab; unique within its kind.
-    url = f"{VERSIONS}/V.05?kind=head_office"
-    assert admin.patch(url, json={"code": "V.04"}).json["details"] == {
-        "code": "V.04 is already used."
-    }
-    assert admin.patch(url, json={"code": "bad code"}).status_code == 422
-    renamed = admin.patch(url, json={"code": "V.06", "name": "RA V.06"}).json
-    assert (renamed["code"], renamed["name"]) == ("V.06", "RA V.06")
-    assert draft(admin, kind="branch")["code"] == "V.05"
+    url = f"{VERSIONS}/V.5?kind=head_office"
+    renamed = admin.patch(url, json={"name": "RA HO Tools V.5 for CIMB Niaga"}).json
+    assert (renamed["code"], renamed["name"]) == ("V.5", "RA HO Tools V.5 for CIMB Niaga")
+    # The code isn't edited any more.
+    assert admin.patch(url, json={"code": "V.6"}).status_code == 422
+    other = draft(admin, kind="branch")
+    assert (other["code"], other["name"]) == ("V.5", "RA Branch Tools V.5")
+
+
+def test_a_draft_without_the_code_in_its_name_is_named_after_the_tool(admin):
+    for row in db.session.scalars(db.select(RaFormulaVersion)):
+        row.code, row.name = "V.04", "HO Risk Assessment Location Version 2025 r4"
+    db.session.commit()
+    assert draft(admin)["code"] == "V.5"
+    assert admin.get(f"{VERSIONS}/V.5?kind=head_office").json["name"] == "RA HO Tools V.5"
 
 
 def test_a_draft_moves_to_the_active_version_like_sccas(admin):

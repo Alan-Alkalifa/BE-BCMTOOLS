@@ -2,7 +2,8 @@
 
 `POST /api/ra/imports/preview` reads the workbook and says what it holds, what it lacks and what
 will be left out, without saving anything. `POST /api/ra/imports` sends the same file with the
-review page's choices (multipart field `options`, JSON) and saves. `GET /api/ra/imports/template`
+review page's choices (multipart field `options`, JSON) and saves, unless the workbook has an
+error (a required input missing or unreadable, as SCCA's import). `GET /api/ra/imports/template`
 gives the empty workbook to fill in.
 """
 

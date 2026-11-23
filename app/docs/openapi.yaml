@@ -5077,9 +5077,13 @@ paths:
         there is one, no new RA can be made for the building), the LIC and LICOM with the BCM Tools users they may be, the
         sign-off box names, the emergency contacts, the LCP sheets (HO only), every hazard's
         ratings matched to the RA configuration by number with their gross and residual level,
-        what BCM Tools needs that the workbook lacks (`missing`) and every row left out or
-        changed (`warnings`, with sheet and cell). Needs `ra.edit` (HO) or `ra_branch.edit`
-        (Cabang) for the workbook's kind.
+        what BCM Tools needs that the workbook lacks (`missing`) and every note (`warnings`, with
+        sheet, cell and `level`). As SCCA's import, a required input that is missing or can't
+        be read (building name, address, branch region, LIC name, LICOM name and phone, a
+        rating that isn't N/A or 1 to 5, a contact without its phone, a count that isn't a
+        number) is an `error`: `errors` counts them and `can_import` is false, and the import
+        refuses the workbook. Needs `ra.edit` (HO) or `ra_branch.edit` (Cabang) for the
+        workbook's kind.
       security:
         - sessionCookie: []
       requestBody:
@@ -5113,7 +5117,9 @@ paths:
                   call_tree: { type: array, items: { type: object } }
                   ratings: { type: object, description: "total, found, rated, counts per level and items." }
                   missing: { type: array, items: { type: object, properties: { field: { type: string }, label: { type: string }, why: { type: string } } } }
-                  warnings: { type: array, items: { type: object, properties: { sheet: { type: string }, cell: { type: string, nullable: true }, message: { type: string } } } }
+                  warnings: { type: array, items: { type: object, properties: { sheet: { type: string }, cell: { type: string, nullable: true }, message: { type: string }, level: { type: string, enum: [error, warning] } } } }
+                  errors: { type: integer, description: "How many notes are errors." }
+                  can_import: { type: boolean, description: "No error: the workbook can be imported." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -5133,7 +5139,9 @@ paths:
         importer as its LIC, under New assessment's rules (the reason, one RA per period, a
         Structural change in the same period once that period's RA is final). The preview's
         `existing` carries the registered building's details (address, province, city, district,
-        zip code, region, area, region description) for the review page to show. Everything is checked before anything is saved. Logged as
+        zip code, region, area, region description) for the review page to show. A workbook
+        with an error note is refused (`422` on `file`, "Fix the workbook and upload it again:
+        [sheet cell] message …"). Everything is checked before anything is saved. Logged as
         `ra.workbook_imported`.
       security:
         - sessionCookie: []

@@ -319,3 +319,37 @@ def test_the_charts_labelled_columns_are_asked_for_and_renamed_back():
     assert (kept.regency_key, kept.category, kept.year) == ("kota jakarta selatan", "Banjir", 2026)
     # Without the chart's list, the plain names.
     assert dibi.chart_columns(None)[0][:3] == ["id", "dt", "provinsi"]
+
+
+def test_a_year_dibi_is_slow_on_is_read_month_by_month():
+    """DIBI timing out on a whole year: the year is read month by month, a month tried twice."""
+    asked = []
+
+    def slow_year(window):
+        asked.append(window)
+        if window == "2019-01-01 : 2020-01-01":
+            raise TimeoutError("timed out")
+        if window == "2019-03-01 : 2019-04-01" and asked.count(window) == 1:
+            raise TimeoutError("timed out")
+        return [{"window": window}]
+
+    rows = dibi.read_year(2019, slow_year)
+    assert len(rows) == 12
+    assert asked[0] == "2019-01-01 : 2020-01-01"
+    assert asked[1] == "2019-01-01 : 2019-02-01"
+    assert asked.count("2019-03-01 : 2019-04-01") == 2
+    assert asked[-1] == "2019-12-01 : 2020-01-01"
+
+    # A year answered at once is one query.
+    asked.clear()
+    assert dibi.read_year(2020, slow_year) == [{"window": "2020-01-01 : 2021-01-01"}]
+    assert asked == ["2020-01-01 : 2021-01-01"]
+
+    # A month that fails twice fails the year, saying which month.
+    def down_in_may(window):
+        if window.startswith("2019-05") or window == "2019-01-01 : 2020-01-01":
+            raise TimeoutError("timed out")
+        return []
+
+    with pytest.raises(RuntimeError, match="^May, timed out$"):
+        dibi.read_year(2019, down_in_may)

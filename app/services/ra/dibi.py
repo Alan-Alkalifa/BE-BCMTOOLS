@@ -4,7 +4,8 @@ an RA hazard's Historical of occurrence rating.
 DIBI is an Apache Superset dashboard open to anonymous users, without an official API. Its
 Tabular tab (dashboard 2, chart 51, "Tabel dampak kejadian bencana") lists one row per disaster.
 This reads it the way the dashboard does, POST /api/v1/chart/data with a query naming the
-dashboard and the chart, one year at a time (the chart answers at most 50 000 rows).
+dashboard and the chart, one year at a time (the chart answers at most 50 000 rows). A year DIBI
+doesn't answer in time is read again month by month (read_year).
 
 - `flask ra sync-dibi` reads it now. `flask ra run-reminders` (every 30 minutes) also calls
   `sync_if_due`, which reads it every RaSettings.dibi_every_days days (7 by default) and, after a
@@ -22,6 +23,7 @@ dashboard and the chart, one year at a time (the chart answers at most 50 000 ro
 from __future__ import annotations
 
 import json
+import logging
 import re
 import urllib.error
 import urllib.request
@@ -46,6 +48,8 @@ ROW_LIMIT = 50000
 RETRY_AFTER = timedelta(hours=6)
 TIMEOUT = 180
 USER_AGENT = "BCM Tools (RA past disasters)"
+
+logger = logging.getLogger(__name__)
 # The chart's columns this keeps (DIBI name -> RaPastDisaster field).
 FIELDS = {
     "id": "id",
@@ -180,10 +184,9 @@ def http_feeder(base_url: str | None = None, timeout: int | None = None) -> Feed
         state["datasource"] = {"id": int(ds_id), "type": ds_type}
         state["columns"], state["names"] = chart_columns(form.get("all_columns"))
 
-    def read(year: int) -> list[dict]:
+    def query(window: str) -> list[dict]:
         if not state:
             setup()
-        window = f"{year}-01-01 : {year + 1}-01-01"
         datasource = state["datasource"]
         payload = {
             "datasource": datasource,
@@ -218,7 +221,36 @@ def http_feeder(base_url: str | None = None, timeout: int | None = None) -> Feed
         rows = answer["result"][0].get("data") or []
         return [rename(row, state["names"]) for row in rows]
 
+    def read(year: int) -> list[dict]:
+        return read_year(year, query)
+
     return read
+
+
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def read_year(year: int, query: Callable[[str], list[dict]]) -> list[dict]:
+    """One year's rows. DIBI answers a whole year in one query, but a busy DIBI can take longer
+    than DIBI_TIMEOUT_SECONDS for it ("timed out"). Then the year is read month by month, each a
+    small query tried twice, so one slow answer doesn't lose the year. A month that still fails
+    fails the year, which keeps what was read before."""
+    try:
+        return query(f"{year}-01-01 : {year + 1}-01-01")
+    except Exception:  # noqa: BLE001 (any failure: read it in smaller parts)
+        logger.info("DIBI didn't answer %s in one query: reading it month by month.", year)
+    rows: list[dict] = []
+    for month in range(1, 13):
+        end = f"{year + 1}-01-01" if month == 12 else f"{year}-{month + 1:02d}-01"
+        window = f"{year}-{month:02d}-01 : {end}"
+        try:
+            rows += query(window)
+        except Exception:  # noqa: BLE001 (tried once more)
+            try:
+                rows += query(window)
+            except Exception as error:  # noqa: BLE001 (reported with the month)
+                raise RuntimeError(f"{MONTHS[month - 1]}, {str(error)[:200]}") from None
+    return rows
 
 
 def chart_columns(offered) -> tuple[list, dict[str, str]]:

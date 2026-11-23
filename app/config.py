@@ -120,7 +120,7 @@ def load_config() -> dict:
         "WAQI_BOUNDS": os.getenv("WAQI_BOUNDS", "-11.2,94.7,6.3,141.1"),
         # BMKG's weather early warnings (nowcast CAP feed), read with `flask ra poll-bmkg`.
         "BMKG_NOWCAST_URL": os.getenv(
-            "BMKG_NOWCAST_URL", "https://www.bmkg.go.id/alerts/nowcast/id/rss.xml"
+            "BMKG_NOWCAST_URL", "https://cuaca.bmkg.go.id/data/public/cap/feed/en/rss.xml"
         ),
         "WEATHER_SCHEDULED": os.getenv("WEATHER_SCHEDULED", "true").lower() in ("1", "true", "yes"),
     }

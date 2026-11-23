@@ -347,6 +347,51 @@ def test_import_checks_before_saving(ra):
     assert db.session.query(RaLocation).count() == 1  # only the branch made above
 
 
+def test_a_missing_or_unreadable_input_stops_the_import_like_sccas(ra):
+    """Required cells left empty, a rating that isn't N/A or 1 to 5, a contact without its
+    phone and a count that isn't a number are errors with their sheet and cell: the preview
+    says the workbook can't be imported, and the import refuses it. Unrated hazards are only
+    warnings (rated later in the form)."""
+    clean = upload(ra, GRIYA.read_bytes()).json
+    assert (clean["errors"], clean["can_import"]) == (0, True)
+    assert all(note["level"] == "warning" for note in clean["warnings"])
+
+    book = openpyxl.load_workbook(GRIYA)
+    front = book["LRP (front)"]
+    front["F10"] = None  # building name
+    front["M13"] = "Crispina Arumardi"  # LICOM without a phone
+    front["F21"] = None  # floor warden 1's phone
+    rating = book["LRP(rating)"]
+    row = next(r for r in range(12, 90) if str(rating[f"C{r}"].value).strip() == "1")
+    rating[f"G{row}"] = "tinggi"
+    rating[f"O{row + 1}"] = None  # hazard 2 without its mitigation: not rated, a warning
+    book["LCP-Profil Pengguna Gedung"]["E6"] = "banyak"
+    buffer = io.BytesIO()
+    book.save(buffer)
+    data = buffer.getvalue()
+
+    body = upload(ra, data).json
+    errors = [
+        (n["sheet"], n["cell"], n["message"]) for n in body["warnings"] if n["level"] == "error"
+    ]
+    assert ("LRP (front)", "F10", "Building name: required.") in errors
+    assert ("LRP (front)", "M13", "LICOM phone: required.") in errors
+    assert any(cell == "D21" and "has no phone: required." in text for _, cell, text in errors)
+    assert (
+        "LRP(rating)",
+        f"G{row}",
+        'Hazard 1: "tinggi" is not a rating. Use N/A or 1 to 5.',
+    ) in errors
+    assert any(sheet == "LCP-Profil Pengguna Gedung" and cell == "E6" for sheet, cell, _ in errors)
+    assert (body["errors"], body["can_import"]) == (len(errors), False)
+
+    refused = upload(ra, data, IMPORT, options={"location": NEW_BUILDING, "assessment": plan()})
+    assert refused.status_code == 422
+    message = refused.json["details"]["file"]
+    assert message.startswith("Fix the workbook and upload it again: [LRP (front) F10] Building")
+    assert db.session.query(RaLocation).count() == 0
+
+
 # --- round trips -----------------------------------------------------------------------------
 
 
@@ -460,7 +505,16 @@ def test_the_empty_cabang_template_reads_as_empty():
     workbook = read_workbook((TEMPLATES / TEMPLATE_FILES["branch"]).read_bytes())
     assert workbook.kind == "branch"
     assert (workbook.name, workbook.address, workbook.region, workbook.lic) == (None,) * 4
-    assert workbook.contacts == [] and workbook.warnings == []
+    assert workbook.contacts == []
+    # As SCCA's empty template: its required cells are errors until they are filled in.
+    assert [(note.level, note.cell, note.message) for note in workbook.warnings] == [
+        ("error", "F10", "Building name: required."),
+        ("error", "M10", "Address: required."),
+        ("error", "F11", "Region: required."),
+        ("error", "F12", "LIC name: required."),
+        ("error", "M12", "LICOM name: required."),
+        ("error", "M12", "LICOM phone: required."),
+    ]
     assert [signer.name for signer in workbook.signers] == [None, None, None]
     assert len(workbook.ratings) == 33
 
