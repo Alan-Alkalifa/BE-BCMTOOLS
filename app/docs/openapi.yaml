@@ -8550,6 +8550,109 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/report.pdf:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [BIANCA]
+      summary: Download a BIA as a PDF report
+      description: |
+        The whole BIA: Sign Off Page (with the Business Function Criticality), RA Questionnaire,
+        every business function's Part 1 to Part 4, the notes for all functions and where its
+        approval stands. Anyone who can open the BIA. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The PDF.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/assessments/{bia_id}/renew:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      tags: [BIANCA]
+      summary: Start the renewal of a final BIA
+      description: |
+        A new draft copied from this final BIA (its attachments and justifications too), owned by
+        the final BIA's owner and linked to it (`renewal_of`). Its owner, someone of its Group
+        who can create BIAs, or BCM Admin. Refused (422) while the Group has a BIA open. Needs
+        `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "201":
+          description: The new draft, as the BIA detail.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/comments:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [BIANCA]
+      summary: Review comments on a BIA
+      description: |
+        The comments of every tab (`sign`, `ra`, `functions`, `appendix`, `approval`), oldest
+        first, and whether the reader may comment. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The comments.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+                  can_comment: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [BIANCA]
+      summary: Comment on a tab of a BIA
+      description: |
+        Any approver of the BIA, on any tab, while it is in approval. The comment is logged in
+        the BIA's activity. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tab, body]
+              properties:
+                tab: { type: string, enum: [sign, ra, functions, appendix, approval] }
+                body: { type: string, maxLength: 4000 }
+      responses:
+        "201":
+          description: The comments, with the new one.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/bianca/assessments/{bia_id}/export:
     parameters:
       - name: bia_id

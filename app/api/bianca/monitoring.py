@@ -80,7 +80,7 @@ def bianca_monitoring_generate_renewals():
     raw_ids = body.get("ids")
     if not isinstance(raw_ids, list) or not all(isinstance(x, int) for x in raw_ids):
         raise ValidationFailed({"ids": "Give a list of BIA IDs."})
-    return jsonify(monitoring.generate_renewals(raw_ids, current_user()))
+    return jsonify(monitoring.generate_renewals(raw_ids, current_user(), current_permissions()))
 
 
 @api_bp.post("/bianca/monitoring/renewals/remind")

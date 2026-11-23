@@ -58,7 +58,7 @@ SIGN_FIELDS: list[tuple[str, str, str]] = [
         "Justification (if neither of the two above is Yes)",
         "long",
     ),
-    ("loss_formula", "Part 1: how the financial loss is worked out", "long"),
+    ("loss_formula", "Part 1: Formula for Calculating Potential Financial Loss", "long"),
     ("justification_regulatory", "Part 1: justification of the regulatory scores", "long"),
     ("justification_customer", "Part 1: justification of the customer scores", "long"),
     ("justification_rto", "Part 2a: justification when an RTO reaches the Expected MTD", "long"),

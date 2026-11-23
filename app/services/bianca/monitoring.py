@@ -135,6 +135,13 @@ def _approved_date(bia: BiancaAssessment) -> date | None:
     return dt.date() if dt else None
 
 
+def renewal_due(bia: BiancaAssessment) -> date | None:
+    """When a final BIA is due for review: its BIA configuration's review period (renewal.py)."""
+    from . import renewal
+
+    return renewal.due_date(bia)
+
+
 def _add_one_year(d: date) -> date:
     try:
         return d.replace(year=d.year + 1)
@@ -369,7 +376,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
         g_status, g_status_label = _group_status(approved_ref, open_ref)
 
         f_date = _approved_date(approved_bia) if approved_bia else None
-        r_date = _add_one_year(f_date) if f_date else None
+        r_date = renewal_due(approved_bia) if f_date else None
         days_left = (r_date - today).days if r_date else None
         bucket = _renewal_bucket(days_left)
 
@@ -810,8 +817,16 @@ def step_averages(filters: Filters) -> dict:
     return {"items": items}
 
 
-def generate_renewals(source_ids: list[int], actor: User) -> dict:
-    """Clone each selected final BIA into a new draft BIA for annual review."""
+def generate_renewals(
+    source_ids: list[int],
+    actor: User,
+    permissions: list[str] | None = None,
+    commit: bool = True,
+) -> dict:
+    """Clone each selected final BIA into a new draft BIA for its review (renewal.py): owned by
+    the final BIA's owner, linked to it. With `permissions`, only the BIAs `actor` may renew."""
+    from . import renewal
+
     created = []
     skipped = []
     refused = []
@@ -832,13 +847,18 @@ def generate_renewals(source_ids: list[int], actor: User) -> dict:
                 }
             )
             continue
-
-        open_existing = db.session.scalar(
-            db.select(BiancaAssessment).where(
-                BiancaAssessment.org_group == src.org_group,
-                BiancaAssessment.status.in_(("draft", "in_approval")),
+        if permissions is not None and not renewal.can_start(src, actor, permissions):
+            refused.append(
+                {
+                    "id": src.id,
+                    "ref_no": src.ref_no,
+                    "group": src.org_group,
+                    "reason": "Only a BIA of your own Group can be renewed.",
+                }
             )
-        )
+            continue
+
+        open_existing = renewal.open_draft_of_group(src)
         if open_existing is not None:
             ref_label = open_existing.ref_no or "A BIA"
             skipped.append(
@@ -864,11 +884,13 @@ def generate_renewals(source_ids: list[int], actor: User) -> dict:
             alt_location_mode=src.alt_location_mode,
             alt_floor=src.alt_floor,
             recovery_strategy=src.recovery_strategy,
-            bcm_coordinator=actor.display_name or src.bcm_coordinator,
-            bcm_coordinator_nik=actor.employee_id or src.bcm_coordinator_nik,
+            bcm_coordinator_id=src.bcm_coordinator_id,
+            bcm_alternate_id=src.bcm_alternate_id,
+            bcm_coordinator=src.bcm_coordinator,
+            bcm_coordinator_nik=src.bcm_coordinator_nik,
             bcm_coordinator_phone=src.bcm_coordinator_phone,
             bcm_coordinator_phone_2=src.bcm_coordinator_phone_2,
-            bcm_coordinator_email=actor.email or src.bcm_coordinator_email,
+            bcm_coordinator_email=src.bcm_coordinator_email,
             bcm_alternate=src.bcm_alternate,
             bcm_alternate_nik=src.bcm_alternate_nik,
             bcm_alternate_phone=src.bcm_alternate_phone,
@@ -902,7 +924,7 @@ def generate_renewals(source_ids: list[int], actor: User) -> dict:
             justification_dependency=src.justification_dependency,
             status="draft",
             input_method="web",
-            created_by_id=actor.id,
+            created_by_id=renewal.owner_for(src, actor).id,
             updated_by_id=actor.id,
         )
         db.session.add(draft)
@@ -980,6 +1002,8 @@ def generate_renewals(source_ids: list[int], actor: User) -> dict:
                 )
 
         db.session.flush()
+        db.session.refresh(draft)
+        renewal.link(src, draft, actor)
         created.append(
             {
                 "id": draft.id,
@@ -989,7 +1013,8 @@ def generate_renewals(source_ids: list[int], actor: User) -> dict:
             }
         )
 
-    db.session.commit()
+    if commit:
+        db.session.commit()
     return {"created": created, "skipped": skipped, "refused": refused}
 
 
@@ -1007,7 +1032,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
     g_name = (bia.org_group or "Unassigned Group").strip()
     a_date = _assessment_date(bia) or local_today()
     f_date = _approved_date(bia)
-    r_date = _add_one_year(f_date) if f_date else None
+    r_date = renewal_due(bia) if f_date else None
 
     # Check if there is an older BIA for the same group to infer reason.
     older_exists = db.session.scalar(

@@ -7,7 +7,8 @@ from flask import jsonify, request, send_file
 
 from ...auth import current_user, require_permission
 from ...errors import ValidationFailed
-from ...services.bianca import assessments, config, imports, lookups, template
+from ...extensions import db
+from ...services.bianca import activity, assessments, config, imports, lookups, template
 from .. import api_bp
 from .assessments import _detail, _get
 
@@ -75,6 +76,8 @@ def bianca_import_create():
         return jsonify(
             error="import_failed", message="The workbook can't be imported.", **result
         ), 422
+    activity.log(bia, "uploaded", current_user())
+    db.session.commit()
     return jsonify(**_detail(bia), import_result=result), 201
 
 
@@ -95,4 +98,6 @@ def bianca_import_into(bia_id: int):
         return jsonify(
             error="import_failed", message="The workbook can't be imported.", **result
         ), 422
+    activity.log(bia, "uploaded", current_user())
+    db.session.commit()
     return jsonify(**_detail(bia), import_result=result)

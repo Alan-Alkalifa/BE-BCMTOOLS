@@ -25,8 +25,8 @@ from ...models import (
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn, FunctionIn, ItDependencyIn
 from ...services.sanitize import clean_text
+from . import activity, completeness, config, lookups
 from . import calculator as calc
-from . import completeness, config, lookups
 
 VIEW_ALL = "bianca.view_all"
 HEADER_FIELDS = tuple(
@@ -396,7 +396,47 @@ def summary(bia: BiancaAssessment) -> dict:
         "finalised_at": bia.finalised_at.isoformat() + "Z" if bia.finalised_at else None,
         "updated_at": bia.updated_at.isoformat() + "Z" if bia.updated_at else None,
         "created_by": bia.created_by.display_name if bia.created_by else None,
+        "created_by_id": bia.created_by_id,
+        "renewal_of": (
+            {"id": bia.renewal_of.id, "ref_no": bia.renewal_of.ref_no} if bia.renewal_of else None
+        ),
     }
+
+
+def manage_row(bia: BiancaAssessment, user: User | None) -> dict:
+    """A row of the Manage list: the summary, the reader's role, the renewal date and what is
+    next for the draft."""
+    from . import renewal
+
+    data = summary(bia)
+    data["my_role"] = "owner" if is_owner(bia, user) else "group"
+    due = renewal.due_date(bia.renewal_of) if bia.renewal_of is not None else None
+    data["due_date"] = due.isoformat() if due else None
+    data["next_step"], data["next_tone"] = next_step(bia, due)
+    return data
+
+
+def next_step(bia: BiancaAssessment, due=None) -> tuple[str, str]:
+    """What the draft needs next, and how urgent: error, warning or neutral."""
+    from . import renewal
+
+    if bia.status == "in_approval":
+        return "In approval", "neutral"
+    if bia.status == "final":
+        return "Final", "neutral"
+    if bia.in_revision:
+        return "Returned for changes", "error"
+    if due is not None:
+        days = (due - renewal.today()).days
+        if days < 0:
+            return f"Renewal overdue by {-days} day{'s' if days != -1 else ''}", "error"
+    left = len(completeness.problems(bia))
+    if left:
+        text = f"{left} to fill in"
+        if due is not None and (due - renewal.today()).days <= 30:
+            text += f" · due in {(due - renewal.today()).days} days"
+        return text, "warning" if due is not None else "neutral"
+    return "Ready to submit", "warning"
 
 
 def _event_rows(bia: BiancaAssessment) -> list[dict]:
@@ -408,6 +448,7 @@ def _event_rows(bia: BiancaAssessment) -> list[dict]:
             "role_title": c.ROLE_TITLES.get(ev.role, ev.role) if ev.role else None,
             "actor": ev.actor.display_name if ev.actor else None,
             "note": ev.note,
+            "label": activity.LABELS.get(ev.action, ev.action.replace("_", " ").capitalize()),
             "created_at": ev.created_at.isoformat() + "Z" if ev.created_at else None,
         }
         for ev in bia.events
@@ -446,6 +487,27 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     data["approval_problems"] = assignments(bia, cfg)[1] if bia.status == "draft" else []
     data["can_edit"] = can_edit(bia, user)
     data["can_delete"] = can_edit(bia, user)
+    from . import comments, renewal
+
+    data["my_role"] = (
+        "owner" if is_owner(bia, user) else ("group" if same_group(bia, user) else None)
+    )
+    data["comments"] = comments.comment_rows(bia)
+    data["can_comment"] = comments.can_comment(bia, user)
+    due = renewal.due_date(bia)
+    data["renewal_due"] = due.isoformat() if due else None
+    data["can_renew"] = renewal.can_start(bia, user, roles)
+    renewed_by = db.session.scalar(
+        db.select(BiancaAssessment)
+        .where(BiancaAssessment.renewal_of_id == bia.id)
+        .order_by(BiancaAssessment.id.desc())
+        .limit(1)
+    )
+    data["renewal"] = (
+        {"id": renewed_by.id, "ref_no": renewed_by.ref_no, "status": renewed_by.status}
+        if renewed_by
+        else None
+    )
     return data
 
 

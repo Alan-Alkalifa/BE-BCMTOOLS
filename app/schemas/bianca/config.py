@@ -142,6 +142,8 @@ class ConfigPayload(Schema):
     max_functions: int = Field(ge=1, le=30)
     it_slots: int = Field(ge=1, le=4)
     dependency_slots: int = Field(ge=1, le=4)
+    # How long a final BIA stays valid before it is due for review (renewal), in months.
+    review_period_months: int = Field(default=12, ge=1, le=60)
     staff_grades: list[GradeIn] = Field(min_length=1, max_length=50)
     signoff_steps: list[StepIn] = Field(min_length=2, max_length=20)
     guides: dict[Code, text(20_000)] = Field(max_length=128)

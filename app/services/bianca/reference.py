@@ -15,6 +15,7 @@ def supplementary_payload(payload: dict) -> dict:
     result.setdefault("mtd_options", None)
     result.setdefault("suggested_mtd_by_period", {})
     result.setdefault("suggested_mtd_fallback", None)
+    result.setdefault("review_period_months", 12)
     defaults = {
         "Business Critical": ["Dedicated BCP Site", "Split Operations for BAU Activities"],
         "Important": ["Reciprocal BCP Site"],

@@ -9,16 +9,20 @@ from werkzeug.exceptions import Conflict
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BiancaAssessment
+from ...models import BiancaAssessment, BiancaSignoff
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn, DecisionIn
 from ...services.bianca import (
+    activity,
     approval,
     assessments,
     attachments,
+    comments,
     config,
     export,
     lookups,
+    renewal,
+    report_pdf,
     submit,
 )
 from ...services.bianca import calculator as calc
@@ -56,11 +60,44 @@ def bianca_list_assessments():
     query = assessments.visible_to(
         db.select(BiancaAssessment), current_user(), current_permissions()
     )
+    user = current_user()
     status = request.args.get("status")
     if status in c.STATUSES:
         query = query.where(BiancaAssessment.status == status)
     if request.args.get("mine") in {"1", "true"}:
-        query = query.where(BiancaAssessment.created_by_id == current_user().id)
+        query = query.where(BiancaAssessment.created_by_id == user.id)
+    if request.args.get("scope") == "manage":
+        # Manage: your drafts, and your Group's (read only).
+        mine = BiancaAssessment.created_by_id == user.id
+        if user.org_group:
+            mine = mine | (
+                (BiancaAssessment.directorate == user.directorate)
+                & (BiancaAssessment.sub_directorate == user.sub_directorate)
+                & (BiancaAssessment.org_group == user.org_group)
+            )
+        query = query.where(mine)
+    if request.args.get("input_method") in {"web", "excel"}:
+        query = query.where(BiancaAssessment.input_method == request.args["input_method"])
+    state = request.args.get("state")
+    # Returned for changes: a draft with a rejected sign-off step (BiancaAssessment.in_revision).
+    returned = (
+        db.select(BiancaSignoff.id)
+        .where(
+            BiancaSignoff.assessment_id == BiancaAssessment.id,
+            BiancaSignoff.status == "rejected",
+        )
+        .exists()
+    )
+    if state == "returned":
+        query = query.where(BiancaAssessment.status == "draft", returned)
+    elif state == "renewal":
+        query = query.where(BiancaAssessment.renewal_of_id.is_not(None))
+    elif state == "new":
+        query = query.where(~returned, BiancaAssessment.renewal_of_id.is_(None))
+    if request.args.get("role") == "owner":
+        query = query.where(BiancaAssessment.created_by_id == user.id)
+    elif request.args.get("role") == "group":
+        query = query.where(BiancaAssessment.created_by_id != user.id)
     if q := request.args.get("q", "").strip():
         term = f"%{q}%"
         query = query.where(
@@ -69,14 +106,22 @@ def bianca_list_assessments():
             | BiancaAssessment.sub_directorate.ilike(term)
             | BiancaAssessment.directorate.ilike(term)
         )
+    sortable = {
+        "ref_no": BiancaAssessment.ref_no,
+        "org_group": BiancaAssessment.org_group,
+        "updated_at": BiancaAssessment.updated_at,
+        "created_at": BiancaAssessment.created_at,
+    }
+    column = sortable.get(request.args.get("sort", ""), BiancaAssessment.updated_at)
+    order = column.asc() if request.args.get("dir") == "asc" else column.desc()
     page = db.paginate(
-        query.order_by(BiancaAssessment.updated_at.desc(), BiancaAssessment.id.desc()),
+        query.order_by(order, BiancaAssessment.id.desc()),
         page=request.args.get("page", 1, type=int),
         per_page=min(request.args.get("per_page", 20, type=int), 100),
         error_out=False,
     )
     return jsonify(
-        items=[assessments.summary(row) for row in page.items],
+        items=[assessments.manage_row(row, user) for row in page.items],
         page=page.page,
         per_page=page.per_page,
         total=page.total,
@@ -88,6 +133,7 @@ def bianca_list_assessments():
 @require_permission("bianca.create")
 def bianca_create_assessment():
     bia = assessments.create(_body(), current_user())
+    activity.log(bia, "created", current_user())
     db.session.commit()
     return jsonify(_detail(bia)), 201
 
@@ -103,6 +149,7 @@ def bianca_get_assessment(bia_id: int):
 def bianca_update_assessment(bia_id: int):
     bia = _get(bia_id, edit=True)
     assessments.update(bia, _body(), current_user())
+    activity.log(bia, "saved", current_user())
     db.session.commit()
     return jsonify(_detail(bia))
 
@@ -138,7 +185,10 @@ def bianca_upload_org_structure(bia_id: int):
     data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
     if len(data) > attachments.MAX_BYTES:
         raise ValidationFailed({"file": "Use a file of 10 MB or less."})
-    attachments.store_org_structure(bia, current_user(), upload.filename if upload else None, data)
+    row = attachments.store_org_structure(
+        bia, current_user(), upload.filename if upload else None, data
+    )
+    activity.log(bia, "attached", current_user(), row.filename)
     db.session.commit()
     return jsonify(_detail(bia))
 
@@ -168,6 +218,7 @@ def bianca_remove_org_structure(bia_id: int):
     """Remove the organisation structure from a draft."""
     bia = _get(bia_id, edit=True)
     attachments.remove_org_structure(bia, current_user())
+    activity.log(bia, "detached", current_user())
     db.session.commit()
     return jsonify(_detail(bia))
 
@@ -195,6 +246,61 @@ def bianca_export(bia_id: int):
         download_name=export.export_filename(bia, functions),
         max_age=0,
     )
+
+
+# --- PDF report ------------------------------------------------------------------------------
+
+
+@api_bp.get("/bianca/assessments/<int:bia_id>/report.pdf")
+@require_permission("bianca.access")
+def bianca_report_pdf(bia_id: int):
+    """The whole BIA as a PDF: Sign off page, RA questionnaire, every business function (Part
+    1 to 4) and where its approval stands."""
+    bia = _get(bia_id)
+    return send_file(
+        BytesIO(report_pdf.build_pdf(bia)),
+        mimetype=report_pdf.MIME_TYPE,
+        as_attachment=True,
+        download_name=report_pdf.filename(bia),
+        max_age=0,
+    )
+
+
+# --- Renewal ---------------------------------------------------------------------------------
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/renew")
+@require_permission("bianca.access")
+def bianca_start_renewal(bia_id: int):
+    """Start renewal: a new draft copied from this final BIA, owned by its owner (201)."""
+    draft = renewal.start(_get(bia_id), current_user(), current_permissions())
+    db.session.commit()
+    return jsonify(_detail(draft)), 201
+
+
+# --- Review comments -------------------------------------------------------------------------
+
+
+@api_bp.get("/bianca/assessments/<int:bia_id>/comments")
+@require_permission("bianca.access")
+def bianca_comments(bia_id: int):
+    bia = _get(bia_id)
+    return jsonify(
+        items=comments.comment_rows(bia), can_comment=comments.can_comment(bia, current_user())
+    )
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/comments")
+@require_permission("bianca.access")
+def bianca_add_comment(bia_id: int):
+    """An approver comments on one tab while the BIA is in approval."""
+    bia = _get(bia_id)
+    body = request.get_json(silent=True) or {}
+    comments.add(bia, current_user(), str(body.get("tab") or ""), body.get("body"))
+    db.session.commit()
+    return jsonify(
+        items=comments.comment_rows(bia), can_comment=comments.can_comment(bia, current_user())
+    ), 201
 
 
 # --- Approval -------------------------------------------------------------------------------

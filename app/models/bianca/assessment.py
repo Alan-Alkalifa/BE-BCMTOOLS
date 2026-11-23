@@ -123,6 +123,10 @@ class BiancaAssessment(db.Model):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
     finalised_at: Mapped[datetime | None] = mapped_column(DateTime)
 
+    # The final BIA this draft renews (Start renewal, or BCM's renewals in Monitoring).
+    renewal_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bianca_assessments.id", ondelete="SET NULL"), index=True
+    )
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -136,6 +140,7 @@ class BiancaAssessment(db.Model):
     alternate_user = relationship("User", foreign_keys=[bcm_alternate_id])
     created_by = relationship("User", foreign_keys=[created_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])
+    renewal_of = relationship("BiancaAssessment", remote_side=[id], foreign_keys=[renewal_of_id])
     functions: Mapped[list["BiancaFunction"]] = relationship(
         order_by="BiancaFunction.seq", cascade="all, delete-orphan"
     )
@@ -346,3 +351,21 @@ class BiancaAttachment(db.Model):
 
     assessment = relationship("BiancaAssessment", back_populates="attachments")
     uploaded_by = relationship("User")
+
+
+class BiancaComment(db.Model):
+    """A review comment on one tab of a BIA, written by its approvers while it is in approval."""
+
+    __tablename__ = "bianca_comments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("bianca_assessments.id", ondelete="CASCADE"), index=True
+    )
+    tab: Mapped[str] = mapped_column(String(16))
+    role: Mapped[str | None] = mapped_column(String(40))
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    author = relationship("User", foreign_keys=[author_id])
