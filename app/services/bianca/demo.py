@@ -15,7 +15,9 @@ from ...models import (
     Application,
     BiancaApprovalEvent,
     BiancaAssessment,
+    BiancaComment,
     BiancaSignoff,
+    OrganizationUnit,
     RaLocation,
     User,
 )
@@ -23,7 +25,7 @@ from ...schemas.bianca.assessment import AssessmentIn
 from ..auth import users as user_service
 from ..scca.demo import _sub_working
 from ..scca.workdays import now_utc
-from . import assessments, attachments, config
+from . import assessments, attachments, config, renewal
 
 # A tiny placeholder for the demo BIAs' organisation structure.
 DEMO_ORG_PDF = b"%PDF-1.4\n% BIANCA demo organisation structure\n"
@@ -53,7 +55,16 @@ def _pick_from(preferred: str, options, idx: int = 0):
     return _pick(list(options), idx, preferred)
 
 
-def _build_payload(group_name: str, seq: int, owner: User, coord_email: str, cfg, locs, apps):
+def _build_payload(
+    group_name: str,
+    seq: int,
+    owner: User,
+    coord_email: str,
+    cfg,
+    locs,
+    apps,
+    alt_user: User | None = None,
+):
     n_periods = len(cfg.PERIODS)
     base_loss = 250_000_000 * ((seq % 5) + 1)
     losses = [base_loss * (i + 1) for i in range(n_periods)]
@@ -121,30 +132,73 @@ def _build_payload(group_name: str, seq: int, owner: User, coord_email: str, cfg
         }
     )
 
+    other_it_entry = {
+        "is_other": True,
+        "application_name": f"{group_name} Shadow Tracker",
+        "rto": "12 hrs",
+        "rpo": "LSB",
+        "workaround": yes_val,
+        "backlog_hours": 2,
+        "system_usage": usage_val,
+    }
+    it_deps = [it_entry] + ([other_it_entry] if seq % 2 == 0 and app_row else [])
+
+    # Trigger Part 2b misalignment on every 3rd group so justification per row is showcased.
+    misaligned = seq % 3 == 1
+    up_dep_cap = _pick_from("50%", cfg.UPSTREAM_CAPACITY, seq) if misaligned else up_cap
+    up_just = (
+        "Manual fallback checklist in place during upstream degradation."
+        if misaligned and seq % 2 == 0
+        else None
+    )
+    down_just = (
+        "Downstream batch queue buffered until end-of-day cut-off."
+        if misaligned and seq % 2 == 0
+        else None
+    )
+
+    use_wfh_alt = seq % 4 == 2
+    alt_mode = "work_from_home" if use_wfh_alt else None
+    alt_person = alt_user if (alt_user is not None and alt_user.id != owner.id) else None
+
     data = {
         "group_description": (
             f"{DEMO_PREFIX} {group_name} core operational activities and continuity."
         ),
         "main_location_id": main_loc.id if main_loc else None,
         "main_floor": f"{(seq % 10) + 5}th Floor" if main_loc else None,
-        "alt_location_id": alt_loc.id if alt_loc else None,
-        "alt_floor": f"{(seq % 6) + 2}th Floor" if alt_loc else None,
+        "alt_location_id": None if use_wfh_alt else (alt_loc.id if alt_loc else None),
+        "alt_location_mode": alt_mode,
+        "alt_floor": None if use_wfh_alt else (f"{(seq % 6) + 2}th Floor" if alt_loc else None),
         "recovery_strategy": f"Split Operations & Remote Failover for {group_name}",
         "bcm_coordinator_id": owner.id if owner.is_active else None,
         "bcm_coordinator": owner.display_name or owner.username,
         "bcm_coordinator_nik": owner.employee_id or f"EMP-{1000 + owner.id}",
         "bcm_coordinator_email": coord_email,
         "bcm_coordinator_phone": "0812-0000-1000",
-        "bcm_alternate_id": None,
-        "bcm_alternate": owner.display_name or owner.username,
-        "bcm_alternate_nik": owner.employee_id or f"EMP-{1000 + owner.id}",
-        "bcm_alternate_email": coord_email,
+        "bcm_coordinator_phone_2": "021-5000-1000" if seq % 2 == 0 else None,
+        "bcm_alternate_id": alt_person.id if alt_person else None,
+        "bcm_alternate": (
+            (alt_person.display_name or alt_person.username)
+            if alt_person
+            else f"{owner.display_name or owner.username} (Alt)"
+        ),
+        "bcm_alternate_nik": (
+            (alt_person.employee_id or f"EMP-{1000 + alt_person.id}")
+            if alt_person
+            else f"EMP-{2000 + owner.id}"
+        ),
+        "bcm_alternate_email": (
+            alt_person.email if alt_person and alt_person.email else coord_email
+        ),
         "bcm_alternate_phone": "0812-0000-1001",
+        "bcm_alternate_phone_2": "021-5000-1001" if seq % 2 == 0 else None,
         "ra_considers_bc": True,
         "ra_tools": "ORMS & Location Risk Assessment",
         "ra_controls_included": True,
         "ra_completed": True,
         "personnel_counts": counts,
+        "personnel_notes": {"staff_others": "Contract & vendor support personnel"},
         "loss_formula": f"Estimated hourly revenue & penalty exposure for {group_name}",
         "justification_regulatory": "OJK / Bank Indonesia SLA compliance requirements.",
         "justification_customer": "Direct impact on customer service continuity.",
@@ -170,27 +224,32 @@ def _build_payload(group_name: str, seq: int, owner: User, coord_email: str, cfg
                 "seats_required": 6,
                 "res_pc": 6,
                 "res_phone": 4,
+                "res_fax": 1 if seq % 2 == 0 else 0,
+                "res_copier": 1,
+                "res_others": "VPN token & Bloomberg/core terminal" if seq % 2 == 0 else None,
                 "vital_record": f"{group_name} Daily Operational Ledger",
                 "vital_record_location": "Cloud & Secondary Vault",
                 "description": f"Core daily processing & SLA delivery for {group_name}.",
                 "frequency": _pick(list(cfg.FREQUENCIES), seq),
                 "critical_timings": "09:00 - 16:00 WIB",
                 "critical_activity": f"End-of-day reconciliation and sign-off for {group_name}",
-                "it_dependencies": [it_entry],
+                "it_dependencies": it_deps,
                 "dependencies": [
                     {
                         "up_name": "Enterprise Operations & Service Desk",
-                        "up_capacity": up_cap,
+                        "up_capacity": up_dep_cap,
                         "up_mtd": dep_mtd,
                         "up_sla": "Yes",
                         "up_outsourced": no_val,
                         "up_material": yes_val if is_critical else no_val,
+                        "up_justification": up_just,
                         "down_name": "Corporate & Retail Customers",
-                        "down_capacity": up_cap,
+                        "down_capacity": up_dep_cap,
                         "down_mtd": dep_mtd,
                         "down_sla": "SLA",
                         "down_outsourced": no_val,
                         "down_material": no_val,
+                        "down_justification": down_just,
                     }
                 ],
             }
@@ -292,6 +351,18 @@ def _apply_state(bia: BiancaAssessment, kind: str, age_days: int, owner: User, c
                 created_at=submitted,
             )
         )
+        bia.comments.append(
+            BiancaComment(
+                tab="functions",
+                role=pending_role,
+                author_id=owner.id,
+                body=(
+                    "Please verify Part 2a RTO & Part 2b upstream justification "
+                    "before final sign-off."
+                ),
+                created_at=pending_since + timedelta(hours=2),
+            )
+        )
     elif kind == "returned":
         rejected_at = _sub_working(now, age_days)
         submitted = rejected_at - timedelta(days=3)
@@ -328,6 +399,26 @@ def _apply_state(bia: BiancaAssessment, kind: str, age_days: int, owner: User, c
                 action="rejected",
                 role=ret_role,
                 note="Please clarify recovery backlog assumptions.",
+                created_at=rejected_at,
+            )
+        )
+        bia.comments.append(
+            BiancaComment(
+                tab="ra",
+                role=ret_role,
+                author_id=owner.id,
+                body=(
+                    "RA questionnaire headcount should align with the attached organisation chart."
+                ),
+                created_at=rejected_at,
+            )
+        )
+        bia.comments.append(
+            BiancaComment(
+                tab="functions",
+                role=ret_role,
+                author_id=owner.id,
+                body="Clarify recovery backlog clearing time in Part 2a.",
                 created_at=rejected_at,
             )
         )
@@ -402,10 +493,28 @@ def seed_all_groups(fallback_owner: str | None = None) -> dict:
         .order_by(User.org_group, User.id)
     ).all()
     rep_by_group: dict[str, User] = {}
+    alt_by_group: dict[str, User] = {}
     for u in users:
         clean_g = (u.org_group or "").strip()
         if clean_g and clean_g not in rep_by_group:
             rep_by_group[clean_g] = u
+        elif clean_g and clean_g not in alt_by_group and u.id != rep_by_group[clean_g].id:
+            alt_by_group[clean_g] = u
+
+    # Also include active Master Data OrganizationUnit groups that have no users yet.
+    org_units = db.session.scalars(
+        db.select(OrganizationUnit).where(
+            OrganizationUnit.is_active.is_(True),
+            OrganizationUnit.org_group != "",
+        )
+    ).all()
+    for unit in org_units:
+        clean_g = (unit.org_group or "").strip()
+        if clean_g and clean_g not in rep_by_group:
+            owner_u = db.session.get(User, unit.owner_id) if unit.owner_id else None
+            rep_by_group[clean_g] = (
+                owner_u if (owner_u and owner_u.is_active) else fallback_user
+            )
 
     locs = db.session.scalars(db.select(RaLocation).order_by(RaLocation.id)).all()
     apps = db.session.scalars(
@@ -430,7 +539,12 @@ def seed_all_groups(fallback_owner: str | None = None) -> dict:
                 else (fallback_user.email or rep.email)
             )
         )
-        payload = _build_payload(g_name, seq, rep, coord_email or "", cfg, locs, apps)
+        alt_user = alt_by_group.get(g_name) or (
+            fallback_user if fallback_user.id != rep.id else None
+        )
+        payload = _build_payload(
+            g_name, seq, rep, coord_email or "", cfg, locs, apps, alt_user=alt_user
+        )
         bia = assessments.create(payload, rep, configuration=cfg)
         # Submit needs the Group's organisation structure: a placeholder file.
         attachments.store_org_structure(bia, rep, "demo-organisation-structure.pdf", DEMO_ORG_PDF)
@@ -438,6 +552,17 @@ def seed_all_groups(fallback_owner: str | None = None) -> dict:
         _apply_state(bia, kind, age_days, rep, cfg, now)
         db.session.flush()
         created.append({"ref_no": bia.ref_no, "group": g_name, "status": kind})
+
+        # On multi-group seeds, also create a linked renewal draft on one overdue group.
+        if seq > 0 and kind == "final" and age_days >= 365 and seq % 8 == 0:
+            ren_payload = _build_payload(
+                g_name, seq + 1, rep, coord_email or "", cfg, locs, apps, alt_user=alt_user
+            )
+            ren_draft = assessments.create(ren_payload, rep, configuration=cfg)
+            _apply_state(ren_draft, "draft", 1, rep, cfg, now)
+            db.session.flush()
+            renewal.link(bia, ren_draft, rep)
+            created.append({"ref_no": ren_draft.ref_no, "group": g_name, "status": "renewal_draft"})
 
     db.session.commit()
     return {"created": created, "skipped": skipped, "total_groups": len(rep_by_group)}
