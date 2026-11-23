@@ -516,6 +516,9 @@ def seed_all_groups(fallback_owner: str | None = None) -> dict:
                 owner_u if (owner_u and owner_u.is_active) else fallback_user
             )
 
+    active_users = db.session.scalars(
+        db.select(User).where(User.is_active.is_(True)).order_by(User.id)
+    ).all()
     locs = db.session.scalars(db.select(RaLocation).order_by(RaLocation.id)).all()
     apps = db.session.scalars(
         db.select(Application).where(Application.is_active.is_(True)).order_by(Application.id)
@@ -540,7 +543,9 @@ def seed_all_groups(fallback_owner: str | None = None) -> dict:
             )
         )
         alt_user = alt_by_group.get(g_name) or (
-            fallback_user if fallback_user.id != rep.id else None
+            fallback_user
+            if fallback_user.id != rep.id
+            else next((u for u in active_users if u.id != rep.id), None)
         )
         payload = _build_payload(
             g_name, seq, rep, coord_email or "", cfg, locs, apps, alt_user=alt_user
