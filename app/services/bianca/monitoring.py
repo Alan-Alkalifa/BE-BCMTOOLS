@@ -24,13 +24,14 @@ from ...models import (
     BiancaFunction,
     BiancaItDependency,
     BiancaSignoff,
+    OrganizationUnit,
     User,
 )
 from ...models.bianca import constants as c
 from ..admin import rbac
 from ..sanitize import append_safe
 from ..scca.workdays import local_today, now_utc, working_days_between
-from . import assessments, attachments, config, lookups
+from . import assessments, attachments, comments, config, lookups
 from . import calculator as calc
 from . import settings as bianca_settings
 from .reference import ATTESTATION
@@ -285,6 +286,18 @@ def _serialize_user(u: User) -> dict:
     }
 
 
+def _load_org_codes() -> dict[str, str]:
+    """Map org_group names to their official Master Data Organization code."""
+    rows = db.session.execute(
+        db.select(OrganizationUnit.org_group, OrganizationUnit.code).where(
+            OrganizationUnit.org_group != "",
+            OrganizationUnit.code.is_not(None),
+            OrganizationUnit.code != "",
+        )
+    )
+    return {g.strip(): c.strip() for g, c in rows if g and c and c.strip()}
+
+
 def _load_user_directory():
     """Load active `bianca.access` users indexed by group, D-1 directorate, and D-2 sub."""
     stmt = (
@@ -370,6 +383,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
 
     can_all = _can_monitor_all(filters.permissions)
     users_by_org, dir_leaders, sub_leaders = _load_user_directory()
+    org_codes = _load_org_codes()
     allowed_org_users = None if can_all else set(by_group.keys())
 
     today = local_today()
@@ -389,7 +403,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
         directorate, sub_directorate = org_meta.get(g_name, ("—", "—"))
         group_info = {
             "id": _group_id(g_name),
-            "code": _group_code(g_name, seq),
+            "code": org_codes.get(g_name) or _group_code(g_name, seq),
             "name": g_name,
             "directorate": directorate,
             "sub_directorate": sub_directorate,
@@ -1754,6 +1768,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                         "is_material": _list_label(
                             labels, "yes_no", dep.up_material or "No", "No"
                         ),
+                        "justification": dep.up_justification,
                         "alignment_warnings": calc.dependency_needs_justification(
                             fn.planned_capacity, fn.expected_mtd, dep.up_capacity, dep.up_mtd, cfg
                         ),
@@ -1775,6 +1790,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                         "is_material": _list_label(
                             labels, "yes_no", dep.down_material or "No", "No"
                         ),
+                        "justification": dep.down_justification,
                         "alignment_warnings": calc.dependency_needs_justification(
                             fn.planned_capacity,
                             fn.expected_mtd,
@@ -1918,6 +1934,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         dir_leaders,
         sub_leaders,
     )
+    org_codes = _load_org_codes()
     period_labels = [_list_label(labels, "periods", p, p) for p in cfg.PERIODS]
     events = [
         {
@@ -2008,7 +2025,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         },
         "group": {
             "id": _group_id(g_name),
-            "code": _group_code(g_name, 1),
+            "code": org_codes.get(g_name) or _group_code(g_name, 1),
             "name": g_name,
             "directorate": bia.directorate or "—",
             "sub_directorate": bia.sub_directorate or "—",
@@ -2033,6 +2050,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             "nik": bia.bcm_alternate_nik or "—",
             "email": bia.bcm_alternate_email or "—",
             "phone": bia.bcm_alternate_phone or "—",
+            "phone_2": bia.bcm_alternate_phone_2 or None,
         },
         "ra_questionnaire": {
             "considered_bc": _list_label(
@@ -2060,9 +2078,18 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             "personnel_breakdown": personnel_breakdown,
             "total_staff": calc.total_staff(staff_counts),
         },
+        "renewal_of": (
+            {
+                "id": bia.renewal_of.id,
+                "ref_no": bia.renewal_of.ref_no or f"BIA-{bia.renewal_of.id}",
+            }
+            if bia.renewal_of
+            else None
+        ),
         "functions": fn_items,
         "signoffs": signoffs,
         "events": events,
+        "comments": comments.comment_rows(bia),
         "org_structure": attachments.attachment_dict(bia, attachments.org_structure(bia)),
     }
 
