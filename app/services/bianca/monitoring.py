@@ -34,7 +34,7 @@ from ..scca.workdays import local_today, now_utc, working_days_between
 from . import assessments, attachments, comments, config, lookups
 from . import calculator as calc
 from . import settings as bianca_settings
-from .reference import ATTESTATION
+from .reference import ATTESTATION, REFERENCE_GUIDES
 
 RENEWAL_HORIZON_DAYS = 90
 REMINDER_DAYS = 3
@@ -1823,6 +1823,18 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             else stored_mtd_h == computed_mtd_h
         )
         saved_suggested = _list_label(labels, "suggested_mtd", fn.suggested_mtd)
+        alt_site_label = _list_label(labels, "alt_site_strategies", fn.alt_site_strategy)
+        wfh_cfg_label = (
+            (getattr(cfg, "OFFICE_LOCATION_LABELS", None) or {})
+            .get("work_from_home", "Work From Home")
+            .casefold()
+        )
+        alt_check = f"{fn.alt_site_strategy or ''} {alt_site_label or ''}".casefold()
+        is_wfh = (
+            "work from home" in alt_check
+            or "wfh" in alt_check
+            or (bool(wfh_cfg_label) and wfh_cfg_label in alt_check)
+        )
         fn_items.append(
             {
                 "seq_no": fn.seq,
@@ -1865,10 +1877,9 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 ),
                 "prioritization_strategy": fn.prioritization_strategy or "—",
                 "outstanding_strategy": fn.outstanding_strategy or "—",
-                "alt_site_strategy": _list_label(
-                    labels, "alt_site_strategies", fn.alt_site_strategy
-                ),
+                "alt_site_strategy": alt_site_label,
                 "alt_site_strategy_code": fn.alt_site_strategy,
+                "is_wfh": is_wfh,
                 "bcp_seats_current": fn.seats_current or 0,
                 "bcp_seats_required": fn.seats_required or 0,
                 "equipment": {
@@ -2015,8 +2026,9 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             },
         },
         "guides": {
+            **REFERENCE_GUIDES,
             "attestation": ATTESTATION,
-            **dict(cfg.payload.get("guides") or {}),
+            **{k: v for k, v in (cfg.payload.get("guides") or {}).items() if v},
         },
         "loss_totals": {
             "fin_loss_4h": loss_totals[0] if len(loss_totals) > 0 else 0,
