@@ -73,16 +73,43 @@ def category_for(expected_mtd, cfg=None) -> str | None:
 
 def highest_category(categories: list[str | None], cfg=None) -> str | None:
     """Most critical Business Function Category of a BIA."""
-    tiers = (
-        tuple(dict.fromkeys(cfg.BF_CATEGORY_BY_MTD.values()))
-        if cfg is not None
-        else c.BF_CATEGORIES
-    )
+    tiers = c.BF_CATEGORIES
     present = {cat for cat in categories if cat in tiers}
     for tier in tiers:
         if tier in present:
             return tier
     return None
+
+
+def suggested_for_impact(fn, cfg) -> str | None:
+    """Recommend by horizon identity. A display-list reorder never changes the rule."""
+    losses = fn.loss or []
+    regulatory, customer = fn.regulatory_scores or [], fn.customer_scores or []
+    if not any(value is not None for values in (losses, regulatory, customer) for value in values):
+        return None
+    choices = cfg.SUGGESTED_MTD
+    mappings = getattr(cfg, "SUGGESTED_MTD_BY_PERIOD", {})
+    for index, period in enumerate(cfg.PERIODS):
+        if (
+            (index < len(losses) and loss_alert(losses[index], cfg))
+            or (index < len(regulatory) and regulatory[index] == cfg.SCORE_ALERT)
+            or (index < len(customer) and customer[index] == cfg.SCORE_ALERT)
+        ):
+            if period in mappings:
+                return mappings[period]
+            duration = re.sub(r"^(day|week) (\d+)$", r"\2 \1", period.strip(), flags=re.I)
+            hours = mtd_hours(duration, cfg)
+            return next(
+                (
+                    choice
+                    for choice in choices
+                    if hours is not None and mtd_hours(choice, cfg) == hours
+                ),
+                None,
+            )
+    return getattr(cfg, "SUGGESTED_MTD_FALLBACK", None) or (
+        "4 weeks" if "4 weeks" in choices else None
+    )
 
 
 def shortest_mtd(mtds: list[str | None], cfg=None) -> str | None:

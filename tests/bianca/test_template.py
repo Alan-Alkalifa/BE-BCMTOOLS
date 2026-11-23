@@ -50,8 +50,14 @@ def test_the_group_is_filled_in_and_the_lists_come_from_the_database(client_a):
     wb, _ = book(client_a)
     sign = wb[L.SIGN]
     assert (sign["D7"].value, sign["D8"].value, sign["G8"].value) == ("Dir A", "Sub A", "Group A")
-    offices = [wb[L.OFFICES].cell(r, 3).value for r in range(4, 7)]
-    assert offices == ["Graha CIMB (HO-0001)", None, None]  # the workbook's sample is gone
+    offices = [wb[L.OFFICES].cell(r, 3).value for r in range(4, 9)]
+    assert offices == [
+        "Graha CIMB (HO-0001)", "Work From Home", "Hyspace",
+        "Hyspace: Graha CIMB (HO-0001)", None,
+    ]
+    assert wb[L.OFFICES]["D5"].value == "Not applicable"
+    assert wb[L.OFFICES]["D6"].value == "Site not specified"
+    assert wb[L.OFFICES]["D7"].value == "Jl. Sudirman"
     apps = [wb[L.APPS].cell(r, 2).value for r in range(6, 9)]
     assert apps == ["NA", "Omni (OMNI)", None]  # the inactive one is left out
     expected = [wb[L.MTD_TIME].cell(r, 4).value for r in range(4, 20)]
@@ -64,10 +70,14 @@ def test_the_group_is_filled_in_and_the_lists_come_from_the_database(client_a):
 
 def test_the_lookups_follow_the_lists(client_a):
     wb, _ = book(client_a)
-    assert "'MST_Office Location'!$C$4:$D$4" in wb[L.SIGN]["G10"].value
+    for address in ("G10", "G15"):
+        assert "'MST_Office Location'!$C$4:$D$7" in wb[L.SIGN][address].value
     assert "'App. Systems'!$B$6:$F$7" in wb[L.P2A]["H10"].value
     assert "'BIA Category'!$B$3:$C$17" in wb[L.P2A]["F10"].value
     assert wb[L.P1]["D70"].value == "=SUM(D10:D69)"
+    for sheet, ref in ((L.P3, "E34"), (L.P4, "C32"), ("Appendix", "F31")):
+        assert "BF_Criticality_25" in wb[sheet][ref].value
+        assert "BF_Criticality_26" not in wb[sheet][ref].value
 
 
 def test_the_drop_downs_of_the_workbook_are_kept(client_a):
@@ -83,7 +93,7 @@ def test_the_drop_downs_of_the_workbook_are_kept(client_a):
         )
     sources = set(re.findall(r"<xm:f>(.*?)</xm:f>", xml))
     assert "'App. Systems'!$B$6:$B$7" in sources
-    assert "'MST_Office Location'!$C$4:$C$4" in sources
+    assert "'MST_Office Location'!$C$4:$C$7" in sources
     assert "'MST_MTD Time'!$D$4:$D$18" in sources and "'MST_MTD Time'!$E$4:$E$20" in sources
     assert not any("sharepoint" in source.lower() for source in sources)
     assert not any("externalLink" in n for n in names)

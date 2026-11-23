@@ -1,5 +1,5 @@
 """Four-eyes approval of buildings (a new one, and making one inactive), like publishing an
-RA configuration version: someone else with ra.location.approve approves or rejects. The
+RA configuration version: someone else with sites.approve approves or rejects. The
 Administrator and BCM admin (ra.manage) may also decide on their own requests."""
 
 import pytest

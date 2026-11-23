@@ -9,6 +9,7 @@ from .admin import (  # noqa: E402, F401
     mail,
     menus,
     organization,
+    ra_migration,
     roles,
     scca_migration,  # noqa: E402, F401
     users,
@@ -16,6 +17,7 @@ from .admin import (  # noqa: E402, F401
 from .auth import health  # noqa: E402, F401
 from .auth import users as auth_users  # noqa: E402, F401
 from .bianca import assessments as bianca_assessments  # noqa: E402, F401
+from .bianca import bcm_roles as bianca_bcm_roles  # noqa: E402, F401
 from .bianca import config as bianca_config  # noqa: E402, F401
 from .bianca import imports as bianca_imports  # noqa: E402, F401
 from .bianca import monitoring as bianca_monitoring  # noqa: E402, F401
@@ -26,6 +28,7 @@ from .ra import config as ra_config  # noqa: E402, F401
 from .ra import crisis as ra_crisis  # noqa: E402, F401
 from .ra import imports as ra_imports  # noqa: E402, F401
 from .ra import locations as ra_locations  # noqa: E402, F401
+from .ra import sites_config as ra_sites_config  # noqa: E402, F401
 from .ra import workflow as ra_workflow  # noqa: E402, F401
 from .scca import access, assessments, config, workflow  # noqa: E402, F401
 from .scca import imports as scca_imports  # noqa: E402, F401

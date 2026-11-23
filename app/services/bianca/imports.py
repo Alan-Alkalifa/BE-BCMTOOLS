@@ -26,7 +26,7 @@ from ...models import BiancaAssessment, BiancaConfigVersion, User
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn
 from ..scca.imports import MAX_BYTES, open_book
-from . import assessments, completeness, config, imports_compact, lookups
+from . import assessments, completeness, config, imports_compact, location_choices, lookups
 from . import layout as L
 
 CODE_SUFFIX = re.compile(r"\(([^()]+)\)\s*$")
@@ -163,21 +163,10 @@ def _label_code(label: str | None) -> str | None:
     return match.group(1).strip() if match else None
 
 
-def _location(reading: Reading, ref: str, label: str | None) -> int | None:
-    if not label:
-        return None
-    code = _label_code(label)
-    places = lookups.locations(code or label, limit=50)
-    place = next((p for p in places if (p.code == code if code else p.name == label)), None)
-    if place is None:
-        reading.error(f"Location '{label}' isn't in the office location list.", L.SIGN, ref)
-        return None
-    return place.id
-
-
 def _read_header(reading: Reading, book) -> None:
     sign = book[L.SIGN]
     data: dict = {}
+    selected_locations: dict = {}
     for name, (ref, kind) in L.SIGN_CELLS.items():
         raw = _value(sign, ref)
         if kind == "yesno":
@@ -185,7 +174,10 @@ def _read_header(reading: Reading, book) -> None:
             if raw and data[name] is None:
                 reading.error("Pick Yes or No.", L.SIGN, ref)
         elif kind == "location":
-            data[name] = _location(reading, ref, raw)
+            try:
+                selected_locations.update(location_choices.read_choice(raw, name, reading.cfg))
+            except ValueError as exc:
+                reading.error(str(exc), L.SIGN, ref)
         else:
             value = sign[ref].value
             if isinstance(value, float) and value.is_integer():
@@ -217,6 +209,9 @@ def _read_header(reading: Reading, book) -> None:
         if person is not None:
             data[f"{role}_id"] = person.id
     reading.payload.update({k: v for k, v in data.items() if v is not None})
+    reading.payload.update(selected_locations)
+    for prefix in ("main", "alt"):
+        reading.payload[f"{prefix}_floor"] = data.get(f"{prefix}_floor")
 
 
 def _cells(sheet, row: int, columns) -> list:
@@ -224,6 +219,8 @@ def _cells(sheet, row: int, columns) -> list:
 
 
 def _read_function(reading: Reading, book, index: int) -> dict | None:
+    from .reference import imported_frequency
+
     p1 = book[L.P1]
     row = L.p1_row(index)
     name = _value(p1, f"{L.P1_NAME_COL}{row}")
@@ -248,6 +245,7 @@ def _read_function(reading: Reading, book, index: int) -> dict | None:
         sheet = book[sheet_name]
         for key, column in columns.items():
             fn[key] = _clean(key, sheet[f"{column}{first + index}"].value)
+    fn["frequency"] = imported_frequency(fn.get("frequency"), reading.cfg)
     return {k: v for k, v in fn.items() if v is not None}
 
 
@@ -446,8 +444,14 @@ def _build(data: bytes, user: User, bia: BiancaAssessment | None):
         for field_name, message in error.details.items():
             reading.error(f"{field_name}: {message}")
         return None, reading
-    for message in completeness.problems(bia):
+    for message in completeness.problems(bia, files=False):
         reading.error(message)
+    if completeness.ORG_STRUCTURE_MISSING in completeness.problems(bia):
+        reading.problems.append(
+            Problem(
+                "warning", "Attach the Group's organisation structure on the web before Submit."
+            )
+        )
     for message in completeness.warnings(bia):
         reading.problems.append(Problem("warning", message))
     return bia, reading

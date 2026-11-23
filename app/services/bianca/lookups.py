@@ -1,8 +1,7 @@
-"""BIANCA masters from the database: application systems (`applications`), office locations
-(`ra_locations`), the organisation (Directorate > Sub Directorate > Group, from Master data and active HR profiles) and the people who can be BCM Coordinator (`users`). Nothing here comes from
-the Excel workbook."""
+"""BIANCA lookups for applications, approved RA locations, the HR/BIA organization and users."""
 
 from sqlalchemy import case, func, or_
+from sqlalchemy.orm import aliased
 
 from ...extensions import db
 from ...models import Application, OrganizationUnit, RaLocation, RaOccupantUnit, User
@@ -63,6 +62,7 @@ def location_dict(row: RaLocation) -> dict:
         "kind": row.kind,
         "city": row.city,
         "province": row.province,
+        "address": row.address,  # the Sign Off Page's "Alamat Lengkap"
     }
 
 
@@ -71,9 +71,24 @@ def location_dict(row: RaLocation) -> dict:
 
 def organization_paths():
     """Current master and HR paths. Older profiles can have a missing parent."""
+    parent = aliased(OrganizationUnit)
+    hidden = (
+        db.select(parent.id)
+        .where(
+            parent.directorate == OrganizationUnit.directorate,
+            or_(
+                parent.sub_directorate == "",
+                parent.sub_directorate == OrganizationUnit.sub_directorate,
+            ),
+            or_(parent.org_group == "", parent.org_group == OrganizationUnit.org_group),
+            parent.is_active.is_(False),
+            parent.hr_overlay.is_(False),
+        )
+        .exists()
+    )
     master = db.select(
         OrganizationUnit.directorate, OrganizationUnit.sub_directorate, OrganizationUnit.org_group
-    )
+    ).where(OrganizationUnit.hr_overlay.is_(False), ~hidden)
     hr = db.select(User.directorate, User.sub_directorate, User.org_group).where(
         User.is_active.is_(True)
     )
@@ -92,7 +107,8 @@ def org_options(directorate: str | None = None, sub_directorate: str | None = No
         out["sub_directorates"] = choices(paths.sub_directorate, paths.directorate == directorate)
         if sub_directorate:
             out["groups"] = choices(
-                paths.org_group, paths.directorate == directorate,
+                paths.org_group,
+                paths.directorate == directorate,
                 paths.sub_directorate == sub_directorate,
             )
     return out
@@ -107,9 +123,17 @@ def org_exists(directorate: str | None, sub_directorate: str | None, group: str 
     if not (directorate and sub_directorate and group):
         return False
     p = organization_paths().c
-    return bool(db.session.scalar(db.select(db.exists().where(
-        p.directorate == directorate, p.sub_directorate == sub_directorate, p.org_group == group
-    ))))
+    return bool(
+        db.session.scalar(
+            db.select(
+                db.exists().where(
+                    p.directorate == directorate,
+                    p.sub_directorate == sub_directorate,
+                    p.org_group == group,
+                )
+            )
+        )
+    )
 
 
 # --- Main location of a Group -------------------------------------------------------------

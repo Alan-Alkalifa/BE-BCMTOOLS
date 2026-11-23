@@ -63,7 +63,7 @@ tags:
       Formula and list endpoints take `kind` (default `head_office`); records carry their kind.
   - name: RA monitoring and approval
     description: |
-      As SCCA: Monitoring (per location: the RA in force, its renewal date, the RA being worked
+      As SCCA: Monitoring (per location: the current RA, its renewal date, the RA being worked
       on; RAs waiting in sign-off), and Approval (my inbox, coming up, my history; the BCM board
       with `ra.manage`). Every list takes `kind` (`head_office` or `branch`) and is paginated
       (`page`, `per_page`, 25 by default). Needs `ra.access`.
@@ -72,11 +72,190 @@ tags:
       One map of every head office building and branch, disasters and the disaster
       guidebook. A disaster is a hazard (H01-H33) at a point with an affected radius; it shows on
       the map until it is closed, and its history is kept. Declaring, updating and closing needs
-      `ra.disaster.declare` / `ra.incident.declare` to declare, `ra.disaster.update` / `ra.incident.update` to update, close and reopen (by the crisis type); editing the guidebook `ra.manage`.
+      `sites.disaster.declare` / `sites.incident.declare` to declare, `sites.disaster.update` / `sites.incident.update` to update, close and reopen (by the crisis type); editing the guidebook `ra.manage`.
   - name: Administration
     description: Users, roles and permissions, menus, email settings and the audit log. Each needs its `admin.*` permission.
 
 paths:
+  /api/masterdata/bcm-roles:
+    get:
+      tags: [BIANCA]
+      summary: List operational appointments and their directory profiles
+      description: Needs masterdata.bcm_roles.view or masterdata.bcm_roles.manage.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ name: role, in: query, schema: { type: string, enum: [bcm_head, bcm_admin, bcm_coordinator] } }]
+      responses:
+        "200": { description: Assignment list including inactive appointments. }
+    post:
+      tags: [BIANCA]
+      summary: Add an operational assignment to an existing user
+      description: Needs masterdata.bcm_roles.manage. Does not grant permissions.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BcmAssignmentIn" }
+      responses:
+        "201": { description: Saved assignment. }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/masterdata/bcm-roles/{assignment_id}:
+    put:
+      tags: [BIANCA]
+      summary: Edit or deactivate an operational assignment
+      description: Needs masterdata.bcm_roles.manage. Submitted sign-offs retain their assignees.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: assignment_id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BcmAssignmentIn" }
+      responses:
+        "200": { description: Updated assignment. }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/masterdata/bcm-roles/people:
+    get:
+      tags: [BIANCA]
+      summary: Search active directory users for an appointment
+      security: [{ sessionCookie: [] }]
+      parameters: [{ name: q, in: query, schema: { type: string } }]
+      responses:
+        "200": { description: Matching active users. Requires masterdata.bcm_roles.manage. }
+  /api/bianca/bcm-roles/{role}/candidates:
+    get:
+      tags: [BIANCA]
+      summary: Search eligible signers with an active mapping and BIA access
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: role, in: path, required: true, schema: { type: string, enum: [bcm_head, bcm_admin, bcm_coordinator] } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Matching eligible signers. }
+  /api/masterdata/organization:
+    get:
+      tags: [BIANCA]
+      summary: List organization units
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`.
+        Returns available hierarchy paths by default. The detailed register includes HR and
+        BIA units with their metadata and availability.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - name: details
+          in: query
+          description: Set to `1` to return the detailed register.
+          schema: { type: string, enum: ["1"] }
+      responses:
+        "200":
+          description: Organization units.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      anyOf:
+                        - { $ref: "#/components/schemas/OrganizationPath" }
+                        - { $ref: "#/components/schemas/OrganizationRegisterUnit" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [BIANCA]
+      summary: Add a BIA organization unit
+      description: Needs `masterdata.organization.manage`. Any parent must be available.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrganizationUnitInput" }
+      responses:
+        "201":
+          description: The new unit and its ID.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/OrganizationUnitInput" }
+                  - type: object
+                    properties:
+                      id: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    put:
+      tags: [BIANCA]
+      summary: Update an organization unit
+      description: |
+        Needs `masterdata.organization.manage`. Use the current path to identify the unit.
+        BIA units can be renamed within their parent. HR controls the names and status of HR units.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path, unit]
+              properties:
+                path: { $ref: "#/components/schemas/OrganizationPath" }
+                unit: { $ref: "#/components/schemas/OrganizationUnitInput" }
+      responses:
+        "200":
+          description: Updated organization register entry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationRegisterUnit" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/organization/people:
+    get:
+      tags: [BIANCA]
+      summary: Search for organization unit owners
+      description: Needs `masterdata.organization.manage`. Returns up to 20 active directory users.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, description: Part of a name, schema: { type: string } }
+      responses:
+        "200":
+          description: Directory users matching the search.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/OrganizationOwner" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/masterdata/organization/export.xlsx:
+    get:
+      tags: [BIANCA]
+      summary: Download the organization register
+      description: Needs `masterdata.access` or `masterdata.organization.manage`.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Excel workbook with Directorate, Sub Directorate and Group sheets.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/admin/bianca-config/versions:
     get:
       tags: [BIANCA]
@@ -3333,11 +3512,11 @@ paths:
         "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/ra-config/bmkg:
+  /api/admin/sites-config/bmkg:
     get:
       tags: [Administration]
       summary: Earthquakes from BMKG
-      description: "On or off, the minimum magnitude kept (or felt by people), the alert radius, and the last poll (`flask ra poll-bmkg`). Needs `ra.config.view`."
+      description: "On or off, the minimum magnitude kept (or felt by people), and the last poll (`flask ra poll-bmkg`). Each earthquake's alert radius follows its magnitude, e^(M / 1.01 - 0.13) km. Needs `sites.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -3351,7 +3530,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the BMKG earthquake settings
-      description: "Logged as `ra.bmkg_settings_updated`. Needs `ra.config.manage`."
+      description: "Logged as `ra.bmkg_settings_updated`. Needs `sites.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -3366,7 +3545,6 @@ paths:
               properties:
                 enabled: { type: boolean, default: true }
                 min_magnitude: { type: number, minimum: 3.0, maximum: 9.0, default: 5.0, description: "Kept from this magnitude; felt earthquakes are kept whatever their magnitude." }
-                alert_radius_km: { type: integer, minimum: 10, maximum: 1000, default: 100, description: "BCM is emailed when an active building or branch with a pin is this near." }
       responses:
         "200":
           description: OK.
@@ -3377,16 +3555,16 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/ra-config/dibi:
+  /api/admin/sites-config/dibi:
     get:
       tags: [Administration]
       summary: Past disasters from BNPB's DIBI
       description: |
-        RA configuration > Past disasters. The scheduled read (on or off, every `every_days`
+        Sites configuration > Past disasters. The scheduled read (on or off, every `every_days`
         days, the last `years` years), the last read and error, the rows kept, and every DIBI
         category with the RA hazard it counts for. DIBI (dibi.bnpb.go.id) has no official API.
         It is read the way its dashboard reads it (`flask ra sync-dibi`, and `flask ra
-        run-reminders` when due). Needs `ra.config.view`.
+        run-reminders` when due). Needs `sites.config.view`.
       security:
         - sessionCookie: []
       responses:
@@ -3400,7 +3578,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the DIBI settings and the hazard of each DIBI category
-      description: "Logged as `ra.dibi_settings_updated`. Needs `ra.config.manage`."
+      description: "Logged as `ra.dibi_settings_updated`. Needs `sites.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -3427,7 +3605,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/ra-config/dibi/import:
+  /api/admin/sites-config/dibi/import:
     post:
       tags: [Administration]
       summary: Import a DIBI download
@@ -3437,7 +3615,7 @@ paths:
         ("Tanggal / Waktu Kejadian", "Kabupaten", "Jenis Bencana") are read as DIBI's columns. A
         record already kept is replaced by id and nothing else is removed. Rows without an id or a
         date are skipped. Logged as `ra.dibi_imported`. `flask ra sync-dibi --file` does the same.
-        Needs `ra.config.manage`.
+        Needs `sites.config.manage`.
       security:
         - sessionCookie: []
       parameters:
@@ -3468,11 +3646,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/ra-config/dibi/read:
+  /api/admin/sites-config/dibi/read:
     post:
       tags: [Administration]
       summary: Read DIBI at the scheduler's next run
-      description: "Clears the last read, so the next `flask ra run-reminders` (within 30 minutes) reads DIBI whatever the interval. Needs `ra.config.manage`."
+      description: "Clears the last read, so the next `flask ra run-reminders` (within 30 minutes) reads DIBI whatever the interval. Needs `sites.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -3486,15 +3664,15 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/admin/ra-config/outbreaks:
+  /api/admin/sites-config/outbreaks:
     get:
       tags: [Administration]
       summary: Disease outbreak news from WHO
       description: |
-        RA configuration > Past disasters. WHO's Disease Outbreak News about the country
+        Sites configuration > Past disasters. WHO's Disease Outbreak News about the country
         (www.who.int/api/news/diseaseoutbreaknews, `WHO_DON_COUNTRY_ID` or the country's name in
         the title), read daily by `flask ra run-reminders` and counted for one RA hazard (H11 by
-        default). Needs `ra.config.view`.
+        default). Needs `sites.config.view`.
       security:
         - sessionCookie: []
       responses:
@@ -3508,7 +3686,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the WHO settings
-      description: "Logged as `ra.outbreak_settings_updated`. Needs `ra.config.manage`."
+      description: "Logged as `ra.outbreak_settings_updated`. Needs `sites.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -3533,11 +3711,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/ra-config/outbreaks/read:
+  /api/admin/sites-config/outbreaks/read:
     post:
       tags: [Administration]
       summary: Read WHO's outbreak news now
-      description: "Reads it right away (`flask ra sync-outbreaks` does the same). A failure keeps what was read before and shows in `error`. Needs `ra.config.manage`."
+      description: "Reads it right away (`flask ra sync-outbreaks` does the same). A failure keeps what was read before and shows in `error`. Needs `sites.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -3551,16 +3729,16 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/admin/ra-config/air-quality:
+  /api/admin/sites-config/air-quality:
     get:
       tags: [Administration]
       summary: Air quality from OpenAQ
       description: |
-        RA configuration > Past disasters. PM2.5 at the OpenAQ station nearest to each building
+        Sites configuration > Past disasters. PM2.5 at the OpenAQ station nearest to each building
         with coordinates (api.openaq.org v3, needs `OPENAQ_API_KEY`). The days whose average is
         above `threshold` count for one RA hazard (H10 by default). `flask ra run-reminders` reads
         up to `per_run` buildings a run, each again after `every_days` days. Needs
-        `ra.config.view`.
+        `sites.config.view`.
       security:
         - sessionCookie: []
       responses:
@@ -3574,7 +3752,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the OpenAQ settings
-      description: "With a new threshold every building is read again. Logged as `ra.air_quality_settings_updated`. Needs `ra.config.manage`."
+      description: "With a new threshold every building is read again. Logged as `ra.air_quality_settings_updated`. Needs `sites.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -3601,11 +3779,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/ra-config/air-quality/read:
+  /api/admin/sites-config/air-quality/read:
     post:
       tags: [Administration]
       summary: Read every building again
-      description: "Every building is read again over the scheduler's next runs. Needs `ra.config.manage`."
+      description: "Every building is read again over the scheduler's next runs. Needs `sites.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -3619,14 +3797,132 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/admin/ra-config/hazard-types:
+  /api/admin/sites-config/weather:
+    get:
+      tags: [Administration]
+      summary: BMKG's weather early warnings
+      description: "Sites configuration > Past disasters. On or off, the RA hazard the history counts for (H06 by default), the last poll and its error, and the warnings kept. Needs `sites.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWeatherStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the weather warning settings
+      description: "Logged as `ra.weather_settings_updated`. Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                hazard_code: { type: string, default: H06 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWeatherStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/weather/read:
+    post:
+      tags: [Administration]
+      summary: Read the weather warnings at the next poll
+      description: "Clears the last poll, so the next `flask ra poll-bmkg` (within 2 minutes) reads them whatever the interval. Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWeatherStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/sites-config/waqi:
+    get:
+      tags: [Administration]
+      summary: WAQI's air quality stations
+      description: "Sites configuration > Past disasters. The area around a WAQI station in km (5.0 by default) and the AQI from which a building inside it is affected (101 by default), and whether the server has a WAQI token. Needs `sites.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean, description: "WAQI_TOKEN is set on the server." }
+                  radius_km: { type: number, example: 5.0 }
+                  threshold: { type: integer, example: 101 }
+                  source: { type: string }
+                  source_url: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the WAQI settings
+      description: "Logged as `ra.waqi_settings_updated`. Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                radius_km: { type: number, minimum: 0.5, maximum: 50, default: 5.0 }
+                threshold: { type: integer, minimum: 1, maximum: 500, default: 101 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean, description: "WAQI_TOKEN is set on the server." }
+                  radius_km: { type: number, example: 5.0 }
+                  threshold: { type: integer, example: 101 }
+                  source: { type: string }
+                  source_url: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/hazard-types:
     put:
       tags: [Administration]
       summary: Set whether hazards are disasters or incidents
       description: |
-        RA configuration > Disaster or incident: the type of each hazard sent (live; the crises
+        Sites configuration > Disaster or incident: the type of each hazard sent (live; the crises
         already declared follow their hazard). Logged as `ra.hazard_types_updated` with what
-        changed. 422 on `types` for an unknown hazard. Needs `ra.config.manage`.
+        changed. 422 on `types` for an unknown hazard. Needs `sites.config.manage`.
       security:
         - sessionCookie: []
       parameters:
@@ -4319,6 +4615,7 @@ paths:
       description: |
         The raster tile server for location maps and its attribution, set per environment with
         `MAP_TILE_URL`, `MAP_TILE_ATTRIBUTION` and `MAP_MAX_ZOOM` (OpenStreetMap by default).
+        `waqi_enabled` says whether WAQI's air quality stations can be shown (`WAQI_TOKEN` is set).
       security:
         - sessionCookie: []
       responses:
@@ -4333,6 +4630,7 @@ paths:
                   tile_url: { type: string, example: "https://tile.openstreetmap.org/{z}/{x}/{y}.png" }
                   attribution: { type: string, description: HTML to show on the map. }
                   max_zoom: { type: integer, example: 19 }
+                  waqi_enabled: { type: boolean }
         "401":
           $ref: "#/components/responses/Unauthenticated"
 
@@ -4343,7 +4641,7 @@ paths:
       description: |
         The chart of `kind` as an image: the one RA configuration uploaded, else the picture of
         the HO workbook's LCP sheet. Sent with an `ETag` and `Cache-Control private, no-cache`, so
-        browsers revalidate with `304`. Needs `location.access`, `ra.access` or `ra_branch.access`.
+        browsers revalidate with `304`. Needs `sites.access`, `ra.access` or `ra_branch.access`.
       security:
         - sessionCookie: []
       parameters:
@@ -4725,6 +5023,201 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/admin/ra-migration/manifest:
+    get:
+      tags: [Administration]
+      summary: Download the empty RA migration manifest
+      description: |
+        One sheet, one row per workbook: file name, building ID and name, a new building's
+        province, city, district and zip code (a new branch's region and area), reason,
+        assessment date, approved on, renewal date, status and the LICOM's email. Needs
+        `ra.migrate`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: "The manifest workbook."
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/ra-migration/preview:
+    post:
+      tags: [Administration]
+      summary: Say what an RA migration run would do with each workbook
+      description: |
+        Reads the signed HO and Cabang workbooks (`files`, repeated, .xlsx or .zip of them) and
+        the optional `manifest` without saving. Per workbook: `state` (ready, blocked, skipped,
+        unreadable), what it becomes (`outcome`, final or draft), its kind, the building
+        (existing, found by the manifest's ID or the workbook's name, or new), the dates and
+        reason, the LIC, the LICOM and the signers and whether they are users, the hazards rated,
+        the reasons a ready one is a draft, and the reader's notes with sheet and cell. `options`
+        (JSON) has `skip` and `draft`, lists of file names. Needs `ra.migrate`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                files: { type: array, items: { type: string, format: binary } }
+                manifest: { type: string, format: binary }
+                options: { type: string, description: "JSON" }
+      responses:
+        "200":
+          description: "`items`, `counts` and `limits`."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/admin/ra-migration/runs:
+    get:
+      tags: [Administration]
+      summary: List the RA migration runs
+      description: The last 50 runs with their rows, whether each is finished and can still be undone.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: "`items`."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Run an RA migration in one call
+      description: |
+        Start, every workbook of the upload, finish. Each ready workbook is saved on its own,
+        oldest first. One with every hazard rated and an approved-on day becomes an approved RA
+        marked migrated (its steps hold the workbook's names, `Approved outside BCM Tools`, the
+        workbook attached, the profile it holds kept on the RA), others a draft. A new building
+        is created approved, with the workbook's profile. Old dates are allowed, the reason and
+        access scope rules aren't applied and no emails are sent. Logged as `ra.migrated` per RA
+        and `ra.migration_run`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                files: { type: array, items: { type: string, format: binary } }
+                manifest: { type: string, format: binary }
+                options: { type: string, description: "JSON" }
+      responses:
+        "201":
+          description: "The run."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/admin/ra-migration/runs/start:
+    post:
+      tags: [Administration]
+      summary: Start an RA migration run sent in parts
+      description: |
+        For uploads larger than one request may be. Then `POST .../runs/{run_id}/files` per
+        workbook (oldest first) and `POST .../runs/{run_id}/finish`.
+      security:
+        - sessionCookie: []
+      responses:
+        "201":
+          description: "The empty run."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/ra-migration/runs/{run_id}/files:
+    post:
+      tags: [Administration]
+      summary: Add workbooks to an RA migration run
+      description: Saves the ready workbooks of this request into the run.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                files: { type: array, items: { type: string, format: binary } }
+                manifest: { type: string, format: binary }
+                options: { type: string, description: "JSON" }
+      responses:
+        "200":
+          description: "`items`, the rows added."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/admin/ra-migration/runs/{run_id}/finish:
+    post:
+      tags: [Administration]
+      summary: Finish an RA migration run
+      description: Saves the run's totals and a stamp per RA, so undo can tell whether one changed since.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: "The run."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/admin/ra-migration/runs/{run_id}/undo:
+    post:
+      tags: [Administration]
+      summary: Undo an RA migration run
+      description: |
+        Deletes the run's RAs with their attached workbooks and the buildings it created.
+        Refused after 7 days, or when one of the RAs was changed or renewed, or one of its new
+        buildings got another RA.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: "The run."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/ra/imports/template:
     get:
       tags: [RA]
@@ -4856,9 +5349,9 @@ paths:
       description: |
         What waits for someone in one module: `module` is a tab the user sees (`tabs`: SCCA with
         `scca.access`, RA HO with `ra.access`, RA Branch with `ra_branch.access`, Sites with
-        `ra.location.approve` or a manage permission); another falls back to the first. A
+        `sites.approve` or a manage permission); another falls back to the first. A
         building waiting for approval is in RA HO or RA Branch by its type (buildings are added
-        with their RA), only for who opens Administration > Master building (`location.master`),
+        with their RA), only for who opens Administration > Master building (`sites.master`),
         where its `url` (`/admin/buildings/{id}`) opens it; disasters and incidents are in Sites, each its own type. By role: BCM of
         the module (`oversees`: SCCA with `scca.monitor` or `scca.approval.manage`, RA HO with
         `ra.manage`, RA Branch with `ra_branch.manage`, Sites for its approvers) sees every task
@@ -4899,7 +5392,7 @@ paths:
     get:
       tags: [Tasks]
       summary: The Home overview (each module at a glance)
-      description: "One entry per module the user sees. SCCA, RA HO and RA Branch: the sign-offs waiting for the user (`mine`), those in approval and stuck past the escalation, overdue and due renewals (every one for its BCM, `oversees`; otherwise the user's own), and RA HO and RA Branch the buildings waiting for approval (`building`, only with `location.master`). Sites: the disasters and incidents waiting for approval."
+      description: "One entry per module the user sees. SCCA, RA HO and RA Branch: the sign-offs waiting for the user (`mine`), those in approval and stuck past the escalation, overdue and due renewals (every one for its BCM, `oversees`; otherwise the user's own), and RA HO and RA Branch the buildings waiting for approval (`building`, only with `sites.master`). Sites: the disasters and incidents waiting for approval."
       security:
         - sessionCookie: []
       responses:
@@ -5211,7 +5704,7 @@ paths:
       tags: [RA]
       summary: Approve a new building or its deactivation someone else asked for
       description: |
-        Four-eyes, like an RA configuration publish: needs `ra.location.approve`, and the
+        Four-eyes, like an RA configuration publish: needs `sites.approve`, and the
         requester can't approve their own request (`403`), unless they hold `ra.manage` (Administrator, BCM admin). `409` when nothing is waiting.
         Approving a deactivation makes the building inactive.
       security:
@@ -5242,7 +5735,7 @@ paths:
     post:
       tags: [RA]
       summary: Reject a new building or its deactivation, with the reason
-      description: Needs `ra.location.approve`; not the requester. The reason is required.
+      description: Needs `sites.approve`; not the requester. The reason is required.
       security:
         - sessionCookie: []
       parameters:
@@ -5314,16 +5807,20 @@ paths:
       tags: [RA locations]
       summary: Past disasters of the building's regency (BNPB DIBI), WHO outbreak news and OpenAQ air quality
       description: |
-        The disasters BNPB's DIBI recorded in the building's regency over the window (the last
-        `years` years, 10 by default like the workbook's Historical of occurrence scale), counted
-        per RA hazard by RA configuration > Past disasters, with the suggested rating of that
-        scale (once 1, 2 to 5 times 2, 6 to 9 times 3, 10 to 14 times 4, 15 or more 5). The
-        building's city is matched to DIBI's kabupaten ("Jakarta Selatan" also matches "Kota Adm.
-        Jakarta Selatan"). `regency` is null when nothing matches.
+        The disasters BNPB's DIBI recorded in the building's regency over the review years
+        (`from` and `to`, both included, the hazard's review years on the hazard page; without
+        them the last `dibi_years` years, this one included), counted per RA hazard by RA
+        configuration > Past disasters, with the rating of the workbook's scale (once 1, 2 to 5
+        times 2, 6 to 9 times 3, 10 to 14 times 4, 15 or more 5). The building's city is matched
+        to DIBI's kabupaten ("Jakarta Selatan" also matches "Kota Adm. Jakarta Selatan").
+        `regency` is null when nothing matches. `held_from` is the first year DIBI records are
+        kept for. `outbreaks` and `air` count over the same years.
       security:
         - sessionCookie: []
       parameters:
         - { name: location_id, in: path, required: true, schema: { type: integer } }
+        - { name: from, in: query, schema: { type: integer, example: 2016 } }
+        - { name: to, in: query, schema: { type: integer, example: 2026 } }
       responses:
         "200":
           description: OK.
@@ -5372,6 +5869,30 @@ paths:
                             title: { type: string }
                             "on": { type: string, format: date }
                             url: { type: string }
+                  weather:
+                    type: object
+                    description: BMKG's weather warnings over the building in the same years, for `hazard_code`.
+                    properties:
+                      hazard_code: { type: string, example: H06 }
+                      enabled: { type: boolean }
+                      polled_at: { type: string, format: date-time, nullable: true }
+                      has_coordinates: { type: boolean }
+                      from_year: { type: integer }
+                      to_year: { type: integer }
+                      held_from: { type: string, format: date-time, nullable: true, description: The first warning kept. }
+                      events: { type: integer, description: Warnings over the building. }
+                      days: { type: integer, description: Days (WIB) with one. }
+                      last: { type: string, format: date-time, nullable: true }
+                      items:
+                        type: array
+                        description: The latest five.
+                        items:
+                          type: object
+                          properties:
+                            event: { type: string, nullable: true }
+                            headline: { type: string, nullable: true }
+                            effective_at: { type: string, format: date-time }
+                            expires_at: { type: string, format: date-time }
                   air:
                     type: object
                     description: PM2.5 at the nearest OpenAQ station, for `hazard_code`. Each day above `threshold` counts once.
@@ -5609,9 +6130,10 @@ paths:
         The location incident team is required: `lic_user_id` and `licom_user_id` (BCM Tools
         users; their names are copied from the directory) and `lic_phone`, `licom_phone` (an
         empty number takes the user's mobile number from the directory). The LIC signs as
-        *Prepared by* and the LICOM as *Reviewed by*. `copy_from_id` copies the team, with the
-        ratings, mitigation, action plans and signers, from an earlier assessment of the same
-        location; fields sent override the copy. Contacts, occupants, the recovery team and the call tree belong to the
+        *Prepared by* and the LICOM as *Reviewed by*. `copy_from_id` copies the team and signers
+        from an earlier assessment of the same location, and for a Structural change also the
+        ratings, mitigation, action plans and review years (an Annual review starts unrated);
+        fields sent override the copy. Contacts, occupants, the recovery team and the call tree belong to the
         location, so every cycle shares them.
       security:
         - sessionCookie: []
@@ -6121,7 +6643,7 @@ paths:
         that their assessor hasn't accepted yet), `in_revision` (accepted, being changed), `returned`
         (both), in sign-off, overdue renewals, due in 90 days, High residual risk, and stuck approvals: RAs whose current step has waited past
         the escalation threshold in `ra_settings`), locations by the highest residual level of
-        the RA in force, and RAs approved in each of the last 12 months.
+        the current RA, and RAs approved in each of the last 12 months.
       security:
         - sessionCookie: []
       parameters:
@@ -6135,10 +6657,10 @@ paths:
         - { name: org_group, in: query, description: "The location's Group (a branch's area).", schema: { type: string } }
         - { name: division, in: query, schema: { type: string } }
         - { name: department, in: query, schema: { type: string } }
-        - { name: reason, in: query, description: "Reason of the building's RA in force or the one being worked on.", schema: { type: string, enum: [annual_review, new_building, structural_change] } }
+        - { name: reason, in: query, description: "Reason of the building's current RA or the one being worked on.", schema: { type: string, enum: [annual_review, new_building, structural_change] } }
         - name: level
           in: query
-          description: Highest residual level of the RA in force; `none` for not rated.
+          description: Highest residual level of the current RA; `none` for not rated.
           schema: { type: string, enum: [Low, Medium, High, none] }
         - name: state
           in: query
@@ -6158,7 +6680,7 @@ paths:
   /api/ra/monitoring/renewals:
     get:
       tags: [RA monitoring and approval]
-      summary: Locations whose RA in force is overdue or due within 90 days
+      summary: Locations whose current RA is overdue or due within 90 days
       description: |
         Soonest first, with `counts` per bucket (`overdue`, `due_30`, `due_90`). As SCCA's:
         with `ra.monitor` / `ra.manage` (RA Branch: the ra_branch ones) every location of the
@@ -6180,10 +6702,10 @@ paths:
         - { name: org_group, in: query, description: "The location's Group (a branch's area).", schema: { type: string } }
         - { name: division, in: query, schema: { type: string } }
         - { name: department, in: query, schema: { type: string } }
-        - { name: reason, in: query, description: "Reason of the building's RA in force or the one being worked on.", schema: { type: string, enum: [annual_review, new_building, structural_change] } }
+        - { name: reason, in: query, description: "Reason of the building's current RA or the one being worked on.", schema: { type: string, enum: [annual_review, new_building, structural_change] } }
         - name: level
           in: query
-          description: Highest residual level of the RA in force; `none` for not rated.
+          description: Highest residual level of the current RA; `none` for not rated.
           schema: { type: string, enum: [Low, Medium, High, none] }
         - name: state
           in: query
@@ -6210,7 +6732,7 @@ paths:
   /api/ra/monitoring/register:
     get:
       tags: [RA monitoring and approval]
-      summary: Every active location with its RA in force and the RA being worked on
+      summary: Every active location with its current RA and the RA being worked on
       security:
         - sessionCookie: []
       parameters:
@@ -6224,10 +6746,10 @@ paths:
         - { name: org_group, in: query, description: "The location's Group (a branch's area).", schema: { type: string } }
         - { name: division, in: query, schema: { type: string } }
         - { name: department, in: query, schema: { type: string } }
-        - { name: reason, in: query, description: "Reason of the building's RA in force or the one being worked on.", schema: { type: string, enum: [annual_review, new_building, structural_change] } }
+        - { name: reason, in: query, description: "Reason of the building's current RA or the one being worked on.", schema: { type: string, enum: [annual_review, new_building, structural_change] } }
         - name: level
           in: query
-          description: Highest residual level of the RA in force; `none` for not rated.
+          description: Highest residual level of the current RA; `none` for not rated.
           schema: { type: string, enum: [Low, Medium, High, none] }
         - name: state
           in: query
@@ -6361,7 +6883,8 @@ paths:
       summary: Generate annual review (one or many last final RAs)
       description: |
         Needs `ra.edit` (RA Branch: `ra_branch.edit`). For each last final RA, a new Annual
-        review draft copying it (details, ratings, signers), dated today. The caller is its
+        review draft copying it (details and signers, not the ratings, which an annual review
+        rates from scratch), dated today. The caller is its
         assessor and so its LIC (their own mobile number unless they were its LIC). Its LICOM
         is `licom_user_id`, as SCCA's contributor. A user of the access rules' LICOM levels
         (D-2 by default) from any directorate, with access to the side, not the caller (422 on
@@ -6676,7 +7199,7 @@ paths:
                   crises:
                     type: array
                     items: { $ref: "#/components/schemas/RaCrisisSummary" }
-                  can_declare: { type: boolean, description: "Holds `ra.disaster.declare` or `ra.incident.declare`." }
+                  can_declare: { type: boolean, description: "Holds `sites.disaster.declare` or `sites.incident.declare`." }
                   declare_types: { type: array, items: { type: string, enum: [disaster, incident] }, description: "The types the user may declare (Declare Disaster, Declare Incident)." }
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -6689,9 +7212,14 @@ paths:
       summary: WHO's latest outbreak news about the country (building map)
       description: |
         The building map's WHO tab. The country's latest 20 Disease Outbreak News items, newest
-        first, as read daily (services/ra/outbreaks.py). WHO is credited as the source.
+        first, as read daily (services/ra/outbreaks.py), or every item of the years `from` to
+        `to` (at most 200, `matching` counts them all). `first_year` and `last_year` are the
+        years the items kept span. WHO is credited as the source.
       security:
         - sessionCookie: []
+      parameters:
+        - { name: from, in: query, schema: { type: integer, example: 2016 } }
+        - { name: to, in: query, schema: { type: integer, example: 2026 } }
       responses:
         "200":
           description: OK.
@@ -6774,6 +7302,262 @@ paths:
                   source_url: { type: string }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/ra/air-quality/{location_id}/days:
+    get:
+      tags: [RA locations]
+      summary: Daily PM2.5 at the place's nearest station (building map trend)
+      description: |
+        The daily PM2.5 averages kept for the place's nearest OpenAQ station over the years
+        `from` to `to` (without them the last `dibi_years` years), oldest first, with the
+        threshold, for the building map's trend chart.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: location_id, in: path, required: true, schema: { type: integer } }
+        - { name: from, in: query, schema: { type: integer, example: 2024 } }
+        - { name: to, in: query, schema: { type: integer, example: 2026 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  location_id: { type: integer }
+                  station: { type: string, nullable: true }
+                  distance_km: { type: number, nullable: true }
+                  threshold: { type: number }
+                  from_year: { type: integer }
+                  to_year: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        day: { type: string, format: date }
+                        value: { type: number }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: No such place. }
+  /api/ra/waqi:
+    get:
+      tags: [RA]
+      summary: WAQI stations of one area, live
+      description: |
+        The World Air Quality Index project's stations of one area (`area`, Jakarta by default,
+        up to all of Indonesia in `WAQI_BOUNDS`), read live from WAQI's station list
+        (`v2/map/bounds`, every network, a large area in parts of at most 6 by 8 degrees) on each
+        call and never stored, as WAQI's terms ask. A building within `radius_km` of a station with a reading goes with its
+        nearest one and is affected when that station's AQI is `threshold` or more (Sites
+        configuration > Past disasters). Stations come the worst first, those without a reading
+        last. `places` lists each building in an area, the worst first. `enabled` is false
+        without `WAQI_TOKEN`. AQI is on US EPA's scale.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: area
+          in: query
+          schema:
+            type: string
+            default: jakarta
+            enum: [jakarta, jabodetabek, java, sumatra, kalimantan, sulawesi, bali_nusa_tenggara, maluku_papua, indonesia]
+      responses:
+        "200":
+          description: The stations and the buildings in their areas.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, radius_km, threshold, stations, places, message]
+                properties:
+                  enabled: { type: boolean }
+                  radius_km: { type: number, example: 5.0 }
+                  threshold: { type: integer, example: 101 }
+                  read_at: { type: string, format: date-time }
+                  source: { type: string, example: World Air Quality Index Project }
+                  source_url: { type: string }
+                  message: { type: string, nullable: true }
+                  area:
+                    type: object
+                    properties:
+                      code: { type: string, example: jakarta }
+                      label: { type: string, example: Jakarta }
+                      bounds: { type: array, items: { type: number }, description: "South, west, north, east." }
+                  areas:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string }
+                        label: { type: string }
+                  stations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer, description: "WAQI's station uid, negative for other networks." }
+                        name: { type: string, nullable: true }
+                        latitude: { type: number }
+                        longitude: { type: number }
+                        aqi: { type: integer, nullable: true, description: "Null when the station has no reading." }
+                        band:
+                          type: object
+                          nullable: true
+                          properties:
+                            code: { type: string, enum: [good, moderate, sensitive, unhealthy, very_unhealthy, hazardous] }
+                            label: { type: string }
+                        measured_at: { type: string, format: date-time, nullable: true }
+                        affected: { type: boolean, description: "A building in its area is affected." }
+                        places:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id: { type: integer }
+                              distance_km: { type: number }
+                  places:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        location_id: { type: integer }
+                        station_id: { type: integer }
+                        distance_km: { type: number }
+                        aqi: { type: integer }
+                        affected: { type: boolean }
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "502":
+          description: WAQI refused the token or couldn't be reached.
+
+  /api/ra/waqi/stations/{uid}:
+    get:
+      tags: [RA]
+      summary: One WAQI station, live
+      description: |
+        One station as it is now, from its feed (`feed/@uid`), read live and never stored.
+        `widget_city` is what WAQI's widget takes as `city`. `attributions` are the station's
+        sources, to credit with WAQI wherever the data is shown. Stations from other networks
+        have a negative uid. When WAQI has no feed for one, `station` is null with a `message`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: uid, in: path, required: true, schema: { type: integer }, description: "Negative for stations from other networks." }
+      responses:
+        "200":
+          description: The station and its readings now.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, station, message]
+                properties:
+                  enabled: { type: boolean }
+                  message: { type: string, nullable: true }
+                  station:
+                    type: object
+                    nullable: true
+                    properties:
+                      id: { type: integer }
+                      name: { type: string, nullable: true }
+                      url: { type: string, nullable: true }
+                      widget_city: { type: string, nullable: true, example: indonesia/jakarta/us-consulate/south }
+                      latitude: { type: number, nullable: true }
+                      longitude: { type: number, nullable: true }
+                  aqi: { type: integer, nullable: true }
+                  band: { type: object, nullable: true }
+                  dominant: { type: string, nullable: true, example: PM2.5 }
+                  pollutants:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string, example: pm25 }
+                        label: { type: string }
+                        value: { type: number }
+                  read_at: { type: string, format: date-time, nullable: true }
+                  attributions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        url: { type: string, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "502":
+          description: WAQI refused the token or couldn't be reached.
+
+  /api/ra/weather-warnings:
+    get:
+      tags: [RA locations]
+      summary: BMKG's weather early warnings (building map)
+      description: |
+        BMKG's weather early warnings (peringatan dini cuaca, the nowcast's CAP alerts), read
+        every 10 minutes with `flask ra poll-bmkg` (services/ra/weather.py). `status=active`
+        (default) lists the active ones, the ones over a pinned place first, with the places
+        inside now. `status=history` lists those over a place in the years `from` to `to`
+        (without them the last `dibi_years` years), newest first, at most 200 (`matching`
+        counts them all). BMKG is credited as the source.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [active, history], default: active } }
+        - { name: from, in: query, schema: { type: integer, example: 2026 } }
+        - { name: to, in: query, schema: { type: integer, example: 2026 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/RaWeatherStatus"
+                  - type: object
+                    properties:
+                      status: { type: string, enum: [active, history] }
+                      matching: { type: integer }
+                      from_year: { type: integer, nullable: true }
+                      to_year: { type: integer, nullable: true }
+                      first_year: { type: integer, nullable: true, description: The year of the first warning kept. }
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: string, description: The CAP identifier. }
+                            code: { type: string, nullable: true, example: CYG20261118001 }
+                            event: { type: string, nullable: true, example: Hujan Lebat dan Petir }
+                            headline: { type: string, nullable: true }
+                            description: { type: string, nullable: true }
+                            province: { type: string, nullable: true }
+                            severity: { type: string, nullable: true }
+                            urgency: { type: string, nullable: true }
+                            certainty: { type: string, nullable: true }
+                            sent_at: { type: string, format: date-time, nullable: true }
+                            effective_at: { type: string, format: date-time }
+                            expires_at: { type: string, format: date-time }
+                            active: { type: boolean }
+                            polygons:
+                              type: array
+                              description: Each polygon as [[lat, lon], ...].
+                              items: { type: array, items: { type: array, items: { type: number } } }
+                            infographic_url: { type: string, nullable: true }
+                            places:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  id: { type: integer }
+                                  code: { type: string }
+                                  kind: { $ref: "#/components/schemas/RaKind" }
+                                  name: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/ra/earthquakes:
     get:
       tags: [RA location map]
@@ -6781,9 +7565,9 @@ paths:
       description: |
         BMKG's earthquakes of the last `days` (7 by default, 1 to 30) that are relevant: of the
         minimum magnitude or more (5.0) or felt by people, newest first. Each lists the active
-        buildings and branches with a pin within the alert radius and the disasters declared
-        from it. `source` must be shown with the data (BMKG's terms). `stale` when the last good
-        poll is older than 30 minutes. Needs `location.access`, `ra.access` or
+        buildings and branches with a pin within its alert radius (`alert_radius_km`, from its
+        magnitude, e^(M / 1.01 - 0.13) km, one decimal) and the disasters declared from it. `source` must be shown with the data (BMKG's terms). `stale` when the last good
+        poll is older than 30 minutes. Needs `sites.access`, `ra.access` or
         `ra_branch.access`.
       security:
         - sessionCookie: []
@@ -6806,7 +7590,7 @@ paths:
                       source: { type: string, example: "BMKG (Badan Meteorologi, Klimatologi, dan Geofisika)" }
                       source_url: { type: string, example: "https://data.bmkg.go.id/gempabumi/" }
                       hazard_code: { type: string, example: H03, description: "The RA hazard for an earthquake, to declare a disaster with." }
-                      can_declare: { type: boolean, description: "Holds `ra.disaster.declare` or `ra.incident.declare` (for the monitoring of one type: that type's)." }
+                      can_declare: { type: boolean, description: "Holds `sites.disaster.declare` or `sites.incident.declare` (for the monitoring of one type: that type's)." }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -6818,7 +7602,7 @@ paths:
       summary: List disasters and incidents
       description: |
         Newest start first; with `decided`, last decided first. A crisis is a disaster or an
-        incident by its hazard (`GET /api/ra/hazard-types`). Needs `location.access` (or RA
+        incident by its hazard (`GET /api/ra/hazard-types`). Needs `sites.access` (or RA
         access).
       security:
         - sessionCookie: []
@@ -6865,7 +7649,7 @@ paths:
       tags: [RA location map]
       summary: Declare a disaster or an incident
       description: |
-        Needs the declare permission of its type: `ra.disaster.declare` for a disaster, `ra.incident.declare` for an incident (403 otherwise). The point is the location's pin (`location_id`) or explicit
+        Needs the declare permission of its type: `sites.disaster.declare` for a disaster, `sites.incident.declare` for an incident (403 otherwise). The point is the location's pin (`location_id`) or explicit
         `latitude` and `longitude` (which win when both are sent). `started_at` defaults to now;
         a time without a zone is UTC. The reference is `DS-<year>-NNNN` for a disaster and
         `IC-<year>-NNNN` for an incident, each type counting on its own. With `type` (declared
@@ -6967,7 +7751,7 @@ paths:
       description: |
         Every hazard with its type and its default (a hazard in Natural disasters is a disaster,
         any other an incident), and who changed the setting last. Changed with
-        `PUT /api/admin/ra-config/hazard-types`.
+        `PUT /api/admin/sites-config/hazard-types`.
       security:
         - sessionCookie: []
       responses:
@@ -6989,7 +7773,7 @@ paths:
                             default_type: { type: string, enum: [disaster, incident] }
                   updated_at: { type: string, format: date-time, nullable: true }
                   updated_by: { type: string, nullable: true }
-                  can_edit: { type: boolean }
+                  can_edit: { type: boolean, description: "Holds `sites.config.manage`." }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -7024,7 +7808,7 @@ paths:
       tags: [RA location map]
       summary: Update an open or pending disaster
       description: |
-        Needs the update permission of its type: `ra.disaster.update` for a disaster, `ra.incident.update` for an incident (403 otherwise). Fields left out are unchanged. `note`, the update itself (what
+        Needs the update permission of its type: `sites.disaster.update` for a disaster, `sites.incident.update` for an incident (403 otherwise). Fields left out are unchanged. `note`, the update itself (what
         is happening now, or why it changed), is required (422 on `note` without it); it is added
         to the history after what changed. A disaster waiting for approval can be updated too
         (its approver approves it as it stands); a closed disaster must be reopened first, and a
@@ -7080,7 +7864,7 @@ paths:
       tags: [RA location map]
       summary: Approve a declared disaster someone else asked for
       description: |
-        Four-eyes, like an RA configuration publish: needs `ra.location.approve`, and the
+        Four-eyes, like an RA configuration publish: needs `sites.approve`, and the
         requester can't approve their own request (`403`), unless they hold `ra.manage` (Administrator, BCM admin). `409` when nothing is waiting.
         Approved, the disaster is open; rejected, it leaves the map.
       security:
@@ -7111,7 +7895,7 @@ paths:
     post:
       tags: [RA location map]
       summary: Reject a declared disaster, with the reason
-      description: Needs `ra.location.approve`; not the requester. The reason is required.
+      description: Needs `sites.approve`; not the requester. The reason is required.
       security:
         - sessionCookie: []
       parameters:
@@ -7180,7 +7964,7 @@ paths:
     post:
       tags: [RA location map]
       summary: Close a disaster
-      description: "Needs the update permission of its type: `ra.disaster.update` for a disaster, `ra.incident.update` for an incident (403 otherwise). It leaves the map and stays in the history."
+      description: "Needs the update permission of its type: `sites.disaster.update` for a disaster, `sites.incident.update` for an incident (403 otherwise). It leaves the map and stays in the history."
       security:
         - sessionCookie: []
       parameters:
@@ -7210,7 +7994,7 @@ paths:
     post:
       tags: [RA location map]
       summary: Reopen a closed disaster
-      description: "Needs the update permission of its type: `ra.disaster.update` for a disaster, `ra.incident.update` for an incident (403 otherwise)."
+      description: "Needs the update permission of its type: `sites.disaster.update` for a disaster, `sites.incident.update` for an incident (403 otherwise)."
       security:
         - sessionCookie: []
       parameters:
@@ -7766,6 +8550,141 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/report.pdf:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [BIANCA]
+      summary: Download a BIA as a PDF report
+      description: |
+        The whole BIA: Sign Off Page (with the Business Function Criticality), RA Questionnaire,
+        every business function's Part 1 to Part 4, the notes for all functions and where its
+        approval stands. Anyone who can open the BIA. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The PDF.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/assessments/{bia_id}/renew:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      tags: [BIANCA]
+      summary: Start the renewal of a final BIA
+      description: |
+        A new draft copied from this final BIA (its attachments and justifications too), owned by
+        the final BIA's owner and linked to it (`renewal_of`). Its owner, someone of its Group
+        who can create BIAs, or BCM Admin. Refused (422) while the Group has a BIA open. Needs
+        `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "201":
+          description: The new draft, as the BIA detail.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/comments:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [BIANCA]
+      summary: Review comments on a BIA
+      description: |
+        The comments of every tab (`sign`, `ra`, `functions`, `appendix`, `approval`), oldest
+        first, and whether the reader may comment. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The comments.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+                  can_comment: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [BIANCA]
+      summary: Comment on a tab of a BIA
+      description: |
+        Any approver of the BIA, on any tab, while it is in approval. The comment is logged in
+        the BIA's activity. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tab, body]
+              properties:
+                tab: { type: string, enum: [sign, ra, functions, appendix, approval] }
+                body: { type: string, maxLength: 4000 }
+      responses:
+        "201":
+          description: The comments, with the new one.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/export:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+      - name: functions
+        in: query
+        required: false
+        description: The functions to export, by number (1-based, comma separated). All when left out.
+        schema: { type: string, example: "1,3" }
+    get:
+      tags: [BIANCA]
+      summary: Export a BIA to the BIA workbook
+      description: |
+        The BIA written into the BIA workbook (Template BIA Ver 2.4), its layout, formulas and
+        drop-downs unchanged: the Sign Off Page, the RA Questionnaire and the chosen functions
+        (up to 30, the workbook's rows) in their order. Part 2b's justifications of each
+        upstream / downstream go into the sheet's one note box. Anyone who can open the BIA.
+        Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/bianca/assessments/{bia_id}/org-structure:
     parameters:
       - name: bia_id
@@ -8281,6 +9200,44 @@ components:
 
 
   schemas:
+    OrganizationPath:
+      type: object
+      required: [directorate]
+      properties:
+        directorate: { type: string, minLength: 1, maxLength: 255 }
+        sub_directorate: { type: string, maxLength: 255, default: "" }
+        org_group: { type: string, maxLength: 255, default: "" }
+    OrganizationUnitInput:
+      allOf:
+        - { $ref: "#/components/schemas/OrganizationPath" }
+        - type: object
+          properties:
+            code: { type: string, maxLength: 64, nullable: true }
+            description: { type: string, maxLength: 2000, nullable: true }
+            owner_id: { type: integer, minimum: 1, nullable: true }
+            is_active: { type: boolean, default: true }
+    OrganizationRegisterUnit:
+      allOf:
+        - { $ref: "#/components/schemas/OrganizationPath" }
+        - type: object
+          properties:
+            id: { type: integer, nullable: true }
+            level: { type: string, enum: [directorate, sub_directorate, org_group] }
+            code: { type: string, nullable: true }
+            description: { type: string, nullable: true }
+            owner: { $ref: "#/components/schemas/OrganizationOwner" }
+            source: { type: string, enum: [hr, bia] }
+            current_hr: { type: boolean }
+            is_active: { type: boolean }
+            available: { type: boolean }
+    OrganizationOwner:
+      type: object
+      nullable: true
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        email: { type: string, nullable: true }
+
     BiancaConfigLists:
       type: object
       description: Choice metadata keyed by list name. ID is stable per code within a list. Value equals code; these choices are stored as strings. Workbook Yes/No IDs are 1/0. Omit derived ID/value on new or changed codes.
@@ -8424,8 +9381,17 @@ components:
               title: { type: string }
               required: { type: boolean }
               signer_mode: { type: string, enum: [creator, chosen, default, fixed] }
+              bcm_role: { type: string, nullable: true, enum: [bcm_head, bcm_admin, bcm_coordinator, null], description: Optional operational role filter for non-creator steps. }
               user_id: { type: integer, nullable: true }
         guides: { type: object, additionalProperties: { type: string, maxLength: 20000 } }
+    BcmAssignmentIn:
+      type: object
+      required: [role, user_id]
+      properties:
+        role: { type: string, enum: [bcm_head, bcm_admin, bcm_coordinator] }
+        user_id: { type: integer, minimum: 1 }
+        description: { type: string, maxLength: 500, nullable: true }
+        is_active: { type: boolean, default: true }
     SealedEnvelope:
       type: object
       description: |
@@ -9485,7 +10451,7 @@ components:
           type: object
           description: |
             Four-eyes approval: a new building (`register`) and making it inactive
-            (`deactivate`) wait for someone else with `ra.location.approve` (the Administrator and BCM
+            (`deactivate`) wait for someone else with `sites.approve` (the Administrator and BCM
             admin, `ra.manage`, may decide on their own). While a new
             building is rejected its RAs can't be submitted; while it is pending they can,
             and the version's building approver step signs them too (without such a step
@@ -9585,6 +10551,8 @@ components:
         residual_reputation: { $ref: "#/components/schemas/RaRating" }
         residual_infrastructure: { $ref: "#/components/schemas/RaRating" }
         action_plan: { type: string, nullable: true }
+        review_from_year: { type: integer, nullable: true, minimum: 1900, description: "The first year the hazard's past occurrences were reviewed over." }
+        review_to_year: { type: integer, nullable: true, description: "The last year, not after this year and not before review_from_year." }
 
     RaRatingsInput:
       type: object
@@ -9697,6 +10665,7 @@ components:
         created_by: { type: string, nullable: true, description: "Its assessor, who is its LIC." }
         updated_at: { type: string, format: date-time }
         can_open: { type: boolean, description: "The user may open it (its assessor, LICOM, signers, BCM of its side, or the directorate view of a generated annual review)." }
+        migrated: { type: boolean, description: "Brought in by Administration > RA migration." }
         renewal_of:
           type: object
           nullable: true
@@ -9883,6 +10852,14 @@ components:
             licom_name: { type: string, nullable: true }
             licom_user: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
             renewal_of: { type: object, nullable: true, description: "The final RA an Annual review renews (id, ref_no, status, can_open)." }
+            migrated:
+              type: object
+              nullable: true
+              description: How an RA brought in by Administration > RA migration came in, else null.
+              properties:
+                at: { type: string, format: date-time }
+                approved_outside_on: { type: string, format: date, nullable: true }
+                workbook: { type: object, nullable: true, description: "The signed workbook (id, filename, size, url)." }
             location:
               type: object
               properties:
@@ -9989,13 +10966,13 @@ components:
       type: object
       properties:
         location: { type: object, additionalProperties: true }
-        approved: { allOf: [{ $ref: "#/components/schemas/RaAssessmentRef" }], nullable: true, description: The latest approved RA (in force). }
+        approved: { allOf: [{ $ref: "#/components/schemas/RaAssessmentRef" }], nullable: true, description: The latest approved RA (current). }
         open: { allOf: [{ $ref: "#/components/schemas/RaAssessmentRef" }], nullable: true, description: A draft or an RA in sign-off. }
         assessment_count: { type: integer }
         renewal_date: { type: string, format: date, nullable: true }
         days_left: { type: integer, nullable: true }
         bucket: { type: string, nullable: true, enum: [overdue, due_30, due_90, later] }
-        assessor: { type: string, nullable: true, description: "Who made the RA shown (the one in force, else the open one), as SCCA's Assessor." }
+        assessor: { type: string, nullable: true, description: "Who made the RA shown (the current one, else the open one), as SCCA's Assessor." }
         licom: { type: string, nullable: true, description: "That RA's LICOM." }
         renewal_status: { type: string, description: "Renewals only: the open RA's status, or `not_started`." }
         can_generate: { type: boolean, description: "Renewals only: this user may generate its annual review." }
@@ -10130,12 +11107,25 @@ components:
         per_run: { type: integer }
         source: { type: string }
 
+    RaWeatherStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        hazard_code: { type: string, example: H06 }
+        polled_at: { type: string, format: date-time, nullable: true, description: The last poll. }
+        poll_error: { type: string, nullable: true }
+        stale: { type: boolean, description: No poll in the last 30 minutes while on. }
+        rows: { type: integer, description: Warnings kept. }
+        over_places: { type: integer, description: Of them, over a pinned place. }
+        active: { type: integer, description: Active now. }
+        source: { type: string }
+        source_url: { type: string }
+
     RaBmkgStatus:
       type: object
       properties:
         enabled: { type: boolean }
         min_magnitude: { type: number, example: 5.0 }
-        alert_radius_km: { type: integer, example: 100 }
         polled_at: { type: string, format: date-time, nullable: true, description: The last poll where at least one feed answered. }
         poll_error: { type: string, nullable: true, description: The feeds the last poll couldn't read. }
         stale: { type: boolean, description: No good poll in the last 30 minutes. }
@@ -10155,6 +11145,7 @@ components:
         shakemap_url: { type: string, nullable: true }
         feeds: { type: array, items: { type: string, enum: [autogempa, gempaterkini, gempadirasakan] } }
         alerted_at: { type: string, format: date-time, nullable: true, description: When BCM was emailed about it. }
+        alert_radius_km: { type: number, example: 124.0, description: "How far it may be felt, from its magnitude, e^(M / 1.01 - 0.13) km." }
         nearby:
           type: array
           items:
@@ -10226,7 +11217,7 @@ components:
             closing_note: { type: string, nullable: true }
             closed_by: { type: string, nullable: true }
             updated_at: { type: string, format: date-time }
-            can_manage: { type: boolean, description: "Holds the update permission of its type (`ra.disaster.update` or `ra.incident.update`): update, close, reopen." }
+            can_manage: { type: boolean, description: "Holds the update permission of its type (`sites.disaster.update` or `sites.incident.update`): update, close, reopen." }
             can_delete: { type: boolean, description: "Holds `ra.manage`." }
             playbook: { $ref: "#/components/schemas/RaPlaybookSteps" }
             affected:

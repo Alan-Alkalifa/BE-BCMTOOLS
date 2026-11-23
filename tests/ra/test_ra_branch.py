@@ -386,7 +386,7 @@ def test_assessment_needs_the_formula_of_its_kind(signed_in):
 
 def test_ra_and_ra_branch_are_granted_separately(ra):
     """An RA Branch user (ra_branch.*) works on branches only; head office RAs stay closed, and
-    head office buildings only read through the Location module (location.access)."""
+    head office buildings only read through the Location module (sites.access)."""
     head_office = create(ra)
     branch = approve_location(ra.post(LOCATIONS, json=BRANCH).json)
 
@@ -412,10 +412,10 @@ def test_ra_and_ra_branch_are_granted_separately(ra):
     assert ra.get(f"{LOCATIONS}/{branch['id']}").status_code == 200
     assert ra.get("/api/ra/map").status_code == 200
 
-    # Without location.access, RA Branch access still reads its branches (the RA pages link
+    # Without sites.access, RA Branch access still reads its branches (the RA pages link
     # there) but not head office buildings, and the Location menu is gone.
     role = db.session.scalars(db.select(Role).filter_by(code="ra_branch_user")).one()
-    role.permissions = [perm for perm in role.permissions if perm.code != "location.access"]
+    role.permissions = [perm for perm in role.permissions if perm.code != "sites.access"]
     db.session.commit()
     sign_in(ra, RINA, roles=["ra_branch_user"])
     assert "locations" not in [node["code"] for node in ra.get("/api/me/menu").json["items"]]
@@ -435,10 +435,10 @@ def test_ra_and_ra_branch_are_granted_separately(ra):
 
 
 def test_the_location_module_has_its_own_permission(ra):
-    """location.access opens the Location module read-only to anyone, without RA access."""
+    """sites.access opens the Location module read-only to anyone, without RA access."""
     head_office = create(ra)
     branch = approve_location(ra.post(LOCATIONS, json=BRANCH).json)
-    codes = ("scca.access", "location.access")
+    codes = ("scca.access", "sites.access")
     role = Role(code="scca_and_location", name="SCCA and Location", description="")
     role.permissions = list(
         db.session.scalars(db.select(Permission).where(Permission.code.in_(codes)))

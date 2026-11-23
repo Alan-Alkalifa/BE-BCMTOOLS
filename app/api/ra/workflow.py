@@ -150,7 +150,7 @@ def _location(row: monitoring.LocationRow) -> dict:
         "renewal_date": json_value(row.renewal_date),
         "days_left": row.days_left,
         "bucket": row.bucket,
-        # Who made the RA shown (the one in force, else the open one), as SCCA's Assessor.
+        # Who made the RA shown (the current one, else the open one), as SCCA's Assessor.
         "assessor": monitoring.assessor(row.approved or row.open),
         "licom": monitoring.licom(row.approved or row.open),
         # Generate annual review suggests the last final's LICOM.

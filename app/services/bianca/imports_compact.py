@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from ...extensions import db
 from ...models import BiancaAssessment, BiancaConfigVersion, User
 from ..scca.imports import open_book
-from . import config, lookups
+from . import config, location_choices, lookups
 from . import layout_compact as L
 
 CODE_SUFFIX = re.compile(r"\(([^()]+)\)\s*$")
@@ -140,23 +140,11 @@ def _label_code(label: str | None) -> str | None:
     return match.group(1).strip() if match else None
 
 
-def _location(reading: Reading, sheet, row: int, label: str | None) -> int | None:
-    if not label:
-        return None
-    code = _label_code(label)
-    place = next((p for p in lookups.locations(code or label, limit=50) if p.code == code), None)
-    if place is None:
-        reading.error(
-            f"Location '{label}' isn't in the office location list.", sheet.title, f"D{row}"
-        )
-        return None
-    return place.id
-
-
 def _read_header(reading: Reading, book) -> None:
     L = reading.layout
     sheet = book[L.SIGN]
     data: dict = {}
+    selected_locations: dict = {}
     for name, _, kind in L.SIGN_FIELDS:
         if kind == "locked":
             continue
@@ -167,7 +155,10 @@ def _read_header(reading: Reading, book) -> None:
             if raw and data[name] is None:
                 reading.error("Pick Yes or No.", L.SIGN, f"D{row}")
         elif kind == "location":
-            data[name] = _location(reading, sheet, row, raw)
+            try:
+                selected_locations.update(location_choices.read_choice(raw, name, reading.cfg))
+            except ValueError as exc:
+                reading.error(str(exc), sheet.title, f"D{row}")
         else:
             data[name] = raw
     ra = book[L.RA]
@@ -182,9 +173,14 @@ def _read_header(reading: Reading, book) -> None:
     if raw and data["ra_completed"] is None:
         reading.error("Pick Yes or No.", L.RA, f"D{L.RA_COMPLETED_ROW}")
     reading.payload.update({k: v for k, v in data.items() if v is not None})
+    reading.payload.update(selected_locations)
+    for prefix in ("main", "alt"):
+        reading.payload[f"{prefix}_floor"] = data.get(f"{prefix}_floor")
 
 
 def _read_function(reading: Reading, book, index: int) -> dict | None:
+    from .reference import imported_frequency
+
     L, c = reading.layout, reading.cfg
     p1 = book[L.P1]
     row = L.P1_FIRST_ROW + index
@@ -211,6 +207,7 @@ def _read_function(reading: Reading, book, index: int) -> dict | None:
         sheet = book[sheet_name]
         for key, column in L.one_row_cols(fields).items():
             fn[key] = _clean(key, sheet.cell(L.ONE_ROW_FIRST + index, column).value)
+    fn["frequency"] = imported_frequency(fn.get("frequency"), c)
     return {k: v for k, v in fn.items() if v is not None}
 
 

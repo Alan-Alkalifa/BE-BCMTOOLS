@@ -8,7 +8,7 @@ check (services/bianca/completeness.py), made when it is submitted or uploaded.
 
 import math
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
 
@@ -73,6 +73,9 @@ class DependencyIn(Schema):
     down_sla: Medium | None = None
     down_outsourced: YesNo | None = None
     down_material: YesNo | None = None
+    # Asked when the capacity is lower or the MTD longer than the function's.
+    up_justification: Long | None = None
+    down_justification: Long | None = None
 
 
 class FunctionIn(Schema):
@@ -138,8 +141,10 @@ class AssessmentIn(Schema):
     signoff_users: dict[str, int | None] | None = None
     group_description: Long | None = None
     main_location_id: int | None = None
+    main_location_mode: Literal["work_from_home", "hyspace"] | None = None
     main_floor: Name | None = None
     alt_location_id: int | None = None
+    alt_location_mode: Literal["work_from_home", "hyspace"] | None = None
     alt_floor: Name | None = None
     recovery_strategy: Long | None = None
     # Picked from the user directory (/bianca/people); the user's name, NIK, phone and email
@@ -154,6 +159,7 @@ class AssessmentIn(Schema):
     bcm_alternate: Name | None = None
     bcm_alternate_nik: Medium | None = None
     bcm_alternate_phone: Medium | None = None
+    bcm_alternate_phone_2: Medium | None = None
     bcm_alternate_email: Medium | None = None
     ra_considers_bc: bool | None = None
     ra_tools: Long | None = None

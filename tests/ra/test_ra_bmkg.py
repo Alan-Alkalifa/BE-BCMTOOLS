@@ -10,7 +10,7 @@ import pytest
 
 from app.cli import ra_poll_bmkg
 from app.extensions import db
-from app.models import RaEarthquake
+from app.models import Permission, RaEarthquake, Role
 from app.services.ra import admin_config, bmkg
 from app.services.ra.crisis import QUAKE_HAZARD
 from tests.conftest import ALAN, RINA, sign_in
@@ -205,9 +205,10 @@ def test_bcm_is_emailed_once_about_a_recent_earthquake_near_a_place(ra, mails):
     assert len(mails) == 1
     email = mails[0]
     assert email["to"] == [ALAN["email"]]
-    assert email["subject"] == "Earthquake M5.6 near KCP Bogor Pajajaran: declare a disaster?"
+    assert email["subject"] == "Earthquake M5,6 near KCP Bogor Pajajaran: declare a disaster?"
     assert "KCP Bogor Pajajaran (branch), 0,7 km from the epicentre" in email["html"]
     assert "Griya CIMB Niaga 2 (building)" in email["html"]
+    assert "Within 225 km:" in email["html"]
     assert "Source: BMKG (Badan Meteorologi, Klimatologi, dan Geofisika)" in email["html"]
     assert "/locations/map?quake=" in email["html"]
     row = db.session.scalars(db.select(RaEarthquake).filter_by(magnitude=Decimal("5.6"))).one()
@@ -219,36 +220,35 @@ def test_bcm_is_emailed_once_about_a_recent_earthquake_near_a_place(ra, mails):
 
 
 def test_the_settings_change_what_is_kept_and_can_switch_it_off(ra, mails):
-    assert ra.get("/api/admin/ra-config/bmkg").json == {
+    assert ra.get("/api/admin/sites-config/bmkg").json == {
         "enabled": True,
         "min_magnitude": 5.0,
-        "alert_radius_km": 100,
         "polled_at": None,
         "poll_error": None,
         "stale": True,
     }
-    wrong = ra.put("/api/admin/ra-config/bmkg", json={"min_magnitude": 9.5})
+    wrong = ra.put("/api/admin/sites-config/bmkg", json={"min_magnitude": 9.5})
     assert wrong.json["details"] == {"min_magnitude": "Use a magnitude from 3.0 to 9.0."}
     saved = ra.put(
-        "/api/admin/ra-config/bmkg",
-        json={"enabled": True, "min_magnitude": 6.0, "alert_radius_km": 50},
+        "/api/admin/sites-config/bmkg",
+        json={"enabled": True, "min_magnitude": 6.0},
     )
     assert saved.status_code == 200, saved.json
-    assert (saved.json["min_magnitude"], saved.json["alert_radius_km"]) == (6.0, 50)
+    assert saved.json["min_magnitude"] == 6.0
     data = feeds(near=stamp(1), felt_small=stamp(2), far=stamp(3), small=stamp(4))
     bmkg.poll(feeder(data))
     # From 6.0: the M6.1 and the felt ones (the M5.6 was felt too).
     magnitudes = {str(m) for m in db.session.scalars(db.select(RaEarthquake.magnitude))}
     assert magnitudes == {"6.1", "5.6", "3.4"}
 
-    ra.put("/api/admin/ra-config/bmkg", json={"enabled": False, "min_magnitude": 5.0})
+    ra.put("/api/admin/sites-config/bmkg", json={"enabled": False, "min_magnitude": 5.0})
     off = bmkg.poll(feeder(data, broken="autogempa"))
     assert off.read == 0 and off.errors == [
-        "Earthquakes from BMKG are switched off (RA configuration)."
+        "Earthquakes from BMKG are switched off (Sites configuration)."
     ]
 
     sign_in(ra, RINA, roles=("bcm_user",))
-    assert ra.put("/api/admin/ra-config/bmkg", json={"enabled": True}).status_code == 403
+    assert ra.put("/api/admin/sites-config/bmkg", json={"enabled": True}).status_code == 403
 
 
 def test_the_building_map_lists_recent_earthquakes_with_the_places_near(ra, mails):
@@ -258,11 +258,8 @@ def test_the_building_map_lists_recent_earthquakes_with_the_places_near(ra, mail
     listed = ra.get(QUAKES).json
     assert listed["source"] == "BMKG (Badan Meteorologi, Klimatologi, dan Geofisika)"
     assert listed["source_url"] == "https://data.bmkg.go.id/gempabumi/"
-    assert (listed["stale"], listed["min_magnitude"], listed["alert_radius_km"]) == (
-        False,
-        5.0,
-        100,
-    )
+    assert (listed["stale"], listed["min_magnitude"]) == (False, 5.0)
+    assert "alert_radius_km" not in listed
     assert (listed["hazard_code"], listed["can_declare"]) == ("H03", True)
     # The last 7 days, newest first: the far M6.1 ten days ago isn't listed.
     assert [item["magnitude"] for item in listed["items"]] == [5.6, 3.4]
@@ -273,6 +270,8 @@ def test_the_building_map_lists_recent_earthquakes_with_the_places_near(ra, mail
         "Griya CIMB Niaga 2",
     ]
     assert near["nearby"][0]["distance_m"] < 1000
+    # Each earthquake's radius follows its magnitude.
+    assert [item["alert_radius_km"] for item in listed["items"]] == [224.7, 25.4]
     assert near["incidents"] == []
     assert [item["magnitude"] for item in ra.get(f"{QUAKES}?days=30").json["items"]] == [
         5.6,
@@ -324,3 +323,39 @@ def test_poll_bmkg_reads_saved_feeds_from_a_folder(ra, mails, app, tmp_path):
     assert "Read 7 records: 3 earthquakes kept (3 new), 1 skipped, 0 emails to BCM." in (
         result.output
     )
+
+
+def test_sites_configuration_has_its_own_permissions(ra):
+    """sites.config.view reads Sites configuration, sites.config.manage changes it. RA
+    configuration's permissions don't open it."""
+
+    def role(code: str, *permissions: str) -> None:
+        held = list(
+            db.session.scalars(db.select(Permission).where(Permission.code.in_(permissions)))
+        )
+        db.session.add(Role(code=code, name=code, description=code, permissions=held))
+        db.session.commit()
+
+    role("ra_config_only", "ra.config.view", "ra.config.manage")
+    sign_in(ra, RINA, roles=("ra_config_only",))
+    assert ra.get("/api/admin/sites-config/bmkg").status_code == 403
+    assert ra.get("/api/admin/ra-config/settings").status_code == 200
+    assert ra.get("/api/ra/hazard-types").json.get("can_edit") in (False, None)
+
+    sign_in(ra, RINA, roles=("bcm_management",))
+    assert ra.get("/api/admin/sites-config/bmkg").status_code == 200
+    assert ra.get("/api/admin/sites-config/weather").status_code == 200
+    assert ra.put("/api/admin/sites-config/bmkg", json={"enabled": False}).status_code == 403
+
+    sign_in(ra, ALAN, roles=("bcm_admin",))
+    assert ra.put("/api/admin/sites-config/bmkg", json={"enabled": False}).status_code == 200
+    assert ra.get("/api/ra/hazard-types").json["can_edit"] is True
+
+
+@pytest.mark.parametrize(
+    ("magnitude", "km"),
+    [(3.0, 17.1), (4.0, 46.1), (5.0, 124.0), (6.0, 333.8), (7.0, 898.5), (Decimal("5.6"), 224.7)],
+)
+def test_the_alert_radius_follows_the_magnitude(magnitude, km):
+    """e^(M / 1.01 - 0.13) km, one decimal."""
+    assert bmkg.alert_radius_km(magnitude) == km

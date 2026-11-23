@@ -65,17 +65,19 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "bianca",
         "Use the BCM approval board: nudge, reassign a step, approve on behalf",
     ),
-    "location.access": (
-        "location",
+    "sites.access": (
+        "sites",
         "See the Sites menu: the building pages, the building map, the guidebook, disasters and"
         " incidents (read only; adding and editing need RA edit rights)",
     ),
-    "location.master": (
-        "location",
-        "See Master data > Master building: every building and branch (adding and editing"
+    "sites.master": (
+        "sites",
+        "See Master data > Building: every building and branch (adding and editing"
         " need RA edit rights)",
     ),
     "masterdata.organization.manage": ("masterdata", "Add units to the organization structure"),
+    "masterdata.bcm_roles.view": ("masterdata", "View operational BCM role assignments"),
+    "masterdata.bcm_roles.manage": ("masterdata", "Manage operational BCM role assignments"),
     "masterdata.access": (
         "masterdata",
         "See Administration > Master data, the page that lists the masters (each master keeps"
@@ -118,15 +120,29 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "RA Branch: see every RA in Monitoring and work on any branch's annual review (without"
         " it, Monitoring shows the RAs you take part in and your access scope)",
     ),
-    "ra.disaster.declare": ("location", "Declare disasters"),
-    "ra.disaster.update": ("location", "Update, close and reopen disasters"),
-    "ra.incident.declare": ("location", "Declare incidents"),
-    "ra.incident.update": ("location", "Update, close and reopen incidents"),
-    "ra.location.approve": (
-        "location",
+    "sites.disaster.declare": ("sites", "Declare disasters"),
+    "sites.disaster.update": ("sites", "Update, close and reopen disasters"),
+    "sites.incident.declare": ("sites", "Declare incidents"),
+    "sites.incident.update": ("sites", "Update, close and reopen incidents"),
+    "sites.approve": (
+        "sites",
         "Approve or reject new buildings, building deactivations and declared disasters and"
         " incidents"
         " requested by someone else",
+    ),
+    "sites.config.view": (
+        "sites",
+        "Read the Sites configuration: disaster or incident per hazard, earthquakes, past"
+        " disasters",
+    ),
+    "sites.config.manage": (
+        "sites",
+        "Change the Sites configuration: disaster or incident per hazard, earthquakes, past"
+        " disasters",
+    ),
+    "ra.migrate": (
+        "ra",
+        "Bring signed RA and RA Branch workbooks into BCM Tools (Administration > RA migration)",
     ),
     "ra.config.view": (
         "ra",
@@ -151,13 +167,13 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
 ADMINISTRATOR = "administrator"
 # RA permissions of the default roles (the Administrator holds every permission). The
 # migration that adds RA to an existing database grants the same. Every default role also sees
-# the Sites menu (location.access).
+# the Sites menu (sites.access).
 # RA (head office) and RA Branch are granted separately (ra.* and ra_branch.*); these roles
 # hold both sides.
 RA_GRANTS: dict[str, tuple[str, ...]] = {
     "bcm_admin": (
-        "location.access",
-        "location.master",
+        "sites.access",
+        "sites.master",
         "ra.access",
         "ra.edit",
         "ra.manage",
@@ -166,54 +182,58 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
         "ra_branch.manage",
         "ra.monitor",
         "ra_branch.monitor",
-        "ra.disaster.declare",
-        "ra.disaster.update",
-        "ra.incident.declare",
-        "ra.incident.update",
-        "ra.location.approve",
+        "sites.disaster.declare",
+        "sites.disaster.update",
+        "sites.incident.declare",
+        "sites.incident.update",
+        "sites.approve",
+        "sites.config.view",
+        "sites.config.manage",
         "ra.config.view",
         "ra.config.manage",
         "ra.config.publish",
+        "ra.migrate",
     ),
     "bcm_management": (
-        "location.access",
+        "sites.access",
         "ra.access",
         "ra_branch.access",
         "ra.monitor",
         "ra_branch.monitor",
-        "ra.disaster.declare",
-        "ra.disaster.update",
-        "ra.incident.declare",
-        "ra.incident.update",
-        "ra.location.approve",
+        "sites.disaster.declare",
+        "sites.disaster.update",
+        "sites.incident.declare",
+        "sites.incident.update",
+        "sites.approve",
+        "sites.config.view",
         "ra.config.view",
     ),
     # Users who work on RAs may declare disasters and incidents (someone else approves them);
     # updating and closing them is BCM's.
     "bcm_user": (
-        "location.access",
+        "sites.access",
         "ra.access",
         "ra.edit",
         "ra_branch.access",
         "ra_branch.edit",
-        "ra.disaster.declare",
-        "ra.incident.declare",
+        "sites.disaster.declare",
+        "sites.incident.declare",
     ),
-    "viewer": ("location.access", "ra.access", "ra_branch.access"),
+    "viewer": ("sites.access", "ra.access", "ra_branch.access"),
     # One side only.
     "ra_hq_user": (
-        "location.access",
+        "sites.access",
         "ra.access",
         "ra.edit",
-        "ra.disaster.declare",
-        "ra.incident.declare",
+        "sites.disaster.declare",
+        "sites.incident.declare",
     ),
     "ra_branch_user": (
-        "location.access",
+        "sites.access",
         "ra_branch.access",
         "ra_branch.edit",
-        "ra.disaster.declare",
-        "ra.incident.declare",
+        "sites.disaster.declare",
+        "sites.incident.declare",
     ),
 }
 
@@ -239,7 +259,7 @@ BIANCA_GRANTS: dict[str, tuple[str, ...]] = {
 }
 
 # Master data (Administration > Master data). The migration that adds it gives
-# masterdata.access to every role holding location.master or bianca.config.view.
+# masterdata.access to every role holding sites.master or bianca.config.view.
 MASTERDATA_GRANTS: dict[str, tuple[str, ...]] = {
     "bcm_admin": ("masterdata.access",),
 }
@@ -415,9 +435,9 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "ra_branch.access",
     ),
     # Sites: the building map, shared by RA and RA Branch, and the crises by their hazard's type
-    # (Administration > RA configuration > Disaster or incident): Disaster and Incident, each
+    # (Administration > Sites configuration > Disaster or incident): Disaster and Incident, each
     # with Monitoring, Manage, Approval and the Guidebook of its hazards. Its own permission
-    # (location.access) opens them, whoever holds it. A building's page opens from its RA and
+    # (sites.access) opens them, whoever holds it. A building's page opens from its RA and
     # from Administration > Master building.
     ("locations", "Sites", "i-lucide-map-pinned", None, None, 50, None),
     (
@@ -427,7 +447,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/locations/map",
         "locations",
         20,
-        "location.access",
+        "sites.access",
     ),
     ("disaster", "Disaster", "i-lucide-siren", None, "locations", 50, None),
     (
@@ -437,7 +457,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/disasters/monitoring",
         "disaster",
         10,
-        "location.access",
+        "sites.access",
     ),
     (
         "disaster.manage",
@@ -446,7 +466,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/disasters",
         "disaster",
         20,
-        "location.access",
+        "sites.access",
     ),
     (
         "disaster.approval",
@@ -455,7 +475,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/disasters/approval",
         "disaster",
         30,
-        "location.access",
+        "sites.access",
     ),
     (
         "disaster.guidebook",
@@ -464,7 +484,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/disasters/guidebook",
         "disaster",
         40,
-        "location.access",
+        "sites.access",
     ),
     ("incident", "Incident", "i-lucide-triangle-alert", None, "locations", 60, None),
     (
@@ -474,7 +494,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/incidents/monitoring",
         "incident",
         10,
-        "location.access",
+        "sites.access",
     ),
     (
         "incident.manage",
@@ -483,7 +503,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/incidents",
         "incident",
         20,
-        "location.access",
+        "sites.access",
     ),
     (
         "incident.approval",
@@ -492,7 +512,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/incidents/approval",
         "incident",
         30,
-        "location.access",
+        "sites.access",
     ),
     (
         "incident.guidebook",
@@ -501,7 +521,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/incidents/guidebook",
         "incident",
         40,
-        "location.access",
+        "sites.access",
     ),
     # What waits for someone, across every module (services/tasks.py): everyone's own tasks,
     # and for BCM everything waiting, stuck or overdue. Shown with SCCA, RA or RA Branch access
@@ -565,6 +585,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "masterdata.access",
     ),
     (
+        "masterdata.bcm_roles",
+        "Mapping BCM Roles",
+        "i-lucide-users",
+        "/masterdata/bcm-roles",
+        "admin.masterdata",
+        25,
+        "masterdata.bcm_roles.view",
+    ),
+    (
         "masterdata.structure",
         "Organization structure",
         "i-lucide-network",
@@ -580,7 +609,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/masterdata/masterbuilding",
         "admin.masterdata",
         30,
-        "location.master",
+        "sites.master",
     ),
     (
         "masterdata.apps",
@@ -658,7 +687,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "masterdata.capacity",
         "Planned capacity",
         "i-lucide-chart-pie",
-        "/admin/bianca-config?tab=lists&list=percentages",
+        "/admin/bianca-config?tab=lists&list=capacity",
         "admin.masterdata",
         120,
         "bianca.config.view",
@@ -698,6 +727,26 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "admin",
         48,
         "ra.config.view",
+    ),
+    (
+        "admin.ra_migration",
+        "RA migration",
+        "i-lucide-file-up",
+        "/admin/ra-migration",
+        "admin",
+        48,
+        "ra.migrate",
+    ),
+    # Disaster or incident per hazard, the earthquakes and the past disasters (DIBI, WHO,
+    # OpenAQ, BMKG weather warnings): live settings of the Sites menu, not versioned.
+    (
+        "admin.sites_config",
+        "Sites configuration",
+        "i-lucide-map-pinned",
+        "/admin/sites-config",
+        "admin",
+        49,
+        "sites.config.view",
     ),
 )
 
@@ -769,19 +818,20 @@ class MenuNode:
 
 # Menus that are gone. `sync` deletes them, so an older build that shares the database and adds
 # them back (its own DEFAULT_MENUS) doesn't keep them: Location > Disasters (d1f6b3a8e5c2) and
-# Location > Buildings, now Administration > Master building (e4b8d2f6a1c3), and Sites >
-# Guidebook, now one in Disaster and one in Incident (d9b2f5a7c3e1).
-RETIRED_MENUS = ("locations.crises", "locations.register", "locations.guidebook")
+# Location > Buildings (e4b8d2f6a1c3), Sites > Guidebook (d9b2f5a7c3e1), and
+# Administration > Master building (e7d1b4f9a6c2), now under Master data.
+RETIRED_MENUS = ("locations.crises", "locations.register", "locations.guidebook", "admin.buildings")
 # Groups that sit under another group (code -> parent). `sync` moves them back there when they
 # are found at the top level (e.g. added by an older build); a move inside the group is kept.
 NESTED_MENUS = {"disaster": "locations", "incident": "locations"}
 
 # Under these top-level groups a menu's permission also opens with the ones listed. (The
-# Sites menus have their own permission, location.access.)
+# Sites menus have their own permission, sites.access.)
 SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
     # Task Management spans every module: any module's access opens it.
     "admin": {
         "masterdata.access": ("masterdata.organization.manage",),
+        "masterdata.bcm_roles.view": ("masterdata.bcm_roles.manage",),
         "scca.application.view": ("scca.application.manage",),
     },
     "tasks": {"scca.access": ("ra.access", "ra_branch.access")},

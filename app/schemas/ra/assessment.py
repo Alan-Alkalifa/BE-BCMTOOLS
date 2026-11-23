@@ -33,6 +33,9 @@ class RatingIn(Schema):
     residual_reputation: Rating = None
     residual_infrastructure: Rating = None
     action_plan: HazardText | None = None
+    # The years the hazard's past occurrences were reviewed over, both included.
+    review_from_year: Annotated[int, Field(ge=1900, le=2100)] | None = None
+    review_to_year: Annotated[int, Field(ge=1900, le=2100)] | None = None
 
 
 class RatingsIn(Schema):

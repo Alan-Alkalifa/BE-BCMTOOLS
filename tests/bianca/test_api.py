@@ -53,6 +53,7 @@ GROUP_B = {"directorate": "Dir B", "sub_directorate": "Sub B", "org_group": "Gro
 
 def test_the_organisation_is_picked_from_the_list(client_a):
     make_user(RINA, **GROUP_B)
+    sign_in(client_a, ALAN, roles=("bcm_admin",))  # only a BCM Admin picks another Group
     response = client_a.post("/api/bianca/assessments", json=GROUP_B)
     assert response.status_code == 201
     assert response.json["org_group"] == "Group B"

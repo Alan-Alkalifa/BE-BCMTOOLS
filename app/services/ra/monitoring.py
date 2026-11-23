@@ -1,6 +1,6 @@
 """RA Monitoring and the Approval lists, for RA (head office) and RA Branch alike.
 
-Monitoring works per location: its latest **approved** RA (the one in force), when that RA is
+Monitoring works per location: its latest **approved** RA (the current one), when that RA is
 due for renewal, and the RA being worked on now (a draft or one in sign-off). Approval works
 per assessment in sign-off: whose step it is and how long it has waited (working days, WIB).
 
@@ -69,11 +69,11 @@ class Filters:
     kind: str
     q: str | None = None
     region: str | None = None
-    level: str | None = None  # highest residual of the RA in force, or "none" (not rated)
+    level: str | None = None  # highest residual of the current RA, or "none" (not rated)
     state: str | None = None  # approved | draft | in_signoff | none (never approved)
     date_from: date | None = None  # assessment date on or after
     date_to: date | None = None  # assessment date on or before
-    reason: str | None = None  # of the RA in force or the one being worked on
+    reason: str | None = None  # of the current RA or the one being worked on
     ids: tuple[int, ...] | None = None  # only these buildings (the List tab's ticked rows)
     # The location's organization (the HR fields of the user master), as SCCA's org filters.
     directorate: str | None = None
@@ -218,7 +218,7 @@ def _matches(row: LocationRow, filters: Filters) -> bool:
 
 
 def location_rows(filters: Filters, today: date | None = None) -> list[LocationRow]:
-    """Every active location of the kind with its RA in force and the RA being worked on."""
+    """Every active location of the kind with its current RA and the RA being worked on."""
     today = today or local_today()
     query = db.select(RaLocation).where(
         RaLocation.kind == filters.kind,
@@ -333,7 +333,7 @@ def _approved_per_month(location_ids: list[int], today: date) -> list[dict]:
 
 
 def renewals(filters: Filters, today: date | None = None) -> tuple[list[LocationRow], dict]:
-    """Locations whose RA in force is overdue or due within 90 days, soonest first."""
+    """Locations whose current RA is overdue or due within 90 days, soonest first."""
     today = today or local_today()
     rows = [
         row

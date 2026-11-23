@@ -25,6 +25,7 @@ from __future__ import annotations
 import io
 import re
 import zipfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import cache
 from typing import NamedTuple, Protocol
@@ -34,7 +35,7 @@ from lxml import etree
 from ...models.bianca import constants as c
 from ..reports.xlsx_editor import NS, XlsxPackage
 from ..reports.xlsx_template import _add_sheets, _drop_calc_chain, _full_calc_on_load, _serialise
-from . import config, lookups, template_compact
+from . import config, location_choices, lookups, template_compact
 from . import layout as L
 from .reference import workbook_guidance
 
@@ -95,9 +96,13 @@ def fits_workbook(cfg: config.Configuration) -> bool:
     )
 
 
-def build_template(org: Org, cfg: config.Configuration | None = None) -> bytes:
+def build_template(
+    org: Org,
+    cfg: config.Configuration | None = None,
+    fill: Callable[[XlsxPackage], None] | None = None,
+) -> bytes:
     """The workbook for `org`, with the lists of `cfg` (the active BIA configuration when
-    left out)."""
+    left out). `fill` writes a BIA into it (export.py); without it, the template is blank."""
     cfg = cfg or config.load()
     if not fits_workbook(cfg):
         return template_compact.build_template(org, cfg)  # type: ignore[arg-type]
@@ -105,8 +110,11 @@ def build_template(org: Org, cfg: config.Configuration | None = None) -> bytes:
     ends = _lists(package, cfg)
     _resize_lists(package, ends)
     _impact_rules(package, cfg, ends["MST_MTD Time!C"])
+    _fix_function_25_projection(package)
     _sign(package, org, cfg)
     package.sheet(L.RA).set(L.RA_COMPLETED_CELL, None)  # the sample answered "Yes"
+    if fill is not None:
+        fill(package)
     package.set_properties(title=f"BIA {org.org_group or ''}".strip(), author="BIANCA - BCM Tools")
     return _finish(package.to_bytes(), org, cfg)
 
@@ -134,7 +142,7 @@ def _write_column(package: XlsxPackage, sheet: str, first: int, columns: dict[st
 
 
 def _lists(package: XlsxPackage, cfg: config.Configuration) -> dict[str, int]:
-    places = lookups.locations(limit=5000)
+    places = location_choices.office_rows(lookups.locations(limit=5000), cfg)
     apps = lookups.applications(limit=5000)
     categories = cfg.BF_CATEGORY_BY_MTD
     groups = ["NA", *lookups.org_options_groups()]
@@ -145,8 +153,8 @@ def _lists(package: XlsxPackage, cfg: config.Configuration) -> dict[str, int]:
             L.OFFICES_FIRST_ROW,
             {
                 "B": list(range(1, len(places) + 1)),
-                "C": [lookups.location_dict(row)["label"] for row in places],
-                "D": [row.address for row in places],
+                "C": [label for label, _ in places],
+                "D": [address for _, address in places],
                 "E": [],
                 "F": [],
             },
@@ -210,6 +218,15 @@ def _impact_rules(package: XlsxPackage, cfg: config.Configuration, last_mtd: int
         if threshold is not None:
             for formula in block.iter(f"{M}formula"):
                 formula.text = str(threshold)
+
+
+def _fix_function_25_projection(package: XlsxPackage) -> None:
+    # Raw Ver2.4 checks function 26 for emptiness but displays function 25 in these cells.
+    for sheet, ref in ((L.P3, "E34"), (L.P4, "C32"), ("Appendix", "F31")):
+        cell = package.sheet(sheet).cell(ref)
+        formula = cell.find(f"{M}f") if cell is not None else None
+        if formula is not None and formula.text and "BF_Criticality_25" in formula.text:
+            formula.text = formula.text.replace("BF_Criticality_26", "BF_Criticality_25")
 
 
 def _resize_lists(package: XlsxPackage, ends: dict[str, int]) -> None:

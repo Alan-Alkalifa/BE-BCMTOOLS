@@ -149,16 +149,14 @@ def _access() -> None:
                 ),
                 {"c": code, "d": description},
             )
-    # Who saw Master building sees Master data.
-    building = _permission_id(conn, "location.master")
-    holders = (
-        conn.execute(
-            sa.text("SELECT role_id FROM role_permissions WHERE permission_id = :p"),
-            {"p": building},
-        ).scalars().all()
-        if building
-        else []
-    )  # fmt: skip
+    # The parallel Sites migration may already have renamed the building permission.
+    holders = conn.execute(
+        sa.text(
+            "SELECT DISTINCT rp.role_id FROM role_permissions rp"
+            " JOIN permissions p ON p.id = rp.permission_id"
+            " WHERE p.code IN ('location.master', 'sites.master')"
+        )
+    ).scalars().all()
     _grant(conn, holders, _permission_id(conn, "masterdata.access"))
     bcm_admin = conn.execute(sa.text("SELECT id FROM roles WHERE code = 'bcm_admin'")).scalars()
     _grant(conn, list(bcm_admin), _permission_id(conn, "master.mtd.manage"))

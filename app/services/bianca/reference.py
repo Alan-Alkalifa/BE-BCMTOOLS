@@ -6,19 +6,28 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 from ...models.bianca import constants as c
+from .location_choices import DEFAULT_LABELS
 
 
 def supplementary_payload(payload: dict) -> dict:
     result = deepcopy(payload)
+    result.setdefault("office_location_labels", DEFAULT_LABELS.copy())
+    result.setdefault("mtd_options", None)
+    result.setdefault("suggested_mtd_by_period", {})
+    result.setdefault("suggested_mtd_fallback", None)
+    result.setdefault("review_period_months", 12)
     defaults = {
         "Business Critical": ["Dedicated BCP Site", "Split Operations for BAU Activities"],
         "Important": ["Reciprocal BCP Site"],
         "Others": ["Work from Home/ Place with Internet/ Office Network Connection"],
     }
-    result.setdefault("alternate_site_by_category", {
-        category: [s for s in choices if s in result.get("alt_site_strategies", [])]
-        for category, choices in defaults.items()
-    })
+    result.setdefault(
+        "alternate_site_by_category",
+        {
+            category: [s for s in choices if s in result.get("alt_site_strategies", [])]
+            for category, choices in defaults.items()
+        },
+    )
     capacities = result.get("upstream_capacity", [])
     for key in ("generic_values", "downstream_capacity", "expected_support_capacity"):
         result.setdefault(key, list(capacities))
@@ -122,6 +131,15 @@ def reference_list_items(payload: dict) -> dict:
     }
 
 
+def imported_frequency(value, cfg):
+    """Keep historical choices; accept the workbook's alternate spelling if needed."""
+    if value not in cfg.FREQUENCIES and value in {"Quartly", "Quarterly"}:
+        alias = "Quarterly" if value == "Quartly" else "Quartly"
+        if alias in cfg.FREQUENCIES:
+            return alias
+    return value
+
+
 REFERENCE_GUIDES = {
     **json.loads(Path(__file__).with_name("field_notes.json").read_text(encoding="utf-8")),
     "expected_mtd": "Select an Expected MTD equal to or shorter than the Suggested MTD, "
@@ -143,8 +161,8 @@ REFERENCE_GUIDES = {
     "Risk Assessment has not been completed for the location, the Head of Sub Directorate "
     "coordinates its completion or consults BCM.",
     "critical_timings": "Identify the critical function, frequency, critical timing/deadline "
-    "and activities to perform. Workbook frequency spellings, including Quartly and Quarterly, "
-    "are retained as separate values.",
+    "and activities to perform. The workbook contains both Quartly and Quarterly. Import accepts "
+    "the alternate spelling when only one of the two is configured.",
 }
 
 ATTESTATION = "\n\n".join(
@@ -182,13 +200,26 @@ ATTESTATION = "\n\n".join(
 
 def workbook_guidance(cfg) -> list[list]:
     """The saved version's guidance, including the impact matrices shown on the web."""
-    rows = [["BIA configuration", cfg.code],
-            ["Financial loss alert (IDR)", cfg.LOSS_ALERT_IDR],
-            ["Impact score alert", cfg.SCORE_ALERT]]
+    rows = [
+        ["BIA configuration", cfg.code],
+        ["Financial loss alert (IDR)", cfg.LOSS_ALERT_IDR],
+        ["Impact score alert", cfg.SCORE_ALERT],
+    ]
     rows.extend([key.replace("_", " ").capitalize(), value] for key, value in cfg.GUIDES.items())
-    rows.extend([category + " alternate sites", ", ".join(strategies)]
-                for category, strategies in cfg.ALTERNATE_SITE_BY_CATEGORY.items())
+    rows.extend(
+        [category + " alternate sites", ", ".join(strategies)]
+        for category, strategies in cfg.ALTERNATE_SITE_BY_CATEGORY.items()
+    )
     rows.extend([band["label"], band["description"]] for band in cfg.FINANCIAL_BANDS)
+    labels = cfg.OFFICE_LOCATION_LABELS
+    rows.append(["Office location types", f"{labels['work_from_home']}: no address or floor. "
+                 f"{labels['hyspace']}: select a site if known; floor is optional."])
+    rows.extend(
+        [f"Suggested MTD — {period}", value]
+        for period, value in getattr(cfg, "SUGGESTED_MTD_BY_PERIOD", {}).items()
+    )
+    if fallback := getattr(cfg, "SUGGESTED_MTD_FALLBACK", None):
+        rows.append(["Suggested MTD fallback", fallback])
     for impact in cfg.IMPACT_MATRIX:
         rows.append([f"Regulatory impact {impact['score']}", impact["regulatory"]])
         rows.append([f"Customer impact {impact['score']}", impact["customer"]])
