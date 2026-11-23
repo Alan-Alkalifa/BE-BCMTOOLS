@@ -881,6 +881,8 @@ def _rollup_rows(rows: list[dict], bottlenecks_by_gid: dict[int, list[dict]]) ->
 
     categories: list[str | None] = []
     critical_count = 0
+    important_count = 0
+    others_count = 0
     best_mtd: tuple[float, str] | None = None
     fallback_mtd: str | None = None
     longest_wait: int | None = None
@@ -935,6 +937,10 @@ def _rollup_rows(rows: list[dict], bottlenecks_by_gid: dict[int, list[dict]]) ->
                 categories.append(cat)
                 if cat == "Business Critical":
                     critical_count += 1
+                elif cat == "Important":
+                    important_count += 1
+                else:
+                    others_count += 1
             mtd = rec.get("shortest_mtd")
             if mtd:
                 if fallback_mtd is None:
@@ -999,6 +1005,11 @@ def _rollup_rows(rows: list[dict], bottlenecks_by_gid: dict[int, list[dict]]) ->
         "severity": severity,
         "highest_category": calc.highest_category(categories),
         "critical_count": critical_count,
+        "category_counts": {
+            "critical": critical_count,
+            "important": important_count,
+            "others": others_count,
+        },
         "shortest_mtd": best_mtd[1] if best_mtd else fallback_mtd,
     }
 
