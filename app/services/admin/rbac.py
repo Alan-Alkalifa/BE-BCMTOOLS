@@ -78,6 +78,15 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "masterdata.organization.manage": ("masterdata", "Add units to the organization structure"),
     "masterdata.bcm_roles.view": ("masterdata", "View operational BCM role assignments"),
     "masterdata.bcm_roles.manage": ("masterdata", "Manage operational BCM role assignments"),
+    "masterdata.mtd.view": (
+        "masterdata",
+        "Read Master data > Master MTD, the MTD choices of the BIA",
+    ),
+    "masterdata.mtd.manage": (
+        "masterdata",
+        "Add and change the MTD choices of the BIA in Master data > Master MTD (used from the"
+        " next BIA configuration version)",
+    ),
     "masterdata.access": (
         "masterdata",
         "See Administration > Master data, the page that lists the masters (each master keeps"
@@ -603,6 +612,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "sites.master",
     ),
     (
+        "masterdata.mtd",
+        "Master MTD",
+        "i-lucide-timer",
+        "/masterdata/mtd",
+        "admin.masterdata",
+        35,
+        "masterdata.mtd.view",
+    ),
+    (
         "admin.applications",
         "Applications",
         "i-lucide-app-window",
@@ -730,9 +748,10 @@ class MenuNode:
 # them back (its own DEFAULT_MENUS) doesn't keep them: Location > Disasters (d1f6b3a8e5c2) and
 # Location > Buildings (e4b8d2f6a1c3), Sites > Guidebook (d9b2f5a7c3e1),
 # Administration > Master building (e7d1b4f9a6c2), now under Master data, and the Master data
-# entries other than Organization structure, Mapping BCM Roles and Building: the Overview page
-# and the shortcuts to Applications and the BIA configuration (each has its own menu under
-# Administration).
+# entries other than Organization structure, Mapping BCM Roles, Master building and Master MTD:
+# the Overview page and the shortcuts to Applications and the BIA configuration (each has its
+# own menu under Administration). Master MTD (masterdata.mtd) is a master of its own, not one
+# of those shortcuts.
 RETIRED_MENUS = (
     "locations.crises",
     "locations.register",
@@ -760,6 +779,7 @@ SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
     "admin": {
         "masterdata.access": ("masterdata.organization.manage",),
         "masterdata.bcm_roles.view": ("masterdata.bcm_roles.manage",),
+        "masterdata.mtd.view": ("masterdata.mtd.manage",),
         "scca.application.view": ("scca.application.manage",),
     },
     "tasks": {"scca.access": ("ra.access", "ra_branch.access")},
