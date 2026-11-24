@@ -4,14 +4,14 @@ masters the form picks from (application systems and office locations, from the 
 from io import BytesIO
 
 from flask import abort, jsonify, request, send_file
-from werkzeug.exceptions import Conflict
+from werkzeug.exceptions import Conflict, HTTPException
 
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BiancaAssessment, BiancaSignoff
+from ...models import BiancaAssessment, BiancaAttachment, BiancaSignoff
 from ...models.bianca import constants as c
-from ...schemas.bianca.assessment import AssessmentIn, DecisionIn
+from ...schemas.bianca.assessment import AssessmentIn, BulkNudgeIn, DecisionIn, ReassignIn
 from ...services.bianca import (
     activity,
     approval,
@@ -365,6 +365,122 @@ def bianca_approvals_history():
         request.args.get("q", "").strip() or None,
     )
     return _paged(rows)
+
+
+def _board_sort(rows: list[dict]) -> list[dict]:
+    sort = request.args.get("sort")
+    if not sort:
+        return rows
+    direction = request.args.get("dir") or request.args.get("direction") or "asc"
+    reverse = direction.lower() == "desc"
+    if sort in ("working_days_waiting", "reminders_sent"):
+        return sorted(rows, key=lambda r: (r.get(sort) or 0, r["id"]), reverse=reverse)
+    if sort == "level":
+        order = {"ok": 0, "reminder": 1, "escalated": 2}
+        return sorted(rows, key=lambda r: (order.get(r.get("level"), 0), r["id"]), reverse=reverse)
+    if sort in ("waiting_since", "escalated_at"):
+        with_val = [r for r in rows if r.get(sort)]
+        without_val = [r for r in rows if not r.get(sort)]
+        with_val.sort(key=lambda r: (r[sort], r["id"]), reverse=reverse)
+        return with_val + without_val
+    if sort in ("org_group", "ref_no", "step_title", "approver", "highest_category"):
+        return sorted(rows, key=lambda r: ((r.get(sort) or "").lower(), r["id"]), reverse=reverse)
+    return rows
+
+
+@api_bp.get("/bianca/approvals/board")
+@require_permission("bianca.approval.manage")
+def bianca_approvals_board():
+    level = request.args.get("level")
+    rows = approval.board(
+        current_user(),
+        step=request.args.get("step") or None,
+        approver_id=request.args.get("approver_id", type=int),
+        level=level if level in approval.WAIT_LEVELS else None,
+        category=request.args.get("category") or None,
+        q=request.args.get("q", "").strip() or None,
+    )
+    return _paged(_board_sort(rows))
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/nudge")
+@require_permission("bianca.approval.manage")
+def bianca_nudge_assessment(bia_id: int):
+    bia = db.get_or_404(BiancaAssessment, bia_id)
+    bia, email_sent = approval.nudge(bia, current_user())
+    db.session.commit()
+    return jsonify({**_detail(bia), "email_sent": email_sent})
+
+
+@api_bp.post("/bianca/approvals/nudge")
+@require_permission("bianca.approval.manage")
+def bianca_bulk_nudge():
+    """BCM board > Send reminder (n): same rules as one reminder."""
+    data = BulkNudgeIn.model_validate(request.get_json(silent=True) or {})
+    sent, skipped, failed = [], [], []
+    actor = current_user()
+    for bia_id in dict.fromkeys(data.assessment_ids):
+        bia = db.session.get(BiancaAssessment, bia_id)
+        if bia is None:
+            skipped.append({"id": bia_id, "reason": "Not found."})
+            continue
+        item = {"id": bia.id, "ref_no": bia.ref_no}
+        try:
+            _, email_sent = approval.nudge(bia, actor)
+            db.session.commit()
+        except HTTPException as error:
+            db.session.rollback()
+            skipped.append({**item, "reason": error.description})
+            continue
+        (sent if email_sent else failed).append(item)
+    return jsonify(sent=sent, skipped=skipped, failed=failed)
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/reassign")
+@require_permission("bianca.approval.manage")
+def bianca_reassign_assessment(bia_id: int):
+    bia = db.get_or_404(BiancaAssessment, bia_id)
+    data = ReassignIn.model_validate(request.get_json(silent=True) or {})
+    bia, email_sent = approval.reassign(bia, current_user(), data.user_id, data.reason)
+    db.session.commit()
+    return jsonify({**_detail(bia), "email_sent": email_sent})
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/approve-on-behalf")
+@require_permission("bianca.approval.manage")
+def bianca_approve_on_behalf(bia_id: int):
+    bia = db.get_or_404(BiancaAssessment, bia_id)
+    upload = request.files.get("file")
+    data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
+    if len(data) > attachments.MAX_BYTES:
+        raise ValidationFailed({"file": "Use a file of 10 MB or less."})
+    bia, email_sent = approval.approve_on_behalf(
+        bia,
+        current_user(),
+        request.form.get("reason"),
+        upload.filename if upload else "",
+        data,
+    )
+    db.session.commit()
+    return jsonify({**_detail(bia), "email_sent": email_sent})
+
+
+@api_bp.get("/bianca/assessments/<int:bia_id>/attachments/<int:attachment_id>")
+@require_permission("bianca.access")
+def bianca_attachment(bia_id: int, attachment_id: int):
+    bia = _get(bia_id)
+    row = db.session.get(BiancaAttachment, attachment_id)
+    if row is None or row.assessment_id != bia.id:
+        abort(404)
+    response = send_file(
+        BytesIO(row.data),
+        mimetype=row.content_type,
+        as_attachment=True,
+        download_name=row.filename,
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @api_bp.post("/bianca/calculate")

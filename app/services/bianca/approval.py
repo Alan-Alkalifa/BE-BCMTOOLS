@@ -26,10 +26,11 @@ from werkzeug.exceptions import Conflict, Forbidden
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaApprovalEvent, BiancaAssessment, BiancaSignoff, User
-from ..admin import mail
-from ..scca.workdays import now_utc, working_days_between
+from ..admin import mail, rbac
+from ..scca.workdays import local, now_utc, working_days_between
+from . import attachments, config
 from . import calculator as calc
-from . import config
+from . import settings as bianca_settings
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +81,7 @@ def signoff_rows(bia: BiancaAssessment) -> list[dict]:
             "decided_at": s.decided_at.isoformat() + "Z" if s.decided_at else None,
             "decision_note": s.decision_note,
             "pending_since": s.pending_since.isoformat() + "Z" if s.pending_since else None,
+            "on_behalf_by": s.on_behalf_by.display_name if s.on_behalf_by else None,
         }
         for s in rows
     ]
@@ -367,3 +369,306 @@ def history(user: User, action: str | None = None, q: str | None = None) -> list
             }
         )
     return out
+
+
+# --- BCM board: board list, nudge, reassign, approve on behalf -------------------------------
+
+WAIT_LEVELS = ("ok", "reminder", "escalated")
+
+
+def _is_participant(bia: BiancaAssessment, user: User | None) -> bool:
+    """True when `user` created, coordinates or alternates this BIA (cannot act on its board)."""
+    if user is None:
+        return False
+    return user.id in {bia.created_by_id, bia.bcm_coordinator_id, bia.bcm_alternate_id}
+
+
+def _bcm_step(bia: BiancaAssessment, actor: User | None) -> BiancaSignoff:
+    if bia.status != "in_approval":
+        raise Conflict("This BIA isn't waiting for approval.")
+    if _is_participant(bia, actor):
+        raise Forbidden(
+            "You created or coordinate this BIA, so you cannot intervene in its approval."
+        )
+    step = current_step(bia)
+    if step is None or step.status != "pending":
+        raise Conflict("This BIA has no sign-off step waiting.")
+    return step
+
+
+def board(
+    actor: User,
+    *,
+    step: str | None = None,
+    approver_id: int | None = None,
+    level: str | None = None,
+    category: str | None = None,
+    q: str | None = None,
+) -> list[dict]:
+    """Every BIA in approval, for BCM, with what this BCM user may do on each."""
+    now = now_utc()
+    s_cfg = bianca_settings.get()
+    reminder_days = int(s_cfg.get("reminder_after_days", 3))
+    escalation_days = int(s_cfg.get("escalate_after_days", 5))
+    rows = db.session.scalars(
+        db.select(BiancaAssessment)
+        .where(BiancaAssessment.status == "in_approval")
+        .order_by(BiancaAssessment.submitted_at.asc(), BiancaAssessment.id.asc())
+    ).all()
+    term = (q or "").strip().lower()
+    items: list[dict] = []
+    for bia in rows:
+        bia_cfg = config.load(bia)
+        pending_role = bia.pending_role
+        signoff = current_step(bia)
+        wait_since_dt = (
+            (signoff.pending_since if signoff and signoff.pending_since else None)
+            or bia.submitted_at
+            or bia.updated_at
+            or now
+        )
+        wait_days = max(0, working_days_between(wait_since_dt, now))
+        reminders = (signoff.reminders_sent or 0) if signoff else 0
+        escalated_at = (
+            signoff.escalated_at.date().isoformat() if signoff and signoff.escalated_at else None
+        )
+        if escalated_at or wait_days >= escalation_days:
+            row_level = "escalated"
+        elif reminders > 0 or wait_days >= reminder_days:
+            row_level = "reminder"
+        else:
+            row_level = "ok"
+        highest = calc.highest_category([fn.category for fn in bia.functions], bia_cfg)
+        step_title = _step_title(bia, pending_role, bia_cfg) or pending_role
+        approver_name = signoff.name if signoff else None
+        approver_uid = signoff.user_id if signoff else None
+
+        if step and pending_role != step:
+            continue
+        if approver_id and approver_uid != approver_id:
+            continue
+        if level and row_level != level:
+            continue
+        if category and highest != category:
+            continue
+        if term and not any(
+            term in (val or "").lower()
+            for val in (
+                bia.ref_no,
+                bia.org_group,
+                bia.sub_directorate,
+                bia.directorate,
+                approver_name,
+                step_title,
+            )
+        ):
+            continue
+
+        items.append(
+            {
+                "id": bia.id,
+                "ref_no": bia.ref_no,
+                "org_group": bia.org_group,
+                "sub_directorate": bia.sub_directorate,
+                "directorate": bia.directorate,
+                "functions": len(bia.functions),
+                "highest_category": highest,
+                "step": pending_role,
+                "step_title": step_title,
+                "approver": approver_name,
+                "approver_id": approver_uid,
+                "waiting_since": wait_since_dt.date().isoformat(),
+                "working_days_waiting": wait_days,
+                "reminders_sent": reminders,
+                "escalated_at": escalated_at,
+                "level": row_level,
+                "can_act": not _is_participant(bia, actor),
+            }
+        )
+    items.sort(key=lambda x: (-x["working_days_waiting"], x["id"]))
+    return items
+
+
+def nudge(bia: BiancaAssessment, actor: User) -> tuple[BiancaAssessment, bool]:
+    """Remind the current approver now. Counts as a reminder; once per step per day."""
+    if bia.status != "in_approval":
+        raise Conflict("This BIA isn't waiting for approval.")
+    step = current_step(bia)
+    if step is None or step.status != "pending":
+        raise Conflict("This BIA has no sign-off step waiting.")
+    now = now_utc()
+    if step.last_reminded_at and local(step.last_reminded_at).date() == local(now).date():
+        raise Conflict("The approver was already reminded today. Try again tomorrow.")
+    step.reminders_sent = (step.reminders_sent or 0) + 1
+    step.last_reminded_at = now
+    bia.events.append(
+        BiancaApprovalEvent(
+            action="nudged",
+            role=step.role,
+            actor_id=actor.id,
+            to_user_id=step.user_id,
+        )
+    )
+    db.session.flush()
+    cfg = config.load(bia)
+    signer = db.session.get(User, step.user_id) if step.user_id else None
+    sent = False
+    if signer and signer.email:
+        title = _step_title(bia, step.role, cfg) or step.role
+        sent = _send(
+            signer.email,
+            f"Reminder from BCM: BIA {bia.ref_no or ''} waits for your sign-off".replace("  ", " "),
+            [
+                f"BCM sent a reminder for the BIA of {escape(bia.org_group or 'a Group')}, "
+                f"waiting for your sign-off as <b>{escape(title)}</b>."
+            ],
+            bia,
+            cfg,
+            f"/bianca/approval/{bia.id}",
+            "Open the BIA",
+        )
+    return bia, sent
+
+
+def reassign(
+    bia: BiancaAssessment, actor: User, user_id: int, reason: str | None
+) -> tuple[BiancaAssessment, bool]:
+    """Hand the current step to another user (e.g. the approver is on leave)."""
+    step = _bcm_step(bia, actor)
+    clean_reason = (reason or "").strip()
+    if not clean_reason:
+        raise ValidationFailed({"reason": "Say why the step moves to someone else."})
+    target = db.session.get(User, user_id)
+    if target is None or not target.is_active:
+        raise ValidationFailed({"user_id": "Choose an active user."})
+    if target.id == step.user_id:
+        raise ValidationFailed({"user_id": "This user already holds the step."})
+    if "bianca.access" not in rbac.permission_codes(target):
+        raise ValidationFailed({"user_id": "This user does not have BIANCA access."})
+    if _is_participant(bia, target):
+        raise ValidationFailed(
+            {"user_id": "The BIA owner, coordinator or alternate cannot approve their own BIA."}
+        )
+    previous_id = step.user_id
+    previous = db.session.get(User, previous_id) if previous_id else None
+    now = now_utc()
+    step.user_id = target.id
+    step.name = target.display_name or target.username
+    step.designation = target.job_title
+    step.status = "pending"
+    step.pending_since = now
+    step.reminders_sent = 0
+    step.last_reminded_at = None
+    step.escalated_at = None
+    bia.events.append(
+        BiancaApprovalEvent(
+            action="reassigned",
+            role=step.role,
+            actor_id=actor.id,
+            note=clean_reason,
+            from_user_id=previous_id,
+            to_user_id=target.id,
+        )
+    )
+    bia.updated_by_id = actor.id
+    db.session.flush()
+    cfg = config.load(bia)
+    title = _step_title(bia, step.role, cfg) or step.role
+    sent = False
+    if target.email:
+        sent = _send(
+            target.email,
+            f"BIA {bia.ref_no or ''} step reassigned to you".replace("  ", " "),
+            [
+                f"BCM reassigned <b>{escape(title)}</b> for {escape(bia.org_group or 'a Group')} to you.",
+                f"<i>Reason: {escape(clean_reason)}</i>",
+            ],
+            bia,
+            cfg,
+            f"/bianca/approval/{bia.id}",
+            "Open the BIA",
+        )
+    if previous and previous.email and previous.id != target.id:
+        _send(
+            previous.email,
+            f"BIA {bia.ref_no or ''} step reassigned".replace("  ", " "),
+            [
+                f"BCM reassigned <b>{escape(title)}</b> for {escape(bia.org_group or 'a Group')} "
+                f"to {escape(target.display_name or target.username)}.",
+                f"<i>Reason: {escape(clean_reason)}</i>",
+            ],
+            bia,
+            cfg,
+            f"/bianca/approval/{bia.id}",
+            "Open the BIA",
+        )
+    return bia, sent
+
+
+def approve_on_behalf(
+    bia: BiancaAssessment,
+    actor: User,
+    reason: str | None,
+    filename: str | None,
+    data: bytes,
+) -> tuple[BiancaAssessment, bool]:
+    """Approve the current step on behalf of its approver, with reason and evidence."""
+    step = _bcm_step(bia, actor)
+    clean_reason = (reason or "").strip()
+    if not clean_reason:
+        raise ValidationFailed(
+            {"reason": "Say how the approver approved (e.g. by email on 12 Oct)."}
+        )
+    attachment = attachments.store_evidence(bia, actor, filename, data)
+    cfg = config.load(bia)
+    now = now_utc()
+    approver_id = step.user_id
+    approver = db.session.get(User, approver_id) if approver_id else None
+    step.status = "approved"
+    step.decided_at = now
+    step.decision_note = clean_reason
+    step.on_behalf_by_id = actor.id
+    bia.events.append(
+        BiancaApprovalEvent(
+            action="approved_on_behalf",
+            role=step.role,
+            actor_id=actor.id,
+            note=f"{clean_reason} [Evidence: {attachment.filename}]",
+            from_user_id=approver_id,
+        )
+    )
+    following = _next_step(bia, step.role, cfg)
+    if following is not None:
+        following.pending_since = now
+        bia.pending_role = following.role
+    else:
+        bia.status = "final"
+        bia.pending_role = None
+        bia.finalised_at = now
+        bia.events.append(BiancaApprovalEvent(action="finalised", role=step.role, actor_id=actor.id))
+    bia.updated_by_id = actor.id
+    db.session.flush()
+    title = _step_title(bia, step.role, cfg) or step.role
+    if approver and approver.email:
+        _send(
+            approver.email,
+            f"BIA {bia.ref_no or ''} approved on your behalf".replace("  ", " "),
+            [
+                f"BCM recorded approval for <b>{escape(title)}</b> on your behalf.",
+                f"<i>Note: {escape(clean_reason)}</i>",
+            ],
+            bia,
+            cfg,
+            f"/bianca/approval/{bia.id}",
+            "Open the BIA",
+        )
+    if following is not None:
+        sent = notify_turn(bia, following, cfg)
+    else:
+        sent = _notify_owner(
+            bia,
+            f"{bia.ref_no or 'Your BIA'} is approved",
+            [f"Every sign-off step approved {escape(bia.ref_no or 'the BIA')}: it is final now."],
+            cfg,
+        )
+    return bia, sent

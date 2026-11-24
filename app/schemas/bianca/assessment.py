@@ -197,3 +197,16 @@ class DecisionIn(Schema):
     """Approve (an optional note) or return for changes (the reason is required)."""
 
     note: text(2_000) | None = None
+
+
+class ReassignIn(Schema):
+    """Hand the current approval step to another user, with a reason."""
+
+    user_id: int
+    reason: Medium
+
+
+class BulkNudgeIn(Schema):
+    """Send a reminder to the current approver of each selected BIA."""
+
+    assessment_ids: list[int] = Field(min_length=1, max_length=100)
