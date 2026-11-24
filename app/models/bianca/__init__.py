@@ -13,6 +13,7 @@ from .assessment import (
 from .bcm_role import BcmRoleAssignment
 from .config import BiancaConfigVersion
 from .mtd import BiancaMtd
+from .org_change import OrganizationChange, OrganizationDetected
 from .organization import OrganizationUnit
 
 __all__ = [
@@ -27,5 +28,7 @@ __all__ = [
     "BiancaFunction",
     "BiancaItDependency",
     "BiancaSignoff",
+    "OrganizationChange",
+    "OrganizationDetected",
     "OrganizationUnit",
 ]

@@ -728,6 +728,38 @@ def bianca_seed_config():
 
 
 @bianca_group.command(
+    "seed-org-demo",
+    help="Demo data for Master data > Organization structure, named after the BIA workbook: "
+    "HR users, unit details and history before a reorganisation, and (with --file) the HR export "
+    "after it, to upload in Users > Import from HR file. Not in production.",
+)
+@click.option("--reset", is_flag=True, help="Delete the organization demo data first.")
+@click.option(
+    "--by", "by_email", default=None, help="Account shown as having recorded the history."
+)
+@click.option("--file", "file_path", default=None, help="Write the reorganised HR export here.")
+def bianca_seed_org_demo(reset: bool, by_email: str | None, file_path: str | None):
+    from .services.auth import users
+    from .services.bianca import org_demo
+
+    if reset:
+        click.echo(f"Removed {org_demo.reset()} demo people and their units' history.")
+    actor = users.get_by_username(by_email.strip().lower()) if by_email else None
+    if by_email and actor is None:
+        raise click.ClickException(f"No account {by_email}.")
+    result = org_demo.seed(actor)
+    db.session.commit()
+    click.echo(
+        f"{result['people']} demo people, {result['details']} units with details, "
+        f"{result['history']} changes in the history."
+    )
+    if file_path:
+        with open(file_path, "wb") as out:
+            out.write(org_demo.reorganised_file())
+        click.echo(f"Reorganised HR export: {file_path}")
+
+
+@bianca_group.command(
     "seed-demo",
     help="Seed demo BIAs. With --owner alone: one draft for that user. With --owner and "
     "--count: COUNT demo BIAs for OWNER's Group (complete, incomplete and submitted ones, for "

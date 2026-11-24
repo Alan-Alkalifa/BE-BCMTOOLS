@@ -1,7 +1,9 @@
 """BIA register: live HR paths with optional BIA metadata, plus BIA-owned units."""
 
+from collections import Counter
+
 from ...extensions import db
-from ...models import OrganizationUnit, User
+from ...models import OrganizationChange, OrganizationUnit, User
 from . import lookups
 
 FIELDS = ("directorate", "sub_directorate", "org_group")
@@ -23,12 +25,13 @@ def prefixes(path):
 
 def register():
     """Return one row per level, even for HR units without a saved BIA mapping."""
-    paths = (
-        db.select(User.directorate, User.sub_directorate, User.org_group)
-        .where(User.is_active.is_(True), User.directorate != "")
-        .distinct()
+    people = db.select(User.directorate, User.sub_directorate, User.org_group).where(
+        User.is_active.is_(True), User.directorate != ""
     )
-    hr = {unit for row in db.session.execute(paths) for unit in prefixes(path_of(row))}
+    employees = Counter(
+        unit for row in db.session.execute(people) for unit in prefixes(path_of(row))
+    )
+    hr = set(employees)
     paths = lookups.organization_paths()
     available = {
         unit for row in db.session.execute(db.select(paths)) for unit in prefixes(path_of(row))
@@ -36,6 +39,29 @@ def register():
     query = db.select(OrganizationUnit, User).outerjoin(User, OrganizationUnit.owner_id == User.id)
     saved = {path_of(row): (row, owner) for row, owner in db.session.execute(query)}
     all_paths = hr | {unit for path in saved for unit in prefixes(path)}
+    # HR units' details at a path HR no longer has: either a recorded change moved them there
+    # ahead of the HR data (waiting for HR), or HR moved the people and the change that would
+    # carry the details along is not confirmed yet (no longer in HR).
+    changed_to = {
+        tuple(p.casefold() for p in (c.directorate, c.sub_directorate, c.org_group))
+        for c in db.session.scalars(
+            db.select(OrganizationChange).where(
+                OrganizationChange.kind.in_(("rename", "move", "new"))
+            )
+        )
+    }
+    stranded = {
+        unit
+        for path, (row, _) in saved.items()
+        if row.hr_overlay
+        for unit in prefixes(path)
+        if unit not in hr
+    }
+    waiting = {
+        unit
+        for unit in stranded
+        if any(tuple(p.casefold() for p in prefix) in changed_to for prefix in prefixes(unit))
+    }
     rows = {}
     for path in sorted(all_paths, key=lambda parts: tuple(p.casefold() for p in parts)):
         row, owner = saved.get(path, (None, None))
@@ -50,8 +76,11 @@ def register():
                 if owner
                 else None
             ),
-            "source": "hr" if path in hr or (row and row.hr_overlay) else "bia",
+            "source": "hr" if path in hr or path in stranded else "bia",
             "current_hr": path in hr,
+            "employees": employees[path],
+            "waiting_hr": path in waiting,
+            "left_hr": path in stranded and path not in waiting,
             "is_active": path in hr or (row.is_active if row else path in available),
             "available": path in available,
         }
