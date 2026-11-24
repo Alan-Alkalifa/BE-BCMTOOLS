@@ -37,7 +37,6 @@ from ..reports.xlsx_editor import NS, XlsxPackage
 from ..reports.xlsx_template import _add_sheets, _drop_calc_chain, _full_calc_on_load, _serialise
 from . import config, location_choices, lookups, template_compact
 from . import layout as L
-from .reference import workbook_guidance
 
 MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 M = f"{{{NS['m']}}}"
@@ -359,7 +358,8 @@ def _finish(data: bytes, org: Org, cfg: config.Configuration) -> bytes:
         cfg.code,
     )
     rows = [list(row) for row in zip(L.META_ROWS, values, strict=True)]
-    added = _add_sheets(members, {L.META: rows, "BIA Configuration": workbook_guidance(cfg)})
+    # Only the hidden BIANCA sheet is added: the workbook keeps the bank's sheets, as they are.
+    added = _add_sheets(members, {L.META: rows})
     workbook = etree.fromstring(members["xl/workbook.xml"])
     for sheet in workbook.iterfind("m:sheets/m:sheet", NS):
         if sheet.get("name") == L.META:

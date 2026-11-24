@@ -146,7 +146,7 @@ class ConfigPayload(Schema):
     review_period_months: int = Field(default=12, ge=1, le=60)
     staff_grades: list[GradeIn] = Field(min_length=1, max_length=50)
     signoff_steps: list[StepIn] = Field(min_length=2, max_length=20)
-    guides: dict[Code, text(20_000)] = Field(max_length=128)
+    guides: dict[Code, text(20_000)] = Field(max_length=256)
 
     @model_validator(mode="after")
     def valid_relationships(self):
