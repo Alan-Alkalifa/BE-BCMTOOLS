@@ -614,6 +614,7 @@ def org_values(filters: Filters) -> dict:
 def _build_bottlenecks(filters: Filters, allowed_group_ids: set[int]) -> list[dict]:
     now = now_utc()
     cfg = bianca_settings.get()
+    org_codes = _load_org_codes()
     reminder_days = int(cfg.get("reminder_after_days", REMINDER_DAYS))
     escalation_days = int(cfg.get("escalate_after_days", ESCALATION_DAYS))
     rows = db.session.scalars(
@@ -660,7 +661,7 @@ def _build_bottlenecks(filters: Filters, allowed_group_ids: set[int]) -> list[di
                 "ref_no": bia.ref_no,
                 "group": {
                     "id": gid,
-                    "code": _group_code(g_name, seq),
+                    "code": org_codes.get(g_name) or _group_code(g_name, seq),
                     "name": g_name,
                     "directorate": bia.directorate or "—",
                     "sub_directorate": bia.sub_directorate or "—",
@@ -1424,10 +1425,39 @@ def group_history(group_id: int, filters: Filters, page: int = 1, per_page: int 
     return _paginate(items, page, per_page)
 
 
-def bottlenecks(filters: Filters, page: int = 1, per_page: int = 20) -> dict:
+def _sort_bottlenecks(items: list[dict], sort_key: str | None, direction: str) -> list[dict]:
+    if not sort_key:
+        return items
+    reverse = (direction or "asc").lower() == "desc"
+    if sort_key in ("working_days_waiting", "working_days_in_signoff", "reminders_sent"):
+        return sorted(items, key=lambda x: (x.get(sort_key) or 0, x["id"]), reverse=reverse)
+    if sort_key in ("waiting_since", "escalated_at"):
+        # Keep missing dates at the end regardless of sort direction.
+        with_val = [x for x in items if x.get(sort_key)]
+        without_val = [x for x in items if not x.get(sort_key)]
+        with_val.sort(key=lambda x: (x[sort_key], x["id"]), reverse=reverse)
+        return with_val + without_val
+    if sort_key == "group":
+        return sorted(
+            items, key=lambda x: (x["group"]["name"].lower(), x["id"]), reverse=reverse
+        )
+    if sort_key in ("ref_no", "step_title"):
+        return sorted(
+            items, key=lambda x: ((x.get(sort_key) or "").lower(), x["id"]), reverse=reverse
+        )
+    return items
+
+
+def bottlenecks(
+    filters: Filters,
+    page: int = 1,
+    per_page: int = 20,
+    sort: str | None = None,
+    direction: str = "asc",
+) -> dict:
     all_rows = _load_group_rows(filters)
     allowed_ids = {r["group"]["id"] for r in all_rows if _matches(r, filters, renewals_only=True)}
-    items = _build_bottlenecks(filters, allowed_ids)
+    items = _sort_bottlenecks(_build_bottlenecks(filters, allowed_ids), sort, direction)
     return _paginate(items, page, per_page)
 
 
@@ -2157,52 +2187,26 @@ def _iso_date(value: str | None) -> date | None:
         return None
 
 
-def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) -> bytes:
-    """Export the BIA Monitoring group register as an Excel workbook."""
-    all_rows = _load_group_rows(filters)
-    rows = sorted(
-        (
-            r
-            for r in all_rows
-            if _matches(r, filters) and (not group_ids or r["group"]["id"] in group_ids)
-        ),
-        key=_hierarchy_sort_key,
-    )
-
+def _render_xlsx(
+    title: str,
+    subtitle: str,
+    count_label: str,
+    columns: list[tuple[str, str]],
+    data_rows: list[list],
+) -> bytes:
     wb = Workbook()
     ws = wb.active
-    ws.title = "BIA Monitoring Register"
+    ws.title = title[:31]
     ws.views.sheetView[0].showGridLines = True
 
-    selected_count = len(group_ids) if group_ids else None
-    ws.append(["BIANCA Monitoring Register"])
+    ws.append([title])
     ws["A1"].font = Font(bold=True, size=13, color="790008")
-    ws.append([f"Filters: {filters.describe(selected_count)}"])
+    ws.append([subtitle])
     ws["A2"].font = Font(size=10, color="475569")
-    ws.append([f"Exported {local_today().strftime('%d %b %Y')} · {len(rows)} groups"])
+    ws.append([f"Exported {local_today().strftime('%d %b %Y')} · {count_label}"])
     ws["A3"].font = Font(size=10, color="475569")
     ws.append([])
 
-    columns = [
-        ("Group", "text"),
-        ("Group ID", "text"),
-        ("Status", "text"),
-        ("BIA Users (Group)", "text"),
-        ("Directorate", "text"),
-        ("Sub Directorate", "text"),
-        ("Functions", "int"),
-        ("Highest Category", "text"),
-        ("Shortest MTD", "text"),
-        ("Last Final BIA", "text"),
-        ("Last Final Date", "date"),
-        ("Renewal Date", "date"),
-        ("Open BIA", "text"),
-        ("Open Status", "text"),
-        ("Waiting For", "text"),
-        ("BCM Coordinator", "text"),
-        ("Alternate Coordinator", "text"),
-        ("Total BIA(s)", "int"),
-    ]
     append_safe(ws, [name for name, _ in columns])
     header_row = ws.max_row
     ws.row_dimensions[header_row].height = 24
@@ -2225,32 +2229,7 @@ def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
             vertical="center",
         )
 
-    for row_idx, r in enumerate(rows):
-        g = r["group"]
-        app = r["approved"] or {}
-        op = r["open"] or {}
-        rec = r["approved"] or r["open"] or {}
-        group_user_names = ", ".join(u["name"] for u in r.get("group_users") or ()) or None
-        values = [
-            g["name"],
-            g["code"],
-            _export_group_status(r),
-            group_user_names,
-            g["directorate"] if g["directorate"] != "—" else None,
-            g["sub_directorate"] if g["sub_directorate"] != "—" else None,
-            rec.get("function_count", 0),
-            app.get("highest_category"),
-            app.get("shortest_mtd"),
-            app.get("ref_no"),
-            _iso_date(app.get("approved_at")),
-            _iso_date(r["renewal_date"]),
-            op.get("ref_no"),
-            _open_status_label(op),
-            op.get("current_step_title"),
-            r["assessor"],
-            r["alt_coordinator"],
-            r["assessment_count"],
-        ]
+    for row_idx, values in enumerate(data_rows):
         append_safe(ws, values)
         excel_row = ws.max_row
         ws.row_dimensions[excel_row].height = 20
@@ -2289,3 +2268,118 @@ def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
     out = BytesIO()
     wb.save(out)
     return out.getvalue()
+
+
+def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) -> bytes:
+    """Export the BIA Monitoring group register as an Excel workbook."""
+    all_rows = _load_group_rows(filters)
+    rows = sorted(
+        (
+            r
+            for r in all_rows
+            if _matches(r, filters) and (not group_ids or r["group"]["id"] in group_ids)
+        ),
+        key=_hierarchy_sort_key,
+    )
+
+    selected_count = len(group_ids) if group_ids else None
+    columns = [
+        ("Group", "text"),
+        ("Group ID", "text"),
+        ("Status", "text"),
+        ("BIA Users (Group)", "text"),
+        ("Directorate", "text"),
+        ("Sub Directorate", "text"),
+        ("Functions", "int"),
+        ("Highest Category", "text"),
+        ("Shortest MTD", "text"),
+        ("Last Final BIA", "text"),
+        ("Last Final Date", "date"),
+        ("Renewal Date", "date"),
+        ("Open BIA", "text"),
+        ("Open Status", "text"),
+        ("Waiting For", "text"),
+        ("BCM Coordinator", "text"),
+        ("Alternate Coordinator", "text"),
+        ("Total BIA(s)", "int"),
+    ]
+    data_rows = []
+    for r in rows:
+        g = r["group"]
+        app = r["approved"] or {}
+        op = r["open"] or {}
+        rec = r["approved"] or r["open"] or {}
+        group_user_names = ", ".join(u["name"] for u in r.get("group_users") or ()) or None
+        data_rows.append(
+            [
+                g["name"],
+                g["code"],
+                _export_group_status(r),
+                group_user_names,
+                g["directorate"] if g["directorate"] != "—" else None,
+                g["sub_directorate"] if g["sub_directorate"] != "—" else None,
+                rec.get("function_count", 0),
+                app.get("highest_category"),
+                app.get("shortest_mtd"),
+                app.get("ref_no"),
+                _iso_date(app.get("approved_at")),
+                _iso_date(r["renewal_date"]),
+                op.get("ref_no"),
+                _open_status_label(op),
+                op.get("current_step_title"),
+                r["assessor"],
+                r["alt_coordinator"],
+                r["assessment_count"],
+            ]
+        )
+    return _render_xlsx(
+        "BIANCA Monitoring Register",
+        f"Filters: {filters.describe(selected_count)}",
+        f"{len(rows)} groups",
+        columns,
+        data_rows,
+    )
+
+
+def export_bottlenecks_xlsx(filters: Filters) -> bytes:
+    """Export BIAs waiting in approval (bottlenecks) as an Excel workbook."""
+    all_rows = _load_group_rows(filters)
+    allowed_ids = {r["group"]["id"] for r in all_rows if _matches(r, filters, renewals_only=True)}
+    rows = _build_bottlenecks(filters, allowed_ids)
+    level_labels = {"ok": "On track", "reminder": "Reminder due", "escalated": "Escalated"}
+    columns = [
+        ("Group", "text"),
+        ("BIA Ref. No.", "text"),
+        ("Current Approval Step", "text"),
+        ("Approver", "text"),
+        ("BCM Coordinator", "text"),
+        ("Status", "text"),
+        ("Waiting Since", "date"),
+        ("Working Days", "int"),
+        ("Reminders Sent", "int"),
+        ("Escalated On", "date"),
+        ("Working Days in Approval", "int"),
+    ]
+    data_rows = [
+        [
+            r["group"]["name"],
+            r["ref_no"],
+            r["step_title"],
+            (r.get("signer") or {}).get("name") or "Unassigned (via Coordinator)",
+            r.get("coordinator"),
+            level_labels.get(r["level"], r["level"]),
+            _iso_date(r.get("waiting_since")),
+            r["working_days_waiting"],
+            r["reminders_sent"],
+            _iso_date(r.get("escalated_at")),
+            r["working_days_in_signoff"],
+        ]
+        for r in rows
+    ]
+    return _render_xlsx(
+        "BIANCA Approval Bottlenecks",
+        f"Filters: {filters.describe()}",
+        f"{len(rows)} BIAs in approval",
+        columns,
+        data_rows,
+    )
