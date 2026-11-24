@@ -167,11 +167,20 @@ def test_download_uses_published_impact_and_recovery_parameters(admin, compact):
     response = client.get("/api/bianca/imports/template", query_string=GROUP)
     assert response.status_code == 200, response.json
     workbook = openpyxl.load_workbook(io.BytesIO(response.data))
-    guidance = dict(workbook["BIA Configuration"].values)
-    assert guidance["BIA configuration"] == published["code"]
-    assert float(guidance["Financial loss alert (IDR)"]) == 123_000_000
-    assert int(guidance["Impact score alert"]) == 2
-    assert "Remote work" in guidance["Office location types"]
+    if not compact:
+        # The bank's workbook gets no sheet of its own: only the hidden BIANCA sheet, which
+        # names the configuration the template was made with.
+        assert "BIA Configuration" not in workbook.sheetnames
+        meta = dict(workbook[workbook_layout.META].values)
+        assert meta["config_version"] == published["code"]
+        offices = [row[2] for row in workbook[workbook_layout.OFFICES].values]
+        assert "Remote work" in offices
+    else:
+        guidance = dict(workbook["BIA Configuration"].values)
+        assert guidance["BIA configuration"] == published["code"]
+        assert float(guidance["Financial loss alert (IDR)"]) == 123_000_000
+        assert int(guidance["Impact score alert"]) == 2
+        assert "Remote work" in guidance["Office location types"]
 
     if compact:
         lists = workbook[layout.LISTS]

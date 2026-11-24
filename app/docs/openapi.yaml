@@ -8315,6 +8315,39 @@ paths:
               schema: { type: object, additionalProperties: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/org-unit:
+    get:
+      tags: [BIANCA]
+      summary: A Group in Master data
+      description: |
+        What Master data > Organization structure says of a Group: `description`, the BIA's Group description
+        (null when the Group has none, and the form lets it be typed). Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: sub_directorate
+          in: query
+          required: false
+          schema: { type: string }
+        - name: org_group
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  description: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/bianca/main-location:
     get:
       tags: [BIANCA]
@@ -8999,6 +9032,70 @@ paths:
         coordinator names. Needs `bianca.access`.
       security:
         - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/monitoring/directorates:
+    get:
+      tags: [BIANCA]
+      summary: BIA monitoring by Directorate
+      description: |
+        The Directorates with their BIAs counted, under the register's filters; `sort` (default `urgent`),
+        `attention_only` (1 / true / yes), `page` and `per_page`. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: sort
+          in: query
+          required: false
+          schema: { type: string }
+        - name: attention_only
+          in: query
+          required: false
+          schema: { type: string }
+        - name: page
+          in: query
+          required: false
+          schema: { type: integer }
+        - name: per_page
+          in: query
+          required: false
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/monitoring/directorates/detail:
+    get:
+      tags: [BIANCA]
+      summary: BIA monitoring of one Directorate
+      description: |
+        The Directorate `name` (required) down to its Sub Directorates and Groups, under the register's
+        filters; `sort` (default `urgent`) and `attention_only`. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: { type: string }
+        - name: sort
+          in: query
+          required: false
+          schema: { type: string }
+        - name: attention_only
+          in: query
+          required: false
+          schema: { type: string }
       responses:
         "200":
           description: OK
