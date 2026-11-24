@@ -77,12 +77,20 @@ def extra_grade(payload):
     return payload
 
 
+MTD_MASTER = "/api/masterdata/mtd"
+
+
+def suggested_master(client, values):
+    items = [{"value": value, "label": value} for value in values]
+    response = client.put(MTD_MASTER + "/suggested", json={"items": items})
+    assert response.status_code == 200, response.json
+    return response.json
+
+
 def test_expected_mtd_master_projects_contexts_and_keeps_existing_version(admin):
     client, _ = admin
     previous = client.post("/api/bianca/assessments", json=GROUP).json
-    version = draft(client)
-    payload = deepcopy(version["payload"])
-    payload["mtd_options"] = [
+    options = [
         {
             "code": "IT2",
             "label": "Two hours",
@@ -99,7 +107,10 @@ def test_expected_mtd_master_projects_contexts_and_keeps_existing_version(admin)
             "active": False,
         },
     ]
-    saved = save(client, version, payload)
+    master = client.put(MTD_MASTER + "/options", json={"items": options})
+    assert master.status_code == 200, master.json
+    version = draft(client)
+    saved = save(client, version, deepcopy(version["payload"]))
     assert saved.status_code == 200, saved.json
     publish(client, saved.json)
     active = client.get("/api/bianca/lookups").json
@@ -117,8 +128,8 @@ def test_expected_mtd_master_projects_contexts_and_keeps_existing_version(admin)
 def test_suggested_mtd_is_mapped_by_horizon_not_option_position(admin):
     client, _ = admin
     version = draft(client)
+    suggested_master(client, list(reversed(version["payload"]["suggested_mtd"])))
     payload = deepcopy(version["payload"])
-    payload["suggested_mtd"].reverse()
     payload["suggested_mtd_by_period"] = {"Day 2": "1 week"}
     saved = save(client, version, payload)
     assert saved.status_code == 200, saved.json
@@ -140,8 +151,8 @@ def test_suggested_mtd_is_mapped_by_horizon_not_option_position(admin):
 def test_download_uses_published_impact_and_recovery_parameters(admin, compact):
     client, _ = admin
     version = draft(client)
+    suggested_master(client, [*version["payload"]["suggested_mtd"], "5 weeks"])
     payload = deepcopy(version["payload"])
-    payload["suggested_mtd"].append("5 weeks")
     payload["loss_alert_idr"] = 123_000_000
     payload["score_alert"] = 2
     payload["percentages"].append("65%")

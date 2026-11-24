@@ -4,7 +4,8 @@ import pytest
 
 from app.extensions import db
 from app.models import AuditEvent, EmailOutbox, Role, SmtpProvider
-from app.services.admin import mail, secrets
+from app.models.admin.rbac import Menu
+from app.services.admin import mail, rbac, secrets
 from tests.conftest import ALAN, PASSWORD, RINA, make_user, sign_in
 
 
@@ -463,3 +464,33 @@ def test_the_same_menu_label_can_be_used_in_different_groups(admin):
     # A long label keeps the code inside its 64 characters.
     long_label = add("Very " * 12 + "long", "scca")
     assert len(long_label["code"]) <= 64
+
+
+def test_master_data_holds_only_its_own_masters(admin):
+    # A database from before the change still has the shortcuts into the BIA configuration;
+    # `sync` removes them, so Master data keeps the masters it owns.
+    group = db.session.scalars(db.select(Menu).filter_by(code="admin.masterdata")).one()
+    db.session.add(
+        Menu(
+            code="masterdata.expected",
+            label="Expected MTD",
+            route="/admin/bianca-config?tab=impact&impact=expected-mtd",
+            parent_id=group.id,
+            sort_order=60,
+        )
+    )
+    db.session.commit()
+    rbac.sync()
+
+    tree = admin.get("/api/me/menu").json["items"]
+    administration = next(item for item in tree if item["code"] == "admin")
+    master_data = next(i for i in administration["children"] if i["code"] == "admin.masterdata")
+    assert [child["code"] for child in master_data["children"]] == [
+        "masterdata.structure",
+        "masterdata.bcm_roles",
+        "masterdata.building",
+        "masterdata.mtd",
+    ]
+    # The BIA configuration and Applications keep their own Administration menus.
+    codes = {child["code"] for child in administration["children"]}
+    assert {"admin.bianca-config", "admin.applications"} <= codes
