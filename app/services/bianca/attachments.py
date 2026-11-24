@@ -18,6 +18,7 @@ from ...models import BiancaAssessment, BiancaAttachment, User
 from ..scca.workdays import now_utc
 
 ORG_STRUCTURE = "org_structure"
+ON_BEHALF_EVIDENCE = "on_behalf_evidence"
 MAX_BYTES = 10 * 1024 * 1024
 # content type -> extension
 TYPES = {
@@ -112,4 +113,61 @@ def remove_org_structure(bia: BiancaAssessment, user: User | None) -> None:
         bia.attachments.remove(old)
     if user is not None:
         bia.updated_by_id = user.id
+
+
+def sniff_evidence(data: bytes, filename: str | None) -> str | None:
+    """Real file type for on-behalf evidence: PDF, PNG, JPG, Outlook .msg or .eml."""
+    head = data[:8]
+    if head.startswith(b"%PDF-"):
+        return "application/pdf"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") and (filename or "").lower().endswith(
+        ".msg"
+    ):
+        return "application/vnd.ms-outlook"
+    if (filename or "").lower().endswith(".eml"):
+        text = data[:4096].decode("utf-8", "replace").lower()
+        if any(
+            line.startswith(("from:", "subject:", "received:", "date:"))
+            for line in text.splitlines()
+        ):
+            return "message/rfc822"
+    return None
+
+
+def store_evidence(
+    bia: BiancaAssessment, user: User | None, filename: str | None, data: bytes
+) -> BiancaAttachment:
+    """Validate and store on-behalf approval evidence with the BIA."""
+    if not data:
+        raise ValidationFailed({"file": "Attach the evidence (the approver's email or memo)."})
+    if len(data) > MAX_BYTES:
+        raise ValidationFailed({"file": "Use a file of 10 MB or less."})
+    content_type = sniff_evidence(data, filename)
+    if content_type is None:
+        raise ValidationFailed({"file": "Use a PDF, PNG, JPG, Outlook .msg or .eml file."})
+    ext_map = {
+        "application/pdf": "pdf",
+        "image/png": "png",
+        "image/jpeg": "jpg",
+        "application/vnd.ms-outlook": "msg",
+        "message/rfc822": "eml",
+    }
+    name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    row = BiancaAttachment(
+        purpose=ON_BEHALF_EVIDENCE,
+        filename=(name or f"evidence.{ext_map[content_type]}")[-255:],
+        content_type=content_type,
+        size=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+        data=data,
+        uploaded_by_id=user.id if user else None,
+        created_at=now_utc(),
+    )
+    bia.attachments.append(row)
+    db.session.flush()
+    return row
     db.session.flush()

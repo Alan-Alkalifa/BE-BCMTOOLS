@@ -299,3 +299,69 @@ def test_some_functions_are_exported_alone(client_a):
     assert client_a.get(f"{url}?functions=x").status_code == 422
     response = client_a.get(f"{url}?functions=1")
     assert response.status_code == 200
+
+
+def test_bcm_board_nudge_reassign_and_approve_on_behalf(client_a):
+    import io
+
+    bia = submitted(client_a)
+    # Regular bcm_user cannot access the BCM board.
+    assert client_a.get("/api/bianca/approvals/board").status_code == 403
+
+    # Promote ALAN (the BIA creator/coordinator) to bcm_admin: ALAN sees the board
+    # but cannot reassign/approve on behalf of their own BIA.
+    sign_in(client_a, ALAN, roles=("bcm_admin",))
+    board = client_a.get("/api/bianca/approvals/board").json
+    row = next(item for item in board["items"] if item["id"] == bia["id"])
+    assert row["can_act"] is False
+    assert row["step"] == "group_head"
+    assert (
+        client_a.post(
+            f"/api/bianca/assessments/{bia['id']}/reassign",
+            json={
+                "user_id": make_user({"email": "other@example.co.id", "name": "Other"}, **GROUP).id,
+                "reason": "Leave",
+            },
+        ).status_code
+        == 403
+    )
+
+    # Another BCM admin (not creator/coordinator/alternate) can act on the board.
+    bcm = {"email": "bcm.board@example.co.id", "name": "Budi BCM"}
+    deputy = {"email": "deputy@example.co.id", "name": "Dina Deputy"}
+    deputy_id = make_user(deputy, **GROUP).id
+    sign_in(client_a, bcm, roles=("bcm_admin",))
+
+    board = client_a.get("/api/bianca/approvals/board").json
+    row = next(item for item in board["items"] if item["id"] == bia["id"])
+    assert row["can_act"] is True
+
+    # Nudge once succeeds, second time same day returns 409; bulk nudge skips it.
+    assert client_a.post(f"/api/bianca/assessments/{bia['id']}/nudge").status_code == 200
+    assert client_a.post(f"/api/bianca/assessments/{bia['id']}/nudge").status_code == 409
+    bulk = client_a.post("/api/bianca/approvals/nudge", json={"assessment_ids": [bia["id"]]}).json
+    assert len(bulk["skipped"]) == 1
+
+    # Reassign current step to deputy resets reminder count and moves step to deputy.
+    res = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/reassign",
+        json={"user_id": deputy_id, "reason": "Group Head is on leave."},
+    )
+    assert res.status_code == 200, res.json
+    reassigned = next(s for s in res.json["signoffs"] if s["role"] == "group_head")
+    assert reassigned["user_id"] == deputy_id
+
+    # Approve on behalf with PDF evidence advances to head_of.
+    res = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/approve-on-behalf",
+        data={
+            "reason": "Approved via signed memo.",
+            "file": (io.BytesIO(b"%PDF-1.4\n% evidence\n"), "memo.pdf"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert res.status_code == 200, res.json
+    assert res.json["pending_role"] == "head_of"
+    step = next(s for s in res.json["signoffs"] if s["role"] == "group_head")
+    assert step["status"] == "approved"
+    assert step["on_behalf_by"] == "Budi BCM"

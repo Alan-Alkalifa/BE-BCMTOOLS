@@ -29,6 +29,7 @@ LABELS = {
     "commented": "Commented",
     "submitted": "Submitted for approval",
     "approved": "Approved",
+    "approved_on_behalf": "Approved on behalf",
     "rejected": "Returned for changes",
     "finalised": "Final",
     "reassigned": "Reassigned",
