@@ -21,7 +21,7 @@ from ...models.bianca import constants as c
 from ..admin import audit, mail, rbac
 from ..scca.workdays import in_window, local, local_today, now_utc, working_days_between
 from . import calculator as calc
-from . import config, monitoring
+from . import config, monitoring, organization
 from . import settings as bianca_settings
 
 logger = logging.getLogger(__name__)
@@ -261,7 +261,13 @@ def _renewals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> N
         notice_events = [e for e in bia.events if e.action == "renewal_notice"]
         sent_kinds = {e.note for e in notice_events if e.note}
         coord_emails = [
-            e for e in (_coordinator_email(bia), _alternate_email(bia)) if e
+            e
+            for e in (
+                _coordinator_email(bia),
+                _alternate_email(bia),
+                organization.assigned_owner_email(bia),
+            )
+            if e
         ]
 
         if days_left >= 0:
@@ -451,7 +457,13 @@ def remind_renewals_manual(ids: list[int], actor: User | None) -> dict:
             (actor.display_name or actor.email) if actor else "BCM Administration"
         )
         coord_emails = [
-            e for e in (_coordinator_email(bia), _alternate_email(bia)) if e
+            e
+            for e in (
+                _coordinator_email(bia),
+                _alternate_email(bia),
+                organization.assigned_owner_email(bia),
+            )
+            if e
         ]
         if actor and actor.email and not coord_emails:
             coord_emails.append(actor.email)
