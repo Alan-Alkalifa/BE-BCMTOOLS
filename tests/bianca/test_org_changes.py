@@ -3,7 +3,7 @@
 import io
 
 from app.extensions import db
-from app.models import OrganizationDetected, OrganizationUnit
+from app.models import BiancaAssessment, OrganizationDetected, OrganizationUnit
 from tests.conftest import ALAN, RINA, make_user, sign_in
 
 API = "/api/masterdata/organization"
@@ -227,3 +227,56 @@ def test_the_workbook_demo_shows_five_detected_changes(client):
     org_demo.reset()
     db.session.commit()
     assert changes(client) == [] and _pending(client) == []
+
+
+def test_a_change_finds_the_running_bias_and_calls_the_bia_hook(client, monkeypatch):
+    from app.services.bianca import org_impact
+
+    people(1, **OPS)
+    sign_in(client, ALAN, roles=("administrator",))
+    other = {**OPS, "org_group": "Pay"}
+    assert client.post(API, json=other).status_code == 201
+    bias = [client.post("/api/bianca/assessments", json=unit).json for unit in (OPS, OPS, other)]
+    final = db.session.get(BiancaAssessment, bias[1]["id"])
+    final.status = "final"
+    db.session.commit()
+
+    # The sub directorate holds both groups: both running BIAs, not the final one.
+    impact = client.get(f"{API}/impact", query_string=path("Bank", "Ops")).json
+    assert impact["total"] == 2
+    assert {item["id"] for item in impact["items"]} == {bias[0]["id"], bias[2]["id"]}
+    assert client.get(f"{API}/impact", query_string=OPS).json["total"] == 1
+
+    calls = []
+    monkeypatch.setattr(
+        org_impact, "structure_changed", lambda change, found: calls.append((change.kind, found))
+    )
+    body = {"previous": path("Bank", "Ops"), "current": path("Bank", "Operations")}
+    assert client.post(f"{API}/changes", json=body).status_code == 201
+    assert client.post(f"{API}/changes", json={"current": path("Brand new")}).status_code == 201
+    assert [(kind, sorted(b.id for b in found)) for kind, found in calls] == [
+        ("rename", sorted([bias[0]["id"], bias[2]["id"]]))
+    ]
+    # The hook is the BIA module's: on its own it leaves the BIAs as they are.
+    assert db.session.get(BiancaAssessment, bias[0]["id"]).status == "draft"
+
+
+def test_the_first_import_and_known_changes_are_not_proposed(client):
+    sign_in(client, ALAN, roles=("administrator",))
+    rows = [(n, ("Bank", "Ops", "Net")) for n in range(3)]
+    assert _import(client, rows)["detected"] == 0
+
+    # An administrator made the unit and recorded the move before HR caught up.
+    assert client.post(API, json=path("Bank", "Infra")).status_code == 201
+    assert client.post(API, json=path("Bank", "Infra", "Lab")).status_code == 201
+    moved = {"previous": OPS, "current": path("Bank", "Infra", "Net")}
+    assert client.post(f"{API}/changes", json=moved).status_code == 201
+    rows = [(n, ("Bank", "Infra", "Net")) for n in range(3)] + [(9, ("Bank", "Infra", "Lab"))]
+    _import(client, rows)
+    assert _pending(client) == []
+
+
+def test_bcm_admin_keeps_the_structure(client):
+    sign_in(client, RINA, roles=("bcm_admin",))
+    assert client.post(f"{API}/changes", json={"current": path("Made by BCM")}).status_code == 201
+    assert client.get(f"{API}/detected").status_code == 200

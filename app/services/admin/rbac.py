@@ -270,7 +270,8 @@ BIANCA_GRANTS: dict[str, tuple[str, ...]] = {
 # Master data (Administration > Master data). The migration that adds it gives
 # masterdata.access to every role holding sites.master or bianca.config.view.
 MASTERDATA_GRANTS: dict[str, tuple[str, ...]] = {
-    "bcm_admin": ("masterdata.access",),
+    # The BCM team keeps the organization structure with the administrators (2026-11-24).
+    "bcm_admin": ("masterdata.access", "masterdata.organization.manage"),
 }
 
 DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {

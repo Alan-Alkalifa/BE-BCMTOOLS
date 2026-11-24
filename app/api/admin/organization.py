@@ -16,7 +16,7 @@ from ...extensions import db
 from ...models import OrganizationDetected, OrganizationUnit, User
 from ...schemas.common import Medium, Name, Schema, text
 from ...services.admin import audit
-from ...services.bianca import lookups, org_changes
+from ...services.bianca import lookups, org_changes, org_impact
 from ...services.bianca import organization as org
 from .. import api_bp
 from .common import _body
@@ -402,3 +402,13 @@ def organization_detected_dismiss(detected_id):
     org_changes.resolve(row, "dismissed", current_user())
     db.session.commit()
     return jsonify(org_changes.serialize_detected(row))
+
+
+@api_bp.get("/masterdata/organization/impact")
+@require_permission("masterdata.access", "masterdata.organization.manage")
+def organization_impact():
+    """The running BIAs a rename, move or closing of this unit would reach (services/bianca/
+    org_impact.py), for the warning before a change is recorded or confirmed."""
+    path = [request.args.get(field, "") for field in org.FIELDS]
+    bias = org_impact.affected(path)
+    return jsonify(total=len(bias), items=[org_impact.summary(bia) for bia in bias[:50]])

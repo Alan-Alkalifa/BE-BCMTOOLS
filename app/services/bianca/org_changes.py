@@ -19,11 +19,14 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import OrganizationChange, OrganizationDetected, OrganizationUnit, User
 from ..admin import audit
+from . import org_impact
 from .organization import FIELDS
 
 LEVELS = FIELDS
 KINDS = ("rename", "move", "new", "closed")
 SOURCES = ("manual", "hr_import")
+# The kinds that end a unit's current path: they reach the BIA module (org_impact).
+ENDING = ("rename", "move", "closed")
 EMPTY = ("", "", "")
 
 
@@ -144,9 +147,15 @@ def record(
     )
     db.session.add(change)
     db.session.flush()
+    affected = org_impact.affected(prev) if kind in ENDING else []
     audit.record(
-        "admin.organization.change_recorded", actor, target=change, detail=serialize(change)
+        "admin.organization.change_recorded",
+        actor,
+        target=change,
+        detail={**serialize(change), "affected_bias": [bia.id for bia in affected]},
     )
+    if kind in ENDING:
+        org_impact.structure_changed(change, affected)
     return change
 
 
@@ -284,7 +293,12 @@ def _key(prefix):
 
 
 def detect(before: dict[int, tuple], after: dict[int, tuple], import_file: str | None) -> int:
-    """Store the changes the import seems to make; returns how many are waiting."""
+    """Store the changes the import seems to make; returns how many are waiting.
+
+    The first import (no HR structure before it) loads the structure: nothing is proposed."""
+    if not before:
+        return 0
+    before = _ahead_of_hr(before)
     count_before = Counter(_key(p) for path in before.values() for p in _prefixes(path))
     known_before = {_key(p): p for path in before.values() for p in _prefixes(path)}
     known_after = {_key(p): p for path in after.values() for p in _prefixes(path)}
@@ -342,6 +356,8 @@ def detect(before: dict[int, tuple], after: dict[int, tuple], import_file: str |
             ],
             *[getattr(OrganizationDetected, f) == v for f, v in zip(FIELDS, cur, strict=False)],
         ]
+        if _known(prev, cur):
+            continue
         existing = db.session.scalar(db.select(OrganizationDetected).where(*same))
         if existing is not None and existing.status != "pending":
             continue
@@ -359,6 +375,48 @@ def detect(before: dict[int, tuple], after: dict[int, tuple], import_file: str |
         waiting += 1
     db.session.flush()
     return waiting
+
+
+def _ahead_of_hr(before: dict[int, tuple]) -> dict[int, tuple]:
+    """`before` as the history already has it: the renames and moves recorded while HR still
+    had the old path are applied to the people on it, so the import that catches up with them
+    proposes nothing new."""
+    known = {_key(p) for path in before.values() for p in _prefixes(path)}
+    rows = db.session.scalars(
+        db.select(OrganizationChange)
+        .where(OrganizationChange.kind.in_(("rename", "move")))
+        .order_by(OrganizationChange.id)
+    ).all()
+    out = dict(before)
+    for row in rows:
+        prev, cur = prev_of(row), cur_of(row)
+        size = depth(prev)
+        if _key(cur[:size]) in known or _key(prev[:size]) not in known:
+            continue
+        for user_id, path in out.items():
+            if _key(path[:size]) == _key(prev[:size]):
+                out[user_id] = (*cur[:size], *path[size:])
+    return out
+
+
+def _where_path(model, path, prefix=""):
+    return [getattr(model, f"{prefix}{f}") == v for f, v in zip(FIELDS, path, strict=True)]
+
+
+def _known(prev, cur) -> bool:
+    """The change is already in the history (recorded before HR caught up), or a new unit was
+    already made in Master data by an administrator."""
+    recorded = db.select(OrganizationChange.id).where(
+        *_where_path(OrganizationChange, prev, "prev_"), *_where_path(OrganizationChange, cur)
+    )
+    if db.session.scalar(recorded.limit(1)) is not None:
+        return True
+    if depth(prev) or not depth(cur):
+        return False
+    made = db.select(OrganizationUnit.id).where(
+        OrganizationUnit.hr_overlay.is_(False), *_where_path(OrganizationUnit, cur)
+    )
+    return db.session.scalar(made.limit(1)) is not None
 
 
 def serialize_detected(row: OrganizationDetected) -> dict:
