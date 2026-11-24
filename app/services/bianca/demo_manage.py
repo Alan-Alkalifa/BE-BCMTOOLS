@@ -239,6 +239,8 @@ def seed(owner: User, count: int = 10) -> list[BiancaAssessment]:
             owner,
             input_method="excel" if index % 3 == 2 else "web",
         )
+        # The demo mark finds the BIA again for --reset: keep it over the master description.
+        bia.group_description = data["group_description"]
         if kind != "incomplete":
             # Submit needs the Group's organisation structure: a placeholder file.
             attachments.store_org_structure(
