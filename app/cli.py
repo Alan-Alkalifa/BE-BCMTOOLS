@@ -377,7 +377,8 @@ def ra_group():
     "run-reminders",
     help="Send the RA sign-off reminders, escalations and renewal notices, and the reminders "
     "for buildings and disasters waiting for approval, that are due, and read BNPB's past "
-    "disasters (DIBI), WHO's outbreak news and OpenAQ's air quality when due. Safe to run "
+    "disasters (DIBI), WHO's outbreak news, OpenAQ's air quality and GDELT's news per city when "
+    "due. Safe to run "
     "often (every 30 minutes): nothing is sent twice.",
 )
 @click.option("--now", "now_text", default=None, help="Pretend it is this UTC time (testing).")
@@ -385,7 +386,7 @@ def ra_group():
 def ra_run_reminders(now_text: str | None, ignore_window: bool):
     from datetime import datetime
 
-    from .services.ra import air_quality, dibi, outbreaks, reminders
+    from .services.ra import air_quality, dibi, gdelt, outbreaks, reminders
 
     now = datetime.fromisoformat(now_text) if now_text else None
     # The scheduled reads of BNPB's past disasters, WHO's outbreak news and OpenAQ's air quality
@@ -412,6 +413,15 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
     else:
         if air is not None:
             click.echo(f"Read {air.read} buildings from OpenAQ ({len(air.errors)} not read).")
+    try:
+        news = gdelt.sync_if_due(at=now)
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"GDELT history not read: {error}", err=True)
+    else:
+        if news is not None:
+            click.echo(
+                f"Read {news.pairs} cities and hazards from GDELT ({len(news.errors)} not read)."
+            )
     result = reminders.run(now, ignore_window=ignore_window)
     waiting = (
         f"{result.approvals_reminded} approval reminders, "
@@ -517,7 +527,8 @@ def ra_reset_buildings():
     "poll-bmkg",
     help="Read BMKG's earthquake feeds (data.bmkg.go.id/gempabumi), keep the earthquakes of "
     "magnitude 5.0 or more or felt by people, and email BCM about a new one near a building or "
-    "branch. Every 10 minutes it also reads BMKG's weather early warnings. Run it every few "
+    "branch. Every 10 minutes it also reads BMKG's weather early warnings, and every hour "
+    "GDELT's disaster news for the map. Run it every few "
     "minutes (BMKG allows 60 requests a minute; a run makes 3).",
 )
 @click.option(
@@ -529,7 +540,7 @@ def ra_reset_buildings():
     "instead of BMKG (tests, offline).",
 )
 def ra_poll_bmkg(folder: str | None):
-    from .services.ra import bmkg, weather
+    from .services.ra import bmkg, gdelt, weather
 
     result = bmkg.poll(bmkg.folder_feeder(folder) if folder else None)
     click.echo(
@@ -551,6 +562,41 @@ def ra_poll_bmkg(folder: str | None):
                 f"Weather warnings: {warned.listed} in the feed, {warned.new} new, "
                 f"{warned.merged} merged into one already kept."
             )
+    # GDELT's disaster news for the map rides on it too, every hour.
+    try:
+        news = gdelt.poll_if_due()
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"GDELT news not read: {error}", err=True)
+    else:
+        if news is not None:
+            click.echo(
+                f"GDELT news: {news.read} places read, {news.kept} new "
+                f"({len(news.errors)} themes not read)."
+            )
+
+
+@ra_group.command(
+    "sync-gdelt",
+    help="Read GDELT's disaster news now: the map's places (GKG GeoJSON, the last 24 hours) and "
+    "the history of the cities and hazards due (DOC 2.0, Indonesian sources, 5 seconds apart). "
+    "The scheduled runs read them on their own.",
+)
+@click.option("--map-only", is_flag=True, help="Read the map's places only.")
+@click.option("--history-only", is_flag=True, help="Read the cities' history only.")
+@click.option("--limit", type=int, default=None, help="City and hazard pairs to read (default 10).")
+def ra_sync_gdelt(map_only: bool, history_only: bool, limit: int | None):
+    from .services.ra import gdelt
+
+    if not history_only:
+        news = gdelt.poll()
+        click.echo(f"GDELT news: {news.read} places read, {news.kept} new.")
+        for error in news.errors:
+            click.echo(f"Not read: {error}", err=True)
+    if not map_only:
+        history = gdelt.sync(limit=limit)
+        click.echo(f"GDELT history: {history.pairs} cities and hazards read.")
+        for error in history.errors:
+            click.echo(f"Not read: {error}", err=True)
 
 
 @ra_group.command(

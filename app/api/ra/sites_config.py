@@ -1,6 +1,7 @@
 """Administration > Sites configuration: the live settings of the Sites menu, not versioned.
 Whether each hazard is a disaster or an incident, BMKG's earthquakes, and the past disasters
-(BNPB's DIBI, WHO's outbreak news, OpenAQ's air quality, BMKG's weather early warnings).
+(BNPB's DIBI, WHO's outbreak news, OpenAQ's air quality, BMKG's weather early warnings, GDELT's
+disaster news).
 Read with sites.config.view, changed with sites.config.manage."""
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from ...schemas.ra import (
     AirQualitySettingsIn,
     BmkgSettingsIn,
     DibiSettingsIn,
+    GdeltSettingsIn,
     HazardTypesIn,
     OutbreakSettingsIn,
     WaqiSettingsIn,
@@ -25,6 +27,7 @@ from ...services.ra import (
     bmkg,
     crisis,
     dibi,
+    gdelt,
     outbreaks,
     waqi,
     weather,
@@ -174,6 +177,29 @@ def sites_config_waqi():
 @require_permission(MANAGE)
 def sites_config_set_waqi():
     return jsonify(waqi.set_settings(body(WaqiSettingsIn), current_user()))
+
+
+@api_bp.get(f"{BASE}/gdelt")
+@require_permission(VIEW)
+def sites_config_gdelt():
+    """GDELT's disaster news: on or off, the radius, how often a city is read, the themes (map)
+    and keywords (history) per hazard, the last reads and what is kept."""
+    return jsonify(gdelt.status_view())
+
+
+@api_bp.put(f"{BASE}/gdelt")
+@require_permission(MANAGE)
+def sites_config_set_gdelt():
+    known = set(crisis.hazards())
+    return jsonify(gdelt.set_settings(body(GdeltSettingsIn), current_user(), known))
+
+
+@api_bp.post(f"{BASE}/gdelt/read")
+@require_permission(MANAGE)
+def sites_config_read_gdelt():
+    """Read the map at the next earthquake poll (within 2 minutes) and every city's history
+    again over the scheduler's next runs."""
+    return jsonify(gdelt.read_now())
 
 
 # --- disaster or incident per hazard -----------------------------------------------------------

@@ -326,6 +326,22 @@ class RaSettings(db.Model):
         Numeric(5, 1), default=Decimal("5.0"), server_default="5.0"
     )
     waqi_threshold: Mapped[int] = mapped_column(Integer, default=101, server_default="101")
+    # GDELT (services/ra/gdelt.py): disaster news on the building map (GKG themes per hazard,
+    # read every hour, a building within gdelt_radius_km of a news place is listed) and the
+    # hazard page's history (DOC 2.0 keywords per hazard, Indonesian sources, each city read
+    # every gdelt_every_days days). Null themes or keywords: the defaults.
+    gdelt_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    gdelt_radius_km: Mapped[Decimal] = mapped_column(
+        Numeric(5, 1), default=Decimal("10.0"), server_default="10.0"
+    )
+    gdelt_every_days: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    gdelt_themes: Mapped[dict | None] = mapped_column(JSON)
+    gdelt_keywords: Mapped[dict | None] = mapped_column(JSON)
+    gdelt_polled_at: Mapped[datetime | None] = mapped_column(DateTime)
+    gdelt_tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    gdelt_poll_error: Mapped[str | None] = mapped_column(Text)
+    gdelt_history_at: Mapped[datetime | None] = mapped_column(DateTime)
+    gdelt_history_error: Mapped[str | None] = mapped_column(Text)
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()

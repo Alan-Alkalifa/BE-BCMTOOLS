@@ -343,6 +343,46 @@ def test_the_register_shows_on_site_employees_and_capacity(ra):
     assert (row["onsite_employees"], row["onsite_capacity"]) == (170, 180)
 
 
+def test_a_building_says_whether_it_has_a_hyspace_with_its_floor_and_capacity(ra):
+    """Building details: "Hyspace Available?". With a Hyspace its floor and capacity are
+    required; without one they are cleared."""
+    missing = ra.post(
+        LOCATIONS, json={**ADDRESS, "name": "Menara Hyspace", "hyspace_available": True}
+    )
+    assert missing.status_code == 422
+    assert missing.json["details"] == {
+        "hyspace_floor": "Enter the Hyspace floor.",
+        "hyspace_capacity": "Enter the Hyspace capacity, 1 or more.",
+    }
+    building = ra.post(LOCATIONS, json={
+        **ADDRESS, "name": "Menara Hyspace", "hyspace_available": True,
+        "hyspace_floor": "Lantai 12", "hyspace_capacity": 40,
+    }).json  # fmt: skip
+    assert (
+        building["hyspace_available"],
+        building["hyspace_floor"],
+        building["hyspace_capacity"],
+    ) == (
+        True,
+        "Lantai 12",
+        40,
+    )
+    url = f"{LOCATIONS}/{building['id']}"
+    assert ra.put(url, json={"hyspace_capacity": 0}).json["details"] == {
+        "hyspace_capacity": "Enter the Hyspace capacity, 1 or more."
+    }
+    assert ra.put(url, json={"hyspace_floor": "x" * 33}).status_code == 422
+    assert ra.put(url, json={"hyspace_capacity": 60}).json["hyspace_capacity"] == 60
+    none = ra.put(url, json={"hyspace_available": False}).json
+    assert (none["hyspace_available"], none["hyspace_floor"], none["hyspace_capacity"]) == (
+        False,
+        None,
+        None,
+    )
+    plain = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara Biasa", "hyspace_floor": "GF"}).json
+    assert (plain["hyspace_available"], plain["hyspace_floor"]) == (False, None)
+
+
 def test_a_new_building_is_entered_with_its_ra_in_one_go(ra, monkeypatch):
     """RA › New with the reason New building: the building, its pin and profile and the RA are
     saved together, or nothing is. The approvers hear of the building once it is saved."""

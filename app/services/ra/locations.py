@@ -162,6 +162,7 @@ def create(
     _check_name(data.kind, data.name)
     _check_pin(data.latitude, data.longitude)
     location = RaLocation(**data.model_dump(), created_by=user, updated_by=user)
+    _check_hyspace(location)
     # A branch's region and area come from the region directory (regions.py).
     regions.apply(location, data.model_fields_set, required=True)
     location.code = next_code(data.kind)
@@ -176,6 +177,21 @@ def create(
     if notify:
         approvals.building_requested(location)
     return location
+
+
+def _check_hyspace(location: RaLocation) -> None:
+    """With a Hyspace its floor and capacity are required; without one they are cleared."""
+    if not location.hyspace_available:
+        location.hyspace_available = False
+        location.hyspace_floor = location.hyspace_capacity = None
+        return
+    errors = {}
+    if not (location.hyspace_floor or "").strip():
+        errors["hyspace_floor"] = "Enter the Hyspace floor."
+    if not location.hyspace_capacity:
+        errors["hyspace_capacity"] = "Enter the Hyspace capacity, 1 or more."
+    if errors:
+        raise ValidationFailed(errors)
 
 
 def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaLocation:
@@ -207,6 +223,7 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
         _audit(location, "ra.building_approval_withdrawn", user, action="deactivate")
     for field in fields:
         setattr(location, field, getattr(data, field))
+    _check_hyspace(location)
     regions.apply(location, fields, required=False)
     after = {field: getattr(location, field) for field in before}
     if edited := activity.changed(before, after):

@@ -15,6 +15,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -307,3 +308,79 @@ class RaWeatherWarning(db.Model):
     )
     infographic_url: Mapped[str | None] = mapped_column(String(500))
     first_seen_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RaGdeltPoint(db.Model):
+    """A place a news article put on GDELT's map for a disaster theme: read from GDELT's GKG
+    GeoJSON (v1) by `flask ra poll-bmkg` every hour (services/ra/gdelt.py) and kept for the
+    building map's last 7 days. One row per article, hazard and place. Times are UTC."""
+
+    __tablename__ = "ra_gdelt_points"
+    __table_args__ = (
+        UniqueConstraint(
+            "url_hash", "hazard_code", "latitude", "longitude", name="uq_ra_gdelt_points_article"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    url: Mapped[str] = mapped_column(String(1000))
+    url_hash: Mapped[str] = mapped_column(String(40))
+    hazard_code: Mapped[str] = mapped_column(String(8), index=True)
+    theme: Mapped[str] = mapped_column(String(120))
+    name: Mapped[str | None] = mapped_column(String(255))
+    latitude: Mapped[Decimal] = mapped_column(Numeric(9, 6))
+    longitude: Mapped[Decimal] = mapped_column(Numeric(9, 6))
+    domain: Mapped[str | None] = mapped_column(String(255))
+    language: Mapped[str | None] = mapped_column(String(16))
+    tone: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    published_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RaGdeltRead(db.Model):
+    """When GDELT's DOC 2.0 API was last searched for one city and one hazard (its keywords in
+    Indonesian news), for the hazard page's history (services/ra/gdelt.py). `held_from` is the
+    first day the kept counts cover."""
+
+    __tablename__ = "ra_gdelt_reads"
+
+    city_key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    hazard_code: Mapped[str] = mapped_column(String(8), primary_key=True)
+    city: Mapped[str] = mapped_column(String(120))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime)
+    tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    error: Mapped[str | None] = mapped_column(Text)
+    held_from: Mapped[date | None] = mapped_column(Date)
+
+
+class RaGdeltDaily(db.Model):
+    """How many Indonesian news articles GDELT found for one city and one hazard on one day
+    (UTC), from the DOC 2.0 API's daily article counts. Days without any are not stored."""
+
+    __tablename__ = "ra_gdelt_daily"
+
+    city_key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    hazard_code: Mapped[str] = mapped_column(String(8), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer)
+
+
+class RaGdeltArticle(db.Model):
+    """One of the latest Indonesian news articles GDELT found for one city and one hazard (the
+    hazard page lists the latest five in the review years). The latest 20 per city and hazard
+    are kept."""
+
+    __tablename__ = "ra_gdelt_articles"
+    __table_args__ = (
+        UniqueConstraint("city_key", "hazard_code", "url_hash", name="uq_ra_gdelt_articles_url"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    city_key: Mapped[str] = mapped_column(String(120))
+    hazard_code: Mapped[str] = mapped_column(String(8))
+    url: Mapped[str] = mapped_column(String(1000))
+    url_hash: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str | None] = mapped_column(String(500))
+    domain: Mapped[str | None] = mapped_column(String(255))
+    language: Mapped[str | None] = mapped_column(String(64))
+    seen_at: Mapped[datetime] = mapped_column(DateTime, index=True)

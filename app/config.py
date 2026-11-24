@@ -123,4 +123,16 @@ def load_config() -> dict:
             "BMKG_NOWCAST_URL", "https://cuaca.bmkg.go.id/data/public/cap/feed/en/rss.xml"
         ),
         "WEATHER_SCHEDULED": os.getenv("WEATHER_SCHEDULED", "true").lower() in ("1", "true", "yes"),
+        # GDELT's disaster news (services/ra/gdelt.py): the map's places every hour with
+        # `flask ra poll-bmkg`, each city's history with `flask ra run-reminders`. No key.
+        "GDELT_SCHEDULED": os.getenv("GDELT_SCHEDULED", "true").lower() in ("1", "true", "yes"),
+        "GDELT_GKG_URL": os.getenv(
+            "GDELT_GKG_URL", "https://api.gdeltproject.org/api/v1/gkg_geojson"
+        ),
+        "GDELT_DOC_URL": os.getenv("GDELT_DOC_URL", "https://api.gdeltproject.org/api/v2/doc/doc"),
+        # The map keeps places in this country (GKG's geoname filter); empty reads every country.
+        "GDELT_GKG_GEONAME": os.getenv("GDELT_GKG_GEONAME", "Indonesia"),
+        "GDELT_TIMEOUT_SECONDS": int(os.getenv("GDELT_TIMEOUT_SECONDS", "30")),
+        # City and hazard pairs read per run of `flask ra run-reminders` (5 s between requests).
+        "GDELT_DOC_BATCH": int(os.getenv("GDELT_DOC_BATCH", "10")),
     }

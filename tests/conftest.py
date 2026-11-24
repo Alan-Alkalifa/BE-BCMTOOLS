@@ -77,6 +77,7 @@ def app():
             "OPENAQ_SCHEDULED": False,
             "OPENAQ_API_KEY": "",
             "WEATHER_SCHEDULED": False,
+            "GDELT_SCHEDULED": False,
             "SESSION_TYPE": "cachelib",
             "SESSION_CACHELIB": SimpleCache(),
         }

@@ -3858,6 +3858,70 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/admin/sites-config/gdelt:
+    get:
+      tags: [Administration]
+      summary: GDELT's disaster news
+      description: "Sites configuration > Past disasters. On or off, the radius around a news place on the building map (10 km by default), how often each city's history is read again (1 day), GDELT's themes per hazard (map) and keywords per hazard (history, Indonesian sources), the defaults, the last reads and what is kept. Needs `sites.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdeltStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the GDELT settings
+      description: "Themes are GDELT GKG theme names (capital letters, digits and _), keywords 3 to 60 letters, digits or spaces, at most 10 per hazard. A hazard whose keywords change loses its kept counts (read again), one whose themes change its map points. Sending the defaults stores null, so later default changes reach it. Logged as `ra.gdelt_settings_updated`. Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                radius_km: { type: number, minimum: 0.5, maximum: 100, default: 10 }
+                every_days: { type: integer, minimum: 1, maximum: 30, default: 1 }
+                themes: { type: object, additionalProperties: { type: array, items: { type: string } }, example: { H01: [NATURAL_DISASTER_FLOODS] } }
+                keywords: { type: object, additionalProperties: { type: array, items: { type: string } }, example: { H01: [banjir, flood] } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdeltStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/gdelt/read:
+    post:
+      tags: [Administration]
+      summary: Read GDELT again
+      description: "The map at the next `flask ra poll-bmkg` (within 2 minutes) and every city's history again over the next runs of `flask ra run-reminders`. Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdeltStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/admin/sites-config/waqi:
     get:
       tags: [Administration]
@@ -5299,6 +5363,71 @@ paths:
                   warnings: { type: array, items: { type: object, properties: { sheet: { type: string }, cell: { type: string, nullable: true }, message: { type: string }, level: { type: string, enum: [error, warning] } } } }
                   errors: { type: integer, description: "How many notes are errors." }
                   can_import: { type: boolean, description: "No error: the workbook can be imported." }
+                  draft: { type: object, nullable: true, description: "Read for replacing this draft: id and ref_no (Upload Excel on a draft)." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/assessments/{assessment_id}/import/preview:
+    post:
+      tags: [RA]
+      summary: Read a workbook to replace a draft (Upload Excel)
+      description: |
+        As `POST /api/ra/imports/preview`, for an open draft its assessor or LICOM may edit
+        (Manage, Upload Excel). The answer also has `draft` (id, ref. no.). A workbook of the
+        other kind is refused (`422` on `file`, "This is the Cabang workbook. This RA takes the HO
+        one."). A workbook naming another building is a warning: the draft keeps its building.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200": { description: What the workbook holds, as the import preview, with `draft`. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/assessments/{assessment_id}/import:
+    post:
+      tags: [RA]
+      summary: Replace a draft from a workbook (Upload Excel)
+      description: |
+        Replaces the open draft's hazard ratings, existing mitigation and action plans with the
+        workbook's, as SCCA's Upload Excel on a draft. A hazard without a row in the workbook is
+        emptied. The building, reason, dates, LIC, LICOM, signers and review years stay. With
+        `replace_profile=true` the building's emergency contacts (and occupants, recovery team and
+        call tree, HO) are replaced too. A workbook with an error note is refused (`422` on
+        `file`), as is a draft no longer open (`422` on `status`). Logged as
+        `ra.draft_replaced_from_workbook`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+                replace_profile: { type: string, enum: ["true", "false"], default: "false" }
+      responses:
+        "200":
+          description: The draft as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessment" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -5901,6 +6030,38 @@ paths:
                             headline: { type: string, nullable: true }
                             effective_at: { type: string, format: date-time }
                             expires_at: { type: string, format: date-time }
+                  gdelt:
+                    type: object
+                    description: GDELT's Indonesian news (sourcecountry ID) naming the building's city with each hazard's keywords, in the same years. Kept from the first read (the past year then).
+                    properties:
+                      enabled: { type: boolean }
+                      city: { type: string, nullable: true, example: Jakarta Selatan }
+                      from_year: { type: integer }
+                      to_year: { type: integer }
+                      source: { type: string }
+                      source_url: { type: string }
+                      hazards:
+                        type: object
+                        description: By hazard code, each hazard with keywords.
+                        additionalProperties:
+                          type: object
+                          properties:
+                            keywords: { type: array, items: { type: string } }
+                            read_at: { type: string, format: date-time, nullable: true }
+                            held_from: { type: string, format: date, nullable: true, description: The first day the counts cover. }
+                            articles: { type: integer, description: Articles in the years. }
+                            days: { type: integer, description: Days (UTC) with one. }
+                            last: { type: string, format: date, nullable: true }
+                            items:
+                              type: array
+                              description: The latest five in the years.
+                              items:
+                                type: object
+                                properties:
+                                  url: { type: string }
+                                  title: { type: string, nullable: true }
+                                  domain: { type: string, nullable: true }
+                                  seen_at: { type: string, format: date-time }
                   air:
                     type: object
                     description: PM2.5 at the nearest OpenAQ station, for `hazard_code`. Each day above `threshold` counts once.
@@ -7498,6 +7659,77 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "502":
           description: WAQI refused the token or couldn't be reached.
+
+  /api/ra/gdelt:
+    get:
+      tags: [RA locations]
+      summary: GDELT's disaster news (building map)
+      description: |
+        The city-level places in Indonesia that news articles mentioned for each hazard's GDELT
+        themes, read every hour from GDELT's GKG GeoJSON API with `flask ra poll-bmkg` and kept
+        7 days (services/ra/gdelt.py). One item per place, with its hazards, how many articles,
+        the latest ten and the buildings within `radius_km`, the places with a building first.
+        At most 500 (`matching` counts them all). GDELT is credited as the source.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: hazard, in: query, schema: { type: string, example: H01 } }
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 7, default: 7 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  polled_at: { type: string, format: date-time, nullable: true }
+                  poll_error: { type: string, nullable: true }
+                  stale: { type: boolean, description: No read in the last 3 hours while on. }
+                  source: { type: string }
+                  source_url: { type: string }
+                  hazard: { type: string, nullable: true }
+                  days: { type: integer }
+                  radius_km: { type: number }
+                  hazards: { type: array, items: { type: string }, description: The hazards with themes. }
+                  matching: { type: integer }
+                  affected: { type: integer, description: Buildings within the radius of a place. }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string, example: "-6.2146,106.8456" }
+                        name: { type: string, nullable: true }
+                        lat: { type: number }
+                        lon: { type: number }
+                        hazards: { type: array, items: { type: string } }
+                        articles_count: { type: integer }
+                        last: { type: string, format: date-time }
+                        articles:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              url: { type: string }
+                              domain: { type: string, nullable: true }
+                              language: { type: string, nullable: true }
+                              hazard_code: { type: string }
+                              tone: { type: number, nullable: true }
+                              published_at: { type: string, format: date-time }
+                        places:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id: { type: integer }
+                              code: { type: string }
+                              kind: { type: string }
+                              name: { type: string }
+                              distance_km: { type: number }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/ra/weather-warnings:
     get:
@@ -10391,6 +10623,9 @@ components:
         district: { type: string, minLength: 1 }
         zip_code: { type: string, minLength: 1, maxLength: 10 }
         onsite_capacity: { type: integer, nullable: true, minimum: 0, maximum: 100000, description: "How many people the building can hold on site (Buildings: On-site Capacity)." }
+        hyspace_available: { type: boolean, default: false, description: "Building details: Hyspace Available? With true, hyspace_floor and hyspace_capacity are required (422 on each, \"Enter the Hyspace floor.\", \"Enter the Hyspace capacity, 1 or more.\"). With false both are cleared." }
+        hyspace_floor: { type: string, nullable: true, maxLength: 32, example: Lantai 12 }
+        hyspace_capacity: { type: integer, nullable: true, minimum: 1, maximum: 100000 }
         region: { type: string, nullable: true, description: "A branch's region (Sub Directorate) from GET /api/ra/regions; required for a new branch once the directory has regions, free text while it is empty." }
         directorate: { type: string, nullable: true, description: "The organization the location belongs to (GET /api/ra/org-values). A branch's Directorate and Sub Directorate follow its region." }
         sub_directorate: { type: string, nullable: true }
@@ -10436,6 +10671,9 @@ components:
         district: { type: string, nullable: true }
         zip_code: { type: string, nullable: true, maxLength: 10 }
         onsite_capacity: { type: integer, nullable: true, description: "How many people the building can hold on site." }
+        hyspace_available: { type: boolean, description: "The building has a Hyspace." }
+        hyspace_floor: { type: string, nullable: true, description: "Its floor, with a Hyspace." }
+        hyspace_capacity: { type: integer, nullable: true, description: "How many people it holds, with a Hyspace." }
         onsite_employees: { type: integer, nullable: true, description: "The occupants' employees added up (Buildings: On-site Employees); null without occupants." }
         directorate: { type: string, nullable: true, description: "The location's Directorate (a branch's comes from the region directory)." }
         sub_directorate: { type: string, nullable: true, description: "A branch's is its region." }
@@ -11114,6 +11352,35 @@ components:
         last_read_at: { type: string, format: date-time, nullable: true }
         per_run: { type: integer }
         source: { type: string }
+
+    RaGdeltStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        polled_at: { type: string, format: date-time, nullable: true, description: The map's last read. }
+        poll_error: { type: string, nullable: true }
+        stale: { type: boolean }
+        radius_km: { type: number }
+        every_days: { type: integer }
+        themes: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        keywords: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        default_themes: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        default_keywords: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        themes_url: { type: string, description: GDELT's list of GKG themes. }
+        points: { type: integer, description: Map points kept. }
+        history:
+          type: object
+          properties:
+            cities: { type: integer }
+            pairs: { type: integer, description: Cities times hazards with keywords. }
+            read: { type: integer }
+            due: { type: integer }
+            failing: { type: integer }
+            held_from: { type: string, format: date, nullable: true }
+            ran_at: { type: string, format: date-time, nullable: true }
+            error: { type: string, nullable: true }
+        source: { type: string }
+        source_url: { type: string }
 
     RaWeatherStatus:
       type: object

@@ -32,7 +32,7 @@ from pydantic import ValidationError
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaDivision, RaLocation, User
+from ...models import RaAssessment, RaDivision, RaLocation, User
 from ...models.ra import KIND_INPUTS, LEVELS, RATING_TEXT_FIELDS
 from ...schemas.ra import (
     AssessmentCreate,
@@ -62,6 +62,7 @@ TEMPLATES = {
     "branch": "Risk Assessment Location – Version 2025-2026 – Cabang rev4",
 }
 KIND_LABELS = {"head_office": "Head office building", "branch": "Branch"}
+WORKBOOK_NAMES = {"head_office": "HO", "branch": "Cabang"}
 
 # Words the workbook uses for "nothing here", and the template's own prompts.
 EMPTY_WORDS = {"", "-", "–", "n/a", "na", "tba", "none", "nil"}
@@ -847,8 +848,33 @@ def _missing(result: Workbook) -> list[dict]:
     return items
 
 
-def preview(data: bytes, filename: str | None, user: User | None) -> dict:
+def _check_draft(result: Workbook, draft: RaAssessment) -> None:
+    """The workbook goes into a draft of its own kind. A workbook naming another building is
+    still taken, with a warning (the draft keeps its building)."""
+    kind = draft.formula_version.kind
+    if result.kind != kind:
+        raise ValidationFailed(
+            {
+                "file": f"This is the {WORKBOOK_NAMES[result.kind]} workbook. "
+                f"This RA takes the {WORKBOOK_NAMES[kind]} one."
+            }
+        )
+    building = draft.location.name if draft.location else None
+    if result.name and building and not _same(result.name, building):
+        result.warn(
+            FRONT,
+            LAYOUTS[result.kind]["name"],
+            f"The workbook names {_short(result.name)}. Its values go into this RA of {building}.",
+        )
+
+
+def preview(
+    data: bytes, filename: str | None, user: User | None, draft: RaAssessment | None = None
+) -> dict:
+    """What the workbook holds, lacks and must fix. With `draft`: for replacing that draft."""
     result = read_workbook(data)
+    if draft is not None:
+        _check_draft(result, draft)
     hazards = _hazard_codes(result.kind)
     matrix = load_config(active_version(result.kind)).matrix
     inputs = KIND_INPUTS[result.kind]
@@ -958,6 +984,7 @@ def preview(data: bytes, filename: str | None, user: User | None) -> dict:
         "warnings": [asdict(item) for item in result.warnings],
         "errors": len(result.errors),
         "can_import": not result.errors,
+        "draft": {"id": draft.id, "ref_no": draft.ref_no} if draft is not None else None,
     }
 
 
@@ -1027,6 +1054,77 @@ def _refuse_errors(result: Workbook) -> None:
                 )
             }
         )
+
+
+def apply_to_draft(
+    assessment: RaAssessment,
+    data: bytes,
+    filename: str | None,
+    replace_profile: bool,
+    user: User | None,
+) -> RaAssessment:
+    """Replace an open draft's hazard ratings, existing mitigation and action plans with the
+    workbook's, as SCCA's Upload Excel does. A hazard without a row in the workbook is emptied.
+    The building, reason, dates, LIC, LICOM, signers and review years stay. With
+    `replace_profile`, the building's contacts (and LCP sheets, HO) are replaced too."""
+    signoff.ensure_draft(assessment)
+    result = read_workbook(data)
+    _check_draft(result, assessment)
+    _refuse_errors(result)
+    try:
+        profile = _profile_items(result)
+        ratings = rating_items(result)
+    except ValidationError as error:
+        raise ValidationFailed(
+            {"file": f"A row of the workbook can't be stored: {error.errors()[0]['msg']}"}
+        ) from error
+    kind = result.kind
+    present = {item.code for item in ratings}
+    empty = {name: None for name in KIND_INPUTS[kind]}
+    for hazard in assessment.formula_version.hazards:
+        if hazard.code not in present:
+            ratings.append(RatingIn(code=hazard.code, **empty, mitigation=None, action_plan=None))
+    known = {hazard.code for hazard in assessment.formula_version.hazards}
+    unknown = sorted(present - known)
+    if unknown:
+        raise ValidationFailed(
+            {
+                "file": f"This RA is on {assessment.formula_version.code}, which has no hazard "
+                f"{', '.join(unknown)}. Move it to the active version first."
+            }
+        )
+
+    saved = {}
+    location = assessment.location
+    if replace_profile and location is not None:
+        parts = (
+            ("contacts", "occupants", "recovery_team", "call_tree")
+            if result.has_lcp
+            else ("contacts",)
+        )
+        setters = {
+            "contacts": locations.set_contacts,
+            "occupants": locations.set_occupants,
+            "recovery_team": locations.set_recovery_team,
+            "call_tree": locations.set_call_tree,
+        }
+        for part in parts:
+            if profile[part]:
+                setters[part](location, profile[part], user)
+                saved[part] = len(profile[part])
+
+    assessment = assessments.set_ratings(assessment, ratings, user)
+    activity.record(
+        "draft_replaced_from_workbook",
+        user,
+        assessment,
+        filename=clean_filename(filename),
+        ratings=len(present),
+        parts=saved,
+        warnings=len(result.warnings),
+    )
+    db.session.commit()
+    return assessment
 
 
 def parse_options(raw: str | None) -> ImportOptions:

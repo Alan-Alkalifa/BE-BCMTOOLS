@@ -126,6 +126,19 @@ class WaqiSettingsIn(Schema):
     threshold: int = Field(101, ge=1, le=500)
 
 
+class GdeltSettingsIn(Schema):
+    """Sites configuration > Past disasters: GDELT's disaster news on or off, the radius around a
+    news place on the building map (km), how often each city's history is read again (days),
+    GDELT's themes per hazard for the map and the keywords per hazard for the history (checked
+    when saving)."""
+
+    enabled: bool = True
+    radius_km: float = Field(10.0, ge=0.5, le=100)
+    every_days: int = Field(1, ge=1, le=30)
+    themes: dict[str, list[str]] = Field(default_factory=dict, max_length=40)
+    keywords: dict[str, list[str]] = Field(default_factory=dict, max_length=40)
+
+
 class WeatherSettingsIn(Schema):
     """Sites configuration > Past disasters: BMKG's weather warnings read or not, and the RA hazard
     their history counts for."""

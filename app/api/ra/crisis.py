@@ -32,6 +32,7 @@ from ...services.ra import (
     assessments,
     bmkg,
     crisis,
+    gdelt,
     outbreaks,
     playbook,
     scope,
@@ -361,6 +362,20 @@ def ra_waqi_station(uid: int):
         return jsonify(waqi.station(uid))
     except waqi.WaqiUnavailable as error:
         return jsonify(error="bad_gateway", message=str(error)), 502
+
+
+@api_bp.get("/ra/gdelt")
+@require_permission(*LOCATION_READ)
+def ra_gdelt():
+    """GDELT's disaster news for the building map: the places news put on the map in the last
+    `?days=` days (7 at most, the default), one per place, with the hazards, the latest articles
+    and the buildings within the radius. `?hazard=` keeps one hazard (services/ra/gdelt.py).
+    GDELT is credited as the source."""
+    try:
+        days = int(request.args.get("days") or 7)
+    except ValueError:
+        raise ValidationFailed({"days": "Use a number of days from 1 to 7."}) from None
+    return jsonify(gdelt.report(request.args.get("hazard") or None, days))
 
 
 @api_bp.get("/ra/weather-warnings")
