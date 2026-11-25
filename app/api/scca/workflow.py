@@ -79,6 +79,9 @@ def _categories() -> tuple[str, ...]:
     )
 
 
+MONITORING_STATUSES = (*STATUSES, "need_revision", "in_revision")
+
+
 def _filters(directorate_scope: bool = False) -> monitoring.Filters:
     categories = _categories()
     status = request.args.get("status")
@@ -87,7 +90,7 @@ def _filters(directorate_scope: bool = False) -> monitoring.Filters:
         date_from=_date("from"),
         date_to=_date("to"),
         categories=categories,
-        status=status if status in STATUSES else None,
+        status=status if status in MONITORING_STATUSES else None,
         department=request.args.get("department") or None,
         q=request.args.get("q", "").strip() or None,
         reason=request.args.get("reason") or None,
@@ -463,6 +466,108 @@ def scca_approvals_board():
         level if level in approvals.WAIT_LEVELS else None,
     )
     return jsonify(**_page(_sorted(rows, BOTTLENECK_SORT)))
+
+
+APPROVAL_EXPORTS = {
+    "inbox": (
+        "My approval inbox",
+        [
+            ("Application name", lambda r: r["application_name"]),
+            ("SCCA ref. no.", lambda r: r["ref_no"]),
+            ("Category", lambda r: r["category"]),
+            ("My step", lambda r: r["step_title"]),
+            ("Submitted date", lambda r: (r["submitted_at"] or "")[:10] or None),
+            ("Submitted by", lambda r: r["submitted_by"]),
+            ("Status", lambda r: monitoring.WAIT_LEVEL_LABELS.get(r["level"], r["level"])),
+            ("Assess days", lambda r: r["working_days_waiting"]),
+            ("Reminders sent", lambda r: r["reminders_sent"]),
+        ],
+    ),
+    "history": (
+        "My approval history",
+        [
+            ("Decided on", lambda r: (r["at"] or "")[:19].replace("T", " ") or None),
+            ("Application name", lambda r: r["application_name"]),
+            ("SCCA ref. no.", lambda r: r["ref_no"]),
+            ("Category", lambda r: r["category"]),
+            ("Approval step", lambda r: r["step_title"]),
+            ("Decision", lambda r: r["decision"]),
+            ("By", lambda r: r["by"]),
+            ("Note", lambda r: r["note"]),
+            ("Status now", lambda r: (r["status_now"] or "").replace("_", " ")),
+        ],
+    ),
+    "board": (
+        "BCM approval board",
+        [
+            ("Application name", lambda r: r["application_name"]),
+            ("SCCA ref. no.", lambda r: r["ref_no"]),
+            ("Category", lambda r: r["category"]),
+            ("Current approval step", lambda r: r["step_title"]),
+            ("Approver", lambda r: r["approver"]),
+            ("Status", lambda r: monitoring.WAIT_LEVEL_LABELS.get(r["level"], r["level"])),
+            ("Assess since", lambda r: (r["waiting_since"] or "")[:10] or None),
+            ("Assess days", lambda r: r["working_days_waiting"]),
+            ("Reminders sent", lambda r: r["reminders_sent"]),
+            ("Escalated on", lambda r: (r["escalated_at"] or "")[:10] or None),
+        ],
+    ),
+}
+
+
+@api_bp.get("/scca/approvals/<view>.xlsx")
+@require_permission("scca.access")
+def scca_approvals_export(view: str):
+    if view not in APPROVAL_EXPORTS:
+        abort(404)
+    if view == "board" and "scca.approval.manage" not in _roles():
+        abort(403)
+    if view == "inbox":
+        rows = _sorted(approvals.inbox(current_user()), INBOX_SORT)
+        filter_text = "My inbox"
+    elif view == "history":
+        decision = request.args.get("decision")
+        rows = approvals.history(
+            current_user(),
+            decision if decision in approvals.HISTORY_DECISIONS else None,
+            _date("from"),
+            _date("to"),
+            step=request.args.get("step") or None,
+            categories=_categories(),
+            reason=request.args.get("reason") or None,
+            q=request.args.get("q", "").strip() or None,
+        )
+        filter_text = "My history"
+    else:
+        step = request.args.get("step")
+        level = request.args.get("level")
+        filters = _filters()
+        rows = _sorted(
+            approvals.board(
+                filters,
+                current_user(),
+                step if step in known_step_codes() else None,
+                request.args.get("approver_id", type=int),
+                level if level in approvals.WAIT_LEVELS else None,
+            ),
+            BOTTLENECK_SORT,
+        )
+        filter_text = filters.describe()
+    title, columns = APPROVAL_EXPORTS[view]
+    content, count = monitoring.write_workbook(title, filter_text, columns, rows)
+    audit.record(
+        "scca.monitoring_exported",
+        current_user(),
+        detail={"view": f"approvals_{view}", "rows": count},
+    )
+    db.session.commit()
+    return send_file(
+        BytesIO(content),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"SCCA-approval-{view}-{local_today():%Y%m%d}.xlsx",
+        max_age=0,
+    )
 
 
 def _in_approval(assessment_id: int) -> SccaAssessment:
