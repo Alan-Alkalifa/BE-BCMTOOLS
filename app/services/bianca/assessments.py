@@ -485,6 +485,9 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     data["events"] = _event_rows(bia)
     data["problems"] = completeness.problems(bia)
     data["warnings"] = completeness.warnings(bia)
+    from . import gaps
+
+    data["gaps"] = gaps.gap_list(bia)
     from .submit import assignments
 
     data["approval_problems"] = assignments(bia, cfg)[1] if bia.status == "draft" else []

@@ -97,7 +97,34 @@ def bianca_monitoring_remind_renewals():
 @require_permission("bianca.access")
 def bianca_monitoring_register():
     page, per_page = _page_args()
-    return jsonify(monitoring.register(_filters(), page=page, per_page=per_page))
+    sort = _text("sort")
+    direction = (_text("dir") or "asc").lower()
+    return jsonify(
+        monitoring.register(
+            _filters(),
+            page=page,
+            per_page=per_page,
+            sort=sort,
+            direction="desc" if direction == "desc" else "asc",
+        )
+    )
+
+
+@api_bp.get("/bianca/monitoring/assessments")
+@require_permission("bianca.access")
+def bianca_monitoring_assessments():
+    page, per_page = _page_args()
+    sort = _text("sort")
+    direction = (_text("dir") or "asc").lower()
+    return jsonify(
+        monitoring.assessments_list(
+            _filters(),
+            page=page,
+            per_page=per_page,
+            sort=sort,
+            direction="desc" if direction == "desc" else "asc",
+        )
+    )
 
 
 @api_bp.get("/bianca/monitoring/directorates")
@@ -212,6 +239,28 @@ def bianca_monitoring_export_xlsx():
         if raw_ids
         else None
     )
+    if tab == "assessments":
+        raw_bia_ids = request.args.get("bia_ids", "").strip()
+        bia_ids = (
+            {int(x) for x in raw_bia_ids.split(",") if x.strip().isdigit()}
+            if raw_bia_ids
+            else None
+        )
+        content = monitoring.export_assessments_xlsx(_filters(), bia_ids=bia_ids)
+        return send_file(
+            BytesIO(content),
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name="bianca-monitoring-all-bia.xlsx",
+        )
+    if tab == "renewals":
+        content = monitoring.export_renewals_xlsx(_filters(), group_ids=group_ids)
+        return send_file(
+            BytesIO(content),
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name="bianca-monitoring-renewals.xlsx",
+        )
     content = monitoring.export_register_xlsx(_filters(), group_ids=group_ids)
     return send_file(
         BytesIO(content),

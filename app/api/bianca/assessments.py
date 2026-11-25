@@ -403,6 +403,143 @@ def bianca_approvals_board():
     return _paged(_board_sort(rows))
 
 
+@api_bp.get("/bianca/approvals/<view>.xlsx")
+@require_permission("bianca.access")
+def bianca_approvals_export(view: str):
+    """Export BIANCA approval inbox, history or BCM board as an Excel workbook."""
+    if view not in ("inbox", "history", "board"):
+        abort(404)
+    from ...services.bianca import monitoring as bia_monitoring
+
+    if view == "board":
+        if "bianca.approval.manage" not in current_permissions():
+            abort(403)
+        level = request.args.get("level")
+        rows = _board_sort(
+            approval.board(
+                current_user(),
+                step=request.args.get("step") or None,
+                approver_id=request.args.get("approver_id", type=int),
+                level=level if level in approval.WAIT_LEVELS else None,
+                category=request.args.get("category") or None,
+                q=request.args.get("q", "").strip() or None,
+            )
+        )
+        level_labels = {"ok": "On track", "reminder": "Reminder due", "escalated": "Escalated"}
+        columns = [
+            ("Group", "text"),
+            ("BIA ref. no.", "text"),
+            ("Category", "text"),
+            ("Current approval step", "text"),
+            ("Approver", "text"),
+            ("Status", "text"),
+            ("Assess since", "date"),
+            ("Assess days", "int"),
+            ("Reminders sent", "int"),
+            ("Escalated on", "date"),
+        ]
+        data_rows = [
+            [
+                r.get("org_group"),
+                r.get("ref_no"),
+                r.get("highest_category"),
+                r.get("step_title"),
+                r.get("approver"),
+                level_labels.get(r.get("level") or "", r.get("level")),
+                bia_monitoring._iso_date(r.get("waiting_since")),
+                r.get("working_days_waiting"),
+                r.get("reminders_sent"),
+                bia_monitoring._iso_date(r.get("escalated_at")),
+            ]
+            for r in rows
+        ]
+        content = bia_monitoring._render_xlsx(
+            "BIANCA BCM approval board",
+            "Filters: BCM board",
+            f"{len(rows)} BIAs in approval",
+            columns,
+            data_rows,
+        )
+    elif view == "history":
+        action = request.args.get("action")
+        rows = approval.history(
+            current_user(),
+            action if action in approval.HISTORY_ACTIONS else None,
+            request.args.get("q", "").strip() or None,
+        )
+        columns = [
+            ("Decided on", "text"),
+            ("Group", "text"),
+            ("BIA ref. no.", "text"),
+            ("Directorate", "text"),
+            ("Action", "text"),
+            ("Approval step", "text"),
+            ("Note", "text"),
+            ("Status now", "text"),
+        ]
+        data_rows = [
+            [
+                (r.get("at") or "")[:19].replace("T", " ") or None,
+                (r.get("assessment") or {}).get("org_group"),
+                (r.get("assessment") or {}).get("ref_no"),
+                (r.get("assessment") or {}).get("directorate"),
+                r.get("action"),
+                r.get("role_title"),
+                r.get("note"),
+                ((r.get("assessment") or {}).get("status") or "").replace("_", " "),
+            ]
+            for r in rows
+        ]
+        content = bia_monitoring._render_xlsx(
+            "BIANCA My approval history",
+            f"Action: {action or 'all'}",
+            f"{len(rows)} events",
+            columns,
+            data_rows,
+        )
+    else:
+        rows = approval.inbox(current_user())
+        columns = [
+            ("Group", "text"),
+            ("BIA ref. no.", "text"),
+            ("Directorate", "text"),
+            ("Functions", "int"),
+            ("Category", "text"),
+            ("My step", "text"),
+            ("Submitted date", "date"),
+            ("Submitted by", "text"),
+            ("Assess days", "int"),
+        ]
+        data_rows = [
+            [
+                r.get("org_group"),
+                r.get("ref_no"),
+                r.get("directorate"),
+                r.get("functions"),
+                r.get("highest_category"),
+                r.get("my_step_title") or r.get("step_title"),
+                bia_monitoring._iso_date(r.get("submitted_at")),
+                r.get("submitted_by"),
+                r.get("working_days_waiting"),
+            ]
+            for r in rows
+        ]
+        content = bia_monitoring._render_xlsx(
+            "BIANCA My approval inbox",
+            "Waiting for my sign-off",
+            f"{len(rows)} BIAs",
+            columns,
+            data_rows,
+        )
+    return send_file(
+        BytesIO(content),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"BIANCA-approval-{view}.xlsx",
+        max_age=0,
+    )
+
+
 @api_bp.post("/bianca/assessments/<int:bia_id>/nudge")
 @require_permission("bianca.approval.manage")
 def bianca_nudge_assessment(bia_id: int):

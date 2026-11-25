@@ -365,3 +365,44 @@ def test_bcm_board_nudge_reassign_and_approve_on_behalf(client_a):
     step = next(s for s in res.json["signoffs"] if s["role"] == "group_head")
     assert step["status"] == "approved"
     assert step["on_behalf_by"] == "Budi BCM"
+
+
+def test_gap_list_follows_bia_rules_and_groups_by_tab(client_a):
+    bia = submitted(client_a)
+    detail = client_a.get(f"/api/bianca/monitoring/assessments/{bia['id']}").json
+    assert set(detail["gaps"].keys()) == {"details", "impact", "dependencies", "recovery"}
+    # Also exposed in the standard assessment detail endpoint.
+    std_detail = client_a.get(f"/api/bianca/assessments/{bia['id']}").json
+    assert std_detail["gaps"] == detail["gaps"]
+
+
+def test_bianca_approval_excel_exports(client_a):
+    bia = submitted(client_a)
+    # Maker's history export contains submitted event.
+    hist_xlsx = client_a.get("/api/bianca/approvals/history.xlsx")
+    assert hist_xlsx.status_code == 200
+    assert hist_xlsx.mimetype == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    # Group Head's inbox export contains the waiting BIA.
+    sign_in(client_a, GH)
+    inbox_xlsx = client_a.get("/api/bianca/approvals/inbox.xlsx")
+    assert inbox_xlsx.status_code == 200
+
+    # BCM Admin's board export succeeds with Assess since / Assess days headers.
+    bcm = {"email": "bcm.export@example.co.id", "name": "BCM Export"}
+    make_user(bcm, roles=("bcm_admin",), **GROUP)
+    sign_in(client_a, bcm, roles=("bcm_admin",))
+    board_xlsx = client_a.get("/api/bianca/approvals/board.xlsx")
+    assert board_xlsx.status_code == 200
+
+    from io import BytesIO
+
+    import openpyxl
+
+    wb = openpyxl.load_workbook(BytesIO(board_xlsx.data))
+    ws = wb.active
+    headers = [ws.cell(5, col).value for col in range(1, ws.max_column + 1)]
+    assert "Assess since" in headers
+    assert "Assess days" in headers
+    assert ws.max_row >= 6
+    assert any(ws.cell(r, 2).value == bia["ref_no"] for r in range(6, ws.max_row + 1))
