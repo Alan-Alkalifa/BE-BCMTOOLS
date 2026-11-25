@@ -34,15 +34,41 @@ def supplementary_payload(payload: dict) -> dict:
     result.setdefault(
         "financial_bands",
         [
-            {"code": "very_high", "label": "Very High", "description": "IDR 4 Billion"},
-            {"code": "high", "label": "High", "description": "≥ IDR 2 Billion – IDR 4 Billion"},
+            {
+                "code": "very_high",
+                "label": "Very High",
+                # The workbook's wording, kept: a version without stored bands shows it.
+                "description": "IDR 4 Billion",
+                "min_idr": 4_000_000_000,
+            },
+            {
+                "code": "high",
+                "label": "High",
+                "description": "≥ IDR 2 Billion – IDR 4 Billion",
+                "min_idr": 2_000_000_000,
+                "max_idr": 4_000_000_000,
+            },
             {
                 "code": "medium",
                 "label": "Medium",
                 "description": "≥ IDR 300 Million – IDR 2 Billion",
+                "min_idr": 300_000_000,
+                "max_idr": 2_000_000_000,
             },
-            {"code": "low", "label": "Low", "description": "≥ IDR 200 Million – IDR 300 Million"},
-            {"code": "very_low", "label": "Very Low", "description": "< IDR 200 Million"},
+            {
+                "code": "low",
+                "label": "Low",
+                "description": "≥ IDR 200 Million – IDR 300 Million",
+                "min_idr": 200_000_000,
+                "max_idr": 300_000_000,
+            },
+            {
+                "code": "very_low",
+                "label": "Very Low",
+                "description": "< IDR 200 Million",
+                "min_idr": 0,
+                "max_idr": 200_000_000,
+            },
         ],
     )
     result.setdefault(
@@ -212,8 +238,13 @@ def workbook_guidance(cfg) -> list[list]:
     )
     rows.extend([band["label"], band["description"]] for band in cfg.FINANCIAL_BANDS)
     labels = cfg.OFFICE_LOCATION_LABELS
-    rows.append(["Office location types", f"{labels['work_from_home']}: no address or floor. "
-                 f"{labels['hyspace']}: select a site if known; floor is optional."])
+    rows.append(
+        [
+            "Office location types",
+            f"{labels['work_from_home']}: no address or floor. "
+            f"{labels['hyspace']}: select a site if known; floor is optional.",
+        ]
+    )
     rows.extend(
         [f"Suggested MTD — {period}", value]
         for period, value in getattr(cfg, "SUGGESTED_MTD_BY_PERIOD", {}).items()
