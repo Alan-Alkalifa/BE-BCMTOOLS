@@ -834,7 +834,7 @@ SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
         "masterdata.bcm_roles.view": ("masterdata.bcm_roles.manage",),
         "scca.application.view": ("scca.application.manage",),
     },
-    "tasks": {"scca.access": ("ra.access", "ra_branch.access")},
+    "tasks": {"scca.access": ("ra.access", "ra_branch.access", "bianca.access")},
 }
 
 

@@ -3951,7 +3951,7 @@ paths:
                     type: array
                     items:
                       type: object
-                      description: The building's fields as in `GET /api/ra/locations/{id}`, plus contacts, occupants, recovery_team, call_tree, latest_ra (id, ref_no, period_year, status, highest_residual_level) and current_ra (the latest approved RA, else the latest, with `ratings` per hazard code: mitigation, action_plan, gross_level, residual_probability, residual_impact, residual_level).
+                      description: The building's fields as in `GET /api/ra/locations/{id}`, plus contacts, occupants, recovery_team, call_tree, latest_ra (id, ref_no, period_year, status, highest_residual_level) and current_ra (the latest approved RA, else the latest, with `ratings` per hazard code (mitigation, action_plan, gross_level, residual_probability, residual_impact, residual_level)).
         "401": { description: No key or a wrong key. }
         "404": { description: SITES_SYNC_KEY isn't set. }
 
@@ -5748,24 +5748,31 @@ paths:
       summary: Task Management (one module's tab)
       description: |
         What waits for someone in one module: `module` is a tab the user sees (`tabs`: SCCA with
-        `scca.access`, RA HO with `ra.access`, RA Branch with `ra_branch.access`, Sites with
-        `sites.approve` or a manage permission); another falls back to the first. A
-        building waiting for approval is in RA HO or RA Branch by its type (buildings are added
-        with their RA), only for who opens Administration > Master building (`sites.master`),
-        where its `url` (`/admin/buildings/{id}`) opens it; disasters and incidents are in Sites, each its own type. By role: BCM of
-        the module (`oversees`: SCCA with `scca.monitor` or `scca.approval.manage`, RA HO with
-        `ra.manage`, RA Branch with `ra_branch.manage`, Sites for its approvers) sees every task
-        of it, and whoever approves sees every building, disaster and incident waiting; everyone else the SCCA approvals and RA sign-off steps waiting for them
-        and the renewals of what they are responsible for (an SCCA they created; an RA where they
-        are the LIC, the LICOM or its creator). Disasters and incidents first, then stuck steps and overdue
-        renewals, then the longest waiting. `counts` are the module's per type before the
-        filters, `tabs` each module's total. Task Management sends no reminders.
+        `scca.access`, RA HO with `ra.access`, RA Branch with `ra_branch.access`, BIA with
+        `bianca.access`, Sites with `sites.approve` or a manage permission); another falls back
+        to the first. A building waiting for approval is in RA HO or RA Branch by its type
+        (buildings are added with their RA), only for who opens Administration > Master
+        building (`sites.master`), where its `url` (`/admin/buildings/{id}`) opens it; disasters
+        and incidents are in Sites, each its own type. By role: BCM of the module (`oversees`:
+        SCCA with `scca.monitor` or `scca.approval.manage`, RA HO with `ra.manage`, RA Branch
+        with `ra_branch.manage`, BIA with `bianca.monitor` or `bianca.approval.manage`, Sites
+        for its approvers) sees every task of it, and whoever approves sees every building,
+        disaster and incident waiting; everyone else what waits for them (`mine`: the SCCA and
+        BIA approvals and RA sign-off steps they sign), what they started that is in approval
+        (`involved`: an SCCA or BIA they created, an RA where they are the LIC, the LICOM or its
+        creator) and the renewals of those records. Disasters and incidents first, then stuck
+        steps and overdue renewals, then the longest waiting. `counts` are the module's per type
+        before the filters plus the cards, the same as on Home (`GET /api/tasks/summary`):
+        `mine` (Waiting for me) and `in_approval` (In approval) for everyone, and for BCM the
+        admin tasks `stuck`, `overdue_renewals`, `due_renewals` and in RA HO and RA Branch
+        `building`. `tabs` is each module's total. Task Management sends no reminders.
       security:
         - sessionCookie: []
       parameters:
-        - { name: module, in: query, schema: { type: string, enum: [scca, ra, ra_branch, sites] } }
+        - { name: module, in: query, schema: { type: string, enum: [scca, ra, ra_branch, bia, sites] } }
+        - { name: view, in: query, description: "mine (Waiting for me, what the user signs or decides now) or approval (In approval, every sign-off, disaster and incident waiting).", schema: { type: string, enum: [mine, approval] } }
         - { name: type, in: query, schema: { type: string, enum: [signoff, renewal, building, disaster, incident] } }
-        - { name: level, in: query, description: "stuck (sign-offs past the escalation), overdue or due (renewals).", schema: { type: string, enum: [stuck, overdue, due] } }
+        - { name: level, in: query, description: "stuck (sign-offs past the escalation, disasters and incidents escalated), overdue or due (renewals).", schema: { type: string, enum: [stuck, overdue, due] } }
         - { name: q, in: query, description: "Title, reference, step or who must act.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
@@ -5778,9 +5785,9 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Task" } }
-                  module: { type: string, nullable: true, enum: [scca, ra, ra_branch, sites], description: "The tab shown (null: the user sees none)." }
+                  module: { type: string, nullable: true, enum: [scca, ra, ra_branch, bia, sites], description: "The tab shown (null: the user sees none)." }
                   tabs: { type: array, items: { type: object, properties: { module: { type: string }, total: { type: integer } } } }
-                  oversees: { type: boolean, description: "The user sees every task of this module." }
+                  oversees: { type: boolean, description: "The user sees every task of this module (and its Admin tasks)." }
                   counts: { type: object, additionalProperties: { type: integer } }
                   page: { type: integer }
                   per_page: { type: integer }
@@ -5792,7 +5799,7 @@ paths:
     get:
       tags: [Tasks]
       summary: The Home overview (each module at a glance)
-      description: "One entry per module the user sees. SCCA, RA HO and RA Branch: the sign-offs waiting for the user (`mine`), those in approval and stuck past the escalation, overdue and due renewals (every one for its BCM, `oversees`; otherwise the user's own), and RA HO and RA Branch the buildings waiting for approval (`building`, only with `sites.master`). Sites: the disasters and incidents waiting for approval."
+      description: "One entry per module the user sees, with the same cards as its Task Management tab. For everyone the sign-offs waiting for the user (`mine`, Waiting for me) and those in approval (`in_approval`; in Sites every disaster and incident waiting). For the module's BCM (`oversees`), shown as Overview Administrator, the admin tasks: `stuck` (waiting past the escalation), `overdue_renewals` and `due_renewals` (not in Sites), and in RA HO and RA Branch the buildings waiting for approval (`building`, only with `sites.master`)."
       security:
         - sessionCookie: []
       responses:
@@ -5808,16 +5815,14 @@ paths:
                     items:
                       type: object
                       properties:
-                        module: { type: string, enum: [scca, ra, ra_branch, sites] }
+                        module: { type: string, enum: [scca, ra, ra_branch, bia, sites] }
                         oversees: { type: boolean }
                         mine: { type: integer }
                         in_approval: { type: integer }
-                        stuck: { type: integer }
-                        overdue_renewals: { type: integer }
-                        due_renewals: { type: integer }
-                        building: { type: integer }
-                        disaster: { type: integer }
-                        incident: { type: integer }
+                        stuck: { type: integer, description: "BCM only." }
+                        overdue_renewals: { type: integer, description: "BCM only, not in Sites." }
+                        due_renewals: { type: integer, description: "BCM only, not in Sites." }
+                        building: { type: integer, description: "RA HO and RA Branch BCM with sites.master only." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
 
   /api/ra/locations:
@@ -10419,7 +10424,7 @@ components:
       type: object
       properties:
         key: { type: string, example: ra_signoff-12 }
-        module: { type: string, enum: [scca, ra, ra_branch, sites] }
+        module: { type: string, enum: [scca, ra, ra_branch, bia, sites] }
         type: { type: string, enum: [signoff, renewal, building, disaster, incident] }
         id: { type: integer, nullable: true, description: "The SCCA, RA, building, disaster or incident." }
         title: { type: string }
@@ -10437,7 +10442,8 @@ components:
         reminders_sent: { type: integer }
         escalated: { type: boolean }
         level: { type: string, enum: [ok, reminder, escalated, overdue, due_30, due_90] }
-        mine: { type: boolean, description: "It waits for the user." }
+        mine: { type: boolean, description: "It waits for the user (Waiting for me)." }
+        involved: { type: boolean, description: "The user started it or is responsible for it (an SCCA or BIA they created, an RA where they are the LIC, the LICOM or its creator)." }
         own: { type: boolean, description: "A building or disaster the user asked for (someone else decides)." }
         url: { type: string, description: "Where it is acted on." }
     RaSignoffStep:
