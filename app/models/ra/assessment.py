@@ -331,10 +331,15 @@ class RaSettings(db.Model):
     # hazard page's history (DOC 2.0 keywords per hazard, Indonesian sources, each city read
     # every gdelt_every_days days). Null themes or keywords: the defaults.
     gdelt_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # No longer used since 24 Nov 2026: the map has incident news only (gdelt_incident_radius_km).
     gdelt_radius_km: Mapped[Decimal] = mapped_column(
         Numeric(5, 1), default=Decimal("10.0"), server_default="10.0"
     )
     gdelt_every_days: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # The radius around a news place of an incident hazard (an incident is local).
+    gdelt_incident_radius_km: Mapped[Decimal] = mapped_column(
+        Numeric(5, 1), default=Decimal("2.0"), server_default="2.0"
+    )
     gdelt_themes: Mapped[dict | None] = mapped_column(JSON)
     gdelt_keywords: Mapped[dict | None] = mapped_column(JSON)
     gdelt_polled_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -342,6 +347,52 @@ class RaSettings(db.Model):
     gdelt_poll_error: Mapped[str | None] = mapped_column(Text)
     gdelt_history_at: Mapped[datetime | None] = mapped_column(DateTime)
     gdelt_history_error: Mapped[str | None] = mapped_column(Text)
+    # Media Cloud (services/ra/mediacloud.py): the news archive since 2016 as the hazard page's
+    # history of each incident hazard (its keywords and the city in the headline, Indonesian
+    # news), each city read again every mediacloud_every_days days. Collections: Media Cloud's
+    # collection ids to search (null: every source, Indonesian language). Needs
+    # MEDIACLOUD_API_KEY.
+    mediacloud_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    mediacloud_every_days: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    mediacloud_collections: Mapped[list | None] = mapped_column(JSON)
+    mediacloud_history_at: Mapped[datetime | None] = mapped_column(DateTime)
+    mediacloud_history_error: Mapped[str | None] = mapped_column(Text)
+    # NASA FIRMS (services/ra/firms.py): fire hotspots over Indonesia on the building map (read
+    # every hour, kept 7 days, a building within firms_radius_km is listed) and each building's
+    # daily count as the hazard page's history (firms_hazard, H09), the past year read once and
+    # then every firms_every_days days. Null sources: the defaults. Needs FIRMS_MAP_KEY.
+    firms_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    firms_radius_km: Mapped[Decimal] = mapped_column(
+        Numeric(5, 1), default=Decimal("5.0"), server_default="5.0"
+    )
+    firms_hazard: Mapped[str] = mapped_column(String(8), default="H09", server_default="H09")
+    firms_sources: Mapped[list | None] = mapped_column(JSON)
+    firms_confidence: Mapped[str] = mapped_column(
+        String(8), default="nominal", server_default="nominal"
+    )
+    firms_every_days: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    firms_polled_at: Mapped[datetime | None] = mapped_column(DateTime)
+    firms_tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    firms_poll_error: Mapped[str | None] = mapped_column(Text)
+    firms_history_at: Mapped[datetime | None] = mapped_column(DateTime)
+    firms_history_error: Mapped[str | None] = mapped_column(Text)
+    # GDACS (services/ra/gdacs.py): disaster alerts over Indonesia on the building map (read
+    # every hour, the last 7 days) and kept for good as the hazard page's history (the past year
+    # read once, back to gdacs_held_from). A building within gdacs_radius_km of an alert is
+    # listed. gdacs_hazards maps GDACS's event types to RA hazards (null: the defaults).
+    gdacs_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    gdacs_radius_km: Mapped[Decimal] = mapped_column(
+        Numeric(5, 1), default=Decimal("100.0"), server_default="100.0"
+    )
+    gdacs_hazards: Mapped[dict | None] = mapped_column(JSON)
+    # The event types shown on the map and the hazard page (null: all of them).
+    gdacs_types: Mapped[list | None] = mapped_column(JSON)
+    gdacs_polled_at: Mapped[datetime | None] = mapped_column(DateTime)
+    gdacs_tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    gdacs_poll_error: Mapped[str | None] = mapped_column(Text)
+    gdacs_held_from: Mapped[date | None] = mapped_column(Date)
+    gdacs_history_at: Mapped[datetime | None] = mapped_column(DateTime)
+    gdacs_history_error: Mapped[str | None] = mapped_column(Text)
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()

@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from app.extensions import db
-from app.models import AuditEvent, RaGdeltDaily, RaGdeltPoint, RaGdeltRead
+from app.models import AuditEvent, RaGdeltDaily, RaGdeltPoint, RaGdeltRead, RaHazardType
 from app.services.ra import admin_config, gdelt
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import seed_ra_formula
@@ -22,10 +22,19 @@ SUDIRMAN = {"latitude": -6.2088, "longitude": 106.8215}
 BANDUNG = {"latitude": -6.9175, "longitude": 107.6191, "city": "Kota Bandung"}
 
 
+# The map has incident news only. These tests read the natural hazards' themes too (floods,
+# earthquakes), so they are set as incidents here, with a 10 km radius.
+NATURAL = ("H01", "H02", "H03", "H04", "H05", "H08", "H09")
+
+
 @pytest.fixture
 def ra(signed_in):
     seed_ra_formula()
     sign_in(signed_in, ALAN, roles=("bcm_admin",))
+    for code in NATURAL:
+        db.session.add(RaHazardType(hazard_code=code, type="incident"))
+    admin_config.settings().gdelt_incident_radius_km = 10
+    db.session.commit()
     return signed_in
 
 
@@ -139,11 +148,35 @@ def test_the_queries_follow_gdelts_syntax(app):
         assert gdelt.gkg_url("TERROR", 5000).count("TIMESPAN=1440") == 1
 
 
-def test_the_map_keeps_city_level_places_in_indonesia(ra):
+TITLES = {
+    "https://kabar.example.id/genangan": "Genangan dan banjir di Jakarta Timur",
+    "https://news.example.id/medan": "Harga cabai naik di Medan",
+}
+
+
+class Titles:
+    """Answers each article's title as its page would; records the pages read."""
+
+    def __init__(self, titles=None):
+        self.titles = TITLES if titles is None else titles
+        self.read = []
+
+    def __call__(self, url):
+        self.read.append(url)
+        return self.titles.get(url)
+
+
+def test_the_map_keeps_city_level_places_in_indonesia(ra, app, monkeypatch):
+    monkeypatch.setitem(app.config, "GDELT_TITLE_BATCH", 10)
     sudirman = create_location(ra, name="Menara Sudirman", **SUDIRMAN)
     fake = Fake(gkg={"NATURAL_DISASTER_FLOODS": FLOODS})
-    result = gdelt.poll(fake, at=AT)
+    titles = Titles()
+    result = gdelt.poll(fake, at=AT, reader=titles)
     assert (result.read, result.kept, result.errors) == (3, 3, [])
+    # The flood is in the first address (banjir-jakarta): no page read. The other two pages
+    # are read; Medan's title is about chilli prices, so the theme came from the body.
+    assert sorted(titles.read) == sorted(TITLES)
+    assert (result.titles.kept, result.titles.dropped, result.titles.waiting) == (2, 1, 0)
     # One request per theme of every hazard, over the last 24 hours the first time.
     assert result.themes == sum(len(t) for t in gdelt.DEFAULT_THEMES.values())
     assert all("TIMESPAN=1440" in url for url in fake.urls)
@@ -151,17 +184,22 @@ def test_the_map_keeps_city_level_places_in_indonesia(ra):
 
     # Read again an hour later: over the time since (plus a margin), nothing kept twice.
     fake.urls.clear()
-    again = gdelt.poll(fake, at=AT + timedelta(hours=1))
+    again = gdelt.poll(fake, at=AT + timedelta(hours=1), reader=titles)
     assert again.kept == 0 and all("TIMESPAN=90" in url for url in fake.urls)
     assert db.session.scalar(db.select(db.func.count(RaGdeltPoint.id))) == 3
 
     report = ra.get("/api/ra/gdelt").json
-    assert (report["matching"], report["affected"], report["days"]) == (2, 1, 7)
+    # Medan is left out: only places whose article's title names the hazard show.
+    assert (report["matching"], report["affected"], report["days"]) == (1, 1, 7)
     jakarta = report["items"][0]
     assert (jakarta["articles_count"], jakarta["hazards"]) == (2, ["H01"])
     assert jakarta["places"][0]["id"] == sudirman["id"] and jakarta["places"][0]["distance_km"] < 3
     assert jakarta["articles"][0]["domain"].endswith("example.id")
-    assert report["items"][1]["places"] == [] and report["source"] == "The GDELT Project"
+    assert {article["title"] for article in jakarta["articles"]} == {
+        None,  # kept by its address: the page wasn't read
+        "Genangan dan banjir di Jakarta Timur",
+    }
+    assert report["source"] == "The GDELT Project"
     assert ra.get("/api/ra/gdelt?hazard=H03").json["items"] == []
     assert ra.get("/api/ra/gdelt?days=x").status_code == 422
 
@@ -171,6 +209,103 @@ def test_the_map_keeps_city_level_places_in_indonesia(ra):
 
     sign_in(ra, RINA, roles=("bcm_user",))
     assert ra.get("/api/ra/gdelt").status_code == 200
+
+
+def test_a_title_names_the_hazard_as_whole_words():
+    words = ["banjir", "banjir bandang", "flood"]
+    assert gdelt.names_hazard("Banjir Bandang Terjang Garut", words)
+    assert gdelt.names_hazard(
+        gdelt.address_words("https://x.id/read/2026/11/23/banjir-rendam-bekasi.html"), words
+    )
+    assert gdelt.names_hazard("Floods hit Medan", ["floods"]) and not gdelt.names_hazard(
+        "Floods hit Medan", ["flood"]
+    )
+    assert not gdelt.names_hazard("Banjirnya promo akhir tahun", words)
+    assert not gdelt.names_hazard(None, words)
+
+
+def test_a_place_shows_only_when_the_headline_names_it_too(ra, app, monkeypatch):
+    """GDELT puts a point on every place an article mentions. "Banjir rendam Bekasi" keeps
+    Bekasi; the Jakarta it names in its body is left out."""
+    monkeypatch.setitem(app.config, "GDELT_TITLE_BATCH", 10)
+    url = "https://news.example.id/read/2026/11/23/123456"
+    bekasi_flood = {
+        "type": "FeatureCollection",
+        "features": [
+            feature(106.9896, -6.2349, url, name="Bekasi, Jawa Barat, Indonesia"),
+            feature(106.8456, -6.2146, url, name="Jakarta, Jakarta Raya, Indonesia"),
+            # Its address names the flood and the place: no page read.
+            feature(
+                106.79,
+                -6.59,
+                "https://x.example.id/banjir-bogor",
+                name="Bogor, Jawa Barat, Indonesia",
+            ),
+            # The headline names the place but not the hazard.
+            feature(
+                107.6191, -6.9175, "https://x.example.id/9", name="Bandung, Jawa Barat, Indonesia"
+            ),
+        ],
+    }
+    titles = Titles(
+        {
+            url: "Banjir Rendam Bekasi, Ribuan Warga Mengungsi",
+            "https://x.example.id/9": "Harga beras naik di Bandung",
+        }
+    )
+    result = gdelt.poll(Fake(gkg={"NATURAL_DISASTER_FLOODS": bekasi_flood}), at=AT, reader=titles)
+    assert sorted(titles.read) == sorted([url, "https://x.example.id/9"])
+    kept = {
+        row.name.split(",")[0]: row.title_ok
+        for row in db.session.scalars(
+            db.select(RaGdeltPoint).where(RaGdeltPoint.hazard_code == "H01")
+        )
+    }
+    assert kept == {"Bekasi": True, "Jakarta": False, "Bogor": True, "Bandung": False}
+    assert (result.titles.kept, result.titles.dropped) == (2, 1)
+    names = {item["name"] for item in ra.get("/api/ra/gdelt").json["items"]}
+    assert names == {"Bekasi, Jawa Barat, Indonesia", "Bogor, Jawa Barat, Indonesia"}
+    assert gdelt.place_word("Kota Bekasi, Jawa Barat, Indonesia") == "Bekasi"
+
+
+def test_the_page_title_is_read_from_its_head():
+    page = (
+        b"<html><head><title>Kompas.com - Berita</title>"
+        b'<meta content="Gempa M5,2 guncang Cianjur &amp; Sukabumi" property="og:title">'
+        b"</head></html>"
+    )
+    assert gdelt.page_title(page) == "Gempa M5,2 guncang Cianjur & Sukabumi"
+    assert gdelt.page_title(b"<title>\n  Banjir   di Bekasi </title>") == "Banjir di Bekasi"
+    assert gdelt.page_title(b"<p>no head</p>") is None
+    # This server's own network is never read.
+    assert gdelt._public("localhost") is False
+    assert gdelt.http_title_reader()("http://127.0.0.1/admin") is None
+
+
+def test_titles_wait_for_the_next_run_beyond_the_batch_and_are_checked_again(ra, app):
+    gdelt.poll(Fake(gkg={"NATURAL_DISASTER_FLOODS": FLOODS}), at=AT, reader=Titles())
+    # No page read in this run (GDELT_TITLE_BATCH 0 here): two articles wait, hidden.
+    assert gdelt.titles_waiting() == 2
+    assert ra.get("/api/ra/gdelt").json["items"][0]["articles_count"] == 1
+    status = ra.get(CONFIG).json
+    assert status["titles"] == {"kept": 1, "dropped": 0, "waiting": 2}
+    # Between the hourly reads, the scheduled run checks what waits.
+    app.config["GDELT_TITLE_BATCH"] = 1
+    titles = Titles()
+    done = gdelt.poll_if_due(Fake(), at=AT + timedelta(minutes=10), reader=titles)
+    assert (done.titles.checked, done.titles.waiting, len(titles.read)) == (1, 1, 1)
+    app.config["GDELT_TITLE_BATCH"] = 0
+    # New keywords for floods: its places are checked again.
+    settings = admin_config.settings()
+    settings.gdelt_keywords = None
+    db.session.commit()
+    now = ra.get(CONFIG).json
+    body = {
+        **{key: now[key] for key in ("enabled", "incident_radius_km", "every_days", "themes")},
+        "keywords": {"H01": ["genangan"]},
+    }
+    assert ra.put(CONFIG, json=body).status_code == 200
+    assert gdelt.titles_waiting() == 3
 
 
 def test_a_theme_that_fails_is_reported_and_the_others_read(ra):
@@ -288,12 +423,12 @@ def test_gdelt_asking_to_slow_down_stops_the_run(ra):
 def test_bcm_sets_gdelt(ra):
     create_location(ra, name="Menara Sudirman", **SUDIRMAN)
     view = ra.get(CONFIG).json
-    assert (view["enabled"], view["radius_km"], view["every_days"]) == (True, 10.0, 1)
+    assert (view["enabled"], view["incident_radius_km"], view["every_days"]) == (True, 10.0, 1)
     assert view["themes"] == gdelt.DEFAULT_THEMES and view["keywords"]["H01"][0] == "banjir"
     assert view["history"]["cities"] == 1
     assert view["history"]["pairs"] == view["history"]["due"] == len(gdelt.DEFAULT_KEYWORDS)
 
-    body = {"enabled": True, "radius_km": 5, "every_days": 3, "themes": {}, "keywords": {}}
+    body = {"enabled": True, "incident_radius_km": 5, "every_days": 3, "themes": {}, "keywords": {}}
     bad = ra.put(CONFIG, json={**body, "themes": {"H99": ["TERROR"]}}).json["details"]
     assert bad == {"themes.H99": "H99 is not an RA hazard."}
     bad = ra.put(CONFIG, json={**body, "themes": {"H01": ["floods!"]}}).json["details"]
@@ -325,13 +460,18 @@ def test_bcm_sets_gdelt(ra):
     ).json
     assert saved["themes"] == {"H03": ["NATURAL_DISASTER_EARTHQUAKE"]}
     assert saved["keywords"]["H01"] == ["banjir rob", "genangan"]
-    assert (saved["radius_km"], saved["every_days"]) == (5.0, 3)
+    assert (saved["incident_radius_km"], saved["every_days"]) == (5.0, 3)
     left = db.session.scalars(db.select(RaGdeltDaily.hazard_code)).all()
     assert left == ["H03"]
     event = db.session.scalars(
         db.select(AuditEvent).filter_by(event="ra.gdelt_settings_updated")
     ).one()
-    assert set(event.detail["changed"]) == {"radius_km", "every_days", "themes", "keywords"}
+    assert set(event.detail["changed"]) == {
+        "incident_radius_km",
+        "every_days",
+        "themes",
+        "keywords",
+    }
     # The defaults again: stored as null, so later default changes reach it.
     ra.put(
         CONFIG, json={**body, "themes": gdelt.DEFAULT_THEMES, "keywords": gdelt.DEFAULT_KEYWORDS}
@@ -385,3 +525,54 @@ def test_the_reader_waits_between_requests_and_tries_a_429_once_more(app, monkey
         answers.extend([429, 429])
         with pytest.raises(gdelt.GdeltBusy):
             doc("https://api.gdeltproject.org/api/v2/doc/doc?query=z")
+
+
+def test_the_map_has_incident_news_only_with_the_incident_radius(ra):
+    """A robbery (H16, an incident) 1 km from the building is listed with it; one 5 km away
+    isn't (2 km). A flood is news of a disaster: not read, not shown (BMKG, GDACS and FIRMS
+    cover disasters)."""
+    settings = admin_config.settings()
+    settings.gdelt_incident_radius_km = 2
+    db.session.execute(db.delete(RaHazardType).where(RaHazardType.hazard_code == "H01"))
+    db.session.commit()
+    sudirman = create_location(ra, name="Menara Sudirman", **SUDIRMAN)
+    near = feature(106.83, -6.2088, "https://x.example.id/perampokan-minimarket-setiabudi",
+                   name="Setiabudi, Jakarta Raya, Indonesia")  # fmt: skip
+    far = feature(106.8665, -6.2088, "https://x.example.id/perampokan-di-jatinegara",
+                  name="Jatinegara, Jakarta Raya, Indonesia")  # fmt: skip
+    flood = feature(106.8665, -6.2088, "https://x.example.id/banjir-jatinegara",
+                    name="Jatinegara, Jakarta Raya, Indonesia")  # fmt: skip
+    fake = Fake(
+        gkg={
+            "CRIME_COMMON_ROBBERY": {"type": "FeatureCollection", "features": [near, far]},
+            "NATURAL_DISASTER_FLOODS": {"type": "FeatureCollection", "features": [flood]},
+        }
+    )
+    gdelt.poll(fake, at=AT, reader=Titles({}))
+    # Floods (a disaster) aren't even asked for.
+    assert not any("NATURAL_DISASTER_FLOODS" in url for url in fake.urls)
+    assert any("CRIME_COMMON_ROBBERY" in url for url in fake.urls)
+    report = ra.get("/api/ra/gdelt").json
+    assert report["radius_km"] == 2.0 and "H01" not in report["hazards"]
+    items = {item["key"]: item for item in report["items"]}
+    assert set(items) == {"-6.2088,106.8300", "-6.2088,106.8665"}
+    setiabudi = items["-6.2088,106.8300"]
+    assert (setiabudi["kind"], setiabudi["radius_km"], setiabudi["hazards"]) == (
+        "incident",
+        2.0,
+        ["H16"],
+    )
+    assert [place["id"] for place in setiabudi["places"]] == [sudirman["id"]]
+    assert items["-6.2088,106.8665"]["places"] == []
+
+    # BCM widens the incident radius: Jatinegara's robbery reaches the building.
+    now = ra.get(CONFIG).json
+    assert now["incident_radius_km"] == 2.0 and now["hazard_types"]["H16"] == "incident"
+    assert "radius_km" not in now
+    body = {key: now[key] for key in ("enabled", "every_days", "themes", "keywords")}
+    assert ra.put(CONFIG, json={**body, "incident_radius_km": 6}).status_code == 200
+    report = ra.get("/api/ra/gdelt").json
+    assert {item["key"]: item for item in report["items"]}["-6.2088,106.8665"]["places"]
+    # A hazard BCM sets as a disaster leaves the map.
+    ra.put("/api/admin/sites-config/hazard-types", json={"types": {"H16": "disaster"}})
+    assert ra.get("/api/ra/gdelt").json["items"] == []

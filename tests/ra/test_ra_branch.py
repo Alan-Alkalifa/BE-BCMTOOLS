@@ -450,7 +450,7 @@ def test_the_location_module_has_its_own_permission(ra):
     menu = {node["code"]: node for node in ra.get("/api/me/menu").json["items"]}
     assert "locations" in menu and "ra" not in menu and "ra_branch" not in menu
     sites = {child["code"]: child for child in menu["locations"]["children"]}
-    assert [child["route"] for child in sites.values()] == ["/locations/map", None, None]
+    assert [child["route"] for child in sites.values()] == ["/sites/map", None, None]
     # Disaster and Incident are under Sites, opened by the same permission.
     for group, path in (("disaster", "/disasters"), ("incident", "/incidents")):
         routes = [child["route"] for child in sites[group]["children"]]

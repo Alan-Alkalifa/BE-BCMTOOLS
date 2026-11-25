@@ -33,7 +33,8 @@ RA_GROUPS = {
                       "ra.signer_default_changed", "ra.guidebook_updated",
                       "ra.hazard_types_updated", "ra.dibi_%", "ra.outbreak_%",
                       "ra.air_quality_%", "ra.weather_%", "ra.bmkg_%", "ra.waqi_%",
-                      "ra.gdelt_%"),
+                      "ra.gdelt_%", "ra.firms_%", "ra.gdacs_%",
+                      "ra.mediacloud_%"),
 }  # fmt: skip
 
 

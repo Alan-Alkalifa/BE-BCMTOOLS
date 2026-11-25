@@ -63,6 +63,9 @@ def load_config() -> dict:
         "BOOTSTRAP_ADMIN_EMAIL": os.getenv("BOOTSTRAP_ADMIN_EMAIL", "").strip().lower(),
         "BOOTSTRAP_ADMIN_NAME": os.getenv("BOOTSTRAP_ADMIN_NAME", "").strip() or None,
         "PUBLIC_BASE_URL": _required("PUBLIC_BASE_URL").rstrip("/"),
+        # SPAPM's Sites app pulls the buildings and hazards with this key
+        # (GET /api/integrations/sites/buildings, services/ra/sites_export.py). Empty: off.
+        "SITES_SYNC_KEY": os.getenv("SITES_SYNC_KEY", ""),
         # Passwords arrive sealed (encrypted in the body, services/auth/sealing.py). `required`
         # refuses plain ones; `optional` (local default) also takes them, for tests and scripts.
         "SEAL_SECRETS": os.getenv("SEAL_SECRETS", "required" if deployed else "optional").lower(),
@@ -135,4 +138,35 @@ def load_config() -> dict:
         "GDELT_TIMEOUT_SECONDS": int(os.getenv("GDELT_TIMEOUT_SECONDS", "30")),
         # City and hazard pairs read per run of `flask ra run-reminders` (5 s between requests).
         "GDELT_DOC_BATCH": int(os.getenv("GDELT_DOC_BATCH", "10")),
+        # News pages read per run to check that an article's headline names the hazard and place.
+        "GDELT_TITLE_BATCH": int(os.getenv("GDELT_TITLE_BATCH", "100")),
+        # Media Cloud's news archive (services/ra/mediacloud.py): the history of each incident
+        # hazard since 2016, with `flask ra run-reminders`. Needs a free key
+        # (search.mediacloud.org); without one Media Cloud is off.
+        "MEDIACLOUD_API_KEY": os.getenv("MEDIACLOUD_API_KEY", ""),
+        "MEDIACLOUD_API_URL": os.getenv("MEDIACLOUD_API_URL", "https://search.mediacloud.org/api/"),
+        "MEDIACLOUD_SCHEDULED": os.getenv("MEDIACLOUD_SCHEDULED", "true").lower()
+        in ("1", "true", "yes"),
+        "MEDIACLOUD_TIMEOUT_SECONDS": int(os.getenv("MEDIACLOUD_TIMEOUT_SECONDS", "60")),
+        # Requests per run (a page of up to 1,000 stories each). 48 runs a day stay under Media
+        # Cloud's 4,000 requests a week.
+        "MEDIACLOUD_BATCH": int(os.getenv("MEDIACLOUD_BATCH", "10")),
+        # NASA FIRMS's fire hotspots (services/ra/firms.py): the map every hour with
+        # `flask ra poll-bmkg`, each building's history with `flask ra run-reminders`. Needs a
+        # free MAP_KEY (firms.modaps.eosdis.nasa.gov/api/map_key); without one FIRMS is off.
+        "FIRMS_MAP_KEY": os.getenv("FIRMS_MAP_KEY", ""),
+        "FIRMS_API_URL": os.getenv("FIRMS_API_URL", "https://firms.modaps.eosdis.nasa.gov/api"),
+        "FIRMS_SCHEDULED": os.getenv("FIRMS_SCHEDULED", "true").lower() in ("1", "true", "yes"),
+        "FIRMS_TIMEOUT_SECONDS": int(os.getenv("FIRMS_TIMEOUT_SECONDS", "60")),
+        # Requests per run of `flask ra run-reminders` for the history (5 days each; FIRMS
+        # allows 5,000 per 10 minutes).
+        "FIRMS_HISTORY_BATCH": int(os.getenv("FIRMS_HISTORY_BATCH", "150")),
+        # GDACS's disaster alerts (services/ra/gdacs.py): the map every hour, the past year once.
+        # No key.
+        "GDACS_SCHEDULED": os.getenv("GDACS_SCHEDULED", "true").lower() in ("1", "true", "yes"),
+        "GDACS_API_URL": os.getenv(
+            "GDACS_API_URL", "https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH"
+        ),
+        "GDACS_TIMEOUT_SECONDS": int(os.getenv("GDACS_TIMEOUT_SECONDS", "60")),
+        "GDACS_HISTORY_BATCH": int(os.getenv("GDACS_HISTORY_BATCH", "40")),
     }

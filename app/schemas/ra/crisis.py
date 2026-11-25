@@ -127,16 +127,59 @@ class WaqiSettingsIn(Schema):
 
 
 class GdeltSettingsIn(Schema):
-    """Sites configuration > Past disasters: GDELT's disaster news on or off, the radius around a
-    news place on the building map (km), how often each city's history is read again (days),
+    """Sites configuration > Past disasters: GDELT's news on or off, the radius around an
+    incident news place on the building map (km; the map has incident news only), how often each
+    city's history is read again (days),
     GDELT's themes per hazard for the map and the keywords per hazard for the history (checked
     when saving)."""
 
     enabled: bool = True
-    radius_km: float = Field(10.0, ge=0.5, le=100)
+    incident_radius_km: float = Field(2.0, ge=0.2, le=50)
     every_days: int = Field(1, ge=1, le=30)
     themes: dict[str, list[str]] = Field(default_factory=dict, max_length=40)
     keywords: dict[str, list[str]] = Field(default_factory=dict, max_length=40)
+
+
+class MediacloudCollectionIn(Schema):
+    id: int = Field(ge=1)
+    name: text(255) | None = None
+
+
+class MediacloudSettingsIn(Schema):
+    """Sites configuration > Past disasters: Media Cloud's news archive on or off, how often each
+    city and incident hazard is read again (days) and the collection ids searched (none: every
+    source, Indonesian language)."""
+
+    enabled: bool = True
+    every_days: int = Field(1, ge=1, le=30)
+    collections: list[MediacloudCollectionIn] = Field(default_factory=list, max_length=20)
+
+
+class FirmsSettingsIn(Schema):
+    """Sites configuration > Past disasters: NASA FIRMS's fire hotspots on or off, the radius
+    around a building (km), the RA hazard the history counts for, the map's near-real-time
+    sources, the lowest confidence kept (low, nominal, high) and how often each building's
+    history is read again (days). Checked when saving."""
+
+    enabled: bool = True
+    radius_km: float = Field(5.0, ge=0.5, le=50)
+    hazard_code: text(8, min_length=1) = "H09"
+    sources: list[text(32, min_length=1)] = Field(default_factory=list, max_length=4)
+    confidence: text(8, min_length=1) = "nominal"
+    every_days: int = Field(1, ge=1, le=30)
+
+
+class GdacsSettingsIn(Schema):
+    """Sites configuration > Past disasters: GDACS's disaster alerts on or off, the radius
+    around an alert (km), the event types shown on the map and the hazard page, and the RA
+    hazard each GDACS event type counts for (null: none)."""
+
+    enabled: bool = True
+    radius_km: float = Field(100.0, ge=5, le=500)
+    types: list[text(4, min_length=1)] = Field(
+        default_factory=lambda: ["EQ", "TC", "FL", "VO", "DR", "WF"], max_length=10
+    )
+    hazards: dict[str, str | None] = Field(default_factory=dict, max_length=10)
 
 
 class WeatherSettingsIn(Schema):

@@ -32,6 +32,8 @@ from ...services.ra import (
     assessments,
     bmkg,
     crisis,
+    firms,
+    gdacs,
     gdelt,
     outbreaks,
     playbook,
@@ -376,6 +378,32 @@ def ra_gdelt():
     except ValueError:
         raise ValidationFailed({"days": "Use a number of days from 1 to 7."}) from None
     return jsonify(gdelt.report(request.args.get("hazard") or None, days))
+
+
+def _days() -> int:
+    try:
+        return int(request.args.get("days") or 7)
+    except ValueError:
+        raise ValidationFailed({"days": "Use a number of days from 1 to 7."}) from None
+
+
+@api_bp.get("/ra/firms")
+@require_permission(*LOCATION_READ)
+def ra_firms():
+    """NASA FIRMS's fire hotspots for the building map: those of the last `?days=` days (7 at
+    most, the default), near a building first, then the newest (3,000 at most), and the
+    buildings with a hotspot within the radius (services/ra/firms.py). NASA FIRMS is credited
+    as the source."""
+    return jsonify(firms.report(_days()))
+
+
+@api_bp.get("/ra/gdacs")
+@require_permission(*LOCATION_READ)
+def ra_gdacs():
+    """GDACS's disaster alerts over Indonesia for the building map: those of the last `?days=`
+    days (7 at most, the default), Red first, each with the buildings within the radius
+    (services/ra/gdacs.py). GDACS is credited as the source."""
+    return jsonify(gdacs.report(_days()))
 
 
 @api_bp.get("/ra/weather-warnings")

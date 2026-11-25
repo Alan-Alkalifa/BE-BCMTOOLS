@@ -1,4 +1,4 @@
-"""GDELT's disaster news: points on the building map, and history for the hazard page.
+"""GDELT's news: incident news on the building map, and history for the hazard page.
 
 The GDELT Project (gdeltproject.org) monitors news worldwide and is free to use with credit. Two of
 its APIs are read, both without a key:
@@ -8,8 +8,16 @@ its APIs are read, both without a key:
   GEO 2.0 API, which took free keywords, answers 404 since September 2026, and GKG GeoJSON only
   looks back 24 hours. So `flask ra poll-bmkg` (every 2 minutes) calls `poll_if_due`, which
   reads each hazard's themes every POLL_EVERY (1 hour), limited to places in Indonesia, and
-  keeps each article's city-level places (ra_gdelt_points) for KEEP (7 days). A building within
-  RaSettings.gdelt_radius_km of a news place is listed with it.
+  keeps each article's city-level places (ra_gdelt_points) for KEEP (7 days). Since 24 Nov 2026
+  the map is **incident news only**: only the hazards set as Incident (Sites configuration >
+  Disaster or incident) are read, as BMKG, GDACS and NASA FIRMS cover the disasters. A building
+  within RaSettings.gdelt_incident_radius_km of a news place is listed with it (an incident is
+  local), and BCM can declare the incident from the place. GDELT tags themes and places
+  from the whole article, so a flood mentioned in passing, or a city named only in the body,
+  would show too: a place shows only once its article's **headline** names both the hazard (one
+  of its keywords) and that place. The address is tried first (most Indonesian news sites put
+  the headline in it); otherwise the page's og:title or <title> is read (`check_titles`,
+  TITLE_BATCH pages per run, a few at a time).
 - **The hazard page** reads the DOC 2.0 API (`api/v2/doc/doc`): Indonesian news (sourcecountry
   ID) with a hazard's keywords and the building's city, as daily article counts
   (`timelinevolraw`) and the latest articles (`artlist`). DOC searches the past year at most, so
@@ -25,13 +33,17 @@ defaults below). Changing a hazard's keywords drops its kept counts, which are r
 from __future__ import annotations
 
 import hashlib
+import html
+import ipaddress
 import json
 import re
+import socket
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -43,7 +55,7 @@ from ...extensions import db
 from ...models import RaGdeltArticle, RaGdeltDaily, RaGdeltPoint, RaGdeltRead, RaLocation, User
 from ..admin import audit
 from . import admin_config
-from .crisis import distance_m, pin, pinned_locations
+from .crisis import distance_m, hazard_types, pin, pinned_locations
 from .dibi import year_range
 
 SOURCE = "The GDELT Project"
@@ -75,6 +87,15 @@ BOUNDS = (-11.2, 94.7, 6.3, 141.1)
 CITY_LEVEL = 3
 MAX_TERMS = 10
 TERM = re.compile(r"^[\w][\w .'/-]{1,58}[\w.]$", re.UNICODE)
+# The title check: pages read per run (a few at a time), how long and how much of each.
+TITLE_BATCH = 100
+TITLE_WORKERS = 8
+TITLE_TIMEOUT = 8
+TITLE_BYTES = 300_000
+PAGE_USER_AGENT = "Mozilla/5.0 (compatible; BCM-Tools/1.0; disaster news title check)"
+META_TAG = re.compile(r"<meta\b[^>]*>", re.I)
+ATTRIBUTE = re.compile(r"""([\w:-]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""")
+TITLE_TAG = re.compile(r"<title[^>]*>(.*?)</title\s*>", re.I | re.S)
 THEME = re.compile(r"^[A-Z][A-Z0-9_]{2,119}$")
 
 # GDELT's GKG themes for the map, per hazard (LOOKUP-GKGTHEMES.TXT lists them all).
@@ -86,7 +107,22 @@ DEFAULT_THEMES = {
     "H05": ["NATURAL_DISASTER_TORNADO", "NATURAL_DISASTER_HURRICANE"],
     "H08": ["NATURAL_DISASTER_VOLCANO"],
     "H09": ["NATURAL_DISASTER_WILDFIRE"],
+    # Incident hazards (24 Nov 2026): GDELT's themes for each, from LOOKUP-GKGTHEMES.TXT.
+    "H11": ["HEALTH_PANDEMIC"],
+    "H12": ["WATER_SECURITY"],
+    "H13": ["MANMADE_DISASTER"],
+    "H14": ["DISASTER_FIRE", "MANMADE_DISASTER_HOUSE_FIRE"],
+    "H15": ["CRM_BOMBTHREAT", "TAX_WEAPONS_BOMB"],
+    "H16": ["CRIME_COMMON_ROBBERY"],
+    "H17": ["KIDNAP"],
+    "H18": ["PROTEST", "STRIKE"],
+    "H19": ["VIOLENT_UNREST"],
+    "H20": ["CURFEW"],
     "H21": ["TERROR"],
+    "H22": ["MANMADE_DISASTER_POWER_OUTAGE", "POWER_OUTAGE"],
+    "H23": ["WB_138_WATER_SUPPLY"],
+    "H27": ["CYBER_ATTACK"],
+    "H28": ["CYBER_ATTACK"],
 }
 # Words in Indonesian news, per hazard, for the hazard page (DOC 2.0, any of them).
 DEFAULT_KEYWORDS = {
@@ -102,14 +138,35 @@ DEFAULT_KEYWORDS = {
     "H19": ["kerusuhan", "riot"],
     "H21": ["terorisme", "teroris", "terrorism"],
     "H22": ["pemadaman listrik", "listrik padam", "blackout"],
+    # Incident hazards (24 Nov 2026).
+    "H11": ["wabah", "kejadian luar biasa", "outbreak"],
+    "H12": ["air tercemar", "pencemaran air", "keracunan air"],
+    "H13": ["kebocoran gas", "bahan kimia", "zat berbahaya", "gas beracun"],
+    "H16": ["perampokan", "rampok", "robbery"],
+    "H17": ["penyanderaan", "sandera", "hostage"],
+    "H18": ["mogok kerja", "demo buruh", "unjuk rasa karyawan", "strike"],
+    "H20": ["jam malam", "kudeta", "darurat militer", "curfew"],
+    "H23": ["krisis air bersih", "air bersih mati", "gangguan air bersih", "pdam mati"],
+    "H27": ["serangan siber", "ransomware", "virus komputer", "cyberattack"],
+    "H28": ["peretasan", "diretas", "hacker", "kebocoran data"],
 }
 
 # URL -> the answer's bytes.
 Feeder = Callable[[str], bytes]
+# An article's URL -> its title, None when it can't be read.
+TitleReader = Callable[[str], str | None]
 
 
 class GdeltBusy(RuntimeError):
     """GDELT asked to slow down: the run stops and the rest waits for the next one."""
+
+
+@dataclass
+class TitleResult:
+    checked: int = 0
+    kept: int = 0
+    dropped: int = 0
+    waiting: int = 0
 
 
 @dataclass
@@ -118,6 +175,7 @@ class PollResult:
     read: int = 0
     kept: int = 0
     errors: list[str] = field(default_factory=list)
+    titles: TitleResult = field(default_factory=TitleResult)
 
 
 @dataclass
@@ -151,6 +209,17 @@ def themes_of(settings=None) -> dict[str, list[str]]:
 def keywords_of(settings=None) -> dict[str, list[str]]:
     settings = settings or admin_config.settings()
     return settings.gdelt_keywords if settings.gdelt_keywords is not None else DEFAULT_KEYWORDS
+
+
+def map_themes(settings=None) -> dict[str, list[str]]:
+    """The themes the map reads: those of the incident hazards (disasters come from BMKG, GDACS
+    and NASA FIRMS)."""
+    types = hazard_types()
+    return {
+        code: themes
+        for code, themes in themes_of(settings).items()
+        if types.get(code, "incident") == "incident"
+    }
 
 
 def city_name(city: str | None) -> str | None:
@@ -344,12 +413,189 @@ def parse_articles(raw: bytes) -> list[dict]:
     return found
 
 
+# --- the title check ---------------------------------------------------------------------------
+
+
+def _padded(text: str | None) -> str:
+    """Lower case, every run of non-letters one space, padded: whole words match."""
+    words = re.sub(r"[\W_]+", " ", (text or "").lower(), flags=re.UNICODE).split()
+    return f" {' '.join(words)} "
+
+
+def names_hazard(text: str | None, keywords: list[str]) -> bool:
+    """Whether the text has one of the keywords as whole words ("banjir" in "Banjir rendam
+    Bekasi", not in "banjirnya")."""
+    padded = _padded(text)
+    return any(_padded(word) in padded for word in keywords if word.strip())
+
+
+def address_words(url: str) -> str:
+    """The words of an article's address: news sites put the headline in it
+    (/read/2026/11/23/banjir-rendam-bekasi.html)."""
+    path = urllib.parse.unquote(urllib.parse.urlparse(url).path)
+    return re.sub(r"\.(html?|php|aspx?)$", "", path, flags=re.I)
+
+
+def page_title(raw: bytes, charset: str | None = None) -> str | None:
+    """The page's og:title, twitter:title or <title>, as one line."""
+    text = raw.decode(charset or "utf-8", "replace")
+    found = {}
+    for tag in META_TAG.findall(text):
+        attributes = {name.lower(): value.strip("\"'") for name, value in ATTRIBUTE.findall(tag)}
+        key = (attributes.get("property") or attributes.get("name") or "").lower()
+        if key in ("og:title", "twitter:title") and attributes.get("content"):
+            found.setdefault(key, attributes["content"])
+    match = TITLE_TAG.search(text)
+    title = found.get("og:title") or found.get("twitter:title") or (match and match.group(1))
+    title = " ".join(html.unescape(title or "").split())
+    return title[:500] or None
+
+
+def _public(host: str | None) -> bool:
+    """Only pages on the public internet are read (never this server's own network)."""
+    if not host:
+        return False
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo(host, None)}
+    except OSError:
+        return False
+    return bool(addresses) and all(ipaddress.ip_address(item).is_global for item in addresses)
+
+
+class _PublicRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: PLR0913
+        target = urllib.parse.urlparse(newurl)
+        if target.scheme not in ("http", "https") or not _public(target.hostname):
+            raise urllib.error.HTTPError(newurl, code, "Redirect refused.", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def http_title_reader(timeout: int = TITLE_TIMEOUT) -> TitleReader:
+    opener = urllib.request.build_opener(_PublicRedirects)
+
+    def read(url: str) -> str | None:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in ("http", "https") or not _public(parsed.hostname):
+            return None
+        request = urllib.request.Request(  # noqa: S310 (http(s) on public hosts only)
+            url, headers={"User-Agent": PAGE_USER_AGENT, "Accept": "text/html"}
+        )
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                charset = response.headers.get_content_charset()
+                return page_title(response.read(TITLE_BYTES), charset)
+        except Exception:  # noqa: BLE001 (an unreadable page has no title)
+            return None
+
+    return read
+
+
+def place_word(name: str | None) -> str | None:
+    """The place as a headline writes it: the first part of GKG's name ("Bekasi, Jawa Barat,
+    Indonesia" is "Bekasi"), without Kota or Kabupaten."""
+    first = (name or "").split(",")[0]
+    return city_name(first)
+
+
+def _verdict(headline: str | None, words: list[str] | None, place: str | None) -> bool:
+    """A headline keeps a news place when it names the hazard (one of its keywords; any when
+    it has none) and the place itself."""
+    hazard_ok = not words or names_hazard(headline, words)
+    return hazard_ok and bool(place) and names_hazard(headline, [place])
+
+
+def check_titles(
+    reader: TitleReader | None = None, limit: int | None = None, at: datetime | None = None
+) -> TitleResult:
+    """Decide the news places not checked yet. A place is kept when the article's headline
+    (its address or its title) names both the hazard (one of its keywords) and the place:
+    "Banjir rendam Bekasi" keeps Bekasi, and Jakarta, named only in the body, is left out.
+    Addresses first; up to `limit` (GDELT_TITLE_BATCH) pages are then read, a few at a time,
+    the newest first; the rest wait for the next run. A page that can't be read is judged by
+    its address alone."""
+    limit = limit if limit is not None else current_app.config.get("GDELT_TITLE_BATCH", TITLE_BATCH)
+    keywords = keywords_of()
+    articles: dict[str, dict] = {}
+    for point_id, url_hash, url, code, name in db.session.execute(
+        db.select(
+            RaGdeltPoint.id, RaGdeltPoint.url_hash, RaGdeltPoint.url, RaGdeltPoint.hazard_code,
+            RaGdeltPoint.name,
+        )
+        .where(RaGdeltPoint.title_ok.is_(None))
+        .order_by(RaGdeltPoint.published_at.desc(), RaGdeltPoint.id.desc())
+    ):  # fmt: skip
+        article = articles.setdefault(url_hash, {"url": url, "points": []})
+        article["points"].append((point_id, code, place_word(name)))
+    decided: dict[str, tuple[str | None, dict[int, bool]]] = {}
+    to_read = []
+    for url_hash, article in articles.items():
+        words = address_words(article["url"])
+        verdict = {
+            point_id: _verdict(words, keywords.get(code), place)
+            for point_id, code, place in article["points"]
+        }
+        if all(verdict.values()):
+            decided[url_hash] = (None, verdict)
+        else:
+            to_read.append(url_hash)
+    reading = to_read[: max(0, limit)]
+    if reading:
+        reader = reader or http_title_reader()
+        urls = [articles[url_hash]["url"] for url_hash in reading]
+        with ThreadPoolExecutor(max_workers=TITLE_WORKERS) as pool:
+            titles = list(pool.map(reader, urls))
+        for url_hash, title in zip(reading, titles, strict=True):
+            words = address_words(articles[url_hash]["url"])
+            decided[url_hash] = (
+                title,
+                {
+                    point_id: _verdict(words, keywords.get(code), place)
+                    or _verdict(title, keywords.get(code), place)
+                    or _verdict(f"{words} {title or ''}", keywords.get(code), place)
+                    for point_id, code, place in articles[url_hash]["points"]
+                },
+            )
+    result = TitleResult(waiting=len(to_read) - len(reading))
+    for _url_hash, (title, verdict) in decided.items():
+        result.checked += 1
+        for flag in (True, False):
+            ids = [point_id for point_id, ok in verdict.items() if ok is flag]
+            if not ids:
+                continue
+            values: dict = {"title_ok": flag}
+            if title:
+                values["title"] = title
+            db.session.execute(
+                db.update(RaGdeltPoint).where(RaGdeltPoint.id.in_(ids)).values(**values)
+            )
+        if any(verdict.values()):
+            result.kept += 1
+        else:
+            result.dropped += 1
+    db.session.commit()
+    return result
+
+
+def titles_waiting() -> int:
+    return (
+        db.session.scalar(
+            db.select(db.func.count(db.distinct(RaGdeltPoint.url_hash))).where(
+                RaGdeltPoint.title_ok.is_(None)
+            )
+        )
+        or 0
+    )
+
+
 # --- the building map: GKG GeoJSON, every hour -------------------------------------------------
 
 
-def poll(feeder: Feeder | None = None, at: datetime | None = None) -> PollResult:
-    """Read each hazard's themes over the time since the last read (24 hours at most) and keep
-    the new places. One theme's failure is reported, the others go on."""
+def poll(
+    feeder: Feeder | None = None, at: datetime | None = None, reader: TitleReader | None = None
+) -> PollResult:
+    """Read each hazard's themes over the time since the last read (24 hours at most), keep
+    the new places and check their titles. One theme's failure is reported, the others go
+    on."""
     at = at or now()
     feeder = feeder or http_feeder(GKG_PAUSE_SECONDS)
     settings = admin_config.settings()
@@ -358,7 +604,7 @@ def poll(feeder: Feeder | None = None, at: datetime | None = None) -> PollResult
     settings.gdelt_tried_at = at
     db.session.commit()
     result = PollResult()
-    for code, themes in sorted(themes_of(settings).items()):
+    for code, themes in sorted(map_themes(settings).items()):
         for theme in themes:
             result.themes += 1
             try:
@@ -371,6 +617,8 @@ def poll(feeder: Feeder | None = None, at: datetime | None = None) -> PollResult
             result.read += len(rows)
             result.kept += _keep_points(code, theme, rows, at)
     db.session.execute(db.delete(RaGdeltPoint).where(RaGdeltPoint.published_at < at - KEEP))
+    db.session.commit()
+    result.titles = check_titles(reader, at=at)
     settings = admin_config.settings()
     settings.gdelt_tried_at = at
     if len(result.errors) < result.themes or not result.themes:
@@ -420,8 +668,11 @@ def _keep_points(code: str, theme: str, rows: list[dict], at: datetime) -> int:
     return kept
 
 
-def poll_if_due(feeder: Feeder | None = None, at: datetime | None = None) -> PollResult | None:
-    """The scheduled read (GDELT_SCHEDULED, off in tests): every POLL_EVERY while on."""
+def poll_if_due(
+    feeder: Feeder | None = None, at: datetime | None = None, reader: TitleReader | None = None
+) -> PollResult | None:
+    """The scheduled read (GDELT_SCHEDULED, off in tests): every POLL_EVERY while on. In
+    between, places still waiting for their title check are checked."""
     at = at or now()
     if feeder is None and not current_app.config.get("GDELT_SCHEDULED", True):
         return None
@@ -430,19 +681,27 @@ def poll_if_due(feeder: Feeder | None = None, at: datetime | None = None) -> Pol
         return None
     tried = settings.gdelt_tried_at or settings.gdelt_polled_at
     if tried is not None and at - tried < POLL_EVERY:
+        if titles_waiting():
+            return PollResult(titles=check_titles(reader, at=at))
         return None
-    return poll(feeder, at)
+    return poll(feeder, at, reader)
 
 
 def report(hazard: str | None = None, days: int = 7, at: datetime | None = None) -> dict:
-    """The news places of the last `days` days (7 at most), one per place, with the hazards,
-    the number of articles, the latest ones and the buildings within the radius. Places with a
-    building first, then the most reported."""
+    """The incident news places of the last `days` days (7 at most), one per place, with the
+    hazards, the number of articles, the latest ones and the buildings within the incident
+    radius. Places with a building first, then the most reported. A hazard set as a disaster
+    since its news was kept is left out."""
     at = at or now()
     days = max(1, min(int(days or 7), KEEP.days))
     settings = admin_config.settings()
-    radius_m = float(settings.gdelt_radius_km) * 1000
-    statement = db.select(RaGdeltPoint).where(RaGdeltPoint.published_at >= at - timedelta(days))
+    radius_km = float(settings.gdelt_incident_radius_km)
+    codes = sorted(map_themes(settings))
+    statement = db.select(RaGdeltPoint).where(
+        RaGdeltPoint.published_at >= at - timedelta(days),
+        RaGdeltPoint.title_ok.is_(True),
+        RaGdeltPoint.hazard_code.in_(codes),
+    )
     if hazard:
         statement = statement.where(RaGdeltPoint.hazard_code == hazard)
     groups: dict[tuple, dict] = {}
@@ -455,6 +714,7 @@ def report(hazard: str | None = None, days: int = 7, at: datetime | None = None)
     affected: set[int] = set()
     for group in groups.values():
         rows = sorted(group["rows"], key=lambda row: (row.published_at, row.id), reverse=True)
+        radius_m = radius_km * 1000
         near = []
         for place in places:
             point = pin(place)
@@ -473,6 +733,7 @@ def report(hazard: str | None = None, days: int = 7, at: datetime | None = None)
                 articles.append(
                     {
                         "url": row.url,
+                        "title": row.title,
                         "domain": row.domain,
                         "language": row.language,
                         "hazard_code": row.hazard_code,
@@ -483,6 +744,8 @@ def report(hazard: str | None = None, days: int = 7, at: datetime | None = None)
         items.append(
             {
                 "key": f"{group['lat']:.4f},{group['lon']:.4f}",
+                "kind": "incident",
+                "radius_km": radius_km,
                 "name": group["name"],
                 "lat": group["lat"],
                 "lon": group["lon"],
@@ -509,8 +772,8 @@ def report(hazard: str | None = None, days: int = 7, at: datetime | None = None)
         "affected": len(affected),
         "hazard": hazard,
         "days": days,
-        "radius_km": float(settings.gdelt_radius_km),
-        "hazards": sorted(themes_of(settings)),
+        "radius_km": radius_km,
+        "hazards": codes,
         **map_status(settings, at),
     }
 
@@ -748,7 +1011,18 @@ def view(
 def status_view(settings=None, at: datetime | None = None) -> dict:
     settings = settings or admin_config.settings()
     at = at or now()
-    points = db.session.scalar(db.select(db.func.count(RaGdeltPoint.id)))
+    points = db.session.scalar(
+        db.select(db.func.count(RaGdeltPoint.id)).where(RaGdeltPoint.title_ok.is_(True))
+    )
+    kept, dropped = (
+        db.session.scalar(
+            db.select(db.func.count(db.distinct(RaGdeltPoint.url_hash))).where(
+                RaGdeltPoint.title_ok.is_(flag)
+            )
+        )
+        or 0
+        for flag in (True, False)
+    )
     read, first = db.session.execute(
         db.select(db.func.count(RaGdeltRead.read_at), db.func.min(RaGdeltRead.held_from))
     ).one()
@@ -759,7 +1033,8 @@ def status_view(settings=None, at: datetime | None = None) -> dict:
     codes = [code for code, words in keywords_of(settings).items() if words]
     return {
         **map_status(settings, at),
-        "radius_km": float(settings.gdelt_radius_km),
+        "incident_radius_km": float(settings.gdelt_incident_radius_km),
+        "hazard_types": hazard_types(),
         "every_days": settings.gdelt_every_days,
         "themes": themes_of(settings),
         "keywords": keywords_of(settings),
@@ -767,6 +1042,7 @@ def status_view(settings=None, at: datetime | None = None) -> dict:
         "default_keywords": DEFAULT_KEYWORDS,
         "themes_url": THEMES_URL,
         "points": points,
+        "titles": {"kept": kept, "dropped": dropped, "waiting": titles_waiting()},
         "history": {
             "cities": city_count,
             "pairs": city_count * len(codes),
@@ -811,15 +1087,15 @@ def _terms(raw: dict[str, list[str]], known: set[str], field_name: str, pattern)
 
 def set_settings(data, actor: User | None, known_codes: set[str]) -> dict:
     """On or off, the radius, how often a city is read, and the themes and keywords per
-    hazard. A hazard whose keywords change loses its kept counts (read again), one whose
-    themes change its map points."""
+    hazard. A hazard whose keywords change loses its kept counts (read again) and has its map
+    places' titles checked again; one whose themes change loses its map places."""
     themes = _terms(data.themes, known_codes, "themes", THEME)
     keywords = _terms(data.keywords, known_codes, "keywords", TERM)
     row = admin_config.settings()
     before = status_view(row)
     old_themes, old_keywords = themes_of(row), keywords_of(row)
     row.gdelt_enabled = data.enabled
-    row.gdelt_radius_km = Decimal(str(round(data.radius_km, 1)))
+    row.gdelt_incident_radius_km = Decimal(str(round(data.incident_radius_km, 1)))
     row.gdelt_every_days = data.every_days
     row.gdelt_themes = None if themes == DEFAULT_THEMES else themes
     row.gdelt_keywords = None if keywords == DEFAULT_KEYWORDS else keywords
@@ -830,6 +1106,16 @@ def set_settings(data, actor: User | None, known_codes: set[str]) -> dict:
                 db.session.execute(
                     db.delete(model).where(model.hazard_code == code)  # type: ignore[attr-defined]
                 )
+            # Media Cloud's history of the hazard is read again with them (the same keywords).
+            from . import mediacloud
+
+            mediacloud.drop_hazard(code)
+            # The map's places of the hazard have their titles checked again.
+            db.session.execute(
+                db.update(RaGdeltPoint)
+                .where(RaGdeltPoint.hazard_code == code)
+                .values(title_ok=None)
+            )
     for code in set(old_themes) | set(themes):
         if old_themes.get(code) != themes.get(code):
             db.session.execute(db.delete(RaGdeltPoint).where(RaGdeltPoint.hazard_code == code))
@@ -837,7 +1123,13 @@ def set_settings(data, actor: User | None, known_codes: set[str]) -> dict:
     after = status_view(row)
     changed = {
         key: {"from": before[key], "to": after[key]}
-        for key in ("enabled", "radius_km", "every_days", "themes", "keywords")
+        for key in (
+            "enabled",
+            "incident_radius_km",
+            "every_days",
+            "themes",
+            "keywords",
+        )
         if before[key] != after[key]
     }
     if changed:

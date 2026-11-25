@@ -444,7 +444,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "locations.map",
         "Building map",
         "i-lucide-map",
-        "/locations/map",
+        "/sites/map",
         "locations",
         20,
         "sites.access",
