@@ -256,6 +256,67 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/masterdata/mtd:
+    get:
+      tags: [BIANCA]
+      summary: Master MTD choices and conversion context
+      description: Needs `masterdata.mtd.view` or `masterdata.mtd.manage`.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Master MTD suggested choices, options, and active/draft version context.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/masterdata/mtd/suggested:
+    put:
+      tags: [BIANCA]
+      summary: Update master suggested MTD choices
+      description: Needs `masterdata.mtd.manage`.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Updated master MTD and context.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/mtd/options:
+    put:
+      tags: [BIANCA]
+      summary: Update master MTD options
+      description: Needs `masterdata.mtd.manage`.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Updated master MTD and context.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/bianca-config/versions:
     get:
       tags: [BIANCA]
@@ -901,6 +962,32 @@ paths:
                     items: { $ref: "#/components/schemas/SccaApplication" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+
+  /api/scca/assessments/export.xlsx:
+    get:
+      tags: [SCCA]
+      summary: Export managed SCCA assessments to Excel
+      description: Exports the filtered SCCA list visible to the user (`scca.access`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: reason, in: query, description: "Reason for assessment code.", schema: { type: string } }
+        - { name: q, in: query, description: "Part of the application name (case-insensitive).", schema: { type: string } }
+        - { name: category, in: query, description: "Final category.", schema: { $ref: "#/components/schemas/SccaCategory" } }
+        - { name: status, in: query, schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: waiting, in: query, schema: { type: string } }
+        - { name: mine, in: query, schema: { type: string } }
+        - { name: needs_action, in: query, schema: { type: string } }
+        - { name: sort, in: query, schema: { type: string } }
+        - { name: dir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        "200":
+          description: Excel workbook of managed SCCAs.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /api/scca/assessments:
     get:
@@ -2558,6 +2645,38 @@ paths:
         "200": { $ref: "#/components/responses/MonitoringPage" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/scca/approvals/{view}.xlsx:
+    parameters:
+      - name: view
+        in: path
+        required: true
+        schema: { type: string, enum: [inbox, history, board] }
+    get:
+      tags: [SCCA approval]
+      summary: Export SCCA approval view to Excel
+      description: Exports `inbox`, `history`, or `board` (`board` requires `scca.approval.manage`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: decision, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: step, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: reason, in: query, schema: { type: string } }
+        - { name: level, in: query, schema: { type: string, enum: [ok, reminder, escalated] } }
+        - { name: approver_id, in: query, schema: { type: integer } }
+      responses:
+        "200":
+          description: Excel workbook for the requested approval view.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/scca/assessments/{assessment_id}/nudge:
     parameters:
@@ -8916,6 +9035,160 @@ paths:
               schema: { type: object, additionalProperties: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/approvals/board:
+    get:
+      tags: [BIANCA]
+      summary: BIA BCM approval board
+      description: Needs `bianca.approval.manage`. Every BIA in approval.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: level, in: query, schema: { type: string, enum: [ok, reminder, escalated] } }
+        - { name: step, in: query, schema: { type: string } }
+        - { name: approver_id, in: query, schema: { type: integer } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: One page of rows.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/approvals/nudge:
+    post:
+      tags: [BIANCA]
+      summary: BIA BCM board bulk reminder
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assessment_ids]
+              properties:
+                assessment_ids: { type: array, items: { type: integer }, minItems: 1, maxItems: 200 }
+      responses:
+        "200":
+          description: Sent, skipped and failed lists.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/nudge:
+    parameters:
+      - { name: bia_id, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [BIANCA]
+      summary: Remind the current BIA approver now
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: Updated BIA detail with `email_sent`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Not in approval, or already reminded today. }
+  /api/bianca/assessments/{bia_id}/reassign:
+    parameters:
+      - { name: bia_id, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [BIANCA]
+      summary: Reassign the current BIA approval step
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, reason]
+              properties:
+                user_id: { type: integer }
+                reason: { type: string }
+      responses:
+        "200":
+          description: Updated BIA detail with `email_sent`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Not in approval. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/approve-on-behalf:
+    parameters:
+      - { name: bia_id, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [BIANCA]
+      summary: Approve the current BIA step on the approver's behalf
+      description: Needs `bianca.approval.manage`. Multipart form with `reason` and `file`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [reason, file]
+              properties:
+                reason: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Updated BIA detail with `email_sent`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Not in approval. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/attachments/{attachment_id}:
+    parameters:
+      - { name: bia_id, in: path, required: true, schema: { type: integer } }
+      - { name: attachment_id, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [BIANCA]
+      summary: Download a BIA evidence file
+      description: Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/bianca/monitoring/org-values:
     get:
       tags: [BIANCA]

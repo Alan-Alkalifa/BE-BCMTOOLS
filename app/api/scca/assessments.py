@@ -559,6 +559,75 @@ def scca_list_assessments():
     )
 
 
+@api_bp.get("/scca/assessments/export.xlsx")
+@require_permission("scca.access")
+def scca_export_assessments():
+    from io import BytesIO
+
+    from flask import send_file
+
+    from ...extensions import db
+    from ...services.admin import audit
+    from ...services.scca import monitoring
+    from ...services.scca.workdays import local_today
+
+    status = request.args.get("status") or None
+    page = assessments.list_assessments(
+        q=request.args.get("q", "").strip() or None,
+        category=request.args.get("category") or None,
+        page=1,
+        per_page=10_000,
+        user=_current_user(),
+        roles=_roles(),
+        status=status if status in STATUSES else None,
+        waiting_for_me=request.args.get("waiting") in {"1", "true"},
+        mine=request.args.get("mine") in {"1", "true"},
+        needs_action=request.args.get("needs_action") in {"1", "true"},
+        reason=request.args.get("reason") or None,
+        sort=request.args.get("sort") or None,
+        direction="asc" if request.args.get("dir") == "asc" else "desc",
+    )
+    rows = [_summary(a) for a in page.items]
+    role_labels = {
+        "assessor": "Assessor",
+        "contributor": "Contributor",
+        "directorate": "Directorate (view)",
+    }
+    columns = [
+        ("Current SCCA ref. no.", lambda r: r["ref_no"]),
+        ("Application name", lambda r: r["application_name"]),
+        ("Application code", lambda r: r["application_code"]),
+        (
+            "Status",
+            lambda r: (
+                "in revision" if r.get("in_revision") else (r["status"] or "").replace("_", " ")
+            ),
+        ),
+        ("Assessment reason", lambda r: (r["assessment_reason"] or "").replace("_", " ")),
+        ("Renews SCCA ref. no.", lambda r: (r["renewal_of"] or {}).get("ref_no")),
+        ("My role", lambda r: role_labels.get(r["my_role"] or "assessor", r["my_role"])),
+        ("Assessor", lambda r: r["assessor"] or r["created_by"]),
+        ("Category so far", lambda r: r["final_category"] or r["computed_category"]),
+        ("Renewal date", lambda r: r["due_date"]),
+        ("Next step", lambda r: r["next_step"]),
+        ("Last saved", lambda r: (r["updated_at"] or "")[:10] or None),
+    ]
+    content, count = monitoring.write_workbook("Manage SCCAs", "Manage drafts", columns, rows)
+    audit.record(
+        "scca.monitoring_exported",
+        _current_user(),
+        detail={"view": "manage", "rows": count},
+    )
+    db.session.commit()
+    return send_file(
+        BytesIO(content),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"SCCA-manage-{local_today():%Y%m%d}.xlsx",
+        max_age=0,
+    )
+
+
 @api_bp.get("/scca/applications")
 @require_permission("scca.access")
 def scca_search_applications():

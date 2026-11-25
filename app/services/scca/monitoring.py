@@ -24,6 +24,7 @@ from sqlalchemy.orm import aliased
 from ...extensions import db
 from ...models import Application as AppRow
 from ...models import (
+    AuditEvent,
     SccaApprovalEvent,
     SccaAssessment,
     SccaSettings,
@@ -38,6 +39,7 @@ from .workdays import local_today, now_utc, working_days_between, working_time
 
 RENEWAL_HORIZON_DAYS = 90
 BUCKET_LABELS = {"overdue": "Overdue", "due_30": "Due in 30 days", "due_90": "Due in 31–90 days"}
+WAIT_LEVEL_LABELS = {"ok": "On time", "reminder": "Reminder due", "escalated": "Escalated"}
 
 
 def _status_text(ref: dict | None) -> str | None:
@@ -120,6 +122,7 @@ class Sca:
     contributor_id: int | None = None
     in_revision: bool = False
     migrated: bool = False
+    need_revision: bool = False
 
     @property
     def directorate(self) -> str | None:
@@ -215,7 +218,57 @@ def _load(filters: Filters | None = None) -> list[Sca]:
         if not scope:
             return []
         query = query.where(SccaAssessment.id.in_(scope))
-    return [Sca(*row) for row in db.session.execute(query)]
+    rows = [Sca(*row) for row in db.session.execute(query)]
+    _mark_need_revision(rows)
+    return rows
+
+
+_EDIT_EVENTS = ("scca.updated", "scca.ratings_saved", "scca.interdependencies_saved")
+
+
+def _mark_need_revision(rows: list[Sca]) -> None:
+    """An in-revision SCCA needs revision when no edit was saved after the latest rejection."""
+    by_id = {row.id: row for row in rows if row.in_revision}
+    if not by_id:
+        return
+    ids = list(by_id)
+    events = db.session.execute(
+        db.select(AuditEvent.target_id, AuditEvent.id, AuditEvent.event, AuditEvent.created_at)
+        .where(
+            AuditEvent.target_type == "scca_assessment",
+            AuditEvent.target_id.in_(ids),
+            AuditEvent.event.in_(("scca.rejected", *_EDIT_EVENTS)),
+        )
+        .order_by(AuditEvent.id)
+    ).all()
+    reject_id: dict[int, int] = {}
+    edit_after: dict[int, bool] = {}
+    latest_edit_at: dict[int, datetime] = {}
+    for target_id, event_id, event, created_at in events:
+        if event == "scca.rejected":
+            reject_id[target_id] = event_id
+            edit_after[target_id] = False
+        else:
+            if target_id in reject_id:
+                edit_after[target_id] = True
+            latest_edit_at[target_id] = created_at
+    missing = [aid for aid in ids if aid not in reject_id]
+    rejected_at: dict[int, datetime] = {}
+    if missing:
+        for aid, decided_at in db.session.execute(
+            db.select(SccaSignoff.assessment_id, db.func.max(SccaSignoff.decided_at))
+            .where(SccaSignoff.assessment_id.in_(missing), SccaSignoff.status == "rejected")
+            .group_by(SccaSignoff.assessment_id)
+        ):
+            if decided_at:
+                rejected_at[aid] = decided_at
+    for aid, row in by_id.items():
+        if aid in reject_id:
+            row.need_revision = not edit_after.get(aid, False)
+        elif aid in rejected_at and aid in latest_edit_at:
+            row.need_revision = latest_edit_at[aid] <= rejected_at[aid]
+        else:
+            row.need_revision = True
 
 
 def _applications(rows: list[Sca]) -> list[Application]:
@@ -272,6 +325,7 @@ def _sca_ref(row: Sca | None) -> dict | None:
         "ref_no": row.ref_no,
         "status": row.status,
         "in_revision": bool(row.in_revision),
+        "need_revision": bool(row.need_revision),
         "migrated": bool(row.migrated),
         "category": row.category,
         "assessment_date": _iso(row.assessment_date),
@@ -312,11 +366,19 @@ def register(filters: Filters, rows: list[Sca] | None = None) -> list[dict]:
         judged = Sca(**{**latest.__dict__, "category": final.category if final else None})
         if not _matches(judged, filters, status=False):
             continue
-        # Status = the application's state: it has a final SCCA, or an open draft / approval.
+        # Status = the application's state: final SCCA, or open draft / approval / revision.
         if filters.status == "final" and final is None:
             continue
         if filters.status in {"draft", "in_approval"} and (
             app.open is None or app.open.status != filters.status
+        ):
+            continue
+        if filters.status == "in_revision" and (
+            app.open is None or not app.open.in_revision
+        ):
+            continue
+        if filters.status == "need_revision" and (
+            app.open is None or not app.open.need_revision
         ):
             continue
         items.append(
@@ -525,6 +587,8 @@ def overview(filters: Filters, now: datetime | None = None) -> dict:
             "applications_assessed": len(finals),
             "in_approval": len(stuck),
             "drafts": sum(1 for app in apps if (app["open"] or {}).get("status") == "draft"),
+            "need_revision": sum(1 for app in apps if (app["open"] or {}).get("need_revision")),
+            "in_revision": sum(1 for app in apps if (app["open"] or {}).get("in_revision")),
             "overdue_renewals": sum(1 for row in renewal_rows if row["bucket"] == "overdue"),
             "due_in_90_days": sum(1 for row in renewal_rows if row["bucket"] != "overdue"),
             "stuck_approvals": sum(1 for row in stuck if row["level"] == "escalated"),
@@ -580,27 +644,34 @@ def application_sccas(filters: Filters, key: str) -> list[dict]:
 
 # --- Excel ----------------------------------------------------------------------------------
 
+def _mark_label(mark: str | None) -> str | None:
+    if mark == "current":
+        return "Active"
+    if mark == "replaced":
+        return "Inactive"
+    return None
+
+
 EXPORTS = {
     "register": (
         "Application register",
         [
             ("Application name", lambda r: r["application_name"]),
             ("Application code", lambda r: r["application_code"]),
-            ("Directorate", lambda r: r["directorate"]),
-            ("Department", lambda r: r["department"]),
+            ("Directorate owner", lambda r: r["directorate"]),
+            ("Owner sub-directorate", lambda r: r["sub_directorate"]),
+            ("Owner department", lambda r: r["department"]),
             ("Category", lambda r: r["category"]),
-            ("Latest final SCCA", lambda r: (r["latest_final"] or {}).get("ref_no")),
+            ("Latest final SCCA ref. no.", lambda r: (r["latest_final"] or {}).get("ref_no")),
             (
                 "Latest final SCCA date",
                 lambda r: ((r["latest_final"] or {}).get("finalised_at") or "")[:10] or None,
             ),
             ("Renewal date", lambda r: r["renewal_date"]),
-            ("Open SCCA", lambda r: (r["open"] or {}).get("ref_no")),
-            ("Open status", lambda r: _status_text(r["open"])),
-            ("Owner", lambda r: r["owner"]),
+            ("Status", lambda r: _status_text(r["open"])),
+            ("Current approval step", lambda r: (r["open"] or {}).get("pending_step")),
             ("Assessor", lambda r: r["assessor"]),
             ("Contributor", lambda r: r["contributor"]),
-            ("IT support", lambda r: r["it_support"]),
             ("SCCAs", lambda r: r["scca_count"]),
         ],
     ),
@@ -609,20 +680,23 @@ EXPORTS = {
         [
             ("Application name", lambda r: r["application_name"]),
             ("Application code", lambda r: r["application_code"]),
+            ("Directorate owner", lambda r: r["directorate"]),
+            ("Owner sub-directorate", lambda r: r["sub_directorate"]),
+            ("Owner department", lambda r: r["department"]),
             ("Category", lambda r: r["category"]),
-            ("Last final SCCA", lambda r: r["last_final"]["ref_no"]),
+            ("Latest final SCCA ref. no.", lambda r: r["last_final"]["ref_no"]),
             (
-                "Last final SCCA date",
+                "Latest final SCCA date",
                 lambda r: (r["last_final"]["finalised_at"] or "")[:10] or None,
             ),
             ("Renewal date", lambda r: r["renewal_date"]),
             ("Due", lambda r: BUCKET_LABELS.get(r["bucket"], r["bucket"])),
             ("Days left", lambda r: r["days_left"]),
-            ("Owner", lambda r: r["owner"]),
             ("Assessor", lambda r: r["assessor"]),
             ("Contributor", lambda r: r["contributor"]),
-            ("Renewal", lambda r: (r["renewal"] or {}).get("ref_no")),
             ("Renewal status", lambda r: r["renewal_status"].replace("_", " ")),
+            ("Renewal SCCA ref. no.", lambda r: (r["renewal"] or {}).get("ref_no")),
+            ("Current renewal step", lambda r: (r["renewal"] or {}).get("pending_step")),
         ],
     ),
     "bottlenecks": (
@@ -630,11 +704,11 @@ EXPORTS = {
         [
             ("Application name", lambda r: r["application_name"]),
             ("SCCA ref. no.", lambda r: r["ref_no"]),
-            ("Category", lambda r: r["category"]),
-            ("Current step", lambda r: r["step_title"]),
+            ("Current approval step", lambda r: r["step_title"]),
             ("Approver", lambda r: r["approver"]),
-            ("Waiting since", lambda r: (r["waiting_since"] or "")[:10] or None),
-            ("Working days waiting", lambda r: r["working_days_waiting"]),
+            ("Status", lambda r: WAIT_LEVEL_LABELS.get(r["level"], r["level"])),
+            ("Assess since", lambda r: (r["waiting_since"] or "")[:10] or None),
+            ("Assess days", lambda r: r["working_days_waiting"]),
             ("Reminders sent", lambda r: r["reminders_sent"]),
             ("Escalated on", lambda r: (r["escalated_at"] or "")[:10] or None),
             ("Working days in approval", lambda r: r["working_days_in_approval"]),
@@ -646,33 +720,30 @@ EXPORTS = {
 APPLICATION_SCCAS = (
     "SCCA history",
     [
-        ("Ref. no.", lambda r: r["ref_no"]),
+        ("SCCA ref. no.", lambda r: r["ref_no"]),
+        ("Active", lambda r: _mark_label(r.get("mark"))),
         ("Reason", lambda r: r["reason"]),
-        ("Status", lambda r: r["status"]),
+        ("Status", lambda r: _status_text(r)),
         ("Assessment date", lambda r: r["assessment_date"]),
         ("Final date", lambda r: (r["finalised_at"] or "")[:10] or None),
         ("Category", lambda r: r["category"]),
         ("Renewal date", lambda r: r["due_date"]),
         ("Assessor", lambda r: r["assessor"]),
         ("Contributor", lambda r: r["contributor"]),
-        ("Renews", lambda r: (r["renews"] or {}).get("ref_no")),
-        ("Mark", lambda r: (r["mark"] or "").capitalize() or None),
+        ("Renews from", lambda r: (r["renews"] or {}).get("ref_no")),
     ],
 )
 
 
-def export(view: str, filters: Filters, rows: list[dict] | None = None) -> tuple[bytes, int]:
-    title, columns = APPLICATION_SCCAS if view == "application_sccas" else EXPORTS[view]
-    if rows is None:
-        rows = {"register": register, "renewals": renewals, "bottlenecks": bottlenecks}[view](
-            filters
-        )
+def write_workbook(
+    title: str, filter_text: str, columns: list, rows: list[dict]
+) -> tuple[bytes, int]:
     book = Workbook()
     sheet = book.active
     sheet.title = title[:31]
     sheet.append([f"SCCA {title}"])
     sheet["A1"].font = Font(bold=True, size=13)
-    sheet.append([f"Filters: {filters.describe()}"])
+    sheet.append([f"Filters: {filter_text}"])
     sheet.append([f"Exported {local_today().isoformat()} · {len(rows)} rows"])
     sheet.append([])
     sheet.append([name for name, _ in columns])
@@ -694,3 +765,12 @@ def export(view: str, filters: Filters, rows: list[dict] | None = None) -> tuple
     buffer = BytesIO()
     book.save(buffer)
     return buffer.getvalue(), len(rows)
+
+
+def export(view: str, filters: Filters, rows: list[dict] | None = None) -> tuple[bytes, int]:
+    title, columns = APPLICATION_SCCAS if view == "application_sccas" else EXPORTS[view]
+    if rows is None:
+        rows = {"register": register, "renewals": renewals, "bottlenecks": bottlenecks}[view](
+            filters
+        )
+    return write_workbook(title, filters.describe(), columns, rows)

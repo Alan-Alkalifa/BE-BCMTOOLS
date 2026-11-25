@@ -264,7 +264,9 @@ def test_the_scheduled_openaq_read_needs_a_key(ra, app):
 
 def test_bcm_sets_openaq(ra, app):
     building = jakarta(ra)
-    air_quality.sync(FakeOpenAQ([station(4, 2500)], [day(date(2026, 11, 1), 50)]), at=AT)
+    air_quality.sync(
+        FakeOpenAQ([station(4, 2500)], [day(date(2026, 11, 1), 50)]), at=air_quality.now()
+    )
     view = ra.get(AIR).json
     assert (view["configured"], view["locations"], view["read"], view["with_station"]) == (
         False,
