@@ -887,9 +887,68 @@ def _build_bottlenecks(filters: Filters, allowed_group_ids: set[int]) -> list[di
     return items
 
 
+def _in_date_range(d_str: str | None, date_from: date | None, date_to: date | None) -> bool:
+    if not date_from and not date_to:
+        return True
+    if not d_str:
+        return False
+    d_val = date.fromisoformat(d_str[:10])
+    if date_from and d_val < date_from:
+        return False
+    if date_to and d_val > date_to:
+        return False
+    return True
+
+
+def _overview_months(date_from: date | None, date_to: date | None, today: date) -> list[str]:
+    if not date_from and not date_to:
+        months: list[str] = []
+        y, m = today.year, today.month
+        for _ in range(12):
+            months.append(f"{y:04d}-{m:02d}")
+            m -= 1
+            if m == 0:
+                m = 12
+                y -= 1
+        months.reverse()
+        return months
+
+    end_d = date_to or today
+    if date_from:
+        start_d = date_from
+    else:
+        y, m = end_d.year, end_d.month - 11
+        while m <= 0:
+            m += 12
+            y -= 1
+        start_d = date(y, m, 1)
+
+    if start_d > end_d:
+        return []
+
+    months = []
+    y, m = start_d.year, start_d.month
+    while (y, m) <= (end_d.year, end_d.month):
+        months.append(f"{y:04d}-{m:02d}")
+        m += 1
+        if m > 12:
+            m = 1
+            y += 1
+    return months[-36:]
+
+
 def overview(filters: Filters) -> dict:
     all_rows = _load_group_rows(filters)
     rows = [r for r in all_rows if _matches(r, filters)]
+
+    today = local_today()
+    years_seen: set[int] = {today.year}
+    for r in all_rows:
+        for h in r["history"]:
+            for key in ("assessment_date", "approved_at"):
+                raw_d = h.get(key)
+                if raw_d and len(raw_d) >= 4 and raw_d[:4].isdigit():
+                    years_seen.add(int(raw_d[:4]))
 
     drafts = 0
     need_revision = 0
@@ -913,6 +972,9 @@ def overview(filters: Filters) -> dict:
 
     for r in rows:
         for h in r["history"]:
+            h_date = h.get("approved_at") or h.get("assessment_date")
+            if not _in_date_range(h_date, filters.date_from, filters.date_to):
+                continue
             if h.get("status_detail") == "expired":
                 expired_count += 1
             elif h.get("status_detail") == "cancelled":
@@ -969,22 +1031,17 @@ def overview(filters: Filters) -> dict:
     b_rows = _build_bottlenecks(filters, allowed_ids)
     stuck = sum(1 for b in b_rows if b["level"] == "escalated")
 
-    # Monthly approvals over the last 12 months.
-    today = local_today()
-    months: list[str] = []
-    y, m = today.year, today.month
-    for _ in range(12):
-        months.append(f"{y:04d}-{m:02d}")
-        m -= 1
-        if m == 0:
-            m = 12
-            y -= 1
-    months.reverse()
+    # Monthly approvals over the selected period (or last 12 months by default).
+    months = _overview_months(filters.date_from, filters.date_to, today)
     month_counts = {k: 0 for k in months}
     for r in rows:
         for h in r["history"]:
             app_at = h.get("approved_at")
-            if app_at and app_at[:7] in month_counts:
+            if (
+                app_at
+                and app_at[:7] in month_counts
+                and _in_date_range(app_at, filters.date_from, filters.date_to)
+            ):
                 month_counts[app_at[:7]] += 1
 
     existing_order = (
@@ -1089,6 +1146,7 @@ def overview(filters: Filters) -> dict:
             for cat in ("Business Critical", "Important", "Others", "none")
         ],
         "approved_per_month": [{"month": k, "assessments": month_counts[k]} for k in months],
+        "available_years": sorted(years_seen, reverse=True),
     }
 
 

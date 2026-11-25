@@ -768,4 +768,21 @@ def test_monitoring_directorates_and_detail_hierarchy(client, monitoring_setup):
     assert bad.status_code == 422
 
 
+def test_overview_period_filter_limits_monthly_approvals(client, monitoring_setup):
+    base = client.get("/api/bianca/monitoring/overview")
+    assert base.status_code == 200
+    body = base.json
+    assert isinstance(body["available_years"], list) and len(body["available_years"]) >= 1
+    assert len(body["approved_per_month"]) == 12
+
+    ranged = client.get("/api/bianca/monitoring/overview?from=2026-01-01&to=2026-03-31")
+    assert ranged.status_code == 200
+    assert [row["month"] for row in ranged.json["approved_per_month"]] == [
+        "2026-01",
+        "2026-02",
+        "2026-03",
+    ]
+    assert sum(row["assessments"] for row in ranged.json["approved_per_month"]) == 0
+
+
 
