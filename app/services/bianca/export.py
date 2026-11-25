@@ -102,8 +102,8 @@ def _header(package: XlsxPackage, bia: BiancaAssessment, functions: list[BiancaF
             value = getattr(bia, f"{name}_2")
         sign.set(ref, value or None)
     signoffs = {s.role: s for s in bia.signoffs}
-    submitted_by = bia.submitted_by.display_name if bia.submitted_by else None
-    maker_name = bia.bcm_coordinator or submitted_by
+    created_by = bia.created_by.display_name if bia.created_by else None
+    maker_name = bia.bcm_coordinator or created_by
     maker_title = "BCM Coordinator / RTF" if maker_name else None
     sign.set(
         "D44",

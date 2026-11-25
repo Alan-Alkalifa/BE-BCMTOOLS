@@ -67,8 +67,8 @@ def bianca_list_assessments():
     if request.args.get("mine") in {"1", "true"}:
         query = query.where(BiancaAssessment.created_by_id == user.id)
     if request.args.get("scope") == "manage":
-        # Manage: your drafts, and your Group's (read only).
-        mine = BiancaAssessment.created_by_id == user.id
+        # Manage: drafts owned/coordinated by you, and your Group's (read only).
+        mine = assessments.owner_filter(user.id)
         if user.org_group:
             mine = mine | (
                 (BiancaAssessment.directorate == user.directorate)
@@ -95,9 +95,9 @@ def bianca_list_assessments():
     elif state == "new":
         query = query.where(~returned, BiancaAssessment.renewal_of_id.is_(None))
     if request.args.get("role") == "owner":
-        query = query.where(BiancaAssessment.created_by_id == user.id)
+        query = query.where(assessments.owner_filter(user.id))
     elif request.args.get("role") == "group":
-        query = query.where(BiancaAssessment.created_by_id != user.id)
+        query = query.where(assessments.non_owner_filter(user.id))
     if q := request.args.get("q", "").strip():
         term = f"%{q}%"
         query = query.where(
