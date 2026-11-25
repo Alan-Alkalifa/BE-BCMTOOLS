@@ -238,6 +238,9 @@ def history(filters: dict, page: int = 1, per_page: int = 20) -> tuple[list, int
         query = query.where(c.kind == filters["kind"])
     if filters.get("source") in SOURCES:
         query = query.where(c.source == filters["source"])
+    # The level of the unit that changed (a directorate rename stays at directorate level).
+    if filters.get("level") in LEVELS:
+        query = query.where(c.level == filters["level"])
     if filters.get("directorate"):
         query = query.where(
             db.or_(
@@ -427,6 +430,8 @@ def serialize_detected(row: OrganizationDetected) -> dict:
         **_paths_json(row),
         "people_moved": row.people_moved,
         "people_total": row.people_total,
+        # Running BIAs a confirmation would reach; a new unit reaches none.
+        "bia_impact": len(org_impact.affected(prev_of(row))) if row.kind in ENDING else None,
         "import_file": row.import_file,
         "detected_at": row.detected_at.isoformat() if row.detected_at else None,
         "status": row.status,

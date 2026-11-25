@@ -5,7 +5,7 @@ from datetime import date
 
 from flask import jsonify, request, send_file
 from openpyxl import Workbook
-from openpyxl.styles import Font
+from openpyxl.styles import Alignment, Font, PatternFill
 from pydantic import Field
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import Conflict, NotFound
@@ -18,6 +18,7 @@ from ...schemas.common import Medium, Name, Schema, text
 from ...services.admin import audit
 from ...services.bianca import lookups, org_changes, org_impact
 from ...services.bianca import organization as org
+from ...services.sanitize import append_safe
 from .. import api_bp
 from .common import _body
 
@@ -244,6 +245,7 @@ def _history_filters():
     return {
         "q": args.get("q"),
         "kind": args.get("kind"),
+        "level": args.get("level"),
         "source": args.get("source"),
         "directorate": args.get("directorate"),
         "from": args.get("from"),
@@ -297,57 +299,82 @@ def _record(data, source):
 @api_bp.get("/masterdata/organization/changes/export.xlsx")
 @require_permission("masterdata.access", "masterdata.organization.manage")
 def organization_changes_export():
-    rows, _ = org_changes.history(_history_filters(), 1, 0)
+    """The change history as SCCA exports a list: a title block, then the previous path and the
+    current one side by side, level by level. The levels the change touches are bold."""
+    filters = _history_filters()
+    rows, _ = org_changes.history(filters, 1, 0)
+    levels = (
+        ("directorate", "directorate"),
+        ("sub_directorate", "sub directorate"),
+        ("org_group", "group"),
+    )
     book = Workbook()
     sheet = book.active
     sheet.title = "Change history"
-    sheet.append(
-        [
-            "Effective date",
-            "Type",
-            "Level",
-            "Previous directorate",
-            "Current directorate",
-            "Previous sub directorate",
-            "Current sub directorate",
-            "Previous group",
-            "Current group",
-            "Reference",
-            "Note",
-            "Source",
-            "Recorded by",
-            "Recorded at",
-        ]
-    )
+    sheet.append(["Organization structure change history"])
+    sheet["A1"].font = Font(bold=True, size=13)
+    shown = [
+        f"{name.replace('_', ' ')}: {value}"
+        for name, value in filters.items()
+        if value and name != "path"
+    ]
+    if filters["path"]:
+        shown.append("unit: " + " > ".join(part for part in filters["path"] if part))
+    sheet.append([f"Filters: {', '.join(shown) or 'none'}"])
+    sheet.append([f"Exported {date.today().isoformat()} · {len(rows)} rows"])
+    sheet.append([])
+    columns = [
+        "Effective date",
+        "Type",
+        "Level",
+        *[f"Previous {label}" for _, label in levels],
+        *[f"Current {label}" for _, label in levels],
+        "Reference",
+        "Note",
+        "Source",
+        "Recorded by",
+        "Recorded at",
+    ]
+    sheet.append(columns)
+    header = sheet.max_row
+    for cell in sheet[header]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="790008")
+        cell.alignment = Alignment(vertical="center")
+    first_level = 4  # column of "Previous directorate"
     for row in rows:
         item = org_changes.serialize(row)
         prev, cur = item["previous"], item["current"]
-        sheet.append(
+        append_safe(
+            sheet,
             [
                 row.effective_date,
                 row.kind.title(),
                 row.level.replace("org_", "").replace("_", " ").title(),
-                prev["directorate"],
-                cur["directorate"],
-                prev["sub_directorate"],
-                cur["sub_directorate"],
-                prev["org_group"],
-                cur["org_group"],
+                *[prev[field] or None for field, _ in levels],
+                *[cur[field] or None for field, _ in levels],
                 row.reference,
                 row.note,
                 "HR import" if row.source == "hr_import" else "Manual",
                 (item["recorded_by"] or {}).get("name"),
                 row.recorded_at,
-            ]
+            ],
         )
-        for cell in sheet[sheet.max_row]:
-            if isinstance(cell.value, str):
-                cell.data_type = "s"
-    sheet.freeze_panes = "A2"
-    sheet.auto_filter.ref = sheet.dimensions
-    for cell in sheet[1]:
-        cell.font = Font(bold=True)
-        sheet.column_dimensions[cell.column_letter].width = 22
+        line = sheet.max_row
+        for index, (field, _) in enumerate(levels):
+            if (prev[field] or "").strip().lower() != (cur[field] or "").strip().lower():
+                sheet.cell(line, first_level + index).font = Font(color="595959")
+                sheet.cell(line, first_level + len(levels) + index).font = Font(bold=True)
+    sheet.freeze_panes = sheet.cell(row=header + 1, column=1)
+    sheet.auto_filter.ref = (
+        f"A{header}:{sheet.cell(header, len(columns)).column_letter}{sheet.max_row}"
+    )
+    for index, name in enumerate(columns, start=1):
+        width = max(
+            [len(name)]
+            + [len(str(sheet.cell(r, index).value or "")) for r in range(header, sheet.max_row + 1)]
+        )
+        sheet.column_dimensions[sheet.cell(header, index).column_letter].width = min(width + 2, 48)
     out = io.BytesIO()
     book.save(out)
     out.seek(0)

@@ -2,6 +2,8 @@
 
 import io
 
+from openpyxl import load_workbook
+
 from app.extensions import db
 from app.models import BiancaAssessment, OrganizationDetected, OrganizationUnit
 from tests.conftest import ALAN, RINA, make_user, sign_in
@@ -80,6 +82,10 @@ def test_the_kind_is_derived_and_checked(client):
     assert send(None, None).status_code == 422
     assert send(path("", "B"), None).status_code == 422
     assert [item["kind"] for item in changes(client, kind="move")] == ["move"]
+    # The changed level: the closed and new directorates, not the sub directorate changes.
+    assert {item["kind"] for item in changes(client, level="directorate")} == {"new", "closed"}
+    assert len(changes(client, level="sub_directorate")) == 2
+    assert len(changes(client, level="nonsense")) == 4
 
 
 def test_the_edit_form_writes_history_and_a_unit_keeps_its_past(client):
@@ -150,6 +156,9 @@ def test_an_hr_import_proposes_a_group_move(client):
     assert move["previous"] == OPS and move["current"] == path("Bank", "Infra", "Net")
     assert (move["people_moved"], move["people_total"]) == (8, 10)
     assert ("new", "sub_directorate") in found
+    # No running BIA on the moved group; a new unit reaches none by definition.
+    assert move["bia_impact"] == 0
+    assert found[("new", "sub_directorate")]["bia_impact"] is None
 
     # The same import again finds nothing new; nothing is added twice.
     _import(client, rows)
@@ -191,6 +200,18 @@ def test_reading_and_exporting_the_history_needs_master_data_access(client):
     client.post(f"{API}/changes", json={"previous": path("A"), "current": path("B")})
     export = client.get(f"{API}/changes/export.xlsx")
     assert export.status_code == 200
+    sheet = load_workbook(io.BytesIO(export.data)).active
+    header = [cell.value for cell in sheet[5]]
+    assert header[3:9] == [
+        "Previous directorate",
+        "Previous sub directorate",
+        "Previous group",
+        "Current directorate",
+        "Current sub directorate",
+        "Current group",
+    ]
+    assert [cell.value for cell in sheet[6]][1:5] == ["Rename", "Directorate", "A", None]
+    assert sheet.cell(6, 7).value == "B" and sheet.cell(6, 7).font.bold
     sign_in(client, RINA)
     assert client.get(f"{API}/changes").status_code == 403
     assert client.post(f"{API}/changes", json={"current": path("C")}).status_code == 403
