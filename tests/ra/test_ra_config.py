@@ -265,6 +265,9 @@ def test_monitoring_shows_the_step_titles(ra):
     assert register[0]["open"]["current_step_title"] == (
         "Prepared by Location Incident Coordinator (LIC)"
     )
+    # The tables name the step by its short name, like SCCA's.
+    assert rows[0]["step_short"] == "LIC"
+    assert register[0]["open"]["current_step_short"] == "LIC"
     averages = ra.get("/api/ra/monitoring/bottlenecks/step-averages").json["items"]
     assert averages[1]["step_title"] == "Acknowledged by Unit Critical Business Function"
     assert [row["step_short"] for row in averages] == [

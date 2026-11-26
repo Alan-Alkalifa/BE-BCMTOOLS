@@ -253,6 +253,13 @@ def role_title(version: RaFormulaVersion, role: str | None) -> str | None:
     return _fallback(version.kind, role)[0]
 
 
+def role_short(version: RaFormulaVersion, role: str | None) -> str | None:
+    """The step's short name (e.g. "LIC"), as the tables show the step, like SCCA's."""
+    if role is None:
+        return None
+    return role_label(version, role)[1] or role_title(version, role)
+
+
 def role_label(version: RaFormulaVersion, role: str) -> tuple[str, str]:
     """(title, short name) of a step, e.g. ("Prepared by Location Incident Coordinator (LIC)",
     "LIC")."""
