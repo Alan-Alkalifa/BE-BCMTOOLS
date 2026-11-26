@@ -77,6 +77,15 @@ def app():
             "OPENAQ_SCHEDULED": False,
             "OPENAQ_API_KEY": "",
             "WEATHER_SCHEDULED": False,
+            "GDELT_SCHEDULED": False,
+            # No news page is ever read in tests: a test passes its own reader and limit.
+            "GDELT_TITLE_BATCH": 0,
+            "FIRMS_SCHEDULED": False,
+            "FIRMS_MAP_KEY": "",
+            "GDACS_SCHEDULED": False,
+            "MEDIACLOUD_SCHEDULED": False,
+            "MEDIACLOUD_API_KEY": "",
+            "SITES_SYNC_KEY": "",
             "SESSION_TYPE": "cachelib",
             "SESSION_CACHELIB": SimpleCache(),
         }

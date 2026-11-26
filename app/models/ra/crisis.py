@@ -15,6 +15,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -307,3 +308,221 @@ class RaWeatherWarning(db.Model):
     )
     infographic_url: Mapped[str | None] = mapped_column(String(500))
     first_seen_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RaGdeltPoint(db.Model):
+    """A place a news article put on GDELT's map for a disaster theme: read from GDELT's GKG
+    GeoJSON (v1) by `flask ra poll-bmkg` every hour (services/ra/gdelt.py) and kept for the
+    building map's last 7 days. One row per article, hazard and place. Times are UTC."""
+
+    __tablename__ = "ra_gdelt_points"
+    __table_args__ = (
+        UniqueConstraint(
+            "url_hash", "hazard_code", "latitude", "longitude", name="uq_ra_gdelt_points_article"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    url: Mapped[str] = mapped_column(String(1000))
+    url_hash: Mapped[str] = mapped_column(String(40))
+    hazard_code: Mapped[str] = mapped_column(String(8), index=True)
+    theme: Mapped[str] = mapped_column(String(120))
+    name: Mapped[str | None] = mapped_column(String(255))
+    latitude: Mapped[Decimal] = mapped_column(Numeric(9, 6))
+    longitude: Mapped[Decimal] = mapped_column(Numeric(9, 6))
+    domain: Mapped[str | None] = mapped_column(String(255))
+    language: Mapped[str | None] = mapped_column(String(16))
+    tone: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    published_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime)
+    # The article's title (og:title or <title>, read from the page when its address doesn't
+    # carry the hazard and the place) and whether its headline names both: None until checked,
+    # then True (shown on the map) or False (left out, the hazard or the place was only in the
+    # article's body).
+    title: Mapped[str | None] = mapped_column(String(500))
+    title_ok: Mapped[bool | None] = mapped_column(Boolean, index=True)
+
+
+class RaFirmsHotspot(db.Model):
+    """A fire hotspot NASA FIRMS detected over Indonesia (a satellite pixel), read every hour by
+    `flask ra poll-bmkg` (services/ra/firms.py) and kept for the building map's last 7 days.
+    Times are UTC."""
+
+    __tablename__ = "ra_firms_hotspots"
+    __table_args__ = (
+        UniqueConstraint(
+            "source", "latitude", "longitude", "acquired_at", name="uq_ra_firms_hotspots_pixel"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(String(32))
+    latitude: Mapped[Decimal] = mapped_column(Numeric(8, 5))
+    longitude: Mapped[Decimal] = mapped_column(Numeric(8, 5))
+    acquired_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    # low, nominal or high (VIIRS's l/n/h; MODIS's 0-100 as below 30, 30-79, 80 and up).
+    confidence: Mapped[str] = mapped_column(String(8))
+    frp: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    brightness: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    satellite: Mapped[str | None] = mapped_column(String(16))
+    daynight: Mapped[str | None] = mapped_column(String(1))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RaFirmsRead(db.Model):
+    """How far NASA FIRMS has been read around one building for the hazard page's history:
+    `held_from` is the first day covered, `read_until` the last (services/ra/firms.py)."""
+
+    __tablename__ = "ra_firms_reads"
+
+    location_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_locations.id", ondelete="CASCADE"), primary_key=True
+    )
+    held_from: Mapped[date | None] = mapped_column(Date)
+    read_until: Mapped[date | None] = mapped_column(Date)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime)
+    tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class RaFirmsDaily(db.Model):
+    """Fire hotspots within the radius of one building on one day (UTC), with the strongest
+    one's fire radiative power (MW). Days without any are not stored."""
+
+    __tablename__ = "ra_firms_daily"
+
+    location_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_locations.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer)
+    max_frp: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+
+
+class RaGdacsEvent(db.Model):
+    """A disaster alert GDACS (Global Disaster Alert and Coordination System) published over
+    Indonesia: earthquake, tropical cyclone, flood, volcano, drought or forest fire, with its
+    latest episode. Read every hour by `flask ra poll-bmkg` and kept for good, the past year
+    read once (services/ra/gdacs.py). Times are UTC."""
+
+    __tablename__ = "ra_gdacs_events"
+    __table_args__ = (UniqueConstraint("event_type", "event_id", name="uq_ra_gdacs_events_event"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(4))
+    event_id: Mapped[int] = mapped_column(Integer)
+    episode_id: Mapped[int | None] = mapped_column(Integer)
+    name: Mapped[str | None] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(String(500))
+    alert_level: Mapped[str] = mapped_column(String(8))
+    alert_score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    severity: Mapped[str | None] = mapped_column(String(255))
+    country: Mapped[str | None] = mapped_column(String(255))
+    latitude: Mapped[Decimal] = mapped_column(Numeric(9, 6))
+    longitude: Mapped[Decimal] = mapped_column(Numeric(9, 6))
+    from_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    to_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    report_url: Mapped[str | None] = mapped_column(String(500))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime)
+    updated_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RaMediacloudHazardRead(db.Model):
+    """How far Media Cloud's news archive has been read for one incident hazard across Indonesia
+    (its keywords in the headline, Indonesian news), for the hazard page's history
+    (services/ra/mediacloud.py). `held_from` is the first day covered, `read_until` the last;
+    `stories` were read, `tagged` of them named a city of Indonesia in the headline."""
+
+    __tablename__ = "ra_mediacloud_hazard_reads"
+
+    hazard_code: Mapped[str] = mapped_column(String(8), primary_key=True)
+    held_from: Mapped[date | None] = mapped_column(Date)
+    read_until: Mapped[date | None] = mapped_column(Date)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime)
+    tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    stories: Mapped[int] = mapped_column(Integer, default=0)
+    tagged: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class RaMediacloudDaily(db.Model):
+    """How many news stories about one incident hazard named one city of Indonesia in the
+    headline on one day (Media Cloud). Days without any are not stored."""
+
+    __tablename__ = "ra_mediacloud_daily"
+
+    city_key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    hazard_code: Mapped[str] = mapped_column(String(8), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer)
+
+
+class RaMediacloudStory(db.Model):
+    """One of the latest stories Media Cloud found for one city and one incident hazard (the
+    hazard page lists the latest five in the review years). The latest 20 are kept."""
+
+    __tablename__ = "ra_mediacloud_stories"
+    __table_args__ = (
+        UniqueConstraint(
+            "city_key", "hazard_code", "url_hash", name="uq_ra_mediacloud_stories_url"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    city_key: Mapped[str] = mapped_column(String(120))
+    hazard_code: Mapped[str] = mapped_column(String(8))
+    url: Mapped[str] = mapped_column(String(1000))
+    url_hash: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str | None] = mapped_column(String(500))
+    media_name: Mapped[str | None] = mapped_column(String(255))
+    published_on: Mapped[date] = mapped_column(Date, index=True)
+
+
+class RaGdeltRead(db.Model):
+    """When GDELT's DOC 2.0 API was last searched for one city and one hazard (its keywords in
+    Indonesian news), for the hazard page's history (services/ra/gdelt.py). `held_from` is the
+    first day the kept counts cover."""
+
+    __tablename__ = "ra_gdelt_reads"
+
+    city_key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    hazard_code: Mapped[str] = mapped_column(String(8), primary_key=True)
+    city: Mapped[str] = mapped_column(String(120))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime)
+    tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    error: Mapped[str | None] = mapped_column(Text)
+    held_from: Mapped[date | None] = mapped_column(Date)
+
+
+class RaGdeltDaily(db.Model):
+    """How many Indonesian news articles GDELT found for one city and one hazard on one day
+    (UTC), from the DOC 2.0 API's daily article counts. Days without any are not stored."""
+
+    __tablename__ = "ra_gdelt_daily"
+
+    city_key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    hazard_code: Mapped[str] = mapped_column(String(8), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer)
+
+
+class RaGdeltArticle(db.Model):
+    """One of the latest Indonesian news articles GDELT found for one city and one hazard (the
+    hazard page lists the latest five in the review years). The latest 20 per city and hazard
+    are kept."""
+
+    __tablename__ = "ra_gdelt_articles"
+    __table_args__ = (
+        UniqueConstraint("city_key", "hazard_code", "url_hash", name="uq_ra_gdelt_articles_url"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    city_key: Mapped[str] = mapped_column(String(120))
+    hazard_code: Mapped[str] = mapped_column(String(8))
+    url: Mapped[str] = mapped_column(String(1000))
+    url_hash: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str | None] = mapped_column(String(500))
+    domain: Mapped[str | None] = mapped_column(String(255))
+    language: Mapped[str | None] = mapped_column(String(64))
+    seen_at: Mapped[datetime] = mapped_column(DateTime, index=True)

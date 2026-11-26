@@ -74,6 +74,20 @@ def _dependency_note(bia: BiancaAssessment, functions: list[BiancaFunction]) -> 
     return "\n".join(lines) or None
 
 
+def _attestation_block(
+    heading: str, role_label: str, name: str | None, title: str | None, when
+) -> str:
+    date_text = when.strftime("%d %b %Y") if when else ""
+    sig_line = "tanda tangan di sini" + ("-" * 79)
+    return (
+        f"{heading}\n\n"
+        f"{sig_line}\n"
+        f"Nama ({role_label}): {name or ''}\n"
+        f"Jabatan: {title or ''}\n"
+        f"Tanggal: {date_text}"
+    )
+
+
 def _header(package: XlsxPackage, bia: BiancaAssessment, functions: list[BiancaFunction], cfg):
     sign = package.sheet(L.SIGN)
     for name, (ref, kind) in L.SIGN_CELLS.items():
@@ -87,6 +101,34 @@ def _header(package: XlsxPackage, bia: BiancaAssessment, functions: list[BiancaF
             # The additional phone is the one that works (the workbook has one box).
             value = getattr(bia, f"{name}_2")
         sign.set(ref, value or None)
+    signoffs = {s.role: s for s in bia.signoffs}
+    created_by = bia.created_by.display_name if bia.created_by else None
+    maker_name = bia.bcm_coordinator or created_by
+    maker_title = "BCM Coordinator / RTF" if maker_name else None
+    sign.set(
+        "D44",
+        _attestation_block(
+            "Dibuat oleh:", "BCM Coordinator/ RTF", maker_name, maker_title, bia.submitted_at
+        ),
+    )
+    for role, cell, heading, role_label in (
+        ("group_head", "F44", "Mengetahui:", "Group Head/ IMT"),
+        ("head_of", "D46", "Disetujui oleh:", "Head of"),
+        ("bcm_head", "F46", "Diterima oleh:", "BCM Head"),
+    ):
+        s = signoffs.get(role)
+        signer_name = (s.name or (s.user.display_name if s.user else None)) if s else None
+        signer_title = (
+            (s.designation or role_label)
+            if s and s.status == "approved"
+            else (f"Pending ({role_label})" if s and s.status == "pending" else None)
+        )
+        sign.set(
+            cell,
+            _attestation_block(
+                heading, role_label, signer_name, signer_title, s.decided_at if s else None
+            ),
+        )
     ra = package.sheet(L.RA)
     counts = bia.personnel_counts or {}
     for name, ref in L.RA_GRADE_CELLS.items():

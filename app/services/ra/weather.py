@@ -1,10 +1,10 @@
 """BMKG's weather early warnings (peringatan dini cuaca, the nowcast) on the building map, and kept
 as history for the weather hazard (H06, Cuaca ekstrem, by default: RaSettings.weather_hazard).
 
-BMKG publishes the active warnings as an RSS feed (https://www.bmkg.go.id/alerts/nowcast/id/
-rss.xml). Each item links to a CAP 1.2 alert (…/CYG20261118001_alert.xml) with the event ("Hujan
-Lebat dan Petir"), its severity, urgency and certainty, when it starts and ends (`effective`,
-`expires`, with their offset), the headline and description, and one or more polygons
+BMKG publishes the active warnings as an RSS feed, read in English (https://cuaca.bmkg.go.id/data/
+public/cap/feed/en/rss.xml). Each item links to a CAP 1.2 alert (…/CJI20261123001_alert.xml) with
+the event ("Thunderstorm"), its severity, urgency and certainty, when it starts and ends
+(`effective`, `expires`, with their offset), the headline and description, and one or more polygons
 ("-7.920,110.314 -7.923,110.304 …") of the area. It is registered as BMKG's CAP feed with the
 WMO's alerting authorities.
 
@@ -44,7 +44,9 @@ from ..scca.workdays import LOCAL_OFFSET
 from . import admin_config
 from .dibi import year_range
 
-DEFAULT_FEED = "https://www.bmkg.go.id/alerts/nowcast/id/rss.xml"
+# BMKG's CAP feed in English (registered with the WMO). The Indonesian one is the same path with
+# /id/ in place of /en/: the same alerts, with the same identifiers.
+DEFAULT_FEED = "https://cuaca.bmkg.go.id/data/public/cap/feed/en/rss.xml"
 SOURCE = "BMKG (Badan Meteorologi, Klimatologi, dan Geofisika)"
 SOURCE_URL = "https://www.bmkg.go.id/peringatan-dini"
 USER_AGENT = "BCM-Tools/1.0 (business continuity; weather warnings)"

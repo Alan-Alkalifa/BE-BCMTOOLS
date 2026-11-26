@@ -33,8 +33,15 @@ def test_an_scca_approval_is_the_signers_task_and_bcm_sees_every_one(signed_in, 
     key = f"scca_signoff-{draft['id']}"
     scca = {"module": "scca"}
 
-    # The signer of the waiting step sees it on the SCCA tab; Alan (BCM user) does not.
-    assert key not in keys(signed_in, **scca)
+    # Alan (BCM user) created it: it is in approval for him, not waiting for him.
+    started = signed_in.get(TASKS, query_string=scca).json
+    task = next(row for row in started["items"] if row["key"] == key)
+    assert (task["mine"], task["involved"]) == (False, True)
+    assert (started["counts"]["mine"], started["counts"]["in_approval"]) == (0, 1)
+    assert "stuck" not in started["counts"]
+    assert key not in keys(signed_in, **scca, view="mine")
+    assert key in keys(signed_in, **scca, view="approval")
+    # The signer of the waiting step sees it as waiting for them.
     as_signer(signed_in, "system_user_lead")
     mine = signed_in.get(TASKS, query_string=scca).json
     task = next(row for row in mine["items"] if row["key"] == key)
@@ -46,6 +53,9 @@ def test_an_scca_approval_is_the_signers_task_and_bcm_sees_every_one(signed_in, 
         row for row in signed_in.get(f"{TASKS}/summary").json["modules"] if row["module"] == "scca"
     )
     assert (glance["mine"], glance["oversees"]) == (1, False)
+    # Home and the tab count the same cards; the admin tasks only for the module's BCM.
+    assert set(glance) == {"module", "oversees", "mine", "in_approval"}
+    assert key in keys(signed_in, **scca, view="mine")
 
     # BCM sees every SCCA in approval on the tab, and there is nothing to remind from here.
     sign_in(signed_in, ALAN, roles=["bcm_admin"])
@@ -58,14 +68,19 @@ def test_an_scca_approval_is_the_signers_task_and_bcm_sees_every_one(signed_in, 
         row for row in signed_in.get(f"{TASKS}/summary").json["modules"] if row["module"] == "scca"
     )
     assert glance["oversees"] is True and glance["in_approval"] >= 1
+    assert {"stuck", "overdue_renewals", "due_renewals"} <= set(glance)
+    counts = everything["counts"]
+    assert {key: counts[key] for key in ("in_approval", "stuck", "overdue_renewals")} == {
+        key: glance[key] for key in ("in_approval", "stuck", "overdue_renewals")
+    }
 
 
 def test_tabs_follow_the_roles(signed_in):
-    """SCCA, RA HO, RA Branch for their access; Sites for whoever approves disasters."""
+    """SCCA, RA HO, RA Branch and BIA for their access; Sites for whoever approves disasters."""
     seed_ra_formula()
     sign_in(signed_in, ALAN, roles=["bcm_admin"])
     tabs = [tab["module"] for tab in signed_in.get(TASKS).json["tabs"]]
-    assert tabs == ["scca", "ra", "ra_branch", "sites"]
+    assert tabs == ["scca", "ra", "ra_branch", "bia", "sites"]
     # A module the user can't open falls back to the first tab.
     sign_in(signed_in, ALAN, roles=["bcm_user"])
     data = signed_in.get(TASKS, query_string={"module": "sites"}).json
@@ -101,10 +116,11 @@ def test_an_ra_sign_off_and_renewal_are_tasks(signed_in, quiet):
     task = next(row for row in rows if row["key"] == renewal)
     assert (task["type"], task["level"], task["mine"]) == ("renewal", "overdue", True)
     assert task["url"] == f"/ra/manage/new?location_id={row.location_id}"
+    # Overdue renewals are an admin task: not on a BCM user's overview.
     glance = next(
         row for row in signed_in.get(f"{TASKS}/summary").json["modules"] if row["module"] == "ra"
     )
-    assert glance["overdue_renewals"] == 1
+    assert "overdue_renewals" not in glance
     assert renewal in keys(signed_in, **ra, level="overdue")
     assert renewal not in keys(signed_in, **ra, level="stuck")
 

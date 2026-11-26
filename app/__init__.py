@@ -1,4 +1,8 @@
+import logging
+
+import sentry_sdk
 from flask import Flask, Response
+from sentry_sdk.integrations.logging import LoggingIntegration
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .config import load_config
@@ -7,9 +11,29 @@ from .extensions import db, migrate, server_session
 from .log import configure_logging
 
 
+def _init_sentry(config: dict) -> None:
+    """Initialise Sentry if SENTRY_DSN is configured."""
+    dsn = config.get("SENTRY_DSN", "")
+    if not dsn:
+        return
+    sentry_sdk.init(
+        dsn=dsn,
+        traces_sample_rate=config.get("SENTRY_TRACES_SAMPLE_RATE", 1.0),
+        profile_session_sample_rate=config.get("SENTRY_PROFILES_SAMPLE_RATE", 1.0),
+        profile_lifecycle="trace",
+        integrations=[
+            # Forward WARNING+ Python log records to Sentry as breadcrumbs / events.
+            LoggingIntegration(level=logging.WARNING, event_level=logging.ERROR),
+        ],
+        environment=config.get("APP_ENV", "local"),
+        release=config.get("APP_VERSION"),
+    )
+
+
 def create_app(overrides: dict | None = None) -> Flask:
     config = load_config()
     configure_logging(config["LOG_LEVEL"])
+    _init_sentry(config)
 
     app = Flask(__name__)
     app.config.update(config)

@@ -75,6 +75,8 @@ tags:
       `sites.disaster.declare` / `sites.incident.declare` to declare, `sites.disaster.update` / `sites.incident.update` to update, close and reopen (by the crisis type); editing the guidebook `ra.manage`.
   - name: Administration
     description: Users, roles and permissions, menus, email settings and the audit log. Each needs its `admin.*` permission.
+  - name: Integrations
+    description: Endpoints for other apps, with a shared key instead of a session.
 
 paths:
   /api/masterdata/bcm-roles:
@@ -4185,6 +4187,331 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/admin/sites-config/gdelt:
+    get:
+      tags: [Administration]
+      summary: GDELT's disaster news
+      description: "Sites configuration > Past disasters. On or off, the radius around a news place on the building map (10 km by default), how often each city's history is read again (1 day), GDELT's themes per hazard (map) and keywords per hazard (history, Indonesian sources), the defaults, the last reads and what is kept. Needs `sites.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdeltStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the GDELT settings
+      description: "Themes are GDELT GKG theme names (capital letters, digits and _), keywords 3 to 60 letters, digits or spaces, at most 10 per hazard. The keywords also decide which news places show on the map: only places whose article's headline (title or address) names the hazard and the place. A hazard whose keywords change loses its kept counts (read again) and has its map places' titles checked again; one whose themes change loses its map places. Sending the defaults stores null, so later default changes reach it. Logged as `ra.gdelt_settings_updated`. Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                incident_radius_km: { type: number, minimum: 0.2, maximum: 50, default: 2, description: The radius around an incident news place (the map has incident news only). }
+                every_days: { type: integer, minimum: 1, maximum: 30, default: 1 }
+                themes: { type: object, additionalProperties: { type: array, items: { type: string } }, example: { H01: [NATURAL_DISASTER_FLOODS] } }
+                keywords: { type: object, additionalProperties: { type: array, items: { type: string } }, example: { H01: [banjir, flood] } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdeltStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/gdelt/read:
+    post:
+      tags: [Administration]
+      summary: Read GDELT again
+      description: "The map at the next `flask ra poll-bmkg` (within 2 minutes) and every city's history again over the next runs of `flask ra run-reminders`. Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdeltStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/integrations/sites/buildings:
+    get:
+      tags: [Integrations]
+      summary: Buildings and hazards for SPAPM's Sites app
+      description: "Every building (deleted ones with `deleted_at`) with its contacts, occupants, recovery team, call tree and latest RA (id, reference, year, status, highest residual level), the divisions, and the hazards of the active RA and RA Branch configurations by category. For the caller sending `SITES_SYNC_KEY` as `X-Sites-Sync-Key`; no session. 404 while no key is set. Holds phone numbers: HTTPS only."
+      security:
+        - sitesSyncKey: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  format: { type: integer, example: 1 }
+                  generated_at: { type: string, format: date-time }
+                  source: { type: string, description: BCM Tools' PUBLIC_BASE_URL. }
+                  hazards:
+                    type: object
+                    description: Per kind (head_office, branch), the active configuration's code, name and categories with their hazards; null without one.
+                    additionalProperties: { type: object, nullable: true }
+                  divisions: { type: array, items: { type: object } }
+                  buildings:
+                    type: array
+                    items:
+                      type: object
+                      description: The building's fields as in `GET /api/ra/locations/{id}`, plus contacts, occupants, recovery_team, call_tree, latest_ra (id, ref_no, period_year, status, highest_residual_level) and current_ra (the latest approved RA, else the latest, with `ratings` per hazard code (mitigation, action_plan, gross_level, residual_probability, residual_impact, residual_level)).
+        "401": { description: No key or a wrong key. }
+        "404": { description: SITES_SYNC_KEY isn't set. }
+
+  /api/admin/sites-config/mediacloud:
+    get:
+      tags: [Administration]
+      summary: Media Cloud's news archive
+      description: "Sites configuration > Past disasters. On or off (`switched_on`) and whether the server has a key (`configured`; `enabled` is both), how often each incident hazard is read again once its history is in (1 day), the collections searched (none: every source, Indonesian language), the incident hazards searched (each across all of Indonesia), an example of the strict query (the city is found in the headline afterwards, among the 514 regencies and cities and the buildings' cities) and the history's progress. Needs `sites.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaMediacloudStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the Media Cloud settings
+      description: "New collections read every hazard again from 2016. Logged as `ra.mediacloud_settings_updated`. Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                every_days: { type: integer, minimum: 1, maximum: 30, default: 1 }
+                collections:
+                  type: array
+                  maxItems: 20
+                  description: Media Cloud collections, picked by name from its directory (`GET .../mediacloud/collections`). Empty searches every source (Indonesian language).
+                  items:
+                    type: object
+                    required: [id]
+                    properties:
+                      id: { type: integer, minimum: 1, example: 34412118 }
+                      name: { type: string, nullable: true, example: Indonesia - National }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaMediacloudStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/mediacloud/collections:
+    get:
+      tags: [Administration]
+      summary: Find Media Cloud collections by name
+      description: "Media Cloud's online news collections whose name has `q` (2 letters at least, e.g. Indonesia: Indonesia - National, Indonesia - State & Local), read live from its directory with the server's key. 422 without a key, 502 when Media Cloud fails. Needs `sites.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, example: Indonesia } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        name: { type: string, nullable: true }
+                        sources: { type: integer, nullable: true }
+                        description: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "502": { description: Media Cloud failed. }
+
+  /api/admin/sites-config/mediacloud/read:
+    post:
+      tags: [Administration]
+      summary: Read Media Cloud again
+      description: "Every incident hazard again over the next runs of `flask ra run-reminders` (from where each stopped). Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaMediacloudStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/sites-config/firms:
+    get:
+      tags: [Administration]
+      summary: NASA FIRMS's fire hotspots
+      description: "Sites configuration > Past disasters. On or off (`switched_on`) and whether the server has a MAP_KEY (`configured`; `enabled` is both), the radius around a building (5 km by default), the hazard the history counts for (H09), the map's near-real-time sources (the three VIIRS satellites), the lowest confidence kept (nominal), how often each building's history is read again (1 day), the last reads and what is kept. Needs `sites.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaFirmsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the FIRMS settings
+      description: "A new radius or confidence drops each building's history (read again from the past year); new sources or confidence drop the map's hotspots (read at the next run). Sending the default sources stores null. Logged as `ra.firms_settings_updated`. Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                radius_km: { type: number, minimum: 0.5, maximum: 50, default: 5 }
+                hazard_code: { type: string, default: H09 }
+                sources: { type: array, minItems: 1, items: { type: string, enum: [VIIRS_SNPP_NRT, VIIRS_NOAA20_NRT, VIIRS_NOAA21_NRT, MODIS_NRT] } }
+                confidence: { type: string, enum: [low, nominal, high], default: nominal }
+                every_days: { type: integer, minimum: 1, maximum: 30, default: 1 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaFirmsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/firms/read:
+    post:
+      tags: [Administration]
+      summary: Read FIRMS again
+      description: "The map at the next `flask ra poll-bmkg` (within 2 minutes); buildings whose history failed are tried again at the next `flask ra run-reminders`. Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaFirmsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/sites-config/gdacs:
+    get:
+      tags: [Administration]
+      summary: GDACS's disaster alerts
+      description: "Sites configuration > Past disasters. On or off, the radius around an alert (100 km by default), the RA hazard each GDACS event type counts for (earthquake H03, cyclone H05, flood H01, volcano H08, forest fire H09, drought none), the last reads, the alerts kept and how far back the past year has been read. Needs `sites.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdacsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the GDACS settings
+      description: "`types` are the event types shown on the map and the hazard page (one at least; every type is still read and kept). `hazards` maps GDACS event types (EQ, TC, FL, VO, DR, WF) to RA hazards; null or a missing type counts for none. Sending the defaults stores null. Logged as `ra.gdacs_settings_updated`. Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                radius_km: { type: number, minimum: 5, maximum: 500, default: 100 }
+                types: { type: array, minItems: 1, items: { type: string, enum: [EQ, TC, FL, VO, DR, WF] }, description: The event types shown on the map and the hazard page. All of them stores null. }
+                hazards: { type: object, additionalProperties: { type: string, nullable: true }, example: { EQ: H03, FL: H01, DR: null } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdacsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/gdacs/read:
+    post:
+      tags: [Administration]
+      summary: Read GDACS again
+      description: "The last week at the next `flask ra poll-bmkg` (within 2 minutes). Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdacsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/admin/sites-config/waqi:
     get:
       tags: [Administration]
@@ -5583,9 +5910,13 @@ paths:
         there is one, no new RA can be made for the building), the LIC and LICOM with the BCM Tools users they may be, the
         sign-off box names, the emergency contacts, the LCP sheets (HO only), every hazard's
         ratings matched to the RA configuration by number with their gross and residual level,
-        what BCM Tools needs that the workbook lacks (`missing`) and every row left out or
-        changed (`warnings`, with sheet and cell). Needs `ra.edit` (HO) or `ra_branch.edit`
-        (Cabang) for the workbook's kind.
+        what BCM Tools needs that the workbook lacks (`missing`) and every note (`warnings`, with
+        sheet, cell and `level`). As SCCA's import, a required input that is missing or can't
+        be read (building name, address, branch region, LIC name, LICOM name and phone, a
+        rating that isn't N/A or 1 to 5, a contact without its phone, a count that isn't a
+        number) is an `error`: `errors` counts them and `can_import` is false, and the import
+        refuses the workbook. Needs `ra.edit` (HO) or `ra_branch.edit` (Cabang) for the
+        workbook's kind.
       security:
         - sessionCookie: []
       requestBody:
@@ -5619,7 +5950,74 @@ paths:
                   call_tree: { type: array, items: { type: object } }
                   ratings: { type: object, description: "total, found, rated, counts per level and items." }
                   missing: { type: array, items: { type: object, properties: { field: { type: string }, label: { type: string }, why: { type: string } } } }
-                  warnings: { type: array, items: { type: object, properties: { sheet: { type: string }, cell: { type: string, nullable: true }, message: { type: string } } } }
+                  warnings: { type: array, items: { type: object, properties: { sheet: { type: string }, cell: { type: string, nullable: true }, message: { type: string }, level: { type: string, enum: [error, warning] } } } }
+                  errors: { type: integer, description: "How many notes are errors." }
+                  can_import: { type: boolean, description: "No error: the workbook can be imported." }
+                  draft: { type: object, nullable: true, description: "Read for replacing this draft: id and ref_no (Upload Excel on a draft)." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/assessments/{assessment_id}/import/preview:
+    post:
+      tags: [RA]
+      summary: Read a workbook to replace a draft (Upload Excel)
+      description: |
+        As `POST /api/ra/imports/preview`, for an open draft its assessor or LICOM may edit
+        (Manage, Upload Excel). The answer also has `draft` (id, ref. no.). A workbook of the
+        other kind is refused (`422` on `file`, "This is the Cabang workbook. This RA takes the HO
+        one."). A workbook naming another building is a warning: the draft keeps its building.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200": { description: What the workbook holds, as the import preview, with `draft`. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/assessments/{assessment_id}/import:
+    post:
+      tags: [RA]
+      summary: Replace a draft from a workbook (Upload Excel)
+      description: |
+        Replaces the open draft's hazard ratings, existing mitigation and action plans with the
+        workbook's, as SCCA's Upload Excel on a draft. A hazard without a row in the workbook is
+        emptied. The building, reason, dates, LIC, LICOM, signers and review years stay. With
+        `replace_profile=true` the building's emergency contacts (and occupants, recovery team and
+        call tree, HO) are replaced too. A workbook with an error note is refused (`422` on
+        `file`), as is a draft no longer open (`422` on `status`). Logged as
+        `ra.draft_replaced_from_workbook`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: assessment_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+                replace_profile: { type: string, enum: ["true", "false"], default: "false" }
+      responses:
+        "200":
+          description: The draft as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessment" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -5639,7 +6037,9 @@ paths:
         importer as its LIC, under New assessment's rules (the reason, one RA per period, a
         Structural change in the same period once that period's RA is final). The preview's
         `existing` carries the registered building's details (address, province, city, district,
-        zip code, region, area, region description) for the review page to show. Everything is checked before anything is saved. Logged as
+        zip code, region, area, region description) for the review page to show. A workbook
+        with an error note is refused (`422` on `file`, "Fix the workbook and upload it again:
+        [sheet cell] message …"). Everything is checked before anything is saved. Logged as
         `ra.workbook_imported`.
       security:
         - sessionCookie: []
@@ -5675,24 +6075,31 @@ paths:
       summary: Task Management (one module's tab)
       description: |
         What waits for someone in one module: `module` is a tab the user sees (`tabs`: SCCA with
-        `scca.access`, RA HO with `ra.access`, RA Branch with `ra_branch.access`, Sites with
-        `sites.approve` or a manage permission); another falls back to the first. A
-        building waiting for approval is in RA HO or RA Branch by its type (buildings are added
-        with their RA), only for who opens Administration > Master building (`sites.master`),
-        where its `url` (`/admin/buildings/{id}`) opens it; disasters and incidents are in Sites, each its own type. By role: BCM of
-        the module (`oversees`: SCCA with `scca.monitor` or `scca.approval.manage`, RA HO with
-        `ra.manage`, RA Branch with `ra_branch.manage`, Sites for its approvers) sees every task
-        of it, and whoever approves sees every building, disaster and incident waiting; everyone else the SCCA approvals and RA sign-off steps waiting for them
-        and the renewals of what they are responsible for (an SCCA they created; an RA where they
-        are the LIC, the LICOM or its creator). Disasters and incidents first, then stuck steps and overdue
-        renewals, then the longest waiting. `counts` are the module's per type before the
-        filters, `tabs` each module's total. Task Management sends no reminders.
+        `scca.access`, RA HO with `ra.access`, RA Branch with `ra_branch.access`, BIA with
+        `bianca.access`, Sites with `sites.approve` or a manage permission); another falls back
+        to the first. A building waiting for approval is in RA HO or RA Branch by its type
+        (buildings are added with their RA), only for who opens Administration > Master
+        building (`sites.master`), where its `url` (`/admin/buildings/{id}`) opens it; disasters
+        and incidents are in Sites, each its own type. By role: BCM of the module (`oversees`:
+        SCCA with `scca.monitor` or `scca.approval.manage`, RA HO with `ra.manage`, RA Branch
+        with `ra_branch.manage`, BIA with `bianca.monitor` or `bianca.approval.manage`, Sites
+        for its approvers) sees every task of it, and whoever approves sees every building,
+        disaster and incident waiting; everyone else what waits for them (`mine`: the SCCA and
+        BIA approvals and RA sign-off steps they sign), what they started that is in approval
+        (`involved`: an SCCA or BIA they created, an RA where they are the LIC, the LICOM or its
+        creator) and the renewals of those records. Disasters and incidents first, then stuck
+        steps and overdue renewals, then the longest waiting. `counts` are the module's per type
+        before the filters plus the cards, the same as on Home (`GET /api/tasks/summary`):
+        `mine` (Waiting for me) and `in_approval` (In approval) for everyone, and for BCM the
+        admin tasks `stuck`, `overdue_renewals`, `due_renewals` and in RA HO and RA Branch
+        `building`. `tabs` is each module's total. Task Management sends no reminders.
       security:
         - sessionCookie: []
       parameters:
-        - { name: module, in: query, schema: { type: string, enum: [scca, ra, ra_branch, sites] } }
+        - { name: module, in: query, schema: { type: string, enum: [scca, ra, ra_branch, bia, sites] } }
+        - { name: view, in: query, description: "mine (Waiting for me, what the user signs or decides now) or approval (In approval, every sign-off, disaster and incident waiting).", schema: { type: string, enum: [mine, approval] } }
         - { name: type, in: query, schema: { type: string, enum: [signoff, renewal, building, disaster, incident] } }
-        - { name: level, in: query, description: "stuck (sign-offs past the escalation), overdue or due (renewals).", schema: { type: string, enum: [stuck, overdue, due] } }
+        - { name: level, in: query, description: "stuck (sign-offs past the escalation, disasters and incidents escalated), overdue or due (renewals).", schema: { type: string, enum: [stuck, overdue, due] } }
         - { name: q, in: query, description: "Title, reference, step or who must act.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
@@ -5705,9 +6112,9 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Task" } }
-                  module: { type: string, nullable: true, enum: [scca, ra, ra_branch, sites], description: "The tab shown (null: the user sees none)." }
+                  module: { type: string, nullable: true, enum: [scca, ra, ra_branch, bia, sites], description: "The tab shown (null: the user sees none)." }
                   tabs: { type: array, items: { type: object, properties: { module: { type: string }, total: { type: integer } } } }
-                  oversees: { type: boolean, description: "The user sees every task of this module." }
+                  oversees: { type: boolean, description: "The user sees every task of this module (and its Admin tasks)." }
                   counts: { type: object, additionalProperties: { type: integer } }
                   page: { type: integer }
                   per_page: { type: integer }
@@ -5719,7 +6126,7 @@ paths:
     get:
       tags: [Tasks]
       summary: The Home overview (each module at a glance)
-      description: "One entry per module the user sees. SCCA, RA HO and RA Branch: the sign-offs waiting for the user (`mine`), those in approval and stuck past the escalation, overdue and due renewals (every one for its BCM, `oversees`; otherwise the user's own), and RA HO and RA Branch the buildings waiting for approval (`building`, only with `sites.master`). Sites: the disasters and incidents waiting for approval."
+      description: "One entry per module the user sees, with the same cards as its Task Management tab. For everyone the sign-offs waiting for the user (`mine`, Waiting for me) and those in approval (`in_approval`; in Sites every disaster and incident waiting). For the module's BCM (`oversees`), shown as Overview Administrator, the admin tasks: `stuck` (waiting past the escalation), `overdue_renewals` and `due_renewals` (not in Sites), and in RA HO and RA Branch the buildings waiting for approval (`building`, only with `sites.master`)."
       security:
         - sessionCookie: []
       responses:
@@ -5735,16 +6142,14 @@ paths:
                     items:
                       type: object
                       properties:
-                        module: { type: string, enum: [scca, ra, ra_branch, sites] }
+                        module: { type: string, enum: [scca, ra, ra_branch, bia, sites] }
                         oversees: { type: boolean }
                         mine: { type: integer }
                         in_approval: { type: integer }
-                        stuck: { type: integer }
-                        overdue_renewals: { type: integer }
-                        due_renewals: { type: integer }
-                        building: { type: integer }
-                        disaster: { type: integer }
-                        incident: { type: integer }
+                        stuck: { type: integer, description: "BCM only." }
+                        overdue_renewals: { type: integer, description: "BCM only, not in Sites." }
+                        due_renewals: { type: integer, description: "BCM only, not in Sites." }
+                        building: { type: integer, description: "RA HO and RA Branch BCM with sites.master only." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
 
   /api/ra/locations:
@@ -6220,6 +6625,124 @@ paths:
                             headline: { type: string, nullable: true }
                             effective_at: { type: string, format: date-time }
                             expires_at: { type: string, format: date-time }
+                  gdelt:
+                    type: object
+                    description: GDELT's Indonesian news (sourcecountry ID) naming the building's city with each hazard's keywords, in the same years. Kept from the first read (the past year then).
+                    properties:
+                      enabled: { type: boolean }
+                      city: { type: string, nullable: true, example: Jakarta Selatan }
+                      from_year: { type: integer }
+                      to_year: { type: integer }
+                      source: { type: string }
+                      source_url: { type: string }
+                      hazards:
+                        type: object
+                        description: By hazard code, each hazard with keywords.
+                        additionalProperties:
+                          type: object
+                          properties:
+                            keywords: { type: array, items: { type: string } }
+                            read_at: { type: string, format: date-time, nullable: true }
+                            held_from: { type: string, format: date, nullable: true, description: The first day the counts cover. }
+                            articles: { type: integer, description: Articles in the years. }
+                            days: { type: integer, description: Days (UTC) with one. }
+                            last: { type: string, format: date, nullable: true }
+                            items:
+                              type: array
+                              description: The latest five in the years.
+                              items:
+                                type: object
+                                properties:
+                                  url: { type: string }
+                                  title: { type: string, nullable: true }
+                                  domain: { type: string, nullable: true }
+                                  seen_at: { type: string, format: date-time }
+                  firms:
+                    type: object
+                    description: NASA FIRMS's fire hotspots within `radius_km` of the building in the same years, for `hazard_code` (one satellite, VIIRS on S-NPP). Kept from the first read (the past year then).
+                    properties:
+                      enabled: { type: boolean }
+                      hazard_code: { type: string, example: H09 }
+                      radius_km: { type: number }
+                      has_coordinates: { type: boolean }
+                      from_year: { type: integer }
+                      to_year: { type: integer }
+                      read_at: { type: string, format: date-time, nullable: true }
+                      held_from: { type: string, format: date, nullable: true, description: The first day the counts cover. }
+                      read_until: { type: string, format: date, nullable: true }
+                      hotspots: { type: integer }
+                      days: { type: integer, description: Days (UTC) with one. }
+                      last: { type: string, format: date, nullable: true }
+                      max_frp: { type: number, nullable: true, description: The strongest fire's radiative power (MW). }
+                      items:
+                        type: array
+                        description: The latest five days with one.
+                        items:
+                          type: object
+                          properties:
+                            day: { type: string, format: date }
+                            count: { type: integer }
+                            max_frp: { type: number, nullable: true }
+                      source: { type: string }
+                      source_url: { type: string }
+                  mediacloud:
+                    type: object
+                    description: Media Cloud's stories whose headline names an incident hazard (one of its keywords) and the building's city, Indonesian, in the same years, per incident hazard with keywords. Each hazard is read across all of Indonesia from 2016, a quarter at a time, and each headline counted for the regencies and cities it names.
+                    properties:
+                      enabled: { type: boolean }
+                      city: { type: string, nullable: true }
+                      from_year: { type: integer }
+                      to_year: { type: integer }
+                      source: { type: string }
+                      source_url: { type: string }
+                      hazards:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            keywords: { type: array, items: { type: string } }
+                            read_at: { type: string, format: date-time, nullable: true }
+                            held_from: { type: string, format: date, nullable: true }
+                            read_until: { type: string, format: date, nullable: true, description: The last day read so far (the history comes in over several runs). }
+                            stories: { type: integer }
+                            days: { type: integer }
+                            last: { type: string, format: date, nullable: true }
+                            items:
+                              type: array
+                              description: The latest five in the years.
+                              items:
+                                type: object
+                                properties:
+                                  url: { type: string }
+                                  title: { type: string, nullable: true }
+                                  media_name: { type: string, nullable: true }
+                                  published_on: { type: string, format: date }
+                  gdacs:
+                    type: object
+                    description: GDACS's alerts within `radius_km` of the building in the same years, per RA hazard an event type counts for. Kept from the first read (the past year then).
+                    properties:
+                      enabled: { type: boolean }
+                      radius_km: { type: number }
+                      has_coordinates: { type: boolean }
+                      from_year: { type: integer }
+                      to_year: { type: integer }
+                      polled_at: { type: string, format: date-time, nullable: true }
+                      held_from: { type: string, format: date, nullable: true }
+                      source: { type: string }
+                      source_url: { type: string }
+                      hazards:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            event_types: { type: array, items: { type: string } }
+                            events: { type: integer }
+                            highest: { type: string, nullable: true, enum: [Green, Orange, Red] }
+                            last: { type: string, format: date-time, nullable: true }
+                            items:
+                              type: array
+                              description: The latest five.
+                              items: { $ref: "#/components/schemas/RaGdacsEvent" }
                   air:
                     type: object
                     description: PM2.5 at the nearest OpenAQ station, for `hazard_code`. Each day above `threshold` counts once.
@@ -7818,6 +8341,206 @@ paths:
         "502":
           description: WAQI refused the token or couldn't be reached.
 
+  /api/ra/gdelt:
+    get:
+      tags: [RA locations]
+      summary: GDELT's incident news (building map)
+      description: |
+        The city-level places in Indonesia that news articles mentioned for each hazard's GDELT
+        themes, read every hour from GDELT's GKG GeoJSON API with `flask ra poll-bmkg` and kept
+        7 days (services/ra/gdelt.py). **Incident news only** (since 24 Nov 2026): only the hazards
+        set as Incident (Sites configuration > Disaster or incident) are read and shown, as BMKG,
+        GDACS and NASA FIRMS cover disasters. Each place lists the buildings within the incident
+        radius (`radius_km`). Only places whose article's headline (its address or
+        the page's og:title or title) names both the hazard (one of its keywords) and the place
+        show. One item per place, with its hazards, how many articles,
+        the latest ten and the buildings within `radius_km`, the places with a building first.
+        At most 500 (`matching` counts them all). GDELT is credited as the source.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: hazard, in: query, schema: { type: string, example: H01 } }
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 7, default: 7 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  polled_at: { type: string, format: date-time, nullable: true }
+                  poll_error: { type: string, nullable: true }
+                  stale: { type: boolean, description: No read in the last 3 hours while on. }
+                  source: { type: string }
+                  source_url: { type: string }
+                  hazard: { type: string, nullable: true }
+                  days: { type: integer }
+                  radius_km: { type: number, description: The incident radius. }
+                  hazards: { type: array, items: { type: string }, description: The incident hazards with themes. }
+                  matching: { type: integer }
+                  affected: { type: integer, description: Buildings within the radius of a place. }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string, example: "-6.2146,106.8456", description: "lat,lon." }
+                        kind: { type: string, enum: [incident], description: Always incident (the map has incident news only). }
+                        radius_km: { type: number }
+                        name: { type: string, nullable: true }
+                        lat: { type: number }
+                        lon: { type: number }
+                        hazards: { type: array, items: { type: string } }
+                        articles_count: { type: integer }
+                        last: { type: string, format: date-time }
+                        articles:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              url: { type: string }
+                              title: { type: string, nullable: true, description: Null when the address alone named the hazard. }
+                              domain: { type: string, nullable: true }
+                              language: { type: string, nullable: true }
+                              hazard_code: { type: string }
+                              tone: { type: number, nullable: true }
+                              published_at: { type: string, format: date-time }
+                        places:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id: { type: integer }
+                              code: { type: string }
+                              kind: { type: string }
+                              name: { type: string }
+                              distance_km: { type: number }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+
+  /api/ra/firms:
+    get:
+      tags: [RA locations]
+      summary: NASA FIRMS's fire hotspots (building map)
+      description: |
+        The fire hotspots NASA FIRMS's satellites detected over Indonesia, read every hour with
+        `flask ra poll-bmkg` and kept 7 days (services/ra/firms.py). Those within `radius_km` of a
+        building first, then the newest, 3,000 at most (`matching` counts them all), and the
+        buildings with one, the most first. Off (`enabled` false) without FIRMS_MAP_KEY. NASA
+        FIRMS is credited as the source.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 7, default: 7 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  configured: { type: boolean, description: The server has a MAP_KEY. }
+                  polled_at: { type: string, format: date-time, nullable: true }
+                  poll_error: { type: string, nullable: true }
+                  stale: { type: boolean, description: No read in the last 3 hours while on. }
+                  source: { type: string }
+                  source_url: { type: string }
+                  days: { type: integer }
+                  radius_km: { type: number }
+                  matching: { type: integer }
+                  affected: { type: integer, description: Buildings with a hotspot within the radius. }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        lat: { type: number }
+                        lon: { type: number }
+                        acquired_at: { type: string, format: date-time }
+                        confidence: { type: string, enum: [low, nominal, high] }
+                        frp: { type: number, nullable: true, description: Fire radiative power (MW). }
+                        source: { type: string, example: VIIRS_SNPP_NRT }
+                        satellite: { type: string, nullable: true }
+                        daynight: { type: string, nullable: true, enum: [D, N] }
+                        near: { type: boolean, description: Within the radius of a building. }
+                  buildings:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        code: { type: string }
+                        kind: { type: string }
+                        name: { type: string }
+                        count: { type: integer }
+                        nearest_km: { type: number }
+                        last: { type: string, format: date-time }
+                        max_frp: { type: number, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /api/ra/gdacs:
+    get:
+      tags: [RA locations]
+      summary: GDACS's disaster alerts (building map)
+      description: |
+        GDACS's alerts over Indonesia (earthquake, tropical cyclone, flood, volcano, drought,
+        forest fire) whose episode ran in the last `days` days, read every hour with
+        `flask ra poll-bmkg` and kept for good (services/ra/gdacs.py). Red first, then Orange
+        and Green; within a level, those with a building within `radius_km` first, then the
+        latest. GDACS is credited as the source.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 7, default: 7 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  polled_at: { type: string, format: date-time, nullable: true }
+                  poll_error: { type: string, nullable: true }
+                  stale: { type: boolean }
+                  source: { type: string }
+                  source_url: { type: string }
+                  days: { type: integer }
+                  radius_km: { type: number }
+                  event_types: { type: object, additionalProperties: { type: string }, example: { EQ: Earthquake } }
+                  matching: { type: integer }
+                  affected: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/RaGdacsEvent"
+                        - type: object
+                          properties:
+                            places:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  id: { type: integer }
+                                  code: { type: string }
+                                  kind: { type: string }
+                                  name: { type: string }
+                                  distance_km: { type: number }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
   /api/ra/weather-warnings:
     get:
       tags: [RA locations]
@@ -9775,6 +10498,11 @@ components:
       in: cookie
       name: bcm_session
       description: "Set by `POST /api/auth/login`."
+    sitesSyncKey:
+      type: apiKey
+      in: header
+      name: X-Sites-Sync-Key
+      description: SITES_SYNC_KEY, shared with SPAPM's Sites app.
 
 
   schemas:
@@ -10331,7 +11059,7 @@ components:
       type: object
       properties:
         key: { type: string, example: ra_signoff-12 }
-        module: { type: string, enum: [scca, ra, ra_branch, sites] }
+        module: { type: string, enum: [scca, ra, ra_branch, bia, sites] }
         type: { type: string, enum: [signoff, renewal, building, disaster, incident] }
         id: { type: integer, nullable: true, description: "The SCCA, RA, building, disaster or incident." }
         title: { type: string }
@@ -10349,7 +11077,8 @@ components:
         reminders_sent: { type: integer }
         escalated: { type: boolean }
         level: { type: string, enum: [ok, reminder, escalated, overdue, due_30, due_90] }
-        mine: { type: boolean, description: "It waits for the user." }
+        mine: { type: boolean, description: "It waits for the user (Waiting for me)." }
+        involved: { type: boolean, description: "The user started it or is responsible for it (an SCCA or BIA they created, an RA where they are the LIC, the LICOM or its creator)." }
         own: { type: boolean, description: "A building or disaster the user asked for (someone else decides)." }
         url: { type: string, description: "Where it is acted on." }
     RaSignoffStep:
@@ -11018,6 +11747,9 @@ components:
         district: { type: string, minLength: 1 }
         zip_code: { type: string, minLength: 1, maxLength: 10 }
         onsite_capacity: { type: integer, nullable: true, minimum: 0, maximum: 100000, description: "How many people the building can hold on site (Buildings: On-site Capacity)." }
+        hyspace_available: { type: boolean, default: false, description: "Building details: Hyspace Available? With true, hyspace_floor and hyspace_capacity are required (422 on each, \"Enter the Hyspace floor.\", \"Enter the Hyspace capacity, 1 or more.\"). With false both are cleared." }
+        hyspace_floor: { type: string, nullable: true, maxLength: 32, example: Lantai 12 }
+        hyspace_capacity: { type: integer, nullable: true, minimum: 1, maximum: 100000 }
         region: { type: string, nullable: true, description: "A branch's region (Sub Directorate) from GET /api/ra/regions; required for a new branch once the directory has regions, free text while it is empty." }
         directorate: { type: string, nullable: true, description: "The organization the location belongs to (GET /api/ra/org-values). A branch's Directorate and Sub Directorate follow its region." }
         sub_directorate: { type: string, nullable: true }
@@ -11063,6 +11795,9 @@ components:
         district: { type: string, nullable: true }
         zip_code: { type: string, nullable: true, maxLength: 10 }
         onsite_capacity: { type: integer, nullable: true, description: "How many people the building can hold on site." }
+        hyspace_available: { type: boolean, description: "The building has a Hyspace." }
+        hyspace_floor: { type: string, nullable: true, description: "Its floor, with a Hyspace." }
+        hyspace_capacity: { type: integer, nullable: true, description: "How many people it holds, with a Hyspace." }
         onsite_employees: { type: integer, nullable: true, description: "The occupants' employees added up (Buildings: On-site Employees); null without occupants." }
         directorate: { type: string, nullable: true, description: "The location's Directorate (a branch's comes from the region directory)." }
         sub_directorate: { type: string, nullable: true, description: "A branch's is its region." }
@@ -11741,6 +12476,153 @@ components:
         last_read_at: { type: string, format: date-time, nullable: true }
         per_run: { type: integer }
         source: { type: string }
+
+    RaGdeltStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        polled_at: { type: string, format: date-time, nullable: true, description: The map's last read. }
+        poll_error: { type: string, nullable: true }
+        stale: { type: boolean }
+        incident_radius_km: { type: number, description: The radius around an incident news place (2 km by default). }
+        hazard_types: { type: object, additionalProperties: { type: string, enum: [disaster, incident] }, description: Each hazard's type (Sites configuration > Disaster or incident). }
+        every_days: { type: integer }
+        themes: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        keywords: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        default_themes: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        default_keywords: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        themes_url: { type: string, description: GDELT's list of GKG themes. }
+        points: { type: integer, description: Map points shown (their article's headline names the hazard and the place). }
+        titles:
+          type: object
+          description: Articles by their title check.
+          properties:
+            kept: { type: integer, description: The headline names the hazard and the place. }
+            dropped: { type: integer, description: The hazard or the place was only in the body. Left out. }
+            waiting: { type: integer, description: Not checked yet (pages are read a batch per run). }
+        history:
+          type: object
+          properties:
+            cities: { type: integer }
+            pairs: { type: integer, description: Cities times hazards with keywords. }
+            read: { type: integer }
+            due: { type: integer }
+            failing: { type: integer }
+            held_from: { type: string, format: date, nullable: true }
+            ran_at: { type: string, format: date-time, nullable: true }
+            error: { type: string, nullable: true }
+        source: { type: string }
+        source_url: { type: string }
+
+    RaMediacloudStatus:
+      type: object
+      properties:
+        enabled: { type: boolean, description: Switched on and a key is set. }
+        switched_on: { type: boolean }
+        configured: { type: boolean, description: The server has MEDIACLOUD_API_KEY. }
+        key_url: { type: string }
+        every_days: { type: integer }
+        collections:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              name: { type: string, nullable: true }
+        history_start: { type: string, format: date, example: "2016-01-01" }
+        hazards: { type: array, items: { type: string }, description: The incident hazards with keywords (searched). }
+        example_query: { type: string, nullable: true, example: "article_title:(perampokan OR rampok) AND language:id" }
+        history:
+          type: object
+          properties:
+            cities: { type: integer, description: Regencies and cities a headline can name (Indonesia's 514 and the buildings' cities). }
+            hazards: { type: integer }
+            complete: { type: integer, description: Hazards read up to yesterday or today. }
+            read_until: { type: string, format: date, nullable: true, description: The earliest last day read among the hazards. }
+            due: { type: integer }
+            failing: { type: integer }
+            stories: { type: integer, description: Stories read. }
+            tagged: { type: integer, description: Stories whose headline named a regency or city. }
+            held_from: { type: string, format: date, nullable: true }
+            ran_at: { type: string, format: date-time, nullable: true }
+            error: { type: string, nullable: true }
+        source: { type: string }
+        source_url: { type: string }
+
+    RaFirmsStatus:
+      type: object
+      properties:
+        enabled: { type: boolean, description: Switched on and a MAP_KEY is set. }
+        switched_on: { type: boolean }
+        configured: { type: boolean, description: The server has FIRMS_MAP_KEY. }
+        key_url: { type: string, description: Where a free MAP_KEY is asked for. }
+        polled_at: { type: string, format: date-time, nullable: true, description: The map's last read. }
+        poll_error: { type: string, nullable: true }
+        stale: { type: boolean }
+        radius_km: { type: number }
+        hazard_code: { type: string, example: H09 }
+        sources: { type: array, items: { type: string } }
+        default_sources: { type: array, items: { type: string } }
+        all_sources: { type: array, items: { type: string } }
+        confidence: { type: string, enum: [low, nominal, high] }
+        every_days: { type: integer }
+        hotspots: { type: integer, description: Map hotspots kept (7 days). }
+        history:
+          type: object
+          properties:
+            buildings: { type: integer, description: Pinned buildings. }
+            read: { type: integer }
+            due: { type: integer }
+            failing: { type: integer }
+            held_from: { type: string, format: date, nullable: true }
+            ran_at: { type: string, format: date-time, nullable: true }
+            error: { type: string, nullable: true }
+        source: { type: string }
+        source_url: { type: string }
+
+    RaGdacsEvent:
+      type: object
+      properties:
+        id: { type: integer }
+        event_type: { type: string, enum: [EQ, TC, FL, VO, DR, WF] }
+        type_label: { type: string, example: Earthquake }
+        hazard_code: { type: string, nullable: true, example: H03 }
+        event_id: { type: integer }
+        name: { type: string, nullable: true }
+        description: { type: string, nullable: true }
+        alert_level: { type: string, enum: [Green, Orange, Red] }
+        severity: { type: string, nullable: true, example: "Magnitude 5.6M, Depth:10km" }
+        country: { type: string, nullable: true }
+        lat: { type: number }
+        lon: { type: number }
+        from_at: { type: string, format: date-time }
+        to_at: { type: string, format: date-time }
+        is_current: { type: boolean }
+        report_url: { type: string, nullable: true }
+
+    RaGdacsStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        polled_at: { type: string, format: date-time, nullable: true }
+        poll_error: { type: string, nullable: true }
+        stale: { type: boolean }
+        radius_km: { type: number }
+        hazards: { type: object, additionalProperties: { type: string } }
+        default_hazards: { type: object, additionalProperties: { type: string } }
+        types: { type: array, items: { type: string }, description: The event types shown (every type is still read and kept). }
+        event_types: { type: object, additionalProperties: { type: string } }
+        events: { type: integer, description: Alerts kept. }
+        first: { type: string, format: date-time, nullable: true, description: The earliest alert kept. }
+        history:
+          type: object
+          properties:
+            held_from: { type: string, format: date, nullable: true, description: The earliest day read. }
+            done: { type: boolean, description: The past year is in. }
+            ran_at: { type: string, format: date-time, nullable: true }
+            error: { type: string, nullable: true }
+        source: { type: string }
+        source_url: { type: string }
 
     RaWeatherStatus:
       type: object

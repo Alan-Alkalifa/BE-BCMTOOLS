@@ -78,7 +78,7 @@ def ra_formula():
         return jsonify(formula_payload(require_version(kind_arg())))
     query = db.select(RaFormulaVersion).filter_by(code=code)
     if request.args.get("kind"):
-        # Codes are numbered per kind: RA and RA Branch can both have V.04.
+        # Codes are numbered per kind: RA and RA Branch can both have V.4.
         query = query.filter_by(kind=kind_arg())
     version = db.session.scalars(query.order_by(RaFormulaVersion.kind.desc())).first()
     if version is None or (

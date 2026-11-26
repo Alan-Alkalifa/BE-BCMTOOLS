@@ -21,7 +21,7 @@ DEFAULTS: dict = {
     "reminders_enabled": True,
     "reminder_after_days": 3,
     "reminder_every_days": 2,
-    "escalate_after_days": 5,
+    "escalate_after_days": 7,
     "escalate_to_supervisor": True,
     "extra_escalation_emails": [],
     "renewal_notice_days": [90, 30, 7],

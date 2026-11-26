@@ -377,7 +377,8 @@ def ra_group():
     "run-reminders",
     help="Send the RA sign-off reminders, escalations and renewal notices, and the reminders "
     "for buildings and disasters waiting for approval, that are due, and read BNPB's past "
-    "disasters (DIBI), WHO's outbreak news and OpenAQ's air quality when due. Safe to run "
+    "disasters (DIBI), WHO's outbreak news, OpenAQ's air quality and GDELT's news per city when "
+    "due. Safe to run "
     "often (every 30 minutes): nothing is sent twice.",
 )
 @click.option("--now", "now_text", default=None, help="Pretend it is this UTC time (testing).")
@@ -385,7 +386,16 @@ def ra_group():
 def ra_run_reminders(now_text: str | None, ignore_window: bool):
     from datetime import datetime
 
-    from .services.ra import air_quality, dibi, outbreaks, reminders
+    from .services.ra import (
+        air_quality,
+        dibi,
+        firms,
+        gdacs,
+        gdelt,
+        mediacloud,
+        outbreaks,
+        reminders,
+    )
 
     now = datetime.fromisoformat(now_text) if now_text else None
     # The scheduled reads of BNPB's past disasters, WHO's outbreak news and OpenAQ's air quality
@@ -412,6 +422,45 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
     else:
         if air is not None:
             click.echo(f"Read {air.read} buildings from OpenAQ ({len(air.errors)} not read).")
+    try:
+        news = gdelt.sync_if_due(at=now)
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"GDELT history not read: {error}", err=True)
+    else:
+        if news is not None:
+            click.echo(
+                f"Read {news.pairs} cities and hazards from GDELT ({len(news.errors)} not read)."
+            )
+    try:
+        stories = mediacloud.sync_if_due(at=now)
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"Media Cloud history not read: {error}", err=True)
+    else:
+        if stories is not None:
+            click.echo(
+                f"Read {stories.hazards} incident hazards from Media Cloud in "
+                f"{stories.requests} requests ({len(stories.errors)} not read)."
+            )
+    try:
+        fires = firms.sync_if_due(at=now)
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"FIRMS history not read: {error}", err=True)
+    else:
+        if fires is not None:
+            click.echo(
+                f"Read {fires.buildings} buildings from NASA FIRMS in {fires.requests} requests "
+                f"({len(fires.errors)} not read)."
+            )
+    try:
+        alerts = gdacs.backfill_if_due(at=now)
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"GDACS history not read: {error}", err=True)
+    else:
+        if alerts is not None:
+            click.echo(
+                f"GDACS history: {alerts.read} alerts read ({alerts.new} new) in "
+                f"{alerts.pages} requests."
+            )
     result = reminders.run(now, ignore_window=ignore_window)
     waiting = (
         f"{result.approvals_reminded} approval reminders, "
@@ -517,7 +566,9 @@ def ra_reset_buildings():
     "poll-bmkg",
     help="Read BMKG's earthquake feeds (data.bmkg.go.id/gempabumi), keep the earthquakes of "
     "magnitude 5.0 or more or felt by people, and email BCM about a new one near a building or "
-    "branch. Every 10 minutes it also reads BMKG's weather early warnings. Run it every few "
+    "branch. Every 10 minutes it also reads BMKG's weather early warnings, and every hour "
+    "GDELT's disaster news, NASA FIRMS's fire hotspots and GDACS's alerts for the map. Run it "
+    "every few "
     "minutes (BMKG allows 60 requests a minute; a run makes 3).",
 )
 @click.option(
@@ -529,7 +580,7 @@ def ra_reset_buildings():
     "instead of BMKG (tests, offline).",
 )
 def ra_poll_bmkg(folder: str | None):
-    from .services.ra import bmkg, weather
+    from .services.ra import bmkg, firms, gdacs, gdelt, weather
 
     result = bmkg.poll(bmkg.folder_feeder(folder) if folder else None)
     click.echo(
@@ -551,6 +602,132 @@ def ra_poll_bmkg(folder: str | None):
                 f"Weather warnings: {warned.listed} in the feed, {warned.new} new, "
                 f"{warned.merged} merged into one already kept."
             )
+    # GDELT's disaster news for the map rides on it too, every hour.
+    try:
+        news = gdelt.poll_if_due()
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"GDELT news not read: {error}", err=True)
+    else:
+        if news is not None:
+            titles = news.titles
+            click.echo(
+                f"GDELT news: {news.read} places read, {news.kept} new "
+                f"({len(news.errors)} themes not read). Titles: {titles.kept} kept, "
+                f"{titles.dropped} left out, {titles.waiting} waiting."
+            )
+    # NASA FIRMS's fire hotspots and GDACS's alerts for the map, every hour each.
+    try:
+        fires = firms.poll_if_due()
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"FIRMS hotspots not read: {error}", err=True)
+    else:
+        if fires is not None:
+            click.echo(
+                f"FIRMS hotspots: {fires.read} read, {fires.kept} new "
+                f"({len(fires.errors)} sources not read)."
+            )
+    try:
+        alerts = gdacs.poll_if_due()
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"GDACS alerts not read: {error}", err=True)
+    else:
+        if alerts is not None:
+            click.echo(f"GDACS alerts: {alerts.read} over Indonesia, {alerts.new} new.")
+
+
+@ra_group.command(
+    "sync-gdelt",
+    help="Read GDELT's disaster news now: the map's places (GKG GeoJSON, the last 24 hours) and "
+    "the history of the cities and hazards due (DOC 2.0, Indonesian sources, 5 seconds apart). "
+    "The scheduled runs read them on their own.",
+)
+@click.option("--map-only", is_flag=True, help="Read the map's places only.")
+@click.option("--history-only", is_flag=True, help="Read the cities' history only.")
+@click.option("--limit", type=int, default=None, help="City and hazard pairs to read (default 10).")
+def ra_sync_gdelt(map_only: bool, history_only: bool, limit: int | None):
+    from .services.ra import gdelt
+
+    if not history_only:
+        news = gdelt.poll()
+        click.echo(
+            f"GDELT news: {news.read} places read, {news.kept} new. Titles: "
+            f"{news.titles.kept} kept, {news.titles.dropped} left out, "
+            f"{news.titles.waiting} waiting."
+        )
+        for error in news.errors:
+            click.echo(f"Not read: {error}", err=True)
+    if not map_only:
+        history = gdelt.sync(limit=limit)
+        click.echo(f"GDELT history: {history.pairs} cities and hazards read.")
+        for error in history.errors:
+            click.echo(f"Not read: {error}", err=True)
+
+
+@ra_group.command(
+    "sync-firms",
+    help="Read NASA FIRMS's fire hotspots now: the map (Indonesia, the last 7 days the first "
+    "time) and the history of the buildings due (5 days per request). Needs FIRMS_MAP_KEY.",
+)
+@click.option("--map-only", is_flag=True, help="Read the map's hotspots only.")
+@click.option("--history-only", is_flag=True, help="Read the buildings' history only.")
+@click.option("--limit", type=int, default=None, help="History requests (default 150).")
+def ra_sync_firms(map_only: bool, history_only: bool, limit: int | None):
+    from .services.ra import firms
+
+    if not firms.configured():
+        raise click.ClickException("Set FIRMS_MAP_KEY first (firms.modaps.eosdis.nasa.gov/api).")
+    if not history_only:
+        fires = firms.poll()
+        click.echo(f"FIRMS hotspots: {fires.read} read, {fires.kept} new.")
+        for error in fires.errors:
+            click.echo(f"Not read: {error}", err=True)
+    if not map_only:
+        history = firms.sync(limit=limit)
+        click.echo(f"FIRMS history: {history.buildings} buildings in {history.requests} requests.")
+        for error in history.errors:
+            click.echo(f"Not read: {error}", err=True)
+
+
+@ra_group.command(
+    "sync-mediacloud",
+    help="Read Media Cloud's news archive now for the incident hazards due, across Indonesia: "
+    "the stories whose headline names the hazard and a regency or city, since 2016. Needs "
+    "MEDIACLOUD_API_KEY.",
+)
+@click.option("--limit", type=int, default=None, help="Requests to make (default 10).")
+def ra_sync_mediacloud(limit: int | None):
+    from .services.ra import mediacloud
+
+    if not mediacloud.configured():
+        raise click.ClickException("Set MEDIACLOUD_API_KEY first (search.mediacloud.org).")
+    result = mediacloud.sync(limit=limit)
+    click.echo(
+        f"Media Cloud history: {result.hazards} incident hazards read "
+        f"in {result.requests} requests."
+    )
+    for error in result.errors:
+        click.echo(f"Not read: {error}", err=True)
+
+
+@ra_group.command(
+    "sync-gdacs",
+    help="Read GDACS's disaster alerts now: the last week for the map, then the past year a "
+    "month at a time until it is in.",
+)
+@click.option("--map-only", is_flag=True, help="Read the last week only.")
+@click.option("--limit", type=int, default=None, help="History requests (default 40).")
+def ra_sync_gdacs(map_only: bool, limit: int | None):
+    from .services.ra import gdacs
+
+    alerts = gdacs.poll()
+    click.echo(f"GDACS alerts: {alerts.read} over Indonesia, {alerts.new} new.")
+    for error in alerts.errors:
+        click.echo(f"Not read: {error}", err=True)
+    if not map_only:
+        history = gdacs.backfill(limit=limit)
+        click.echo(f"GDACS history: {history.read} alerts read in {history.pages} requests.")
+        for error in history.errors:
+            click.echo(f"Not read: {error}", err=True)
 
 
 @ra_group.command(
