@@ -78,6 +78,15 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "masterdata.organization.manage": ("masterdata", "Add units to the organization structure"),
     "masterdata.bcm_roles.view": ("masterdata", "View operational BCM role assignments"),
     "masterdata.bcm_roles.manage": ("masterdata", "Manage operational BCM role assignments"),
+    "masterdata.mtd.view": (
+        "masterdata",
+        "Read Master data > Master MTD, the MTD choices of the BIA",
+    ),
+    "masterdata.mtd.manage": (
+        "masterdata",
+        "Add and change the MTD choices of the BIA in Master data > Master MTD (used from the"
+        " next BIA configuration version)",
+    ),
     "masterdata.access": (
         "masterdata",
         "See Administration > Master data, the page that lists the masters (each master keeps"
@@ -576,15 +585,6 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     ),
     ("admin.masterdata", "Master data", "i-lucide-database", None, "admin", 45, None),
     (
-        "masterdata.overview",
-        "Overview",
-        "i-lucide-layout-grid",
-        "/masterdata",
-        "admin.masterdata",
-        10,
-        "masterdata.access",
-    ),
-    (
         "masterdata.bcm_roles",
         "Mapping BCM Roles",
         "i-lucide-users",
@@ -604,7 +604,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     ),
     (
         "masterdata.building",
-        "Building",
+        "Master building",
         "i-lucide-building",
         "/masterdata/masterbuilding",
         "admin.masterdata",
@@ -612,85 +612,13 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "sites.master",
     ),
     (
-        "masterdata.apps",
-        "IT application systems",
-        "i-lucide-app-window",
-        "/admin/applications",
-        "admin.masterdata",
-        40,
-        "scca.application.view",
-    ),
-    (
-        "masterdata.config",
-        "BIA configuration",
-        "i-lucide-sliders-horizontal",
-        "/admin/bianca-config",
-        "admin.masterdata",
-        50,
-        "bianca.config.view",
-    ),
-    (
-        "masterdata.expected",
-        "Expected MTD",
+        "masterdata.mtd",
+        "Master MTD",
         "i-lucide-timer",
-        "/admin/bianca-config?tab=impact&impact=expected-mtd",
+        "/masterdata/mtd",
         "admin.masterdata",
-        60,
-        "bianca.config.view",
-    ),
-    (
-        "masterdata.frequency",
-        "Frequency Part 4",
-        "i-lucide-calendar-days",
-        "/admin/bianca-config?tab=lists&list=frequencies",
-        "admin.masterdata",
-        70,
-        "bianca.config.view",
-    ),
-    (
-        "masterdata.guides",
-        "BIA form notes",
-        "i-lucide-notebook-text",
-        "/admin/bianca-config?tab=guides&notes=fields",
-        "admin.masterdata",
-        80,
-        "bianca.config.view",
-    ),
-    (
-        "masterdata.alternate",
-        "Recommended alternate site strategy",
-        "i-lucide-map-pin",
-        "/admin/bianca-config?tab=lists&list=alt_site_strategies",
-        "admin.masterdata",
-        90,
-        "bianca.config.view",
-    ),
-    (
-        "masterdata.risk",
-        "Risk matrix potential",
-        "i-lucide-grid-3x3",
-        "/admin/bianca-config?tab=impact&impact=financial-bands",
-        "admin.masterdata",
-        100,
-        "bianca.config.view",
-    ),
-    (
-        "masterdata.usage",
-        "Systems usage",
-        "i-lucide-monitor",
-        "/admin/bianca-config?tab=lists&list=system_usage",
-        "admin.masterdata",
-        110,
-        "bianca.config.view",
-    ),
-    (
-        "masterdata.capacity",
-        "Planned capacity",
-        "i-lucide-chart-pie",
-        "/admin/bianca-config?tab=lists&list=capacity",
-        "admin.masterdata",
-        120,
-        "bianca.config.view",
+        35,
+        "masterdata.mtd.view",
     ),
     (
         "admin.applications",
@@ -818,9 +746,28 @@ class MenuNode:
 
 # Menus that are gone. `sync` deletes them, so an older build that shares the database and adds
 # them back (its own DEFAULT_MENUS) doesn't keep them: Location > Disasters (d1f6b3a8e5c2) and
-# Location > Buildings (e4b8d2f6a1c3), Sites > Guidebook (d9b2f5a7c3e1), and
-# Administration > Master building (e7d1b4f9a6c2), now under Master data.
-RETIRED_MENUS = ("locations.crises", "locations.register", "locations.guidebook", "admin.buildings")
+# Location > Buildings (e4b8d2f6a1c3), Sites > Guidebook (d9b2f5a7c3e1),
+# Administration > Master building (e7d1b4f9a6c2), now under Master data, and the Master data
+# entries other than Organization structure, Mapping BCM Roles, Master building and Master MTD:
+# the Overview page and the shortcuts to Applications and the BIA configuration (each has its
+# own menu under Administration). Master MTD (masterdata.mtd) is a master of its own, not one
+# of those shortcuts.
+RETIRED_MENUS = (
+    "locations.crises",
+    "locations.register",
+    "locations.guidebook",
+    "admin.buildings",
+    "masterdata.overview",
+    "masterdata.apps",
+    "masterdata.config",
+    "masterdata.expected",
+    "masterdata.frequency",
+    "masterdata.guides",
+    "masterdata.alternate",
+    "masterdata.risk",
+    "masterdata.usage",
+    "masterdata.capacity",
+)
 # Groups that sit under another group (code -> parent). `sync` moves them back there when they
 # are found at the top level (e.g. added by an older build); a move inside the group is kept.
 NESTED_MENUS = {"disaster": "locations", "incident": "locations"}
@@ -832,6 +779,7 @@ SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
     "admin": {
         "masterdata.access": ("masterdata.organization.manage",),
         "masterdata.bcm_roles.view": ("masterdata.bcm_roles.manage",),
+        "masterdata.mtd.view": ("masterdata.mtd.manage",),
         "scca.application.view": ("scca.application.manage",),
     },
     "tasks": {"scca.access": ("ra.access", "ra_branch.access", "bianca.access")},

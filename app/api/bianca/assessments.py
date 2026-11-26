@@ -4,14 +4,14 @@ masters the form picks from (application systems and office locations, from the 
 from io import BytesIO
 
 from flask import abort, jsonify, request, send_file
-from werkzeug.exceptions import Conflict
+from werkzeug.exceptions import Conflict, HTTPException
 
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BiancaAssessment, BiancaSignoff
+from ...models import BiancaAssessment, BiancaAttachment, BiancaSignoff
 from ...models.bianca import constants as c
-from ...schemas.bianca.assessment import AssessmentIn, DecisionIn
+from ...schemas.bianca.assessment import AssessmentIn, BulkNudgeIn, DecisionIn, ReassignIn
 from ...services.bianca import (
     activity,
     approval,
@@ -67,8 +67,8 @@ def bianca_list_assessments():
     if request.args.get("mine") in {"1", "true"}:
         query = query.where(BiancaAssessment.created_by_id == user.id)
     if request.args.get("scope") == "manage":
-        # Manage: your drafts, and your Group's (read only).
-        mine = BiancaAssessment.created_by_id == user.id
+        # Manage: drafts owned/coordinated by you, and your Group's (read only).
+        mine = assessments.owner_filter(user.id)
         if user.org_group:
             mine = mine | (
                 (BiancaAssessment.directorate == user.directorate)
@@ -95,9 +95,9 @@ def bianca_list_assessments():
     elif state == "new":
         query = query.where(~returned, BiancaAssessment.renewal_of_id.is_(None))
     if request.args.get("role") == "owner":
-        query = query.where(BiancaAssessment.created_by_id == user.id)
+        query = query.where(assessments.owner_filter(user.id))
     elif request.args.get("role") == "group":
-        query = query.where(BiancaAssessment.created_by_id != user.id)
+        query = query.where(assessments.non_owner_filter(user.id))
     if q := request.args.get("q", "").strip():
         term = f"%{q}%"
         query = query.where(
@@ -367,6 +367,259 @@ def bianca_approvals_history():
     return _paged(rows)
 
 
+def _board_sort(rows: list[dict]) -> list[dict]:
+    sort = request.args.get("sort")
+    if not sort:
+        return rows
+    direction = request.args.get("dir") or request.args.get("direction") or "asc"
+    reverse = direction.lower() == "desc"
+    if sort in ("working_days_waiting", "reminders_sent"):
+        return sorted(rows, key=lambda r: (r.get(sort) or 0, r["id"]), reverse=reverse)
+    if sort == "level":
+        order = {"ok": 0, "reminder": 1, "escalated": 2}
+        return sorted(rows, key=lambda r: (order.get(r.get("level"), 0), r["id"]), reverse=reverse)
+    if sort in ("waiting_since", "escalated_at"):
+        with_val = [r for r in rows if r.get(sort)]
+        without_val = [r for r in rows if not r.get(sort)]
+        with_val.sort(key=lambda r: (r[sort], r["id"]), reverse=reverse)
+        return with_val + without_val
+    if sort in ("org_group", "ref_no", "step_title", "approver", "highest_category"):
+        return sorted(rows, key=lambda r: ((r.get(sort) or "").lower(), r["id"]), reverse=reverse)
+    return rows
+
+
+@api_bp.get("/bianca/approvals/board")
+@require_permission("bianca.approval.manage")
+def bianca_approvals_board():
+    level = request.args.get("level")
+    rows = approval.board(
+        current_user(),
+        step=request.args.get("step") or None,
+        approver_id=request.args.get("approver_id", type=int),
+        level=level if level in approval.WAIT_LEVELS else None,
+        category=request.args.get("category") or None,
+        q=request.args.get("q", "").strip() or None,
+    )
+    return _paged(_board_sort(rows))
+
+
+@api_bp.get("/bianca/approvals/<view>.xlsx")
+@require_permission("bianca.access")
+def bianca_approvals_export(view: str):
+    """Export BIANCA approval inbox, history or BCM board as an Excel workbook."""
+    if view not in ("inbox", "history", "board"):
+        abort(404)
+    from ...services.bianca import monitoring as bia_monitoring
+
+    if view == "board":
+        if "bianca.approval.manage" not in current_permissions():
+            abort(403)
+        level = request.args.get("level")
+        rows = _board_sort(
+            approval.board(
+                current_user(),
+                step=request.args.get("step") or None,
+                approver_id=request.args.get("approver_id", type=int),
+                level=level if level in approval.WAIT_LEVELS else None,
+                category=request.args.get("category") or None,
+                q=request.args.get("q", "").strip() or None,
+            )
+        )
+        level_labels = {"ok": "On track", "reminder": "Reminder due", "escalated": "Escalated"}
+        columns = [
+            ("Group", "text"),
+            ("BIA ref. no.", "text"),
+            ("Category", "text"),
+            ("Current approval step", "text"),
+            ("Approver", "text"),
+            ("Status", "text"),
+            ("Assess since", "date"),
+            ("Assess days", "int"),
+            ("Reminders sent", "int"),
+            ("Escalated on", "date"),
+        ]
+        data_rows = [
+            [
+                r.get("org_group"),
+                r.get("ref_no"),
+                r.get("highest_category"),
+                r.get("step_title"),
+                r.get("approver"),
+                level_labels.get(r.get("level") or "", r.get("level")),
+                bia_monitoring._iso_date(r.get("waiting_since")),
+                r.get("working_days_waiting"),
+                r.get("reminders_sent"),
+                bia_monitoring._iso_date(r.get("escalated_at")),
+            ]
+            for r in rows
+        ]
+        content = bia_monitoring._render_xlsx(
+            "BIANCA BCM approval board",
+            "Filters: BCM board",
+            f"{len(rows)} BIAs in approval",
+            columns,
+            data_rows,
+        )
+    elif view == "history":
+        action = request.args.get("action")
+        rows = approval.history(
+            current_user(),
+            action if action in approval.HISTORY_ACTIONS else None,
+            request.args.get("q", "").strip() or None,
+        )
+        columns = [
+            ("Decided on", "text"),
+            ("Group", "text"),
+            ("BIA ref. no.", "text"),
+            ("Directorate", "text"),
+            ("Action", "text"),
+            ("Approval step", "text"),
+            ("Note", "text"),
+            ("Status now", "text"),
+        ]
+        data_rows = [
+            [
+                (r.get("at") or "")[:19].replace("T", " ") or None,
+                (r.get("assessment") or {}).get("org_group"),
+                (r.get("assessment") or {}).get("ref_no"),
+                (r.get("assessment") or {}).get("directorate"),
+                r.get("action"),
+                r.get("role_title"),
+                r.get("note"),
+                ((r.get("assessment") or {}).get("status") or "").replace("_", " "),
+            ]
+            for r in rows
+        ]
+        content = bia_monitoring._render_xlsx(
+            "BIANCA My approval history",
+            f"Action: {action or 'all'}",
+            f"{len(rows)} events",
+            columns,
+            data_rows,
+        )
+    else:
+        rows = approval.inbox(current_user())
+        columns = [
+            ("Group", "text"),
+            ("BIA ref. no.", "text"),
+            ("Directorate", "text"),
+            ("Functions", "int"),
+            ("Category", "text"),
+            ("My step", "text"),
+            ("Submitted date", "date"),
+            ("Submitted by", "text"),
+            ("Assess days", "int"),
+        ]
+        data_rows = [
+            [
+                r.get("org_group"),
+                r.get("ref_no"),
+                r.get("directorate"),
+                r.get("functions"),
+                r.get("highest_category"),
+                r.get("my_step_title") or r.get("step_title"),
+                bia_monitoring._iso_date(r.get("submitted_at")),
+                r.get("submitted_by"),
+                r.get("working_days_waiting"),
+            ]
+            for r in rows
+        ]
+        content = bia_monitoring._render_xlsx(
+            "BIANCA My approval inbox",
+            "Waiting for my sign-off",
+            f"{len(rows)} BIAs",
+            columns,
+            data_rows,
+        )
+    return send_file(
+        BytesIO(content),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"BIANCA-approval-{view}.xlsx",
+        max_age=0,
+    )
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/nudge")
+@require_permission("bianca.approval.manage")
+def bianca_nudge_assessment(bia_id: int):
+    bia = db.get_or_404(BiancaAssessment, bia_id)
+    bia, email_sent = approval.nudge(bia, current_user())
+    db.session.commit()
+    return jsonify({**_detail(bia), "email_sent": email_sent})
+
+
+@api_bp.post("/bianca/approvals/nudge")
+@require_permission("bianca.approval.manage")
+def bianca_bulk_nudge():
+    """BCM board > Send reminder (n): same rules as one reminder."""
+    data = BulkNudgeIn.model_validate(request.get_json(silent=True) or {})
+    sent, skipped, failed = [], [], []
+    actor = current_user()
+    for bia_id in dict.fromkeys(data.assessment_ids):
+        bia = db.session.get(BiancaAssessment, bia_id)
+        if bia is None:
+            skipped.append({"id": bia_id, "reason": "Not found."})
+            continue
+        item = {"id": bia.id, "ref_no": bia.ref_no}
+        try:
+            _, email_sent = approval.nudge(bia, actor)
+            db.session.commit()
+        except HTTPException as error:
+            db.session.rollback()
+            skipped.append({**item, "reason": error.description})
+            continue
+        (sent if email_sent else failed).append(item)
+    return jsonify(sent=sent, skipped=skipped, failed=failed)
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/reassign")
+@require_permission("bianca.approval.manage")
+def bianca_reassign_assessment(bia_id: int):
+    bia = db.get_or_404(BiancaAssessment, bia_id)
+    data = ReassignIn.model_validate(request.get_json(silent=True) or {})
+    bia, email_sent = approval.reassign(bia, current_user(), data.user_id, data.reason)
+    db.session.commit()
+    return jsonify({**_detail(bia), "email_sent": email_sent})
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/approve-on-behalf")
+@require_permission("bianca.approval.manage")
+def bianca_approve_on_behalf(bia_id: int):
+    bia = db.get_or_404(BiancaAssessment, bia_id)
+    upload = request.files.get("file")
+    data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
+    if len(data) > attachments.MAX_BYTES:
+        raise ValidationFailed({"file": "Use a file of 10 MB or less."})
+    bia, email_sent = approval.approve_on_behalf(
+        bia,
+        current_user(),
+        request.form.get("reason"),
+        upload.filename if upload else "",
+        data,
+    )
+    db.session.commit()
+    return jsonify({**_detail(bia), "email_sent": email_sent})
+
+
+@api_bp.get("/bianca/assessments/<int:bia_id>/attachments/<int:attachment_id>")
+@require_permission("bianca.access")
+def bianca_attachment(bia_id: int, attachment_id: int):
+    bia = _get(bia_id)
+    row = db.session.get(BiancaAttachment, attachment_id)
+    if row is None or row.assessment_id != bia.id:
+        abort(404)
+    response = send_file(
+        BytesIO(row.data),
+        mimetype=row.content_type,
+        as_attachment=True,
+        download_name=row.filename,
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @api_bp.post("/bianca/calculate")
 @require_permission("bianca.access")
 def bianca_calculate():
@@ -460,6 +713,8 @@ def bianca_lookups():
         },
         # Only these users pick the Group of a BIA; the others' BIA is their own Group's.
         can_pick_group=assessments.picks_any_group(current_user()),
+        # Part 2b's upstream / downstream names: the workbook's Master Group sheet.
+        org_groups=lookups.org_options_groups(),
     )
 
 
@@ -486,6 +741,18 @@ def bianca_org_options():
         lookups.org_options(
             request.args.get("directorate", "").strip() or None,
             request.args.get("sub_directorate", "").strip() or None,
+        )
+    )
+
+
+@api_bp.get("/bianca/org-unit")
+@require_permission("bianca.access")
+def bianca_org_unit():
+    """What Master data > Organization structure says of a Group: its description (null when
+    it has none, and the BIA's Group description is typed)."""
+    return jsonify(
+        description=lookups.org_description(
+            *(request.args.get(k, "").strip() or None for k in assessments.ORG_FIELDS)
         )
     )
 

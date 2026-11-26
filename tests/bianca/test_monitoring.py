@@ -269,22 +269,47 @@ def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
     headers = [ws.cell(5, col).value for col in range(1, ws.max_column + 1)]
     open_status_col = headers.index("Open Status") + 1
     group_status_col = headers.index("Status") + 1
+    status_group_col = headers.index("Status Group") + 1
     group_users_col = headers.index("BIA Users (Group)") + 1
     assert ws.column_dimensions["A"].width >= 15
     statuses = [ws.cell(r, open_status_col).value for r in range(6, ws.max_row + 1)]
-    assert "In approval" in statuses
+    assert any(s and ("Waiting for Approval" in s or s == "Escalated") for s in statuses)
     assert "in_signoff" not in statuses
     group_statuses = [ws.cell(r, group_status_col).value for r in range(6, ws.max_row + 1)]
     assert "Overdue" in group_statuses
     assert "In progress (No final BIA)" in group_statuses
+    status_groups = [ws.cell(r, status_group_col).value for r in range(6, ws.max_row + 1)]
+    assert {"In Approval", "In Renewal"}.issubset(set(status_groups))
     all_users = [ws.cell(r, group_users_col).value for r in range(6, ws.max_row + 1)]
     assert ALAN["name"] in all_users
+
+    ren_xlsx = client.get("/api/bianca/monitoring/export.xlsx?tab=renewals")
+    assert ren_xlsx.status_code == 200
+    ren_wb = openpyxl.load_workbook(BytesIO(ren_xlsx.data))
+    ren_ws = ren_wb.active
+    assert ren_ws["A1"].value == "BIANCA Monitoring Renewals"
+
+    bot_xlsx = client.get("/api/bianca/monitoring/export.xlsx?tab=bottlenecks")
+    assert bot_xlsx.status_code == 200
+    bot_wb = openpyxl.load_workbook(BytesIO(bot_xlsx.data))
+    bot_ws = bot_wb.active
+    assert bot_ws["A1"].value == "BIANCA Approval Bottlenecks"
+
+    all_bia = client.get("/api/bianca/monitoring/assessments").json
+    assert all_bia["total"] == 2
+    assert {item["ref_no"] for item in all_bia["items"]} == {"BIA-2025-0001", "BIA-2026-0002"}
+
+    all_xlsx = client.get("/api/bianca/monitoring/export.xlsx?tab=assessments")
+    assert all_xlsx.status_code == 200
+    all_wb = openpyxl.load_workbook(BytesIO(all_xlsx.data))
+    all_ws = all_wb.active
+    assert all_ws["A1"].value == "BIANCA Monitoring All BIA"
 
 
 def test_bianca_reminder_settings_get_and_save(client, monitoring_setup):
     initial = client.get("/api/bianca/settings").json
     assert initial["reminder_after_days"] == 3
-    assert initial["escalate_after_days"] == 5
+    assert initial["escalate_after_days"] == 7
 
     saved = client.put(
         "/api/bianca/settings",
@@ -741,6 +766,23 @@ def test_monitoring_directorates_and_detail_hierarchy(client, monitoring_setup):
     # Missing name returns 422
     bad = client.get("/api/bianca/monitoring/directorates/detail")
     assert bad.status_code == 422
+
+
+def test_overview_period_filter_limits_monthly_approvals(client, monitoring_setup):
+    base = client.get("/api/bianca/monitoring/overview")
+    assert base.status_code == 200
+    body = base.json
+    assert isinstance(body["available_years"], list) and len(body["available_years"]) >= 1
+    assert len(body["approved_per_month"]) == 12
+
+    ranged = client.get("/api/bianca/monitoring/overview?from=2026-01-01&to=2026-03-31")
+    assert ranged.status_code == 200
+    assert [row["month"] for row in ranged.json["approved_per_month"]] == [
+        "2026-01",
+        "2026-02",
+        "2026-03",
+    ]
+    assert sum(row["assessments"] for row in ranged.json["approved_per_month"]) == 0
 
 
 

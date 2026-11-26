@@ -299,3 +299,110 @@ def test_some_functions_are_exported_alone(client_a):
     assert client_a.get(f"{url}?functions=x").status_code == 422
     response = client_a.get(f"{url}?functions=1")
     assert response.status_code == 200
+
+
+def test_bcm_board_nudge_reassign_and_approve_on_behalf(client_a):
+    import io
+
+    bia = submitted(client_a)
+    # Regular bcm_user cannot access the BCM board.
+    assert client_a.get("/api/bianca/approvals/board").status_code == 403
+
+    # Promote ALAN (the BIA creator/coordinator) to bcm_admin: ALAN sees the board
+    # but cannot reassign/approve on behalf of their own BIA.
+    sign_in(client_a, ALAN, roles=("bcm_admin",))
+    board = client_a.get("/api/bianca/approvals/board").json
+    row = next(item for item in board["items"] if item["id"] == bia["id"])
+    assert row["can_act"] is False
+    assert row["step"] == "group_head"
+    assert (
+        client_a.post(
+            f"/api/bianca/assessments/{bia['id']}/reassign",
+            json={
+                "user_id": make_user({"email": "other@example.co.id", "name": "Other"}, **GROUP).id,
+                "reason": "Leave",
+            },
+        ).status_code
+        == 403
+    )
+
+    # Another BCM admin (not creator/coordinator/alternate) can act on the board.
+    bcm = {"email": "bcm.board@example.co.id", "name": "Budi BCM"}
+    deputy = {"email": "deputy@example.co.id", "name": "Dina Deputy"}
+    deputy_id = make_user(deputy, **GROUP).id
+    sign_in(client_a, bcm, roles=("bcm_admin",))
+
+    board = client_a.get("/api/bianca/approvals/board").json
+    row = next(item for item in board["items"] if item["id"] == bia["id"])
+    assert row["can_act"] is True
+
+    # Nudge once succeeds, second time same day returns 409; bulk nudge skips it.
+    assert client_a.post(f"/api/bianca/assessments/{bia['id']}/nudge").status_code == 200
+    assert client_a.post(f"/api/bianca/assessments/{bia['id']}/nudge").status_code == 409
+    bulk = client_a.post("/api/bianca/approvals/nudge", json={"assessment_ids": [bia["id"]]}).json
+    assert len(bulk["skipped"]) == 1
+
+    # Reassign current step to deputy resets reminder count and moves step to deputy.
+    res = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/reassign",
+        json={"user_id": deputy_id, "reason": "Group Head is on leave."},
+    )
+    assert res.status_code == 200, res.json
+    reassigned = next(s for s in res.json["signoffs"] if s["role"] == "group_head")
+    assert reassigned["user_id"] == deputy_id
+
+    # Approve on behalf with PDF evidence advances to head_of.
+    res = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/approve-on-behalf",
+        data={
+            "reason": "Approved via signed memo.",
+            "file": (io.BytesIO(b"%PDF-1.4\n% evidence\n"), "memo.pdf"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert res.status_code == 200, res.json
+    assert res.json["pending_role"] == "head_of"
+    step = next(s for s in res.json["signoffs"] if s["role"] == "group_head")
+    assert step["status"] == "approved"
+    assert step["on_behalf_by"] == "Budi BCM"
+
+
+def test_gap_list_follows_bia_rules_and_groups_by_tab(client_a):
+    bia = submitted(client_a)
+    detail = client_a.get(f"/api/bianca/monitoring/assessments/{bia['id']}").json
+    assert set(detail["gaps"].keys()) == {"details", "impact", "dependencies", "recovery"}
+    # Also exposed in the standard assessment detail endpoint.
+    std_detail = client_a.get(f"/api/bianca/assessments/{bia['id']}").json
+    assert std_detail["gaps"] == detail["gaps"]
+
+
+def test_bianca_approval_excel_exports(client_a):
+    bia = submitted(client_a)
+    # Maker's history export contains submitted event.
+    hist_xlsx = client_a.get("/api/bianca/approvals/history.xlsx")
+    assert hist_xlsx.status_code == 200
+    assert hist_xlsx.mimetype == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    # Group Head's inbox export contains the waiting BIA.
+    sign_in(client_a, GH)
+    inbox_xlsx = client_a.get("/api/bianca/approvals/inbox.xlsx")
+    assert inbox_xlsx.status_code == 200
+
+    # BCM Admin's board export succeeds with Assess since / Assess days headers.
+    bcm = {"email": "bcm.export@example.co.id", "name": "BCM Export"}
+    make_user(bcm, roles=("bcm_admin",), **GROUP)
+    sign_in(client_a, bcm, roles=("bcm_admin",))
+    board_xlsx = client_a.get("/api/bianca/approvals/board.xlsx")
+    assert board_xlsx.status_code == 200
+
+    from io import BytesIO
+
+    import openpyxl
+
+    wb = openpyxl.load_workbook(BytesIO(board_xlsx.data))
+    ws = wb.active
+    headers = [ws.cell(5, col).value for col in range(1, ws.max_column + 1)]
+    assert "Assess since" in headers
+    assert "Assess days" in headers
+    assert ws.max_row >= 6
+    assert any(ws.cell(r, 2).value == bia["ref_no"] for r in range(6, ws.max_row + 1))

@@ -45,7 +45,34 @@ DEPENDENCY_FIELDS = tuple(name for name in DEPENDENCY_FIELDS if name.startswith(
 
 
 def is_owner(bia: BiancaAssessment, user: User | None) -> bool:
-    return user is not None and bia.created_by_id == user.id
+    """Creator, assigned BCM Coordinator, or Alternate BCM Coordinator of the BIA."""
+    if user is None:
+        return False
+    return user.id in {bia.created_by_id, bia.bcm_coordinator_id, bia.bcm_alternate_id}
+
+
+def owner_filter(user_id: int):
+    """SQLAlchemy predicate matching BIAs owned/coordinated by ``user_id``."""
+    return (
+        (BiancaAssessment.created_by_id == user_id)
+        | (BiancaAssessment.bcm_coordinator_id == user_id)
+        | (BiancaAssessment.bcm_alternate_id == user_id)
+    )
+
+
+def non_owner_filter(user_id: int):
+    """Null-safe SQLAlchemy predicate excluding BIAs owned/coordinated by ``user_id``."""
+    return (
+        (BiancaAssessment.created_by_id.is_(None) | (BiancaAssessment.created_by_id != user_id))
+        & (
+            BiancaAssessment.bcm_coordinator_id.is_(None)
+            | (BiancaAssessment.bcm_coordinator_id != user_id)
+        )
+        & (
+            BiancaAssessment.bcm_alternate_id.is_(None)
+            | (BiancaAssessment.bcm_alternate_id != user_id)
+        )
+    )
 
 
 def same_group(bia: BiancaAssessment, user: User | None) -> bool:
@@ -71,7 +98,7 @@ def visible_to(query, user: User | None, roles: list[str]):
         return query
     if user is None:
         return query.where(db.false())
-    condition = BiancaAssessment.created_by_id == user.id
+    condition = owner_filter(user.id)
     from ...models import BiancaSignoff
 
     condition = (
@@ -218,6 +245,9 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
                 if all(org)
                 else "Pick the Directorate, Sub Directorate and Group."
             )
+    # Master data > Organization structure describes the Group: its description is the BIA's.
+    if description := lookups.org_description(*(getattr(bia, name) for name in ORG_FIELDS)):
+        bia.group_description = description
     if bia.bcm_coordinator_id is not None and bia.bcm_coordinator_id == bia.bcm_alternate_id:
         errors["bcm_alternate_id"] = (
             "The Alternate BCM Coordinator must be another person than the BCM Coordinator."
@@ -482,6 +512,9 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     data["events"] = _event_rows(bia)
     data["problems"] = completeness.problems(bia)
     data["warnings"] = completeness.warnings(bia)
+    from . import gaps
+
+    data["gaps"] = gaps.gap_list(bia)
     from .submit import assignments
 
     data["approval_problems"] = assignments(bia, cfg)[1] if bia.status == "draft" else []

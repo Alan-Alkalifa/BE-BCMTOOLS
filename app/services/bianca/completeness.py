@@ -28,8 +28,16 @@ HEADER_REQUIRED = {
     "ra_considers_bc": "Risk assessment considers business continuity",
     "ra_controls_included": "Risk assessment controls included",
     "ra_completed": "RA questionnaire completed",
-    "loss_formula": "Financial loss formula",
 }
+# Part 3's resources at the alternate site: not asked when the function works from home (the
+# workbook's heading: "... at alternate site ... (exclude work from home)").
+RESOURCES = {"res_pc", "res_phone", "res_fax", "res_copier"}
+
+
+def works_from_home(strategy: str | None) -> bool:
+    return bool(strategy) and "work from home" in strategy.lower()
+
+
 FUNCTION_REQUIRED = {
     "suggested_mtd": "Suggested MTD",
     "expected_mtd": "Expected MTD",
@@ -111,6 +119,8 @@ def problems(bia, files: bool = True) -> list[str]:
                 and fn.category != "Business Critical"
             ):
                 continue
+            if field in RESOURCES and works_from_home(fn.alt_site_strategy):
+                continue
             if _blank(getattr(fn, field)):
                 found.append(f"{where} > {label} is required.")
         for label, values in (
@@ -122,8 +132,7 @@ def problems(bia, files: bool = True) -> list[str]:
             gaps = [name for name, value in zip(cfg.PERIODS, padded, strict=False) if value is None]
             if gaps:
                 found.append(f"{where} > Part 1 > {label} is empty for {', '.join(gaps)}.")
-        if not fn.it_dependencies:
-            found.append(f"{where} > Part 2a > Add an IT system (or NA).")
+        # Part 2a: an IT system is optional; one that is added is filled in.
         for slot, row in enumerate(fn.it_dependencies, 1):
             here = f"{where} > Part 2a > IT system {slot}"
             if _blank(row.application_name):
@@ -148,11 +157,9 @@ def problems(bia, files: bool = True) -> list[str]:
                     "(RTO > MTD, no workaround, full dependency)."
                 )
             rto_note = rto_note or bool(calc.rto_reaches_mtd(fn.expected_mtd, row.rto, cfg))
-        # Part 2b: the upstreams and the downstreams, each list on its own (NA when there's none).
+        # Part 2b: upstreams and downstreams are optional; one that is added is filled in.
         for side, label in (("up", "Upstream"), ("down", "Downstream")):
             entries = [row for row in fn.dependencies if not _blank(getattr(row, f"{side}_name"))]
-            if not entries:
-                found.append(f"{where} > Part 2b > Add an {label.lower()} (NA when there is none).")
             for number, row in enumerate(entries, 1):
                 here = f"{where} > Part 2b > {label} {number}"
                 if getattr(row, f"{side}_name").strip().upper() == "NA":

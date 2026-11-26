@@ -56,3 +56,33 @@ def register():
             "available": path in available,
         }
     return rows
+
+
+def assigned_owner(bia) -> User | None:
+    """Return the active Master Data Assigned User (`OrganizationUnit.owner`) for a BIA's Group."""
+    if not getattr(bia, "org_group", None):
+        return None
+    stmt = (
+        db.select(User)
+        .join(OrganizationUnit, OrganizationUnit.owner_id == User.id)
+        .where(
+            OrganizationUnit.org_group == bia.org_group,
+            User.is_active.is_(True),
+        )
+    )
+    if getattr(bia, "directorate", None) and getattr(bia, "sub_directorate", None):
+        exact = db.session.scalar(
+            stmt.where(
+                OrganizationUnit.directorate == bia.directorate,
+                OrganizationUnit.sub_directorate == bia.sub_directorate,
+            )
+        )
+        if exact is not None:
+            return exact
+    return db.session.scalar(stmt.order_by(OrganizationUnit.id).limit(1))
+
+
+def assigned_owner_email(bia) -> str | None:
+    """Return the email of the Master Data Assigned User for a BIA's Group, if active."""
+    user = assigned_owner(bia)
+    return user.email if user and user.email else None

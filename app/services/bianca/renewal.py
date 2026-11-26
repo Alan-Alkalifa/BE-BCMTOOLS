@@ -106,7 +106,14 @@ def link(src: BiancaAssessment, draft: BiancaAssessment, actor: User) -> None:
     activity.log(draft, "renewal_started", actor, f"Renews {src.ref_no or 'a final BIA'}")
     activity.log(src, "renewal_created", actor, f"Renewal draft {draft.ref_no}")
     owner = draft.created_by
-    if owner is not None and owner.id != actor.id:
+    assigned = None
+    from . import organization
+
+    assigned = organization.assigned_owner(draft)
+    should_notify = (owner is not None and owner.id != actor.id) or (
+        assigned is not None and assigned.id != actor.id
+    )
+    if should_notify:
         from . import approval
 
         approval._notify_owner(

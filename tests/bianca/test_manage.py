@@ -160,3 +160,51 @@ def test_a_user_of_another_group_cannot_generate_a_renewal(client_a):
     )
     result = client_a.post("/api/bianca/monitoring/renewals/generate", json={"ids": [final["id"]]})
     assert result.json["created"] == [] and result.json["refused"]
+
+
+def test_assigned_bcm_coordinator_sees_and_edits_returned_bia_in_manage(client_a):
+    coord = make_user(
+        {"email": "coord-other@example.co.id", "name": "Assigned Coord"},
+        directorate="Operations",
+        sub_directorate="IT",
+        org_group="Infrastructure",
+    )
+    bia = workbook.upload(client_a, workbook.fill(workbook.template(client_a))).json
+    gh = make_user(flow.GH, **GROUP)
+    ho = make_user(flow.HO, **GROUP)
+    bh = make_user(flow.BH, **GROUP)
+    sign_in(client_a, ALAN)
+    assert (
+        client_a.put(
+            f"/api/bianca/assessments/{bia['id']}",
+            json={
+                "bcm_coordinator_id": coord.id,
+                "signoff_users": {"group_head": gh.id, "head_of": ho.id, "bcm_head": bh.id},
+            },
+        ).status_code
+        == 200
+    )
+    workbook.attach_org_structure(client_a, bia["id"])
+    assert client_a.post(f"/api/bianca/assessments/{bia['id']}/submit").status_code == 200
+
+    sign_in(client_a, flow.GH)
+    assert (
+        client_a.post(
+            f"/api/bianca/assessments/{bia['id']}/reject",
+            json={"note": "Fix coordinator details."},
+        ).status_code
+        == 200
+    )
+
+    sign_in(client_a, {"email": coord.email, "name": coord.display_name})
+    returned = client_a.get(
+        "/api/bianca/assessments?status=draft&scope=manage&state=returned&role=owner"
+    ).json["items"]
+    assert [row["id"] for row in returned] == [bia["id"]]
+    assert returned[0]["my_role"] == "owner"
+    assert client_a.get(
+        "/api/bianca/assessments?status=draft&scope=manage&role=group"
+    ).json["items"] == []
+    detail = client_a.get(f"/api/bianca/assessments/{bia['id']}").json
+    assert detail["can_edit"] is True
+    assert client_a.post(f"/api/bianca/assessments/{bia['id']}/submit").status_code == 200

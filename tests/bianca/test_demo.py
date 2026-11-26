@@ -79,3 +79,38 @@ def test_the_cli_command(app):
         args=["bianca", "seed-demo", "--owner", "nobody@example.com", "--count", "1"]
     )
     assert missing.exit_code != 0 and "No user" in missing.output
+
+
+def test_demo_bias_stay_marked_when_the_group_has_a_master_description(app):
+    """The Group's description in Master data is every BIA's, but not the demo ones': their
+    mark is how --reset finds them again."""
+    from app.models import OrganizationUnit
+
+    masters()
+    owner = make_user(ALAN, **GROUP)
+    db.session.add(OrganizationUnit(**GROUP, description="From Master data"))
+    db.session.commit()
+    made = demo.seed(owner, 3)
+    assert all(bia.group_description.startswith(demo.DEMO_MARK) for bia in made)
+    assert demo.reset(owner) == 3
+
+
+def test_what_the_mom_of_23_november_leaves_optional(app):
+    """IT systems and upstreams / downstreams are optional (one that is added is filled in); the
+    resources at the alternate site aren't asked of a function working from home; the financial
+    loss formula is a note, not required."""
+    masters()
+    owner = make_user(ALAN, **GROUP)
+    bia = next(b for b in demo.seed(owner, 10) if completeness.problems(b) == [])
+    fn = bia.functions[0]
+    fn.it_dependencies.clear()
+    fn.dependencies.clear()
+    bia.loss_formula = None
+    db.session.flush()
+    assert completeness.problems(bia) == []
+
+    fn.alt_site_strategy = "Work from Home/ Place with Internet/ Office Network Connection"
+    fn.res_pc = fn.res_phone = fn.res_fax = fn.res_copier = None
+    assert completeness.problems(bia) == []
+    fn.alt_site_strategy = "Dedicated BCP Site"
+    assert any("PC is required" in problem for problem in completeness.problems(bia))

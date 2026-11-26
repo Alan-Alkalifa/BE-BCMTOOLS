@@ -97,7 +97,34 @@ def bianca_monitoring_remind_renewals():
 @require_permission("bianca.access")
 def bianca_monitoring_register():
     page, per_page = _page_args()
-    return jsonify(monitoring.register(_filters(), page=page, per_page=per_page))
+    sort = _text("sort")
+    direction = (_text("dir") or "asc").lower()
+    return jsonify(
+        monitoring.register(
+            _filters(),
+            page=page,
+            per_page=per_page,
+            sort=sort,
+            direction="desc" if direction == "desc" else "asc",
+        )
+    )
+
+
+@api_bp.get("/bianca/monitoring/assessments")
+@require_permission("bianca.access")
+def bianca_monitoring_assessments():
+    page, per_page = _page_args()
+    sort = _text("sort")
+    direction = (_text("dir") or "asc").lower()
+    return jsonify(
+        monitoring.assessments_list(
+            _filters(),
+            page=page,
+            per_page=per_page,
+            sort=sort,
+            direction="desc" if direction == "desc" else "asc",
+        )
+    )
 
 
 @api_bp.get("/bianca/monitoring/directorates")
@@ -155,7 +182,13 @@ def bianca_monitoring_history():
 @require_permission("bianca.access")
 def bianca_monitoring_bottlenecks():
     page, per_page = _page_args()
-    return jsonify(monitoring.bottlenecks(_filters(), page=page, per_page=per_page))
+    sort = request.args.get("sort") or None
+    direction = request.args.get("dir", "asc")
+    return jsonify(
+        monitoring.bottlenecks(
+            _filters(), page=page, per_page=per_page, sort=sort, direction=direction
+        )
+    )
 
 
 @api_bp.post("/bianca/monitoring/bottlenecks/remind")
@@ -191,12 +224,43 @@ def bianca_monitoring_assessment_detail(bia_id: int):
 @api_bp.get("/bianca/monitoring/export.xlsx")
 @require_permission("bianca.report.download")
 def bianca_monitoring_export_xlsx():
+    tab = (request.args.get("tab") or "").strip().lower()
+    if tab == "bottlenecks":
+        content = monitoring.export_bottlenecks_xlsx(_filters())
+        return send_file(
+            BytesIO(content),
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name="bianca-monitoring-approval.xlsx",
+        )
     raw_ids = request.args.get("group_ids", "").strip()
     group_ids = (
         {int(x) for x in raw_ids.split(",") if x.strip().isdigit()}
         if raw_ids
         else None
     )
+    if tab == "assessments":
+        raw_bia_ids = request.args.get("bia_ids", "").strip()
+        bia_ids = (
+            {int(x) for x in raw_bia_ids.split(",") if x.strip().isdigit()}
+            if raw_bia_ids
+            else None
+        )
+        content = monitoring.export_assessments_xlsx(_filters(), bia_ids=bia_ids)
+        return send_file(
+            BytesIO(content),
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name="bianca-monitoring-all-bia.xlsx",
+        )
+    if tab == "renewals":
+        content = monitoring.export_renewals_xlsx(_filters(), group_ids=group_ids)
+        return send_file(
+            BytesIO(content),
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name="bianca-monitoring-renewals.xlsx",
+        )
     content = monitoring.export_register_xlsx(_filters(), group_ids=group_ids)
     return send_file(
         BytesIO(content),
