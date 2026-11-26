@@ -17,5 +17,12 @@ def configure_logging(level: str) -> None:
                 }
             },
             "root": {"level": level, "handlers": ["stdout"]},
+            # Keep noisy low-level loggers at WARNING regardless of LOG_LEVEL.
+            "loggers": {
+                # urllib3 connection-pool DEBUG lines (e.g. Sentry HTTP calls) are very chatty.
+                "urllib3.connectionpool": {"level": "WARNING", "propagate": True},
+                "urllib3": {"level": "WARNING", "propagate": True},
+            },
         }
     )
+
