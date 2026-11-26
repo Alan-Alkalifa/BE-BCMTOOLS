@@ -391,14 +391,16 @@ def _board_sort(rows: list[dict]) -> list[dict]:
 @api_bp.get("/bianca/approvals/board")
 @require_permission("bianca.approval.manage")
 def bianca_approvals_board():
+    actor = current_user()
     level = request.args.get("level")
     rows = approval.board(
-        current_user(),
+        actor,
         step=request.args.get("step") or None,
         approver_id=request.args.get("approver_id", type=int),
         level=level if level in approval.WAIT_LEVELS else None,
         category=request.args.get("category") or None,
         q=request.args.get("q", "").strip() or None,
+        include_steps=approval.is_admin(actor),
     )
     return _paged(_board_sort(rows))
 
@@ -578,7 +580,9 @@ def bianca_bulk_nudge():
 def bianca_reassign_assessment(bia_id: int):
     bia = db.get_or_404(BiancaAssessment, bia_id)
     data = ReassignIn.model_validate(request.get_json(silent=True) or {})
-    bia, email_sent = approval.reassign(bia, current_user(), data.user_id, data.reason)
+    bia, email_sent = approval.reassign(
+        bia, current_user(), data.user_id, data.reason, role=data.role
+    )
     db.session.commit()
     return jsonify({**_detail(bia), "email_sent": email_sent})
 

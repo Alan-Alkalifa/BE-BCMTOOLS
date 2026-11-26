@@ -376,6 +376,11 @@ def history(user: User, action: str | None = None, q: str | None = None) -> list
 WAIT_LEVELS = ("ok", "reminder", "escalated")
 
 
+def is_admin(user: User | None) -> bool:
+    """True when `user` holds the `administrator` system role."""
+    return user is not None and any(r.code == rbac.ADMINISTRATOR for r in user.roles)
+
+
 def _is_participant(bia: BiancaAssessment, user: User | None) -> bool:
     """True when `user` created, coordinates or alternates this BIA (cannot act on its board)."""
     if user is None:
@@ -386,7 +391,7 @@ def _is_participant(bia: BiancaAssessment, user: User | None) -> bool:
 def _bcm_step(bia: BiancaAssessment, actor: User | None) -> BiancaSignoff:
     if bia.status != "in_approval":
         raise Conflict("This BIA isn't waiting for approval.")
-    if _is_participant(bia, actor):
+    if not is_admin(actor) and _is_participant(bia, actor):
         raise Forbidden(
             "You created or coordinate this BIA, so you cannot intervene in its approval."
         )
@@ -404,6 +409,7 @@ def board(
     level: str | None = None,
     category: str | None = None,
     q: str | None = None,
+    include_steps: bool = False,
 ) -> list[dict]:
     """Every BIA in approval, for BCM, with what this BCM user may do on each."""
     now = now_utc()
@@ -464,27 +470,28 @@ def board(
         ):
             continue
 
-        items.append(
-            {
-                "id": bia.id,
-                "ref_no": bia.ref_no,
-                "org_group": bia.org_group,
-                "sub_directorate": bia.sub_directorate,
-                "directorate": bia.directorate,
-                "functions": len(bia.functions),
-                "highest_category": highest,
-                "step": pending_role,
-                "step_title": step_title,
-                "approver": approver_name,
-                "approver_id": approver_uid,
-                "waiting_since": wait_since_dt.date().isoformat(),
-                "working_days_waiting": wait_days,
-                "reminders_sent": reminders,
-                "escalated_at": escalated_at,
-                "level": row_level,
-                "can_act": not _is_participant(bia, actor),
-            }
-        )
+        item = {
+            "id": bia.id,
+            "ref_no": bia.ref_no,
+            "org_group": bia.org_group,
+            "sub_directorate": bia.sub_directorate,
+            "directorate": bia.directorate,
+            "functions": len(bia.functions),
+            "highest_category": highest,
+            "step": pending_role,
+            "step_title": step_title,
+            "approver": approver_name,
+            "approver_id": approver_uid,
+            "waiting_since": wait_since_dt.date().isoformat(),
+            "working_days_waiting": wait_days,
+            "reminders_sent": reminders,
+            "escalated_at": escalated_at,
+            "level": row_level,
+            "can_act": is_admin(actor) or not _is_participant(bia, actor),
+        }
+        if include_steps:
+            item["steps"] = signoff_rows(bia)
+        items.append(item)
     items.sort(key=lambda x: (-x["working_days_waiting"], x["id"]))
     return items
 
@@ -531,10 +538,33 @@ def nudge(bia: BiancaAssessment, actor: User) -> tuple[BiancaAssessment, bool]:
 
 
 def reassign(
-    bia: BiancaAssessment, actor: User, user_id: int, reason: str | None
+    bia: BiancaAssessment,
+    actor: User,
+    user_id: int,
+    reason: str | None,
+    role: str | None = None,
 ) -> tuple[BiancaAssessment, bool]:
-    """Hand the current step to another user (e.g. the approver is on leave)."""
-    step = _bcm_step(bia, actor)
+    """Assign/reassign a pending approval step (current or admin-picked) to another user."""
+    admin = is_admin(actor)
+    if bia.status != "in_approval":
+        raise Conflict("This BIA isn't waiting for approval.")
+    if not admin and _is_participant(bia, actor):
+        raise Forbidden(
+            "You created or coordinate this BIA, so you cannot intervene in its approval."
+        )
+    if role and role != bia.pending_role:
+        if not admin:
+            raise Forbidden("Only an Administrator can assign another approval step.")
+        step = next((s for s in bia.signoffs if s.role == role), None)
+        if step is None:
+            raise ValidationFailed({"role": "Choose a valid sign-off step."})
+        if step.status == "approved":
+            raise Conflict("This step has already been approved.")
+    else:
+        step = current_step(bia)
+        if step is None or step.status != "pending":
+            raise Conflict("This BIA has no sign-off step waiting.")
+
     clean_reason = (reason or "").strip()
     if not clean_reason:
         raise ValidationFailed({"reason": "Say why the step moves to someone else."})
@@ -545,21 +575,23 @@ def reassign(
         raise ValidationFailed({"user_id": "This user already holds the step."})
     if "bianca.access" not in rbac.permission_codes(target):
         raise ValidationFailed({"user_id": "This user does not have BIANCA access."})
-    if _is_participant(bia, target):
+    if not admin and _is_participant(bia, target):
         raise ValidationFailed(
             {"user_id": "The BIA owner, coordinator or alternate cannot approve their own BIA."}
         )
     previous_id = step.user_id
     previous = db.session.get(User, previous_id) if previous_id else None
     now = now_utc()
+    is_current = step.role == bia.pending_role
     step.user_id = target.id
     step.name = target.display_name or target.username
     step.designation = target.job_title
     step.status = "pending"
-    step.pending_since = now
-    step.reminders_sent = 0
-    step.last_reminded_at = None
-    step.escalated_at = None
+    if is_current:
+        step.pending_since = now
+        step.reminders_sent = 0
+        step.last_reminded_at = None
+        step.escalated_at = None
     bia.events.append(
         BiancaApprovalEvent(
             action="reassigned",
@@ -576,13 +608,17 @@ def reassign(
     title = _step_title(bia, step.role, cfg) or step.role
     sent = False
     if target.email:
+        grp_name = escape(bia.org_group or "a Group")
+        step_lbl = escape(title)
+        msg = (
+            f"BCM reassigned <b>{step_lbl}</b> for {grp_name} to you."
+            if is_current
+            else f"Administrator assigned you as signer for <b>{step_lbl}</b> on {grp_name}."
+        )
         sent = _send(
             target.email,
             f"BIA {bia.ref_no or ''} step reassigned to you".replace("  ", " "),
-            [
-                f"BCM reassigned <b>{escape(title)}</b> for {escape(bia.org_group or 'a Group')} to you.",
-                f"<i>Reason: {escape(clean_reason)}</i>",
-            ],
+            [msg, f"<i>Reason: {escape(clean_reason)}</i>"],
             bia,
             cfg,
             f"/bianca/approval/{bia.id}",
@@ -645,7 +681,9 @@ def approve_on_behalf(
         bia.status = "final"
         bia.pending_role = None
         bia.finalised_at = now
-        bia.events.append(BiancaApprovalEvent(action="finalised", role=step.role, actor_id=actor.id))
+        bia.events.append(
+            BiancaApprovalEvent(action="finalised", role=step.role, actor_id=actor.id)
+        )
     bia.updated_by_id = actor.id
     db.session.flush()
     title = _step_title(bia, step.role, cfg) or step.role

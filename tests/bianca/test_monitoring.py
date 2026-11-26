@@ -1,10 +1,13 @@
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 
+import openpyxl
 import pytest
 
 from app.extensions import db
 from app.models import (
     Application,
+    BiancaApprovalEvent,
     BiancaAssessment,
     BiancaDependency,
     BiancaFunction,
@@ -242,9 +245,7 @@ def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
     steps = client.get("/api/bianca/monitoring/step-averages").json
     assert len(steps["items"]) == 3
 
-    detail = client.get(
-        f"/api/bianca/monitoring/assessments/{monitoring_setup['final_id']}"
-    ).json
+    detail = client.get(f"/api/bianca/monitoring/assessments/{monitoring_setup['final_id']}").json
     assert detail["ref_no"] == "BIA-2025-0001"
     assert detail["created_by"] == ALAN["name"]
     assert detail["group_users"][0]["name"] == ALAN["name"]
@@ -478,9 +479,7 @@ def test_seed_demo_all_groups_gives_every_group_a_bia(app, client, monitoring_se
     res = app.test_cli_runner().invoke(args=["bianca", "seed-demo", "--all-groups"])
     assert res.exit_code == 0, res.output
     reg = client.get("/api/bianca/monitoring/register").json
-    er_row = next(
-        r for r in reg["items"] if r["group"]["name"] == "Enterprise Risk Management"
-    )
+    er_row = next(r for r in reg["items"] if r["group"]["name"] == "Enterprise Risk Management")
     assert er_row["assessment_count"] == 1
     assert er_row["group_status"] != "not_started"
     # Second run is idempotent.
@@ -785,4 +784,164 @@ def test_overview_period_filter_limits_monthly_approvals(client, monitoring_setu
     assert sum(row["assessments"] for row in ranged.json["approved_per_month"]) == 0
 
 
+def test_monitoring_detail_section_exports_xlsx_and_checks_permissions(client, monitoring_setup):
+    final_id = monitoring_setup["final_id"]
+    expected_sheets = {
+        "details": ["Details & personnel"],
+        "impact": ["Impact summary", "Financial loss", "Reg & Cust scores"],
+        "dependencies": ["IT dependencies", "Non-IT dependencies", "Dependency notes"],
+        "recovery": ["Recovery strategies"],
+        "timings": ["Critical timings"],
+        "signoff": ["Sign-off & history"],
+        "appendix": ["Appendix summary"],
+        "all": [
+            "Details & personnel",
+            "Impact summary",
+            "Financial loss",
+            "Reg & Cust scores",
+            "IT dependencies",
+            "Non-IT dependencies",
+            "Dependency notes",
+            "Recovery strategies",
+            "Critical timings",
+            "Appendix summary",
+            "Sign-off & history",
+        ],
+    }
 
+    for section, sheet_names in expected_sheets.items():
+        res = client.get(f"/api/bianca/monitoring/assessments/{final_id}/export?section={section}")
+        assert res.status_code == 200, f"section={section} failed"
+        assert res.mimetype == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        disposition = res.headers.get("Content-Disposition", "")
+        assert "BIA-2025-0001-monitoring-" in disposition
+        assert disposition.endswith(".xlsx") or '.xlsx"' in disposition
+        wb = openpyxl.load_workbook(BytesIO(res.data))
+        assert wb.sheetnames == sheet_names
+
+    # Verify key values appear across sections in `all`
+    all_res = client.get(f"/api/bianca/monitoring/assessments/{final_id}/export?section=all")
+    wb_all = openpyxl.load_workbook(BytesIO(all_res.data))
+    details_values = "\n".join(
+        str(v)
+        for row in wb_all["Details & personnel"].iter_rows(values_only=True)
+        for v in row
+        if v is not None
+    )
+    assert "Core Banking Operations" in details_values
+    assert "Graha CIMB Niaga" in details_values
+    assert "RTGS High Value Settlement" in "\n".join(
+        str(v)
+        for row in wb_all["Impact summary"].iter_rows(values_only=True)
+        for v in row
+        if v is not None
+    )
+
+    # Dependencies issues_only=1 includes functions with alerts and marks the banner filter
+    dep_issues = client.get(
+        f"/api/bianca/monitoring/assessments/{final_id}/export?section=dependencies&issues_only=1"
+    )
+    assert dep_issues.status_code == 200
+    wb_issues = openpyxl.load_workbook(BytesIO(dep_issues.data))
+    assert wb_issues.sheetnames == ["IT dependencies", "Non-IT dependencies", "Dependency notes"]
+    it_banner = str(wb_issues["IT dependencies"].cell(row=1, column=1).value or "")
+    assert "With gaps / alerts only" in it_banner
+    it_values = "\n".join(
+        str(v)
+        for row in wb_issues["IT dependencies"].iter_rows(values_only=True)
+        for v in row
+        if v is not None
+    )
+    assert "Retail Internet Banking" in it_values
+
+    # Invalid section -> 422
+    bad = client.get(f"/api/bianca/monitoring/assessments/{final_id}/export?section=unknown")
+    assert bad.status_code == 422
+
+    # Unrelated user in another group without monitor perm -> 404
+    outsider = {
+        "nik": "EMP-999",
+        "name": "Outsider User",
+        "email": "outsider@cimbniaga.co.id",
+    }
+    make_user(
+        outsider,
+        roles=("bcm_user",),
+        directorate="Other",
+        sub_directorate="Other",
+        org_group="Other",
+    )
+    sign_in(client, outsider, roles=("bcm_user",))
+    denied = client.get(f"/api/bianca/monitoring/assessments/{final_id}/export?section=details")
+    assert denied.status_code == 404
+
+
+def test_monitoring_detail_events_sorted_newest_first(client, monitoring_setup):
+    final_id = monitoring_setup["final_id"]
+    base = datetime(2026, 11, 14, 11, 0, 0)
+    db.session.add_all(
+        [
+            BiancaApprovalEvent(
+                assessment_id=final_id,
+                action="submitted",
+                created_at=base,
+            ),
+            BiancaApprovalEvent(
+                assessment_id=final_id,
+                action="approved",
+                created_at=base + timedelta(days=10),
+            ),
+            BiancaApprovalEvent(
+                assessment_id=final_id,
+                action="finalised",
+                created_at=base + timedelta(days=10),
+            ),
+        ]
+    )
+    db.session.commit()
+
+    res = client.get(f"/api/bianca/monitoring/assessments/{final_id}")
+    assert res.status_code == 200
+    assert [ev["action"] for ev in res.json["events"]] == ["finalised", "approved", "submitted"]
+
+
+def test_monitoring_overview_by_assessments_counts_each_bia(client, monitoring_setup):
+    now = datetime.now(UTC).replace(tzinfo=None)
+    # Add a superseded (expired) historical final BIA + an extra draft in the same group
+    expired_bia = BiancaAssessment(
+        ref_no="BIA-2024-0001",
+        directorate=GROUP_A["directorate"],
+        sub_directorate=GROUP_A["sub_directorate"],
+        org_group=GROUP_A["org_group"],
+        status="final",
+        created_at=now - timedelta(days=770),
+        submitted_at=now - timedelta(days=767),
+        finalised_at=now - timedelta(days=765),
+    )
+    draft_bia = BiancaAssessment(
+        ref_no="BIA-2026-0003",
+        directorate=GROUP_A["directorate"],
+        sub_directorate=GROUP_A["sub_directorate"],
+        org_group=GROUP_A["org_group"],
+        status="draft",
+        created_at=now - timedelta(days=2),
+    )
+    db.session.add_all([expired_bia, draft_bia])
+    db.session.commit()
+
+    ov_assess = client.get("/api/bianca/monitoring/overview?basis=assessments")
+    assert ov_assess.status_code == 200
+    body = ov_assess.json
+    assert body["basis"] == "assessments"
+    # Total assessments = 2 (final_bia + pending_bia) + 2 added = 4 across 2 groups
+    assert body["cards"]["assessments"] == 4
+    assert body["cards"]["groups"] == 2
+    assert body["cards"]["expired"] == 1
+    assert body["cards"]["overdue_renewals"] == 1
+    assert body["cards"]["in_signoff"] == 1
+    assert body["cards"]["waiting_submission"] == 1
+    assert sum(row["count"] for row in body["by_status_group"]) == 4
+
+    # state=final_group returns only assessments with status_group == "final"
+    final_list = client.get("/api/bianca/monitoring/assessments?state=final_group").json
+    assert [row["ref_no"] for row in final_list["items"]] == ["BIA-2024-0001"]

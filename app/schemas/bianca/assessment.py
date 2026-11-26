@@ -200,10 +200,11 @@ class DecisionIn(Schema):
 
 
 class ReassignIn(Schema):
-    """Hand the current approval step to another user, with a reason."""
+    """Hand the current (or admin-selected) approval step to another user, with a reason."""
 
     user_id: int
     reason: Medium
+    role: str | None = None
 
 
 class BulkNudgeIn(Schema):

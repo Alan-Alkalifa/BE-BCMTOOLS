@@ -61,6 +61,7 @@ class Filters:
     category: str | None = None
     state: str | None = None
     reason: str | None = None
+    basis: str | None = None
     date_from: date | None = None
     date_to: date | None = None
     directorate: str | None = None
@@ -937,9 +938,150 @@ def _overview_months(date_from: date | None, date_to: date | None, today: date) 
     return months[-36:]
 
 
+def _overview_by_assessments(
+    filters: Filters,
+    all_rows: list[dict],
+    years_seen: set[int],
+    today: date,
+) -> dict:
+    """Aggregate Overview KPIs, pie/bar/line charts based on individual BIA assessments."""
+    items: list[dict] = []
+    for r in all_rows:
+        for h in r["history"]:
+            if _assessment_matches(h, r, filters):
+                items.append({**h, "group": r["group"]})
+
+    drafts = 0
+    need_revision = 0
+    in_revision = 0
+    in_signoff = 0
+    waiting_approval = 0
+    waiting_group_head = 0
+    waiting_head_of = 0
+    waiting_bcm_head = 0
+    escalated_open = 0
+    full_approved = 0
+    expired_count = 0
+    cancelled_count = 0
+    overdue = 0
+    due_30 = 0
+    due_60 = 0
+    due_90 = 0
+
+    group_counts = {
+        "draft": 0,
+        "in_approval": 0,
+        "final": 0,
+        "in_renewal": 0,
+    }
+    by_category_map: dict[str, int] = {
+        "Business Critical": 0,
+        "Important": 0,
+        "Others": 0,
+        "none": 0,
+    }
+
+    for it in items:
+        sg = it.get("status_group") or "draft"
+        if sg in group_counts:
+            group_counts[sg] += 1
+
+        sd = it.get("status_detail")
+        if sd == "waiting_submission":
+            drafts += 1
+        elif sd == "need_revision":
+            need_revision += 1
+        elif sd == "in_revision":
+            in_revision += 1
+        elif sd == "escalated":
+            in_signoff += 1
+            escalated_open += 1
+        elif sd == "waiting_approval":
+            in_signoff += 1
+            waiting_approval += 1
+            role = it.get("current_signoff_role") or ""
+            if role in ("group_head", "acknowledged_by_group"):
+                waiting_group_head += 1
+            elif role in ("head_of", "approved_by"):
+                waiting_head_of += 1
+            else:
+                waiting_bcm_head += 1
+        elif sd == "full_approved":
+            full_approved += 1
+        elif sd == "expired":
+            expired_count += 1
+        elif sd == "cancelled":
+            cancelled_count += 1
+        elif sd == "overdue":
+            overdue += 1
+        elif sd == "due_30":
+            due_30 += 1
+        elif sd == "due_60":
+            due_60 += 1
+        elif sd == "due_90":
+            due_90 += 1
+
+        if it.get("raw_status") == "final":
+            cat = it.get("highest_category") or "none"
+            by_category_map[cat if cat in by_category_map else "none"] += 1
+
+    months = _overview_months(filters.date_from, filters.date_to, today)
+    month_counts = {k: 0 for k in months}
+    for it in items:
+        app_at = it.get("approved_at")
+        if (
+            app_at
+            and app_at[:7] in month_counts
+            and _in_date_range(app_at, filters.date_from, filters.date_to)
+        ):
+            month_counts[app_at[:7]] += 1
+
+    assessed = sum(1 for it in items if it.get("raw_status") == "final")
+    return {
+        "basis": "assessments",
+        "cards": {
+            "assessments": len(items),
+            "groups": len({it["group"]["id"] for it in items}),
+            "assessed": assessed,
+            "not_assessed": len(items) - assessed,
+            "drafts": drafts,
+            "waiting_submission": drafts,
+            "need_revision": need_revision,
+            "in_revision": in_revision,
+            "returned": need_revision + in_revision,
+            "in_signoff": in_signoff,
+            "waiting_approval": waiting_approval,
+            "waiting_group_head": waiting_group_head,
+            "waiting_head_of": waiting_head_of,
+            "waiting_bcm_head": waiting_bcm_head,
+            "full_approved": full_approved,
+            "expired": expired_count,
+            "cancelled": cancelled_count,
+            "overdue_renewals": overdue,
+            "due_30": due_30,
+            "due_60": due_60,
+            "due_90": due_90,
+            "due_in_90_days": due_30 + due_60 + due_90,
+            "business_critical": by_category_map["Business Critical"],
+            "stuck_approvals": escalated_open,
+        },
+        "by_status_group": [
+            {"group": "draft", "label": "Draft", "count": group_counts["draft"]},
+            {"group": "in_approval", "label": "In Approval", "count": group_counts["in_approval"]},
+            {"group": "final", "label": "Final", "count": group_counts["final"]},
+            {"group": "in_renewal", "label": "In Renewal", "count": group_counts["in_renewal"]},
+        ],
+        "by_category": [
+            {"category": cat, "groups": by_category_map[cat]}
+            for cat in ("Business Critical", "Important", "Others", "none")
+        ],
+        "approved_per_month": [{"month": k, "assessments": month_counts[k]} for k in months],
+        "available_years": sorted(years_seen, reverse=True),
+    }
+
+
 def overview(filters: Filters) -> dict:
     all_rows = _load_group_rows(filters)
-    rows = [r for r in all_rows if _matches(r, filters)]
 
     today = local_today()
     years_seen: set[int] = {today.year}
@@ -949,6 +1091,11 @@ def overview(filters: Filters) -> dict:
                 raw_d = h.get(key)
                 if raw_d and len(raw_d) >= 4 and raw_d[:4].isdigit():
                     years_seen.add(int(raw_d[:4]))
+
+    if filters.basis == "assessments":
+        return _overview_by_assessments(filters, all_rows, years_seen, today)
+
+    rows = [r for r in all_rows if _matches(r, filters)]
 
     drafts = 0
     need_revision = 0
@@ -1109,6 +1256,7 @@ def overview(filters: Filters) -> dict:
     ]
 
     return {
+        "basis": "groups",
         "cards": {
             "groups": len(rows),
             "assessed": sum(1 for r in rows if r["approved"] is not None),
@@ -1323,6 +1471,8 @@ def _assessment_matches(item: dict, group_row: dict, filters: Filters) -> bool:
         sg = item.get("status_group")
         sd = item.get("status_detail")
         if st in ("approved", "final") and item.get("raw_status") != "final":
+            return False
+        elif st == "final_group" and sg != "final":
             return False
         elif st == "full_approved" and sd != "full_approved":
             return False
@@ -2643,6 +2793,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         for ev in sorted(
             bia.events,
             key=lambda item: (item.created_at or now_utc(), item.id or 0),
+            reverse=True,
         )
     ]
     escalation_days = int(bianca_settings.get().get("escalate_after_days", ESCALATION_DAYS))

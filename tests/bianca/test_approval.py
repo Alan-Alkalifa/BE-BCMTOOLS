@@ -406,3 +406,61 @@ def test_bianca_approval_excel_exports(client_a):
     assert "Assess days" in headers
     assert ws.max_row >= 6
     assert any(ws.cell(r, 2).value == bia["ref_no"] for r in range(6, ws.max_row + 1))
+
+
+def test_administrator_board_unrestricted_actions_and_step_assign(client_a):
+    import io
+
+    bia = submitted(client_a)
+    deputy = {"email": "admin.deputy@example.co.id", "name": "Admin Deputy"}
+    deputy_id = make_user(deputy, roles=("bcm_user",), **GROUP).id
+
+    # Non-administrator participant (bcm_admin) gets can_act=False and no steps array on BCM board.
+    sign_in(client_a, ALAN, roles=("bcm_admin",))
+    bcm_board = client_a.get("/api/bianca/approvals/board").json
+    bcm_row = next(item for item in bcm_board["items"] if item["id"] == bia["id"])
+    assert bcm_row["can_act"] is False
+    assert "steps" not in bcm_row
+
+    # Even as the BIA creator/coordinator (participant), Administrator sees all steps & can_act=True
+    # on BCM board, and can freely assign/reassign any step or approve on behalf.
+    sign_in(client_a, ALAN, roles=("administrator",))
+    board_res = client_a.get("/api/bianca/approvals/board")
+    assert board_res.status_code == 200
+    row = next(item for item in board_res.json["items"] if item["id"] == bia["id"])
+    assert row["can_act"] is True
+    assert any(s["role"] == "head_of" for s in row["steps"])
+    assert client_a.get("/api/bianca/approvals/board.xlsx").status_code == 200
+
+    # Administrator assigns/reassigns a later step (head_of) directly
+    assign_later = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/reassign",
+        json={"user_id": deputy_id, "reason": "Assign Head Of step", "role": "head_of"},
+    )
+    assert assign_later.status_code == 200, assign_later.json
+    later_step = next(s for s in assign_later.json["signoffs"] if s["role"] == "head_of")
+    assert later_step["user_id"] == deputy_id
+    assert later_step["status"] == "pending"
+
+    # Administrator can even reassign current step to themselves (participant) or approve on behalf
+    # on their own BIA without 403 Forbidden.
+    alan_id = make_user(ALAN, roles=("administrator",), **GROUP).id
+    self_assign = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/reassign",
+        json={"user_id": alan_id, "reason": "Admin override"},
+    )
+    assert self_assign.status_code == 200, self_assign.json
+
+    on_behalf = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/approve-on-behalf",
+        data={
+            "reason": "Admin approved on behalf with memo.",
+            "file": (io.BytesIO(b"%PDF-1.4\n% admin memo\n"), "admin-memo.pdf"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert on_behalf.status_code == 200, on_behalf.json
+    assert on_behalf.json["pending_role"] == "head_of"
+    step = next(s for s in on_behalf.json["signoffs"] if s["role"] == "group_head")
+    assert step["status"] == "approved"
+    assert step["on_behalf_by"] == ALAN["name"]
