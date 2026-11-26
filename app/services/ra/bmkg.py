@@ -396,7 +396,7 @@ def alert(row: RaEarthquake, found: list[Nearby], at: datetime | None = None) ->
         f"<ul>{places}</ul>{more}"
         f'<p style="color:#666;font-size:12px">Source: {escape(SOURCE)},'
         f' <a href="{SOURCE_URL}">{SOURCE_URL}</a>.</p>',
-        f"{base}/locations/map?quake={row.id}",
+        f"{base}/sites/map?quake={row.id}",
         "Open the building map",
     )
     to = sorted({user.email for user in recipients() if user.email})

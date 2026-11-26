@@ -1,6 +1,7 @@
 """Administration > Sites configuration: the live settings of the Sites menu, not versioned.
 Whether each hazard is a disaster or an incident, BMKG's earthquakes, and the past disasters
-(BNPB's DIBI, WHO's outbreak news, OpenAQ's air quality, BMKG's weather early warnings).
+(BNPB's DIBI, WHO's outbreak news, OpenAQ's air quality, BMKG's weather early warnings, GDELT's
+disaster news).
 Read with sites.config.view, changed with sites.config.manage."""
 
 from __future__ import annotations
@@ -14,7 +15,11 @@ from ...schemas.ra import (
     AirQualitySettingsIn,
     BmkgSettingsIn,
     DibiSettingsIn,
+    FirmsSettingsIn,
+    GdacsSettingsIn,
+    GdeltSettingsIn,
     HazardTypesIn,
+    MediacloudSettingsIn,
     OutbreakSettingsIn,
     WaqiSettingsIn,
     WeatherSettingsIn,
@@ -25,6 +30,10 @@ from ...services.ra import (
     bmkg,
     crisis,
     dibi,
+    firms,
+    gdacs,
+    gdelt,
+    mediacloud,
     outbreaks,
     waqi,
     weather,
@@ -174,6 +183,111 @@ def sites_config_waqi():
 @require_permission(MANAGE)
 def sites_config_set_waqi():
     return jsonify(waqi.set_settings(body(WaqiSettingsIn), current_user()))
+
+
+@api_bp.get(f"{BASE}/gdelt")
+@require_permission(VIEW)
+def sites_config_gdelt():
+    """GDELT's disaster news: on or off, the radius, how often a city is read, the themes (map)
+    and keywords (history) per hazard, the last reads and what is kept."""
+    return jsonify(gdelt.status_view())
+
+
+@api_bp.put(f"{BASE}/gdelt")
+@require_permission(MANAGE)
+def sites_config_set_gdelt():
+    known = set(crisis.hazards())
+    return jsonify(gdelt.set_settings(body(GdeltSettingsIn), current_user(), known))
+
+
+@api_bp.post(f"{BASE}/gdelt/read")
+@require_permission(MANAGE)
+def sites_config_read_gdelt():
+    """Read the map at the next earthquake poll (within 2 minutes) and every city's history
+    again over the scheduler's next runs."""
+    return jsonify(gdelt.read_now())
+
+
+@api_bp.get(f"{BASE}/mediacloud")
+@require_permission(VIEW)
+def sites_config_mediacloud():
+    """Media Cloud's news archive: on or off (and whether the server has a key), the interval,
+    the collections, the incident hazards searched, the strict query and the history's
+    progress."""
+    return jsonify(mediacloud.status_view())
+
+
+@api_bp.put(f"{BASE}/mediacloud")
+@require_permission(MANAGE)
+def sites_config_set_mediacloud():
+    return jsonify(mediacloud.set_settings(body(MediacloudSettingsIn), current_user()))
+
+
+@api_bp.get(f"{BASE}/mediacloud/collections")
+@require_permission(VIEW)
+def sites_config_mediacloud_collections():
+    """Media Cloud's online news collections whose name has `?q=` (2 letters at least), read
+    from its directory with the server's key: id, name, number of sources."""
+    if not mediacloud.configured():
+        raise ValidationFailed({"q": "The server has no Media Cloud key."})
+    try:
+        items = mediacloud.search_collections(request.args.get("q") or "")
+    except RuntimeError as error:
+        return jsonify(error="bad_gateway", message=str(error)), 502
+    return jsonify({"items": items})
+
+
+@api_bp.post(f"{BASE}/mediacloud/read")
+@require_permission(MANAGE)
+def sites_config_read_mediacloud():
+    """Read every city and incident hazard again over the next runs."""
+    return jsonify(mediacloud.read_now())
+
+
+@api_bp.get(f"{BASE}/firms")
+@require_permission(VIEW)
+def sites_config_firms():
+    """NASA FIRMS's fire hotspots: on or off (and whether the server has a MAP_KEY), the radius,
+    the hazard, the map's sources, the confidence, how often a building is read, the last reads
+    and what is kept."""
+    return jsonify(firms.status_view())
+
+
+@api_bp.put(f"{BASE}/firms")
+@require_permission(MANAGE)
+def sites_config_set_firms():
+    known = set(crisis.hazards())
+    return jsonify(firms.set_settings(body(FirmsSettingsIn), current_user(), known))
+
+
+@api_bp.post(f"{BASE}/firms/read")
+@require_permission(MANAGE)
+def sites_config_read_firms():
+    """Read the map at the next earthquake poll (within 2 minutes); buildings that failed are
+    tried again at the next history run."""
+    return jsonify(firms.read_now())
+
+
+@api_bp.get(f"{BASE}/gdacs")
+@require_permission(VIEW)
+def sites_config_gdacs():
+    """GDACS's disaster alerts: on or off, the radius, the hazard per event type, the last
+    reads and how far back the alerts are kept."""
+    return jsonify(gdacs.status_view())
+
+
+@api_bp.put(f"{BASE}/gdacs")
+@require_permission(MANAGE)
+def sites_config_set_gdacs():
+    known = set(crisis.hazards())
+    return jsonify(gdacs.set_settings(body(GdacsSettingsIn), current_user(), known))
+
+
+@api_bp.post(f"{BASE}/gdacs/read")
+@require_permission(MANAGE)
+def sites_config_read_gdacs():
+    """Read the map at the next earthquake poll (within 2 minutes)."""
+    return jsonify(gdacs.read_now())
 
 
 # --- disaster or incident per hazard -----------------------------------------------------------

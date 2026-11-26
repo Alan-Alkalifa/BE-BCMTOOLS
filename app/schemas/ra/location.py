@@ -30,6 +30,11 @@ class LocationCreate(Schema):
     zip_code: ZipCode
     # How many people the building can hold on site (optional).
     onsite_capacity: Count | None = None
+    # A Hyspace in the building: its floor and capacity are required with it (checked when
+    # saving) and cleared without it.
+    hyspace_available: bool = False
+    hyspace_floor: Short | None = None
+    hyspace_capacity: Count | None = None
     # A branch's region (Sub Directorate) and area (Group) from the region directory.
     region: Name | None = None
     area: Name | None = None
@@ -59,6 +64,9 @@ class LocationUpdate(Schema):
     district: Required = None
     zip_code: ZipCode = None
     onsite_capacity: Count | None = None
+    hyspace_available: bool = None
+    hyspace_floor: Short | None = None
+    hyspace_capacity: Count | None = None
     region: Name | None = None
     area: Name | None = None
     # A branch's own description of its region (free text).

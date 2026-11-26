@@ -210,7 +210,7 @@ def test_bcm_is_emailed_once_about_a_recent_earthquake_near_a_place(ra, mails):
     assert "Griya CIMB Niaga 2 (building)" in email["html"]
     assert "Within 225 km:" in email["html"]
     assert "Source: BMKG (Badan Meteorologi, Klimatologi, dan Geofisika)" in email["html"]
-    assert "/locations/map?quake=" in email["html"]
+    assert "/sites/map?quake=" in email["html"]
     row = db.session.scalars(db.select(RaEarthquake).filter_by(magnitude=Decimal("5.6"))).one()
     assert row.alert_sent is True and len(row.alerted_location_ids) == 2
 

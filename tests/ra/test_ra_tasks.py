@@ -107,7 +107,13 @@ def test_a_new_building_and_incident_wait_on_task_management(ra, mails):
     assert "can_remind" not in task
     # The Home overview counts the building under RA HO and the disaster under Sites.
     glance = {row["module"]: row for row in ra.get(f"{TASKS}/summary").json["modules"]}
-    assert glance["sites"] == {"module": "sites", "oversees": True, "disaster": 1, "incident": 0}
+    assert glance["sites"] == {
+        "module": "sites",
+        "oversees": True,
+        "mine": 1,
+        "in_approval": 1,
+        "stuck": 0,
+    }
     assert glance["ra"]["building"] == 1 and glance["ra_branch"]["building"] == 0
 
     # Once decided, it leaves the list.

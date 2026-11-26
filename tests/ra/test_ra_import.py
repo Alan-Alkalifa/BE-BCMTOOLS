@@ -347,6 +347,118 @@ def test_import_checks_before_saving(ra):
     assert db.session.query(RaLocation).count() == 1  # only the branch made above
 
 
+def test_a_missing_or_unreadable_input_stops_the_import_like_sccas(ra):
+    """Required cells left empty, a rating that isn't N/A or 1 to 5, a contact without its
+    phone and a count that isn't a number are errors with their sheet and cell: the preview
+    says the workbook can't be imported, and the import refuses it. Unrated hazards are only
+    warnings (rated later in the form)."""
+    clean = upload(ra, GRIYA.read_bytes()).json
+    assert (clean["errors"], clean["can_import"]) == (0, True)
+    assert all(note["level"] == "warning" for note in clean["warnings"])
+
+    book = openpyxl.load_workbook(GRIYA)
+    front = book["LRP (front)"]
+    front["F10"] = None  # building name
+    front["M13"] = "Crispina Arumardi"  # LICOM without a phone
+    front["F21"] = None  # floor warden 1's phone
+    rating = book["LRP(rating)"]
+    row = next(r for r in range(12, 90) if str(rating[f"C{r}"].value).strip() == "1")
+    rating[f"G{row}"] = "tinggi"
+    rating[f"O{row + 1}"] = None  # hazard 2 without its mitigation: not rated, a warning
+    book["LCP-Profil Pengguna Gedung"]["E6"] = "banyak"
+    buffer = io.BytesIO()
+    book.save(buffer)
+    data = buffer.getvalue()
+
+    body = upload(ra, data).json
+    errors = [
+        (n["sheet"], n["cell"], n["message"]) for n in body["warnings"] if n["level"] == "error"
+    ]
+    assert ("LRP (front)", "F10", "Building name: required.") in errors
+    assert ("LRP (front)", "M13", "LICOM phone: required.") in errors
+    assert any(cell == "D21" and "has no phone: required." in text for _, cell, text in errors)
+    assert (
+        "LRP(rating)",
+        f"G{row}",
+        'Hazard 1: "tinggi" is not a rating. Use N/A or 1 to 5.',
+    ) in errors
+    assert any(sheet == "LCP-Profil Pengguna Gedung" and cell == "E6" for sheet, cell, _ in errors)
+    assert (body["errors"], body["can_import"]) == (len(errors), False)
+
+    refused = upload(ra, data, IMPORT, options={"location": NEW_BUILDING, "assessment": plan()})
+    assert refused.status_code == 422
+    message = refused.json["details"]["file"]
+    assert message.startswith("Fix the workbook and upload it again: [LRP (front) F10] Building")
+    assert db.session.query(RaLocation).count() == 0
+
+
+def test_upload_excel_replaces_an_open_drafts_ratings_like_sccas(ra):
+    """On a draft, Upload Excel takes the workbook's ratings, mitigation and action plans; a
+    hazard with no row is emptied. The building, reason, dates and people stay, and the profile
+    only with replace_profile. A workbook of the other kind, or with an error, is refused."""
+    location = create_location(ra)
+    draft = create(ra, location_id=location["id"])
+    url = f"{ASSESSMENTS}/{draft['id']}"
+    hand = ra.put(f"{url}/ratings", json={"ratings": [
+        {"code": "H01", "historical": 1, "probability": 1, "mitigation": "Typed by hand"},
+    ]})  # fmt: skip
+    assert hand.status_code == 200, hand.json
+
+    # Hazard 33's row taken out: it is emptied on the draft.
+    book = openpyxl.load_workbook(GRIYA)
+    rating = book["LRP(rating)"]
+    last = next(r for r in range(12, 90) if str(rating[f"C{r}"].value).strip() == "33")
+    rating[f"C{last}"] = None
+    buffer = io.BytesIO()
+    book.save(buffer)
+    data = buffer.getvalue()
+
+    preview = upload(ra, data, f"{url}/import/preview").json
+    assert preview["draft"] == {"id": draft["id"], "ref_no": draft["ref_no"]}
+    assert preview["can_import"] is True
+
+    replaced = upload(ra, data, f"{url}/import")
+    assert replaced.status_code == 200, replaced.json
+    body = replaced.json
+    rows = {row["code"]: row for row in body["ratings"]}
+    sample = {row["code"]: row for row in SAMPLE["ratings"]}
+    assert rows["H01"]["mitigation"] == sample["H01"]["mitigation"]
+    assert rows["H33"]["probability"] is None and rows["H33"]["mitigation"] is None
+    assert body["summary"]["rated"] == 32
+    assert (body["licom_user"], body["period_year"]) == (draft["licom_user"], 2025)
+    # The profile stays unless asked.
+    building = f"/api/ra/locations/{location['id']}"
+    assert ra.get(building).json["call_tree"] == []
+    form = {"file": (io.BytesIO(data), "Griya.xlsx"), "replace_profile": "true"}
+    with_profile = ra.post(f"{url}/import", data=form, content_type="multipart/form-data")
+    assert with_profile.status_code == 200 and len(ra.get(building).json["call_tree"]) == 39
+    event = db.session.scalars(
+        db.select(AuditEvent).filter_by(event="ra.draft_replaced_from_workbook")
+    ).all()[-1]
+    assert event.detail["parts"]["call_tree"] == 39 and event.detail["ratings"] == 32
+
+    # The Cabang workbook doesn't go into a head office RA.
+    template = ra.get("/api/ra/imports/template?kind=branch").data
+    wrong = upload(ra, template, f"{url}/import/preview")
+    assert wrong.status_code == 422
+    assert wrong.json["details"]["file"] == (
+        "This is the Cabang workbook. This RA takes the HO one."
+    )
+    # A workbook with an error is refused, and nothing changes.
+    book = openpyxl.load_workbook(io.BytesIO(data))
+    book["LRP (front)"]["F10"] = None
+    buffer = io.BytesIO()
+    book.save(buffer)
+    refused = upload(ra, buffer.getvalue(), f"{url}/import")
+    assert refused.json["details"]["file"].startswith(
+        "Fix the workbook and upload it again: [LRP (front) F10] Building name: required."
+    )
+    # Submitted: no longer a draft to replace.
+    db.session.get(RaAssessment, draft["id"]).status = "in_signoff"
+    db.session.commit()
+    assert upload(ra, data, f"{url}/import").status_code in (403, 409, 422)
+
+
 # --- round trips -----------------------------------------------------------------------------
 
 
@@ -460,7 +572,16 @@ def test_the_empty_cabang_template_reads_as_empty():
     workbook = read_workbook((TEMPLATES / TEMPLATE_FILES["branch"]).read_bytes())
     assert workbook.kind == "branch"
     assert (workbook.name, workbook.address, workbook.region, workbook.lic) == (None,) * 4
-    assert workbook.contacts == [] and workbook.warnings == []
+    assert workbook.contacts == []
+    # As SCCA's empty template: its required cells are errors until they are filled in.
+    assert [(note.level, note.cell, note.message) for note in workbook.warnings] == [
+        ("error", "F10", "Building name: required."),
+        ("error", "M10", "Address: required."),
+        ("error", "F11", "Region: required."),
+        ("error", "F12", "LIC name: required."),
+        ("error", "M12", "LICOM name: required."),
+        ("error", "M12", "LICOM phone: required."),
+    ]
     assert [signer.name for signer in workbook.signers] == [None, None, None]
     assert len(workbook.ratings) == 33
 
