@@ -169,4 +169,9 @@ def load_config() -> dict:
         ),
         "GDACS_TIMEOUT_SECONDS": int(os.getenv("GDACS_TIMEOUT_SECONDS", "60")),
         "GDACS_HISTORY_BATCH": int(os.getenv("GDACS_HISTORY_BATCH", "40")),
+        # Sentry error & performance monitoring. Leave empty to disable (default).
+        # Set traces_sample_rate < 1.0 in prod to reduce volume (e.g. 0.2 = 20 %).
+        "SENTRY_DSN": os.getenv("SENTRY_DSN", ""),
+        "SENTRY_TRACES_SAMPLE_RATE": float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "1.0")),
+        "SENTRY_PROFILES_SAMPLE_RATE": float(os.getenv("SENTRY_PROFILES_SAMPLE_RATE", "1.0")),
     }
