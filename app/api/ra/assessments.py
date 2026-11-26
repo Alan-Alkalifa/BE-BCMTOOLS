@@ -24,6 +24,7 @@ from ...services.ra import assessments, reminders, reports, scope, signoff
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE
 from .. import api_bp
 from .common import (
+    at,
     body,
     can_delete,
     detail,
@@ -31,10 +32,32 @@ from .common import (
     get_editable,
     kind_arg,
     manage_row,
+    page_rows,
+    ranked,
     require_kind,
     require_version,
+    sort_requested,
+    sorted_rows,
     summary,
 )
+
+# Manage's sortable columns, by the frontend's column ids.
+MANAGE_SORT = {
+    "ref_no": at("ref_no"),
+    "location": at("location", "name"),
+    "code": at("location", "code"),
+    "status": at("status"),
+    "reason": at("reason"),
+    "period_year": at("period_year"),
+    "renews": at("renewal_of", "ref_no"),
+    "my_role": at("my_role"),
+    "created_by": at("created_by"),
+    "progress": at("rated_count"),
+    "highest_residual_level": ranked(LEVELS, "highest_residual_level"),
+    "due_date": lambda row: row.get("due_date") or row.get("renewal_date"),
+    "next_step": at("next_step"),
+    "updated_at": at("updated_at"),
+}
 
 
 @api_bp.get("/ra/assessments")
@@ -44,7 +67,7 @@ def ra_list_assessments():
     status = request.args.get("status") or None
     awaiting_me = request.args.get("awaiting", "").lower() == "me"
     mine = request.args.get("mine", "").lower() in ("1", "true", "yes")
-    page = assessments.list_assessments(
+    filters = dict(
         status=status if status in STATUSES else None,
         awaiting_user=current_user() if awaiting_me else None,
         viewer=current_user(),
@@ -56,11 +79,19 @@ def ra_list_assessments():
         year=request.args.get("year", type=int),
         level=level if level in LEVELS else None,
         reason=request.args.get("reason") if request.args.get("reason") in REASONS else None,
+    )
+    serialise = manage_row if mine else summary
+    if sort_requested(MANAGE_SORT):
+        # Every column sorts, as SCCA's Manage: the derived ones (My role, Next step) too.
+        rows = db.session.scalars(assessments.assessments_query(**filters)).all()
+        return jsonify(page_rows(sorted_rows([serialise(a) for a in rows], MANAGE_SORT), 20))
+    page = assessments.list_assessments(
         page=request.args.get("page", 1, type=int),
         per_page=request.args.get("per_page", 20, type=int),
+        **filters,
     )
     return jsonify(
-        items=[manage_row(a) if mine else summary(a) for a in page.items],
+        items=[serialise(a) for a in page.items],
         page=page.page,
         per_page=page.per_page,
         total=page.total,

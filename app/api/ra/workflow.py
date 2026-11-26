@@ -18,15 +18,20 @@ from ...services.admin import audit
 from ...services.auth import users as user_service
 from ...services.ra import access, monitoring, renewals, scope, signoff
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE
-from ...services.ra.texts import role_title, step_codes
+from ...services.ra.texts import role_short, role_title, step_codes
 from .. import api_bp
 from .common import (
+    at,
     display_name,
     json_value,
     kind_arg,
+    page_rows,
     pick,
+    ranked,
     require_kind,
     signoff_event,
+    sort_requested,
+    sorted_rows,
     user_ref,
 )
 
@@ -49,7 +54,11 @@ def _parse_date(value: str | None) -> date | None:
         return None
 
 
-def _page(rows: list, serialise, default: int = PAGE_SIZE) -> dict:
+def _page(rows: list, serialise, default: int = PAGE_SIZE, keys: dict | None = None) -> dict:
+    """One page of `rows`. With `?sort=` naming a column of `keys`, every row is serialised and
+    sorted first (as SCCA's tables), else only the page is serialised, in the service order."""
+    if keys and sort_requested(keys):
+        return page_rows(sorted_rows([serialise(row) for row in rows], keys), default)
     page = max(request.args.get("page", 1, type=int), 1)
     per_page = min(max(request.args.get("per_page", default, type=int), 1), 100)
     start = (page - 1) * per_page
@@ -133,6 +142,9 @@ def _ref(assessment) -> dict | None:
         "current_step_title": role_title(
             assessment.formula_version, assessment.current_signoff_role
         ),
+        "current_step_short": role_short(
+            assessment.formula_version, assessment.current_signoff_role
+        ),
         # The user may open it (scope.can_view): a link, else plain text.
         "can_open": scope.can_view(assessment, current_user(), current_permissions()),
     }
@@ -163,6 +175,69 @@ def _location(row: monitoring.LocationRow) -> dict:
     }
 
 
+# Sortable columns, by the frontend's column ids (as SCCA's tables).
+WAIT_ORDER = ("ok", "reminder", "escalated")
+
+
+def _sub_directorate(row: dict):
+    location = row.get("location") or {}
+    return location.get("sub_directorate") or (
+        location.get("region") if location.get("kind") == "branch" else None
+    )
+
+
+def _group(row: dict):
+    location = row.get("location") or {}
+    return location.get("org_group") or location.get("area")
+
+
+LOCATION_SORT = {
+    "location": at("location", "name"),
+    "code": at("location", "code"),
+    "directorate": at("location", "directorate"),
+    "sub_directorate": _sub_directorate,
+    "group": _group,
+    "level": ranked(LEVELS, "approved", "highest_residual_level"),
+    "approved": at("approved", "ref_no"),
+    "approved_date": at("approved", "approved_at"),
+    "renewal_date": at("renewal_date"),
+    "days_left": at("days_left"),
+    "assessor": at("assessor"),
+    "licom": at("licom"),
+    "open": at("open", "status"),
+    "open_step": at("open", "current_step_short"),
+    "assessment_count": at("assessment_count"),
+}
+RENEWAL_SORT = {
+    **LOCATION_SORT,
+    "renewal": at("renewal_status"),
+    "renewal_ref": at("open", "ref_no"),
+    "renewal_step": at("open", "current_step_short"),
+}
+SIGNOFF_SORT = {
+    "assessment": at("location", "name"),
+    "ref_no": at("ref_no"),
+    "highest_residual_level": ranked(LEVELS, "highest_residual_level"),
+    "step": at("step_short"),
+    "signer": at("signer", "name"),
+    "submitted_at": at("submitted_at"),
+    "submitted_by": at("submitted_by"),
+    "level": ranked(WAIT_ORDER, "level"),
+    "waiting_since": at("waiting_since"),
+    "working_days_waiting": at("working_days_waiting"),
+    "working_days_in_signoff": at("working_days_in_signoff"),
+    "reminders_sent": at("reminders_sent"),
+    "escalated_at": at("escalated_at"),
+}
+HISTORY_SORT = {
+    "at": at("at"),
+    "assessment": at("assessment", "location", "name"),
+    "role": at("role_short"),
+    "action": at("action"),
+    "status_now": at("assessment", "status"),
+}
+
+
 def _signoff(row: monitoring.SignoffRow) -> dict:
     assessment = row.assessment
     return {
@@ -170,6 +245,7 @@ def _signoff(row: monitoring.SignoffRow) -> dict:
         "location": pick(assessment.location, ("id", "code", "kind", "name", "region")),
         "step": row.role,
         "step_title": role_title(assessment.formula_version, row.role),
+        "step_short": role_short(assessment.formula_version, row.role),
         "signer": user_ref(row.signer),
         "waiting_since": json_value(row.waiting_since),
         "working_days_waiting": row.working_days_waiting,
@@ -215,7 +291,9 @@ def ra_monitoring_renewals():
         }
 
     return jsonify(
-        counts=counts, contributor_levels=scope.contributor_levels(rules), **_page(rows, serialise)
+        counts=counts,
+        contributor_levels=scope.contributor_levels(rules),
+        **_page(rows, serialise, keys=RENEWAL_SORT),
     )
 
 
@@ -294,7 +372,7 @@ def ra_monitoring_location_ras():
 @api_bp.get("/ra/monitoring/register")
 @require_permission(*ANY_ACCESS)
 def ra_monitoring_register():
-    return jsonify(_page(monitoring.location_rows(_filters()), _location))
+    return jsonify(_page(monitoring.location_rows(_filters()), _location, keys=LOCATION_SORT))
 
 
 @api_bp.get("/ra/monitoring/bottlenecks")
@@ -311,7 +389,7 @@ def ra_monitoring_bottlenecks():
         date_to=filters.date_to,
         filters=filters,
     )
-    return jsonify(_page(rows, _signoff))
+    return jsonify(_page(rows, _signoff, keys=SIGNOFF_SORT))
 
 
 @api_bp.get("/ra/monitoring/bottlenecks/step-averages")
@@ -346,14 +424,20 @@ def ra_monitoring_regions():
 @api_bp.get("/ra/approvals/inbox")
 @require_permission(*ANY_ACCESS)
 def ra_approvals_inbox():
-    return jsonify(_page(monitoring.inbox(require_kind(kind_arg()), current_user()), _signoff))
+    rows = monitoring.inbox(require_kind(kind_arg()), current_user())
+    return jsonify(_page(rows, _signoff, keys=SIGNOFF_SORT))
 
 
 @api_bp.get("/ra/approvals/upcoming")
 @require_permission(*ANY_ACCESS)
 def ra_approvals_upcoming():
     return jsonify(
-        _page(monitoring.upcoming(require_kind(kind_arg()), current_user()), _signoff, default=10)
+        _page(
+            monitoring.upcoming(require_kind(kind_arg()), current_user()),
+            _signoff,
+            default=10,
+            keys=SIGNOFF_SORT,
+        )
     )
 
 
@@ -372,13 +456,14 @@ def ra_approvals_history():
         return {
             **signoff_event(event),
             "role_title": role_title(assessment.formula_version, event.role),
+            "role_short": role_short(assessment.formula_version, event.role),
             "assessment": {
                 **_ref(assessment),
                 "location": pick(assessment.location, ("id", "code", "kind", "name", "region")),
             },
         }
 
-    return jsonify(_page(events, serialise))
+    return jsonify(_page(events, serialise, keys=HISTORY_SORT))
 
 
 @api_bp.get("/ra/approvals/board")
@@ -391,7 +476,7 @@ def ra_approvals_board():
         q=request.args.get("q", "").strip() or None,
         role=role if role in step_codes(kind) else None,
     )
-    return jsonify(_page(rows, _signoff))
+    return jsonify(_page(rows, _signoff, keys=SIGNOFF_SORT))
 
 
 # --- Export ---------------------------------------------------------------------------------
