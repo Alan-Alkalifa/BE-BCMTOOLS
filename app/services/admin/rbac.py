@@ -538,14 +538,39 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     # (SHARED_MENU_GROUPS).
     ("tasks", "Task Management", "i-lucide-list-todo", "/tasks", None, 60, "scca.access"),
     ("admin", "Administration", "i-lucide-settings", None, None, 90, None),
-    (
-        "admin.bianca-config",
-        "BIA configuration",
-        "i-lucide-file-cog",
-        "/admin/bianca-config",
-        "admin",
-        55,
-        "bianca.config.view",
+    # A group: one submenu per tab of the page (the tab in the query), so the sections open from
+    # the sidebar and keep one draft between them. Like every menu, an administrator can reorder,
+    # move or hide them in Administration > Menus; the page's tabs follow the submenu order.
+    ("admin.bianca-config", "BIA configuration", "i-lucide-file-cog", None, "admin", 55, None),
+    *(
+        (
+            f"bianca_config.{tab}",
+            label,
+            icon,
+            f"/admin/bianca-config?tab={tab}",
+            "admin.bianca-config",
+            order,
+            permission,
+        )
+        for order, (tab, label, icon, permission) in enumerate(
+            (
+                ("versions", "Versions", "i-lucide-git-branch", "bianca.config.view"),
+                ("personnel", "Personnel levels", "i-lucide-users", "bianca.config.view"),
+                ("lists", "Lists", "i-lucide-list", "bianca.config.view"),
+                ("impact", "Impact and MTD", "i-lucide-calculator", "bianca.config.view"),
+                ("locations", "Office location types", "i-lucide-map-pin", "bianca.config.view"),
+                ("guides", "Guides and statements", "i-lucide-list-checks", "bianca.config.view"),
+                ("steps", "Approval template", "i-lucide-signature", "bianca.config.view"),
+                (
+                    "reminders",
+                    "Reminders and escalation",
+                    "i-lucide-bell-ring",
+                    "bianca.approval.manage",
+                ),
+                ("changes", "Changes", "i-lucide-git-compare", "bianca.config.view"),
+            ),
+            start=1,
+        )
     ),
     ("admin.users", "Users", "i-lucide-users", "/admin/users", "admin", 10, "admin.users.manage"),
     (

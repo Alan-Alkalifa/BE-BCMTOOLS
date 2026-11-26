@@ -58,7 +58,8 @@ def supplementary_payload(payload: dict) -> dict:
             {
                 "code": "low",
                 "label": "Low",
-                "description": "≥ IDR 200 Million – IDR 300 Million",
+                # The workbook (REFERENCE, Part 1 B77): "> IDR 200 Million – IDR 300 Million".
+                "description": "> IDR 200 Million – IDR 300 Million",
                 "min_idr": 200_000_000,
                 "max_idr": 300_000_000,
             },
@@ -73,23 +74,25 @@ def supplementary_payload(payload: dict) -> dict:
     )
     result.setdefault(
         "impact_matrix",
+        # The workbook's wording (REFERENCE, Part 1 B77: Potential Regulatory Impact Matrix and
+        # Potential Customer Service Impact Matrix).
         [
             {
                 "score": 3,
-                "regulatory": "Breach of laws and/or regulations, including requirements issued "
-                "by local Bank Regulators.",
-                "customer": "> 20% of the business unit's customer base affected by disaster.",
+                "regulatory": "Breach of laws and/or regulations (other than the below) including "
+                "requirements issued by the local Bank Regulators",
+                "customer": "> 20% of business unit's customer base affected by disaster",
             },
             {
                 "score": 2,
-                "regulatory": "Non-compliance with guidelines and/or requirements (best practices) "
-                "issued by the internal/local Bank Associations or local Bank Regulators.",
-                "customer": "< 20% of the business unit's customer base affected by disaster.",
+                "regulatory": "Non-compliance with guidelines and/ or requirements (i.e. best "
+                "practices) issued by the Internal/ local Bank Associations/ local Bank Regulators",
+                "customer": "< 20% of business unit's customer base affected by disaster",
             },
             {
                 "score": 1,
-                "regulatory": "No foreseeable breach and/or non-compliance issues.",
-                "customer": "No customer affected by the disaster.",
+                "regulatory": "No foreseeable breach and/or non-compliance issues",
+                "customer": "No customer affected by the disaster",
             },
         ],
     )

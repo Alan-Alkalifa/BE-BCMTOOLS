@@ -268,6 +268,23 @@ def test_menu_follows_permissions(app, client):
         "admin.audit",
         "admin.bianca-config",
     ]
+    # BIA configuration is a group: one submenu per tab of /admin/bianca-config.
+    config = next(child for child in tree[7]["children"] if child["code"] == "admin.bianca-config")
+    assert config["route"] is None
+    assert [(child["code"], child["route"]) for child in config["children"]] == [
+        (f"bianca_config.{tab}", f"/admin/bianca-config?tab={tab}")
+        for tab in (
+            "versions",
+            "personnel",
+            "lists",
+            "impact",
+            "locations",
+            "guides",
+            "steps",
+            "reminders",
+            "changes",
+        )
+    ]
     sign_in(client, ALAN, roles=["bcm_admin"])
     tree = client.get("/api/me/menu").json["items"]
     admin = next(item for item in tree if item["code"] == "admin")
