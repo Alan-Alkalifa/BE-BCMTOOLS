@@ -13,7 +13,7 @@ Group's assigned user are told by email to start a new BIA.
 
 OWNED BY THE BIA MODULE. Master data only finds the BIAs (`affected()`, read only) and calls the
 hook; marking them Invalid is left to the BIA module, in `structure_changed()` below.
-See docs/superpowers/specs/2026-11-24-organization-bia-invalid-handoff.md.
+See docs/dev-plan/03-implementasi.md (section 3, Organization structure).
 """
 
 from __future__ import annotations
