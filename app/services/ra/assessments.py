@@ -25,7 +25,7 @@ from ...models.ra import (
 )
 from ...schemas.ra import AssessmentCreate, AssessmentUpdate, NewBuildingAssessmentCreate, RatingIn
 from ...schemas.ra.types import phone_problem
-from ..common import add_years, blank, next_ref_no, reject_duplicates
+from ..common import add_months, blank, next_ref_no, reject_duplicates
 from ..scca.workdays import local_today
 from . import activity, approvals, locations, signers, signoff, texts
 from .access import is_manager, signer_problem
@@ -44,7 +44,11 @@ HEADER_FIELDS = {"period_year", "assessment_date", "due_date", "lic_phone", "lic
 # The location incident team: LIC and LICOM (for branches the BOSM and the NRSOH), each a BCM
 # Tools user (name copied from the directory) with a mobile number.
 TEAM_MEMBERS = ("lic", "licom")
-LIC_IS_ASSESSOR = "The LIC is the assessor: the person who makes the RA."
+
+
+def _lic_assessor_problem(assessment: RaAssessment) -> str:
+    lic = texts.team_name(assessment.formula_version.kind, "lic")
+    return f"The {lic} is the assessor: the person who makes the RA."
 
 
 @dataclass(frozen=True)
@@ -237,7 +241,7 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
     before = {field: getattr(assessment, field) for field in plain}
     signers_before = _signers(assessment)
     if "lic_user_id" in fields and data.lic_user_id != assessment.created_by_id:
-        raise ValidationFailed({"lic_user_id": LIC_IS_ASSESSOR})
+        raise ValidationFailed({"lic_user_id": _lic_assessor_problem(assessment)})
     with db.session.no_autoflush:
         _apply_header(assessment, data, fields - {"signoffs"})
         _apply_team(assessment, data, fields)
@@ -394,7 +398,7 @@ def _lic_is_assessor(assessment: RaAssessment, data, fields: set[str], user: Use
     """The person who makes the RA is always its LIC, looked up from the user directory: name,
     and their mobile number unless one is sent (or copied from their own earlier RA)."""
     if "lic_user_id" in fields and (user is None or data.lic_user_id != user.id):
-        raise ValidationFailed({"lic_user_id": LIC_IS_ASSESSOR})
+        raise ValidationFailed({"lic_user_id": _lic_assessor_problem(assessment)})
     if user is None:
         return
     problem = signer_problem(user, assessment.formula_version.kind)
@@ -503,26 +507,44 @@ def _check_period(assessment: RaAssessment, location_id: int) -> None:
 
 
 def _apply_due_date(assessment: RaAssessment) -> None:
-    """The renewal date, like SCCA's: one year after the assessment date, except for a
-    Structural change (SCCA's System change), whose date is chosen: required, not before the
-    assessment date and not later than a year after it."""
+    """The renewal date follows the assessment's configuration version, except for a Structural
+    change (SCCA's System change), whose date is chosen within that renewal period."""
     start: date | None = assessment.assessment_date
     if start is None:
         raise ValidationFailed({"assessment_date": "Required."})
-    standard = add_years(start, 1)
+    months = assessment.formula_version.renewal_months or 12
+    standard = add_months(start, months)
     if assessment.reason != CUSTOM_DUE_REASON:
         assessment.due_date = standard
         return
     if assessment.due_date is None:
         raise ValidationFailed(
-            {"due_date": "Required for a structural change. It can be sooner than one year."}
+            {
+                "due_date": (
+                    "Required for a structural change. It can be sooner than "
+                    f"{_renewal_period(months)}."
+                )
+            }
         )
     if assessment.due_date < start:
         raise ValidationFailed({"due_date": "Cannot be before the assessment date."})
     if assessment.due_date > standard:
         raise ValidationFailed(
-            {"due_date": "Cannot be later than one year after the assessment date."}
+            {
+                "due_date": (
+                    f"Cannot be later than {_renewal_period(months)} after the assessment date."
+                )
+            }
         )
+
+
+def _renewal_period(months: int) -> str:
+    if months % 12 == 0:
+        years = months // 12
+        if years == 1:
+            return "one year"
+        return f"{years} years"
+    return f"{months} month" + ("s" if months != 1 else "")
 
 
 def _copy_source(source_id: int | None, location: RaLocation) -> RaAssessment | None:

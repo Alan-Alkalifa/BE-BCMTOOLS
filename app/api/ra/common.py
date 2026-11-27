@@ -23,7 +23,7 @@ from ...models.ra import (
 from ...services.ra import access, assessments, locations, monitoring, scope, signoff
 from ...services.ra.calculator import HazardResult, Issue
 from ...services.ra.formula import active_version, load_config
-from ...services.ra.texts import role_short, role_title
+from ...services.ra.texts import role_short, role_title, team_name
 from ...services.scca.workdays import local_today
 
 LOCATION_FIELDS = (
@@ -151,11 +151,17 @@ def require_version(kind: str) -> RaFormulaVersion:
     return version
 
 
-NOT_YOURS = (
-    "This RA opens for its assessor, its LICOM, its signers and BCM. Ask one of them, or BCM, if"
-    " you need it."
-)
-NOT_EDITOR = "Only the assessor and the LICOM of this RA can change it."
+def not_yours(assessment: RaAssessment) -> str:
+    licom = team_name(assessment.formula_version.kind, "licom")
+    return (
+        f"This RA opens for its assessor, its {licom}, its signers and BCM. "
+        "Ask one of them, or BCM, if you need it."
+    )
+
+
+def not_editor(assessment: RaAssessment) -> str:
+    licom = team_name(assessment.formula_version.kind, "licom")
+    return f"Only the assessor and the {licom} of this RA can change it."
 
 
 def get_assessment(assessment_id: int, level: str | tuple[str, ...] = "access") -> RaAssessment:
@@ -164,7 +170,7 @@ def get_assessment(assessment_id: int, level: str | tuple[str, ...] = "access") 
     assessment = db.get_or_404(RaAssessment, assessment_id)
     _require_any(assessment.formula_version.kind, level)
     if not scope.can_view(assessment, current_user(), current_permissions()):
-        raise Forbidden(NOT_YOURS)
+        raise Forbidden(not_yours(assessment))
     return assessment
 
 
@@ -172,7 +178,7 @@ def get_editable(assessment_id: int) -> RaAssessment:
     """The assessment, if the user has edit rights on its side and is its assessor or LICOM."""
     assessment = get_assessment(assessment_id, "edit")
     if not scope.is_editor(assessment, current_user()):
-        raise Forbidden(NOT_EDITOR)
+        raise Forbidden(not_editor(assessment))
     return assessment
 
 

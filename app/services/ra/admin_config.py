@@ -64,6 +64,13 @@ SIGNER_MODE_NAMES = {
     "licom": "The LICOM",
 }
 
+def _signer_mode_name(version: RaFormulaVersion, mode: str) -> str:
+    if mode == "lic":
+        return f"The {texts.team_name(version.kind, 'lic')}"
+    if mode == "licom":
+        return f"The {texts.team_name(version.kind, 'licom')}"
+    return SIGNER_MODE_NAMES[mode]
+
 
 def _now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
@@ -112,6 +119,7 @@ def meta(version: RaFormulaVersion, used_by: int | None = None) -> dict:
         "code": version.code,
         "kind": version.kind,
         "name": version.name,
+        "renewal_months": version.renewal_months,
         "status": version.status,
         "notes": version.notes,
         "based_on": version.based_on.code if version.based_on else None,
@@ -233,6 +241,7 @@ def copy_version(source: RaFormulaVersion, code: str, name: str) -> RaFormulaVer
         status="draft",
         is_active=False,
         based_on=source,
+        renewal_months=source.renewal_months,
         signoff_steps=[dict(row) for row in source.signoff_steps] if source.signoff_steps else None,
         **{field: getattr(source, field) for field in texts.TEXT_FIELDS},
     )
@@ -284,7 +293,7 @@ def update_meta(version: RaFormulaVersion, data: VersionUpdate, actor: User | No
     changes = {}
     for field in data.model_fields_set:
         value = getattr(data, field)
-        if field == "name" and value is None:
+        if field in {"name", "renewal_months"} and value is None:
             continue
         if getattr(version, field) != value:
             changes[field] = {"from": getattr(version, field), "to": value}
@@ -529,7 +538,10 @@ def problems(version: RaFormulaVersion) -> list[str]:
 
 def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None]:
     """Every editable value as (part, item, field) -> value."""
-    values: dict[tuple[str, str, str], str | None] = {("Version", "", "Name"): version.name}
+    values: dict[tuple[str, str, str], str | None] = {
+        ("Version", "", "Name"): version.name,
+        ("Version", "", "Renewal months"): str(version.renewal_months),
+    }
     for field, value in texts.texts(version).items():
         values[("Statements and notes", field, "Text")] = value
     for index, row in enumerate(texts.steps(version), start=1):
@@ -538,7 +550,7 @@ def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None
         values[("Sign-off steps", item, "Title")] = row.label
         values[("Sign-off steps", item, "Short name")] = row.title
         values[("Sign-off steps", item, "Required")] = "Yes" if row.mandatory else "No"
-        values[("Sign-off steps", item, "Signer")] = SIGNER_MODE_NAMES[row.signer_mode]
+        values[("Sign-off steps", item, "Signer")] = _signer_mode_name(version, row.signer_mode)
         values[("Sign-off steps", item, "Who may sign")] = ", ".join(row.signer_roles) or None
         values[("Sign-off steps", item, "Report box")] = (
             str(row.report_box) if row.report_box else None

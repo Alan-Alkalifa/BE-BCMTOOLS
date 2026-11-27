@@ -262,9 +262,15 @@ def _front(data: ReportData) -> list:
         rows.append([_p("Nama Region Cabang", LABEL), _p(data.region, VALUE), "", ""])
     rows.append(
         [
-            _p("Location Incident Coordinator (LIC)", LABEL),
+            _p(
+                "BOSM" if branch else "Location Incident Coordinator (LIC)",
+                LABEL,
+            ),
             _p(_person(data.lic_name, data.lic_phone), VALUE),
-            _p("Location Incident Commander (LICOM)/ Alt.", LABEL),
+            _p(
+                "NRSOH / Alt." if branch else "Location Incident Commander (LICOM)/ Alt.",
+                LABEL,
+            ),
             _p(_person(data.licom_name, data.licom_phone), VALUE),
         ]
     )
@@ -843,7 +849,16 @@ def _continuity(data: ReportData) -> list:
         )
     story.append(_table(head, rows, [40, 150, 170, 190, 110]))
     story.append(Spacer(0, 2))
-    story.append(_p(" · ".join(CALL_TREE_LABELS.values()), TINY))
+    if data.kind == "branch":
+        labels = (
+            "Level 1 (NRSOH contact to BOSM, Head of Div or BCM Fasilitator)",
+            "Level 2 (BOSM, Head of Div dan BCM Fasilitator contact to ERT, DAT, Core, "
+            "Head of dept, CMC, impacted IMT)",
+            "Level 3 (Pic lvl 2 menghubungi PIC lvl 3)",
+        )
+    else:
+        labels = CALL_TREE_LABELS.values()
+    story.append(_p(" · ".join(labels), TINY))
     return story
 
 

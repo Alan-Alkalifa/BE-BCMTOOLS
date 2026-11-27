@@ -99,6 +99,16 @@ TEXT_FIELDS = (
     "building_pending_note_en",
 )
 
+TEAM_NAMES = {
+    "head_office": {"lic": "LIC", "licom": "LICOM"},
+    "branch": {"lic": "BOSM", "licom": "NRSOH"},
+}
+
+
+def team_name(kind: str, member: str) -> str:
+    """The location team role name shown for an RA kind."""
+    return TEAM_NAMES.get(kind, TEAM_NAMES["head_office"])[member]
+
 
 def text(version: RaFormulaVersion, field: str) -> str | None:
     """The version's text, or its default when it was left empty."""

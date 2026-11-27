@@ -40,6 +40,7 @@ class VersionUpdate(Schema):
 
     name: Label | None = None
     notes: Long | None = None
+    renewal_months: int | None = Field(default=None, ge=1, le=120)
 
 
 class HazardIn(Schema):

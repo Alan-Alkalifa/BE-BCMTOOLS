@@ -78,7 +78,7 @@ def roles_of(assessment: RaAssessment) -> tuple[str, ...]:
     return tuple(step.code for step in steps_of(assessment))
 
 
-TEAM_NAMES = {"lic": "LIC", "licom": "LICOM"}
+TEAM_NAMES = {"lic": "lic", "licom": "licom"}
 
 
 def ensure_draft(assessment: RaAssessment) -> None:
@@ -152,7 +152,7 @@ def assign(assessment: RaAssessment, items) -> None:
         if step is None:
             errors[f"signoffs.{item.role}"] = "Not a sign-off step of this assessment."
         elif step.signer_mode in TEAM_NAMES:
-            member = TEAM_NAMES[step.signer_mode]
+            member = texts.team_name(kind, TEAM_NAMES[step.signer_mode])
             errors[f"signoffs.{item.role}"] = f"Signed by the {member}: change the {member}."
         elif step.signer_mode == "fixed":
             errors[f"signoffs.{item.role}"] = (

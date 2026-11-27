@@ -1,5 +1,6 @@
 """Helpers shared by the assessment modules (RA now; SCCA can move to these later)."""
 
+import calendar
 from collections import Counter
 from datetime import date
 
@@ -18,6 +19,14 @@ def add_years(value: date, years: int) -> date:
         return value.replace(year=value.year + years)
     except ValueError:  # 29 February
         return value.replace(year=value.year + years, day=28)
+
+
+def add_months(value: date, months: int) -> date:
+    month = value.month - 1 + months
+    year, month = value.year + month // 12, month % 12 + 1
+    return value.replace(
+        year=year, month=month, day=min(value.day, calendar.monthrange(year, month)[1])
+    )
 
 
 def next_ref_no(column, prefix: str) -> str:

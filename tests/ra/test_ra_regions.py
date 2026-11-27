@@ -56,6 +56,8 @@ def test_the_data_region_sheet_is_imported(app, tmp_path):
         ("Network - Jakarta Region", "Jakarta Head", "TANGERANG SELATAN"),
     ]
     assert tree[0]["areas"] == [
+        {"area": regions.GROUP_HEAD, "level": "D-1", "head": "Region Head",
+         "office": "KC - Bandung - Asia Afrika - BAA", "city": "BANDUNG"},
         {"area": JABAR_I, "level": "D-2", "head": "Area Head",
          "office": "KC - Bandung - Asia Afrika - BAA", "city": "BANDUNG"},
     ]  # fmt: skip
@@ -89,6 +91,10 @@ def test_a_branch_takes_its_region_and_area_from_the_directory(ra):  # noqa: F81
     regions.replace(regions.sample_rows())
     items = ra.get("/api/ra/regions").json["items"]
     assert JABAR in [item["region"] for item in items]
+    jabar = next(item for item in items if item["region"] == JABAR)
+    assert "city" not in jabar
+    assert "head" not in jabar
+    assert "Group Head" in [area["area"] for area in jabar["areas"]]
     body = {**BRANCH, "name": "KC Bandung Dago"}
     assert ra.post(LOCATIONS, json=body).json["details"] == {
         "region": "Choose a region from the list."

@@ -31,6 +31,7 @@ from ...models.ra import SCOPED_REASONS
 from ..scca.scope import STATUS_LABELS, renewal_status
 from ..scca.workdays import local_today
 from . import access
+from .texts import team_name
 
 __all__ = ["STATUS_LABELS", "SCOPED_REASONS"]
 
@@ -243,11 +244,12 @@ def contributor_problem(
     user: User | None, kind: str, levels: list[str] | None = None
 ) -> str | None:
     """Why `user` can't be a generated annual review's LICOM, or None."""
+    licom = team_name(kind, "licom")
     if user is None:
-        return "Pick the LICOM."
+        return f"Pick the {licom}."
     levels = levels or contributor_levels()
     if user.org_level not in levels:
-        return f"The LICOM must be a {' or '.join(levels)} user."
+        return f"The {licom} must be a {' or '.join(levels)} user."
     return access.signer_problem(user, kind)
 
 
