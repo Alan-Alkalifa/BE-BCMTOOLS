@@ -186,6 +186,34 @@ def test_bottlenecks_inbox_upcoming_and_board(ra, portfolio):
     assert ra.get(f"{APPROVALS}/board?step=reviewed_by").json["total"] == 0
 
 
+def test_board_filters_bulk_reminder_and_exports(ra, portfolio):
+    pending = portfolio["pending"]
+    sign_in(ra, RINA, roles=("bcm_admin",))
+    assert ra.get(f"{APPROVALS}/board?wait=ok").json["total"] == 1
+    assert ra.get(f"{APPROVALS}/board?wait=escalated").json["total"] == 0
+    assert ra.get(f"{APPROVALS}/board?level=none").json["total"] in (0, 1)
+    assert ra.get(f"{APPROVALS}/board?approver_id=999999").json["total"] == 0
+
+    # Excel of the board with its filters in words, and the other two tabs.
+    board = ra.get(f"{APPROVALS}/board.xlsx?step=prepared_by")
+    assert board.status_code == 200
+    sheet = openpyxl.load_workbook(io.BytesIO(board.data)).active
+    assert sheet["A2"].value.startswith("Filters: Step ")
+    assert sheet.cell(6, 1).value == pending["ref_no"]
+    assert ra.get(f"{APPROVALS}/inbox.xlsx").status_code == 200
+    assert ra.get(f"{APPROVALS}/history.xlsx").status_code == 200
+    assert ra.get(f"{APPROVALS}/other.xlsx").status_code == 404
+    assert ra.get(f"{ASSESSMENTS}/export.xlsx").status_code == 200
+
+    # Bulk reminder: sent once, then skipped (already reminded today); a stranger id is skipped.
+    ids = [pending["id"], 999999]
+    first = ra.post(f"{APPROVALS}/nudge", json={"assessment_ids": ids}).json
+    assert [row["id"] for row in first["sent"] + first["failed"]] == [pending["id"]]
+    again = ra.post(f"{APPROVALS}/nudge", json={"assessment_ids": ids}).json
+    assert {row["id"] for row in again["skipped"]} == set(ids) or first["failed"]
+    assert ra.post(f"{APPROVALS}/nudge", json={"assessment_ids": []}).status_code == 422
+
+
 def test_history(ra, portfolio):
     history = ra.get(f"{APPROVALS}/history").json["items"]
     # Alan submitted both and approved the first step of the approved one.

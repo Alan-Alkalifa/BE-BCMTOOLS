@@ -20,8 +20,10 @@ from ...schemas.ra import (
     RatingsIn,
     ReturnIn,
 )
-from ...services.ra import assessments, reminders, reports, scope, signoff
+from ...services.admin import audit
+from ...services.ra import assessments, monitoring, reminders, reports, scope, signoff
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE
+from ...services.scca.workdays import local_today
 from .. import api_bp
 from .common import (
     at,
@@ -60,19 +62,17 @@ MANAGE_SORT = {
 }
 
 
-@api_bp.get("/ra/assessments")
-@require_permission(*ANY_ACCESS)
-def ra_list_assessments():
+def _list_filters() -> dict:
+    """Manage's filters (the list and its Excel export)."""
     level = request.args.get("level") or None
     status = request.args.get("status") or None
     awaiting_me = request.args.get("awaiting", "").lower() == "me"
-    mine = request.args.get("mine", "").lower() in ("1", "true", "yes")
-    filters = dict(
+    return dict(
         status=status if status in STATUSES else None,
         awaiting_user=current_user() if awaiting_me else None,
         viewer=current_user(),
         permissions=current_permissions(),
-        mine=mine,
+        mine=request.args.get("mine", "").lower() in ("1", "true", "yes"),
         kind=require_kind(kind_arg()),
         q=request.args.get("q", "").strip() or None,
         location_id=request.args.get("location_id", type=int),
@@ -80,6 +80,13 @@ def ra_list_assessments():
         level=level if level in LEVELS else None,
         reason=request.args.get("reason") if request.args.get("reason") in REASONS else None,
     )
+
+
+@api_bp.get("/ra/assessments")
+@require_permission(*ANY_ACCESS)
+def ra_list_assessments():
+    filters = _list_filters()
+    mine = filters["mine"]
     serialise = manage_row if mine else summary
     if sort_requested(MANAGE_SORT):
         # Every column sorts, as SCCA's Manage: the derived ones (My role, Next step) too.
@@ -96,6 +103,47 @@ def ra_list_assessments():
         per_page=page.per_page,
         total=page.total,
         pages=page.pages,
+    )
+
+
+@api_bp.get("/ra/assessments/export.xlsx")
+@require_permission(*ANY_ACCESS)
+def ra_export_assessments():
+    """Manage as Excel (every row of the filters, in the table's order), as SCCA's."""
+    filters = _list_filters()
+    rows = db.session.scalars(assessments.assessments_query(**filters)).all()
+    serialised = [{**manage_row(a), "a": a} for a in rows]
+    if sort_requested(MANAGE_SORT):
+        serialised = sorted_rows(serialised, MANAGE_SORT)
+    kind = filters["kind"]
+    described = [
+        f"{label} {value}"
+        for label, value in (
+            ("Status", filters["status"]),
+            ("Level", filters["level"]),
+            ("Reason", REASONS.get(filters["reason"]) if filters["reason"] else None),
+            ("Year", filters["year"]),
+            ("Search", filters["q"]),
+        )
+        if value
+    ]
+    content, count = monitoring.write_workbook(
+        kind,
+        "Manage",
+        "; ".join(described) or "No filters",
+        monitoring.manage_columns(kind),
+        serialised,
+    )
+    audit.record(
+        "ra.monitoring_exported", current_user(), detail={"view": "manage", "rows": count}
+    )
+    db.session.commit()
+    return send_file(
+        BytesIO(content),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"{monitoring.MODULE_TITLES.get(kind, 'RA').replace(' ', '-')}-manage-{local_today():%Y%m%d}.xlsx",
+        max_age=0,
     )
 
 

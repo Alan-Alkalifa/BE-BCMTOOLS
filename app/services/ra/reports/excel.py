@@ -18,8 +18,9 @@ from functools import cache
 from pathlib import Path
 
 from ....models import RaAssessment, RaFormulaVersion
-from ....models.ra import LEVELS
+from ....models.ra import LEVELS, REASONS
 from ...reports.xlsx_editor import Copy, Formula, Row, SheetEditor, XlsxPackage
+from ...reports.xlsx_styled import Cell, StyledSheet, estimate_height
 from ...reports.xlsx_template import XlsxTemplate
 from .context import (
     CALL_TREE_LABELS,
@@ -166,7 +167,150 @@ def render_excel(data: ReportData) -> bytes:
         author="BCM Tools",
         when=data.generated_at,
     )
-    return XlsxTemplate(package.to_bytes()).fill({})
+    return XlsxTemplate(package.to_bytes()).fill({}, styled_sheets=[details_sheet(data)])
+
+
+DETAILS = "Data BCM Tools"
+DETAILS_TITLE = "RA data (BCM Tools)"
+DETAILS_WIDTHS = [36.0, 46.0, 64.0]
+REASON_LIST = list(REASONS.values())
+
+
+def _details_rows(data: ReportData) -> list[tuple[str, object, str, str]]:
+    """(label, value, style, how BCM Tools uses it): what Manage holds that the workbook has no
+    cell for. Column A is the label and column B the value, which an upload reads back."""
+    noun = "Branch" if data.kind == "branch" else "Building"
+    highest = next((l for l in reversed(LEVELS) if data.counts.get("residual", {}).get(l)), "")
+    return [
+        ("RA ref. no.", data.ref_no if not data.template else "", "set_by", "Given by BCM Tools. Leave as it is."),
+        (
+            "Configuration version",
+            data.formula_code,
+            "set_by",
+            "The version of the form. An upload warns when it differs. Do not change.",
+        ),
+        ("Status", "" if data.template else data.status_label, "set_by", "At the time of download."),
+        (
+            f"{noun} ID",
+            data.location_code or "",
+            "fill_in",
+            "Finds the registered building. Given by BCM Tools, leave blank for a new one.",
+        ),
+        (
+            f"{noun} name",
+            data.location_name,
+            "set_by",
+            "Read from LRP (front) on upload.",
+        ),
+        (
+            "Reason for assessment",
+            data.reason or "",
+            "fill_in",
+            "One of: " + ", ".join(REASON_LIST) + ".",
+        ),
+        ("Period", "" if data.template else data.period_year, "set_by", "The year of the assessment date."),
+        (
+            "Assessment date",
+            day_text(data.assessment_date),
+            "fill_in",
+            "dd-Mmm-yyyy. The sign-off box dates are used when empty.",
+        ),
+        (
+            "Renewal (due) date",
+            day_text(data.due_date),
+            "fill_in",
+            "Optional, dd-Mmm-yyyy. BCM Tools checks it against the renewal rules.",
+        ),
+        ("LIC (assessor)", data.lic_name or "", "set_by", "Read from LRP (front)."),
+        ("LICOM", data.licom_name or "", "set_by", "Read from LRP (front)."),
+        ("Highest residual", highest, "set_by", "Worked out on LRP(rating). Not read on upload."),
+        (
+            "Rated hazards",
+            "" if data.template else f"{data.rated} of {data.total}",
+            "set_by",
+            "Not read on upload.",
+        ),
+    ]
+
+
+def details_sheet(data: ReportData) -> StyledSheet:
+    """The Data BCM Tools sheet, first in the workbook and the one that opens (as SCCA's details
+    sheet): the data the official workbook has no cell for, and the sign-off steps with their
+    approvals (BCM Tools' steps, also those without a box on the form)."""
+    a, b, c = DETAILS_WIDTHS
+    rows: list[list[Cell | None]] = []
+    merges: list[str] = []
+    heights: dict[int, float] = {}
+
+    def add(*cells: Cell | None, merge: str | None = None, height: float | None = None) -> int:
+        rows.append(list(cells))
+        number = len(rows)
+        if merge:
+            first, last = merge.split(":")
+            merges.append(f"{first}{number}:{last}{number}")
+        if height:
+            heights[number] = height
+        return number
+
+    def band(text: str) -> None:
+        add(Cell(text, "band"), Cell(None, "band"), Cell(None, "band"), merge="A:C", height=24)
+
+    add(Cell(DETAILS_TITLE, "title"), Cell(None, "title"), Cell(None, "title"), merge="A:C", height=34)
+    add(
+        Cell("Values the workbook has no cell for. Review notes are not included.", "subtitle"),
+        Cell(None, "subtitle"),
+        Cell(None, "subtitle"),
+        merge="A:C",
+        height=22,
+    )
+    add(
+        Cell("Yellow: fill in or check", "legend_fill_in"),
+        Cell("Grey: set by BCM Tools", "legend_set_by"),
+        height=22,
+    )
+    add()
+    band("Assessment")
+    add(Cell("Field", "head"), Cell("Value", "head"), Cell("How BCM Tools uses it", "head"), height=22)
+    for label, value, style, use in _details_rows(data):
+        add(
+            Cell(label, "label"),
+            Cell(value, style),
+            Cell(use, "note"),
+            height=max(
+                estimate_height(label, a * 0.85),
+                estimate_height(value, b),
+                estimate_height(use, c, 10),
+            ),
+        )
+    lists = [
+        (f"B{index + 1}", REASON_LIST)
+        for index, row in enumerate(rows)
+        if row and row[0] and row[0].value == "Reason for assessment"
+    ]
+    add()
+    band("Sign-off steps")
+    add(Cell("Step", "head"), Cell("Signed by", "head"), Cell(None, "head"), merge="B:C", height=22)
+    for signoff in data.signoffs:
+        who = " · ".join(part for part in (signoff.name, signoff.designation) if part)
+        if signoff.skipped:
+            who = "Not required"
+        text = f"{who or 'Not assigned'}  {signoff.stamp}".strip()
+        add(
+            Cell(signoff.role_title, "label"),
+            Cell(text, "text"),
+            Cell(None, "text"),
+            merge="B:C",
+            height=max(estimate_height(signoff.role_title, a), estimate_height(text, b + c)),
+        )
+    return StyledSheet(
+        name=DETAILS,
+        rows=rows,
+        widths=DETAILS_WIDTHS,
+        before=FRONT,
+        merges=merges,
+        heights=heights,
+        lists=lists,
+    )
 
 
 DIAGRAM_SHEETS = {

@@ -33,7 +33,7 @@ from pydantic import ValidationError
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaAssessment, RaDivision, RaLocation, User
-from ...models.ra import KIND_INPUTS, LEVELS, RATING_TEXT_FIELDS
+from ...models.ra import KIND_INPUTS, LEVELS, RATING_TEXT_FIELDS, REASONS
 from ...schemas.ra import (
     AssessmentCreate,
     CallTreeEntryIn,
@@ -55,6 +55,7 @@ from .reports.excel import CONTACT_SLOTS, LAYOUTS
 
 MAX_BYTES = 10 * 1024 * 1024
 FRONT, RATING = "LRP (front)", "LRP(rating)"
+DETAILS = "Data BCM Tools"
 OCCUPANTS, STRATEGY = "LCP-Profil Pengguna Gedung", "Strategi Keberlanjutan Bisnis"
 TEAM, CALL_TREE = "LCP-Recovery Team Structure", "LCP-Call Tree"
 TEMPLATES = {
@@ -129,6 +130,11 @@ class Workbook:
     ratings: dict[int, dict] = field(default_factory=dict)
     risk_summary: str | None = None
     warnings: list[Warning] = field(default_factory=list)
+    # From the Data BCM Tools sheet of a BCM Tools workbook, when filled in.
+    reason: str | None = None
+    building_code: str | None = None
+    due_date: date | None = None
+    details_date: date | None = None
 
     @property
     def has_lcp(self) -> bool:
@@ -146,6 +152,8 @@ class Workbook:
 
     @property
     def assessment_date(self) -> date | None:
+        if self.details_date:
+            return self.details_date
         dates = [signer.signed_on for signer in self.signers if signer.signed_on]
         return min(dates) if dates else None
 
@@ -212,7 +220,11 @@ def _date(text: str | None) -> date | None:
             return datetime.strptime(text.strip(), pattern).date()
         except ValueError:
             continue
-    return None
+    # A cell Excel turned into a date reads as "2026-11-27 00:00:00".
+    try:
+        return datetime.strptime(text.strip()[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
 
 
 def _rating(text: str | None):
@@ -281,6 +293,8 @@ def read_workbook(data: bytes) -> Workbook:
     layout = LAYOUTS[result.kind]
     _read_front(_Sheet(book[FRONT]), result, layout)
     _read_ratings(_Sheet(book[RATING]), result, layout)
+    if DETAILS in book.sheetnames:
+        _read_details(_Sheet(book[DETAILS]), result)
     if result.has_lcp:
         if OCCUPANTS in book.sheetnames:
             _read_occupants(book, result)
@@ -289,6 +303,42 @@ def read_workbook(data: bytes) -> Workbook:
         if CALL_TREE in book.sheetnames:
             _read_call_tree(_Sheet(book[CALL_TREE]), result)
     return result
+
+
+def _read_details(sheet: _Sheet, result: Workbook) -> None:
+    """The Data BCM Tools sheet: label (column A) -> value (column B), as BCM Tools exports it.
+    Reason, assessment date, renewal date and the building ID are read; the rest is worked out
+    again."""
+    values = {}
+    for number in range(1, sheet.max_row + 1):
+        label = sheet(f"A{number}")
+        if label and label.lower() not in values:
+            values[label.lower()] = (number, sheet(f"B{number}"))
+
+    def get(*labels: str):
+        for label in labels:
+            if label.lower() in values:
+                return values[label.lower()]
+        return None, None
+
+    row, reason = get("Reason for assessment")
+    if _value(reason):
+        match = next((key for key, label in REASONS.items() if label.lower() == reason.lower()), None)
+        if match:
+            result.reason = match
+        else:
+            result.warn(DETAILS, f"B{row}", f'Reason "{_short(reason)}" is not one of the reasons: choose it in the form.')
+    for key, labels in (("details_date", ("Assessment date",)), ("due_date", ("Renewal (due) date",))):
+        row, text = get(*labels)
+        if not _value(text):
+            continue
+        parsed = _date(text)
+        if parsed is None:
+            result.warn(DETAILS, f"B{row}", f'{labels[0]}: "{_short(text)}" is not a date. Use e.g. 16-Sep-2026.')
+        else:
+            setattr(result, key, parsed)
+    _, code = get("Building ID", "Branch ID")
+    result.building_code = _value(code)
 
 
 def _read_front(sheet: _Sheet, result: Workbook, layout: dict) -> None:
@@ -968,6 +1018,10 @@ def preview(
         ],
         "assessment_date": result.assessment_date.isoformat() if result.assessment_date else None,
         "period_year": year,
+        # From the Data BCM Tools sheet (null on the official workbook).
+        "reason": result.reason,
+        "due_date": result.due_date.isoformat() if result.due_date else None,
+        "building_code": result.building_code,
         "contacts": result.contacts,
         "occupants": [_public(unit) for unit in result.occupants],
         "recovery_team": result.recovery_team,
