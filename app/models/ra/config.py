@@ -37,6 +37,7 @@ class RaFormulaVersion(db.Model):
         String(16), default="head_office", server_default="head_office"
     )
     name: Mapped[str] = mapped_column(String(255))
+    renewal_months: Mapped[int] = mapped_column(SmallInteger, default=12, server_default="12")
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(
         String(10), default="draft", server_default="draft", index=True

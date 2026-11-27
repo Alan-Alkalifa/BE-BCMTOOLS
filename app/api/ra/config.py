@@ -34,6 +34,7 @@ def formula_payload(version) -> dict:
         "code": version.code,
         "kind": version.kind,
         "name": version.name,
+        "renewal_months": version.renewal_months,
         "status": version.status,
         "levels": list(LEVELS),
         "inputs": list(KIND_INPUTS[version.kind]),

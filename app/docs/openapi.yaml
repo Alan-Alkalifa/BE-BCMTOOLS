@@ -6912,6 +6912,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - $ref: "#/components/parameters/RaSort"
+        - $ref: "#/components/parameters/RaSortDir"
         - name: q
           in: query
           description: Part of the location name or reference number.
@@ -7543,6 +7545,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - $ref: "#/components/parameters/RaSort"
+        - $ref: "#/components/parameters/RaSortDir"
         - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, description: "Building name or ID (HO-0001), region or address.", schema: { type: string } }
@@ -7587,6 +7591,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - $ref: "#/components/parameters/RaSort"
+        - $ref: "#/components/parameters/RaSortDir"
         - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, description: "Building name or ID (HO-0001), region or address.", schema: { type: string } }
@@ -7632,6 +7638,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - $ref: "#/components/parameters/RaSort"
+        - $ref: "#/components/parameters/RaSortDir"
         - { name: from, in: query, description: "Assessment date on or after (YYYY-MM-DD); `date_from` also works.", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date on or before (YYYY-MM-DD); `date_to` also works.", schema: { type: string, format: date } }
         - { name: q, in: query, schema: { type: string } }
@@ -7880,6 +7888,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - $ref: "#/components/parameters/RaSort"
+        - $ref: "#/components/parameters/RaSortDir"
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -7907,6 +7917,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - $ref: "#/components/parameters/RaSort"
+        - $ref: "#/components/parameters/RaSortDir"
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -7933,6 +7945,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - $ref: "#/components/parameters/RaSort"
+        - $ref: "#/components/parameters/RaSortDir"
         - { name: q, in: query, description: "Building name or ID, or RA code.", schema: { type: string } }
         - name: action
           in: query
@@ -7974,6 +7988,8 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - $ref: "#/components/parameters/RaSort"
+        - $ref: "#/components/parameters/RaSortDir"
         - { name: step, in: query, schema: { type: string } }
         - { name: q, in: query, description: "Building name or ID, or RA code.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
@@ -10308,6 +10324,45 @@ paths:
               schema: { type: object, additionalProperties: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/monitoring/assessments:
+    get:
+      tags: [BIANCA]
+      summary: Every BIA in monitoring
+      description: |
+        The BIAs the user may watch, one row each, under the register's filters (status, Directorate,
+        Sub Directorate, Group, period, search), sorted and paged. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/approvals/{view}.xlsx:
+    get:
+      tags: [BIANCA]
+      summary: Export the approval lists
+      description: |
+        The approval inbox, history or BCM board (`view`) as an Excel workbook, under the list's filters
+        (`level`, `step`, `approver_id`...). Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: view
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The workbook
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/bianca/monitoring/history:
     get:
       tags: [BIANCA]
@@ -12327,6 +12382,7 @@ components:
         status: { $ref: "#/components/schemas/RaStatus" }
         current_signoff_role: { type: string, nullable: true }
         current_step_title: { type: string, nullable: true, description: "The current step's title, from the assessment's configuration version (e.g. Prepared by Location Incident Coordinator (LIC))." }
+        current_step_short: { type: string, nullable: true, description: "The current step's short name (e.g. LIC), as the tables show it." }
         highest_residual_level: { type: string, nullable: true }
         approved_at: { type: string, format: date-time, nullable: true }
         is_returned: { type: boolean }
@@ -12352,7 +12408,8 @@ components:
         - type: object
           properties:
             step: { type: string }
-            step_title: { type: string, description: "The step's title, from the assessment's configuration version, as SCCA shows it." }
+            step_title: { type: string, description: "The step's title, from the assessment's configuration version." }
+            step_short: { type: string, nullable: true, description: "The step's short name (e.g. LIC), as the tables show it, like SCCA's." }
             signer: { $ref: "#/components/schemas/RaUserRef" }
             waiting_since: { type: string, format: date-time, nullable: true }
             working_days_waiting: { type: integer }
@@ -12814,6 +12871,16 @@ components:
       schema:
         allOf: [{ $ref: "#/components/schemas/RaKind" }]
         default: head_office
+    RaSort:
+      name: sort
+      in: query
+      description: "Sort by this column, as SCCA's tables: the frontend's column id (e.g. location, code, directorate, level, renewal_date, step, signer, working_days_waiting, next_step). Every row is sorted before paging; empty values come last; an unknown column keeps the default order."
+      schema: { type: string }
+    RaSortDir:
+      name: dir
+      in: query
+      description: Direction of `sort`.
+      schema: { type: string, enum: [asc, desc], default: asc }
 
   responses:
     MonitoringPage:

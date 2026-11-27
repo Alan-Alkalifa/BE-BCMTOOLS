@@ -23,7 +23,7 @@ from ...models.ra import (
 from ...services.ra import access, assessments, locations, monitoring, scope, signoff
 from ...services.ra.calculator import HazardResult, Issue
 from ...services.ra.formula import active_version, load_config
-from ...services.ra.texts import role_title
+from ...services.ra.texts import role_short, role_title, team_name
 from ...services.scca.workdays import local_today
 
 LOCATION_FIELDS = (
@@ -151,11 +151,17 @@ def require_version(kind: str) -> RaFormulaVersion:
     return version
 
 
-NOT_YOURS = (
-    "This RA opens for its assessor, its LICOM, its signers and BCM. Ask one of them, or BCM, if"
-    " you need it."
-)
-NOT_EDITOR = "Only the assessor and the LICOM of this RA can change it."
+def not_yours(assessment: RaAssessment) -> str:
+    licom = team_name(assessment.formula_version.kind, "licom")
+    return (
+        f"This RA opens for its assessor, its {licom}, its signers and BCM. "
+        "Ask one of them, or BCM, if you need it."
+    )
+
+
+def not_editor(assessment: RaAssessment) -> str:
+    licom = team_name(assessment.formula_version.kind, "licom")
+    return f"Only the assessor and the {licom} of this RA can change it."
 
 
 def get_assessment(assessment_id: int, level: str | tuple[str, ...] = "access") -> RaAssessment:
@@ -164,7 +170,7 @@ def get_assessment(assessment_id: int, level: str | tuple[str, ...] = "access") 
     assessment = db.get_or_404(RaAssessment, assessment_id)
     _require_any(assessment.formula_version.kind, level)
     if not scope.can_view(assessment, current_user(), current_permissions()):
-        raise Forbidden(NOT_YOURS)
+        raise Forbidden(not_yours(assessment))
     return assessment
 
 
@@ -172,7 +178,7 @@ def get_editable(assessment_id: int) -> RaAssessment:
     """The assessment, if the user has edit rights on its side and is its assessor or LICOM."""
     assessment = get_assessment(assessment_id, "edit")
     if not scope.is_editor(assessment, current_user()):
-        raise Forbidden(NOT_EDITOR)
+        raise Forbidden(not_editor(assessment))
     return assessment
 
 
@@ -322,6 +328,9 @@ def summary(assessment: RaAssessment) -> dict:
         "status": assessment.status,
         "current_signoff_role": assessment.current_signoff_role,
         "current_step_title": role_title(
+            assessment.formula_version, assessment.current_signoff_role
+        ),
+        "current_step_short": role_short(
             assessment.formula_version, assessment.current_signoff_role
         ),
         "is_returned": assessment.status == "draft" and assessment.returned_at is not None,
@@ -553,4 +562,67 @@ def location_detail(location: RaLocation) -> dict:
         "call_tree": [pick(row, ("seq", *CALL_TREE_FIELDS)) for row in location.call_tree],
         "created_by": display_name(location.created_by),
         "updated_by": display_name(location.updated_by),
+    }
+
+
+# --- Column sorting (as SCCA's tables) ---------------------------------------------------------
+
+
+def _sort_value(value):
+    if value is None or value == "":
+        return (1, 0, "")
+    if isinstance(value, bool):
+        return (0, 0, int(value))
+    if isinstance(value, (int, float)):
+        return (0, 0, value)
+    return (0, 1, str(value).lower())
+
+
+def sort_requested(keys: dict) -> bool:
+    """`?sort=<column>` names a column of `keys`."""
+    return request.args.get("sort") in keys
+
+
+def sorted_rows(rows: list[dict], keys: dict) -> list[dict]:
+    """Serialised rows sorted by `?sort=<column>&dir=asc|desc`, as SCCA's tables. An unknown
+    column keeps the service order; empty values come last, whichever way the column runs."""
+    getter = keys.get(request.args.get("sort") or "")
+    if getter is None:
+        return rows
+    descending = request.args.get("dir") == "desc"
+    filled = [row for row in rows if _sort_value(getter(row))[0] == 0]
+    empty = [row for row in rows if _sort_value(getter(row))[0] == 1]
+    filled.sort(key=lambda row: _sort_value(getter(row)), reverse=descending)
+    return filled + empty
+
+
+def at(*path: str):
+    """A sort getter for a value inside a serialised row (`at("location", "name")`)."""
+
+    def get(row):
+        value = row
+        for name in path:
+            value = value.get(name) if isinstance(value, dict) else None
+        return value
+
+    return get
+
+
+def ranked(order: tuple, *path: str):
+    """A sort getter that orders a word by its place in `order` (Low < Medium < High)."""
+    get = at(*path)
+    return lambda row: order.index(get(row)) if get(row) in order else None
+
+
+def page_rows(rows: list[dict], default: int) -> dict:
+    """One page of already serialised rows."""
+    page = max(request.args.get("page", 1, type=int), 1)
+    per_page = min(max(request.args.get("per_page", default, type=int), 1), 100)
+    start = (page - 1) * per_page
+    return {
+        "items": rows[start : start + per_page],
+        "page": page,
+        "per_page": per_page,
+        "total": len(rows),
+        "pages": (len(rows) + per_page - 1) // per_page,
     }

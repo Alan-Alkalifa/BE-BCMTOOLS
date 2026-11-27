@@ -16,6 +16,7 @@ from decimal import Decimal
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import (
+    BiancaAlternate,
     BiancaAssessment,
     BiancaDependency,
     BiancaFunction,
@@ -30,8 +31,11 @@ from . import calculator as calc
 
 VIEW_ALL = "bianca.view_all"
 HEADER_FIELDS = tuple(
-    name for name in AssessmentIn.model_fields if name not in {"functions", "config_version_id"}
+    name
+    for name in AssessmentIn.model_fields
+    if name not in {"functions", "config_version_id", "bcm_alternates"}
 )
+ALTERNATE_FIELDS = ("name", "nik", "phone", "phone_2", "email")
 SCALAR_FUNCTION_FIELDS = tuple(
     name
     for name in FunctionIn.model_fields
@@ -48,7 +52,12 @@ def is_owner(bia: BiancaAssessment, user: User | None) -> bool:
     """Creator, assigned BCM Coordinator, or Alternate BCM Coordinator of the BIA."""
     if user is None:
         return False
-    return user.id in {bia.created_by_id, bia.bcm_coordinator_id, bia.bcm_alternate_id}
+    return user.id in {
+        bia.created_by_id,
+        bia.bcm_coordinator_id,
+        bia.bcm_alternate_id,
+        *(row.user_id for row in bia.alternates),
+    }
 
 
 def owner_filter(user_id: int):
@@ -57,6 +66,7 @@ def owner_filter(user_id: int):
         (BiancaAssessment.created_by_id == user_id)
         | (BiancaAssessment.bcm_coordinator_id == user_id)
         | (BiancaAssessment.bcm_alternate_id == user_id)
+        | BiancaAssessment.alternates.any(BiancaAlternate.user_id == user_id)
     )
 
 
@@ -72,6 +82,7 @@ def non_owner_filter(user_id: int):
             BiancaAssessment.bcm_alternate_id.is_(None)
             | (BiancaAssessment.bcm_alternate_id != user_id)
         )
+        & ~BiancaAssessment.alternates.any(BiancaAlternate.user_id == user_id)
     )
 
 
@@ -248,7 +259,11 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
     # Master data > Organization structure describes the Group: its description is the BIA's.
     if description := lookups.org_description(*(getattr(bia, name) for name in ORG_FIELDS)):
         bia.group_description = description
-    if bia.bcm_coordinator_id is not None and bia.bcm_coordinator_id == bia.bcm_alternate_id:
+    if (
+        "bcm_alternates" not in sent
+        and bia.bcm_coordinator_id is not None
+        and bia.bcm_coordinator_id == bia.bcm_alternate_id
+    ):
         errors["bcm_alternate_id"] = (
             "The Alternate BCM Coordinator must be another person than the BCM Coordinator."
         )
@@ -261,6 +276,11 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
             errors[f"{role}_id"] = f"{label}: pick an active user from the directory."
             continue
         copy_person(bia, role, person)
+    if "bcm_alternates" in sent and data.bcm_alternates is not None:
+        set_alternates(bia, data.bcm_alternates, errors)
+    elif any(name.startswith("bcm_alternate") for name in sent):
+        # A client sending the one Alternate of before: it is the list.
+        _sync_alternates_from_columns(bia)
     if "personnel_counts" in sent and data.personnel_counts is not None:
         for name in c.STAFF_GRADES:
             setattr(bia, name, data.personnel_counts.get(name))
@@ -286,6 +306,119 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
         db.session.flush()  # free the old (assessment, seq) slots before reusing them
         bia.functions = [_function(seq, item, cfg) for seq, item in enumerate(data.functions, 1)]
     _refresh(bia)
+
+
+def _joined(values, limit: int) -> str | None:
+    """The workbook's one cell for all the Alternates: their values, comma-separated."""
+    text = ", ".join(str(value) for value in values if value)
+    return text[:limit] or None
+
+
+def set_alternates(bia: BiancaAssessment, rows: list, errors: dict[str, str]) -> None:
+    """The Alternate BCM Coordinators as sent (none, one or more). A picked user's details come
+    from the directory; the first one, and all of them comma-separated, fill bcm_alternate_*."""
+    entries: list[BiancaAlternate] = []
+    seen: set[int] = set()
+    for index, row in enumerate(rows):
+        entry = BiancaAlternate(seq=index + 1, user_id=row.user_id)
+        for name in ALTERNATE_FIELDS:
+            value = getattr(row, name)
+            setattr(entry, name, clean_text(value) if isinstance(value, str) else value)
+        where = f"bcm_alternates.{index}.user_id"
+        if row.user_id is not None:
+            person = db.session.get(User, row.user_id)
+            if person is None or not person.is_active:
+                errors[where] = f"Alternate BCM Coordinator {index + 1}: pick an active user."
+                continue
+            if row.user_id == bia.bcm_coordinator_id:
+                errors[where] = (
+                    f"Alternate BCM Coordinator {index + 1} must be another person than the"
+                    " BCM Coordinator."
+                )
+            elif row.user_id in seen:
+                errors[where] = f"Alternate BCM Coordinator {index + 1} is already in the list."
+            seen.add(row.user_id)
+            found = lookups.person_dict(person)
+            for name in ("name", "nik", "phone", "email"):
+                if found[name]:
+                    setattr(entry, name, found[name])
+        entries.append(entry)
+    bia.alternates = entries
+    sync_alternate_columns(bia)
+
+
+def sync_alternate_columns(bia: BiancaAssessment) -> None:
+    rows = list(bia.alternates)
+    bia.bcm_alternate_id = rows[0].user_id if rows else None
+    bia.bcm_alternate = _joined((row.name for row in rows), 255)
+    for name in ("nik", "phone", "phone_2"):
+        setattr(bia, f"bcm_alternate_{name}", _joined((getattr(row, name) for row in rows), 64))
+    bia.bcm_alternate_email = _joined((row.email for row in rows), 255)
+
+
+def _sync_alternates_from_columns(bia: BiancaAssessment) -> None:
+    if bia.bcm_alternate_id is None and not (bia.bcm_alternate or "").strip():
+        bia.alternates = []
+        return
+    bia.alternates = [
+        BiancaAlternate(
+            seq=1,
+            user_id=bia.bcm_alternate_id,
+            **{name: getattr(bia, f"bcm_alternate_{name}") for name in ALTERNATE_FIELDS[1:]},
+            name=bia.bcm_alternate,
+        )
+    ]
+
+
+def alternates_of(bia: BiancaAssessment) -> list[BiancaAlternate]:
+    """The BIA's Alternates; for one saved before they were a list (only the bcm_alternate_*
+    columns), that one."""
+    if bia.alternates:
+        return list(bia.alternates)
+    if bia.bcm_alternate_id is None and not (bia.bcm_alternate or "").strip():
+        return []
+    return [
+        BiancaAlternate(
+            seq=1,
+            user_id=bia.bcm_alternate_id,
+            user=bia.alternate_user,
+            name=bia.bcm_alternate,
+            **{name: getattr(bia, f"bcm_alternate_{name}") for name in ALTERNATE_FIELDS[1:]},
+        )
+    ]
+
+
+def copied_alternates(bia: BiancaAssessment) -> list[BiancaAlternate]:
+    """The Alternates for a renewal: each as the directory has them now; one whose user is no
+    longer active is left out."""
+    rows = []
+    for row in alternates_of(bia):
+        if row.user_id is not None and (row.user is None or not row.user.is_active):
+            continue
+        entry = BiancaAlternate(
+            seq=len(rows) + 1,
+            user_id=row.user_id,
+            **{name: getattr(row, name) for name in ALTERNATE_FIELDS},
+        )
+        if row.user is not None:
+            found = lookups.person_dict(row.user)
+            for name in ("name", "nik", "phone", "email"):
+                if found[name]:
+                    setattr(entry, name, found[name])
+        rows.append(entry)
+    return rows
+
+
+def alternate_rows(bia: BiancaAssessment) -> list[dict]:
+    """The Alternates for the form: each with its directory user (for the picker), if any."""
+    return [
+        {
+            "user_id": row.user_id,
+            **{name: getattr(row, name) for name in ALTERNATE_FIELDS},
+            "user": lookups.person_dict(row.user) if row.user is not None else None,
+        }
+        for row in alternates_of(bia)
+    ]
 
 
 def copy_person(bia: BiancaAssessment, role: str, person: User) -> None:
@@ -504,6 +637,7 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     for role in PEOPLE:
         person = bia.coordinator_user if role == "bcm_coordinator" else bia.alternate_user
         data[f"{role}_user"] = lookups.person_dict(person) if person is not None else None
+    data["bcm_alternates"] = alternate_rows(bia)
     data["alt_location"] = _location(bia.alt_location)
     data["total_staff"] = calc.total_staff(staff_counts(bia))
     data["loss_totals"] = totals

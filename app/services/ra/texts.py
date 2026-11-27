@@ -99,6 +99,16 @@ TEXT_FIELDS = (
     "building_pending_note_en",
 )
 
+TEAM_NAMES = {
+    "head_office": {"lic": "LIC", "licom": "LICOM"},
+    "branch": {"lic": "BOSM", "licom": "NRSOH"},
+}
+
+
+def team_name(kind: str, member: str) -> str:
+    """The location team role name shown for an RA kind."""
+    return TEAM_NAMES.get(kind, TEAM_NAMES["head_office"])[member]
+
 
 def text(version: RaFormulaVersion, field: str) -> str | None:
     """The version's text, or its default when it was left empty."""
@@ -251,6 +261,13 @@ def role_title(version: RaFormulaVersion, role: str | None) -> str | None:
     if found is not None:
         return found.label
     return _fallback(version.kind, role)[0]
+
+
+def role_short(version: RaFormulaVersion, role: str | None) -> str | None:
+    """The step's short name (e.g. "LIC"), as the tables show the step, like SCCA's."""
+    if role is None:
+        return None
+    return role_label(version, role)[1] or role_title(version, role)
 
 
 def role_label(version: RaFormulaVersion, role: str) -> tuple[str, str]:

@@ -84,6 +84,7 @@ def publish(client, version):
 def test_formula_carries_the_texts_and_role_titles(ra):
     data = ra.get("/api/ra/formula").json
     assert data["status"] == "active"
+    assert data["renewal_months"] == 12
     assert data["signoff_steps"][1] == {
         "code": "prepared_by",
         "role": "prepared_by",
@@ -155,8 +156,13 @@ def test_draft_edit_and_four_eyes_publish(admin):
     code = version["code"]
     assert code == "2025-r5"
     assert version["status"] == "draft" and version["based_on"] == "2025-r4"
+    assert version["renewal_months"] == 12
     assert admin.post(VERSIONS, json={"kind": "head_office"}).status_code == 409
     assert admin.get(VERSIONS).json["can_start_draft"] == {"head_office": False, "branch": True}
+    period = admin.patch(f"{VERSIONS}/{code}", json={"renewal_months": 18})
+    assert period.json["renewal_months"] == 18
+    assert admin.get(f"/api/ra/formula?version={code}").json["renewal_months"] == 18
+    assert admin.patch(f"{VERSIONS}/{code}", json={"renewal_months": 0}).status_code == 422
 
     # Rename one hazard, drop the last one and add a new one to the first group.
     body = hazards_body(version, H01="Banjir")
@@ -208,6 +214,7 @@ def test_draft_edit_and_four_eyes_publish(admin):
     assert changes["against"] == "2025-r4"
     parts = {(row["part"], row["item"], row["field"]) for row in changes["changes"]}
     assert ("Hazards", "H01", "Type of hazard") in parts
+    assert ("Version", "", "Renewal months") in parts
     assert ("Sign-off steps", "prepared_by", "Title") in parts
     assert ("Statements and notes", "hazard_intro", "Text") in parts
 
@@ -265,6 +272,9 @@ def test_monitoring_shows_the_step_titles(ra):
     assert register[0]["open"]["current_step_title"] == (
         "Prepared by Location Incident Coordinator (LIC)"
     )
+    # The tables name the step by its short name, like SCCA's.
+    assert rows[0]["step_short"] == "LIC"
+    assert register[0]["open"]["current_step_short"] == "LIC"
     averages = ra.get("/api/ra/monitoring/bottlenecks/step-averages").json["items"]
     assert averages[1]["step_title"] == "Acknowledged by Unit Critical Business Function"
     assert [row["step_short"] for row in averages] == [

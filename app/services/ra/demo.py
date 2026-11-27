@@ -300,8 +300,15 @@ def _users(ctx: Context, password: str | None) -> None:
 def _profile(user: User, directorate, sub_directorate, group, division, level, nip) -> None:
     """The HR fields Monitoring and the access scope read (as SCCA's demo)."""
     user.directorate, user.sub_directorate, user.org_group = directorate, sub_directorate, group
-    user.division, user.org_level, user.employee_id = division, level, nip
+    user.division, user.org_level = division, level
     user.city, user.province, user.office_location = "Jakarta", "DKI Jakarta", "Graha Niaga"
+    # Clear the NIP from any other user that may have inherited it from a previous partial run
+    # (e.g. fill_dummy_profiles or a reset that left users intact) to avoid uq_employee_id.
+    if nip:
+        db.session.execute(
+            db.update(User).where(User.employee_id == nip, User.id != user.id).values(employee_id=None)
+        )
+        user.employee_id = nip
 
 
 def _supervise(user: User, boss: User | None) -> None:

@@ -120,6 +120,8 @@ def tree() -> list[dict]:
             region["areas"].append({"area": unit.group_name, **_person(unit)})
         else:
             region.update(_person(unit))
+            if not any(area["area"] == GROUP_HEAD for area in region["areas"]):
+                region["areas"].append({"area": GROUP_HEAD, **_person(unit)})
     return list(regions.values())
 
 
@@ -207,6 +209,7 @@ def replace(rows: list[dict]) -> int:
 
 
 PLACE_FIELDS = {"region", "area", "sub_directorate", "org_group"}
+GROUP_HEAD = "Group Head"
 
 
 def apply(location: RaLocation, fields: set[str], required: bool) -> None:
