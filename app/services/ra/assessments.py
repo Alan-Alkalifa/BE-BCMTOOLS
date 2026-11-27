@@ -63,14 +63,23 @@ def to_api(value):
     return "N/A" if value == NOT_APPLICABLE else value
 
 
-def list_assessments(
+def list_assessments(page: int, per_page: int, **filters):
+    """One page of `assessments_query(**filters)`, the newest change first."""
+    return db.paginate(
+        assessments_query(**filters),
+        page=page,
+        per_page=per_page,
+        max_per_page=100,
+        error_out=False,
+    )
+
+
+def assessments_query(
     kind: str,
     q: str | None,
     location_id: int | None,
     year: int | None,
     level: str | None,
-    page: int,
-    per_page: int,
     status: str | None = None,
     awaiting_user: User | None = None,
     reason: str | None = None,
@@ -110,8 +119,7 @@ def list_assessments(
         query = query.where(RaAssessment.highest_residual_level == level)
     if reason:
         query = query.where(RaAssessment.reason == reason)
-    query = query.order_by(RaAssessment.updated_at.desc(), RaAssessment.id.desc())
-    return db.paginate(query, page=page, per_page=per_page, max_per_page=100, error_out=False)
+    return query.order_by(RaAssessment.updated_at.desc(), RaAssessment.id.desc())
 
 
 def create(

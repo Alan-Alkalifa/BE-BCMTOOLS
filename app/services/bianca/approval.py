@@ -380,7 +380,12 @@ def _is_participant(bia: BiancaAssessment, user: User | None) -> bool:
     """True when `user` created, coordinates or alternates this BIA (cannot act on its board)."""
     if user is None:
         return False
-    return user.id in {bia.created_by_id, bia.bcm_coordinator_id, bia.bcm_alternate_id}
+    return user.id in {
+        bia.created_by_id,
+        bia.bcm_coordinator_id,
+        bia.bcm_alternate_id,
+        *(row.user_id for row in bia.alternates),
+    }
 
 
 def _bcm_step(bia: BiancaAssessment, actor: User | None) -> BiancaSignoff:

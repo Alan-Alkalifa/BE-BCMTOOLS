@@ -204,14 +204,52 @@ def _read_header(reading: Reading, book) -> None:
     for name, (sheet, ref) in L.NOTE_CELLS.items():
         data[name] = _value(book[sheet], ref)
     # Someone in the user directory (by email, else NIK) is linked as if picked on the web.
-    for role in assessments.PEOPLE:
-        person = lookups.find_person(data.get(f"{role}_email"), data.get(f"{role}_nik"))
-        if person is not None:
-            data[f"{role}_id"] = person.id
+    person = lookups.find_person(data.get("bcm_coordinator_email"), data.get("bcm_coordinator_nik"))
+    if person is not None:
+        data["bcm_coordinator_id"] = person.id
+    # The Alternates: the workbook's one set of cells, comma-separated when there are several.
+    data["bcm_alternates"] = _alternates(data)
+    for name in ("", "_nik", "_phone", "_phone_2", "_email"):
+        data.pop(f"bcm_alternate{name}", None)
     reading.payload.update({k: v for k, v in data.items() if v is not None})
     reading.payload.update(selected_locations)
     for prefix in ("main", "alt"):
         reading.payload[f"{prefix}_floor"] = data.get(f"{prefix}_floor")
+
+
+def _alternates(data: dict) -> list[dict]:
+    """The Alternate BCM Coordinators of the Sign Off Page's cells: one, or several separated by
+    commas (as the export writes them); each linked to the directory by email, else NIK."""
+
+    def split(name: str) -> list[str]:
+        value = data.get(f"bcm_alternate{name}")
+        return [part.strip() for part in str(value).split(",")] if value else []
+
+    names, niks, phones, phones_2, emails = (
+        split(name) for name in ("", "_nik", "_phone", "_phone_2", "_email")
+    )
+    count = max(len(names), len(niks), len(emails))
+    if count > 1 and not (len(names) == len(niks) == len(emails) == count):
+        # Not one value per person: keep the cells as they are, as one Alternate.
+        names, niks, emails = [", ".join(names)], [", ".join(niks)], [", ".join(emails)]
+        phones, phones_2, count = [", ".join(phones)], [", ".join(phones_2)], 1
+
+    def at(values: list[str], index: int) -> str | None:
+        return (values[index] or None) if index < len(values) else None
+
+    rows = []
+    for index in range(count):
+        row = {
+            "name": at(names, index),
+            "nik": at(niks, index),
+            "phone": at(phones, index),
+            "phone_2": at(phones_2, index),
+            "email": at(emails, index),
+        }
+        person = lookups.find_person(row["email"], row["nik"])
+        row["user_id"] = person.id if person is not None else None
+        rows.append(row)
+    return rows
 
 
 def _cells(sheet, row: int, columns) -> list:

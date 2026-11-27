@@ -72,6 +72,22 @@ def users_set_password(email: str, password: str):
     click.echo(f"Password set for {user.username}; they must change it at the next sign-in.")
 
 
+@users_group.command(
+    "fill-phones",
+    help="Give every user without a phone a dummy mobile (0812-8000-<id>) and copy it onto the "
+    "draft BIAs' BCM Coordinator and Alternates. Not in production.",
+)
+def users_fill_phones():
+    from .services.admin import dummy_phones
+
+    _refuse_in_production("Dummy phones are never added in production.")
+    filled = dummy_phones.fill()
+    click.echo(
+        f"{filled.users} users got a dummy mobile phone; "
+        f"{filled.assessments} draft BIAs got the phone copied."
+    )
+
+
 @click.group("mail", help="SMTP email: providers, test and retry.")
 def mail_group():
     pass

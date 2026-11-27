@@ -7,6 +7,7 @@ from .admin.rbac import Menu, Permission, Role, UserRole, role_permissions
 from .auth.passwords import PasswordHistory, PasswordResetToken
 from .auth.user import User
 from .bianca import (
+    BiancaAlternate,
     BiancaApprovalEvent,
     BiancaAssessment,
     BiancaAttachment,
@@ -102,6 +103,7 @@ __all__ = [
     "BiancaApprovalEvent",
     "BiancaAssessment",
     "BiancaAttachment",
+    "BiancaAlternate",
     "BiancaComment",
     "BiancaDependency",
     "BiancaFunction",
