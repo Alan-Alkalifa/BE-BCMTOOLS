@@ -23,12 +23,12 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from ...extensions import db
 from ...models import RaAssessment, RaLocation, RaSettings, RaSignoffEvent, User
 from ...models.ra import LEVELS, REASONS
-from ..common import add_years
+from ..common import add_months
 from ..sanitize import append_safe
 from ..scca.workdays import local_today, now_utc, working_days_between
 from . import signoff, texts
 from .formula import active_version
-from .texts import role_title
+from .texts import role_title, team_name
 
 ORG_FIELDS = ("directorate", "sub_directorate", "org_group", "division", "department")
 ORG_LABELS = {
@@ -149,7 +149,10 @@ class RaStepAverage:
 def renewal_date(assessment: RaAssessment) -> date | None:
     if assessment.due_date:
         return assessment.due_date
-    return add_years(assessment.assessment_date, 1) if assessment.assessment_date else None
+    if assessment.assessment_date is None:
+        return None
+    months = assessment.formula_version.renewal_months or 12
+    return add_months(assessment.assessment_date, months)
 
 
 def _bucket(days_left: int) -> str:
@@ -706,7 +709,7 @@ def _register_columns(kind: str) -> list[tuple[str, object, bool]]:
         ("Renewal date", lambda r: renewal_date(r["assessment"]) if r["assessment"] else None,
          True),
         ("Assessor", lambda r: assessor(r["assessment"]), False),
-        ("LICOM", lambda r: licom(r["assessment"]), False),
+        (team_name(kind, "licom"), lambda r: licom(r["assessment"]), False),
     ]  # fmt: skip
     return columns
 
@@ -718,7 +721,7 @@ def _org_columns(location_of) -> list[tuple[str, object, bool]]:
     ]
 
 
-def _renewal_columns() -> list[tuple[str, object, bool]]:
+def _renewal_columns(kind: str) -> list[tuple[str, object, bool]]:
     return [
         ("Building ID", lambda r: r.location.code, False),
         ("Building", lambda r: r.location.name, False),
@@ -734,11 +737,11 @@ def _renewal_columns() -> list[tuple[str, object, bool]]:
         ("Open RA", lambda r: r.open.ref_no if r.open else None, False),
         ("Open status", lambda r: status_label(r.open), False),
         ("Assessor", lambda r: assessor(r.approved), False),
-        ("LICOM", lambda r: licom(r.approved), False),
+        (team_name(kind, "licom"), lambda r: licom(r.approved), False),
     ]
 
 
-def _history_columns() -> list[tuple[str, object, bool]]:
+def _history_columns(kind: str) -> list[tuple[str, object, bool]]:
     return [
         ("RA", lambda r: r["assessment"].ref_no, False),
         ("Period", lambda r: r["assessment"].period_year, False),
@@ -748,12 +751,12 @@ def _history_columns() -> list[tuple[str, object, bool]]:
         ("Highest residual", lambda r: r["assessment"].highest_residual_level, False),
         ("Final on", lambda r: _wib_date(r["assessment"].approved_at), True),
         ("Assessor", lambda r: assessor(r["assessment"]), False),
-        ("LICOM", lambda r: licom(r["assessment"]), False),
+        (team_name(kind, "licom"), lambda r: licom(r["assessment"]), False),
         ("Current", lambda r: {"current": "Current", "replaced": "Replaced"}.get(r["mark"]), False),
     ]
 
 
-def _approval_columns() -> list[tuple[str, object, bool]]:
+def _approval_columns(kind: str) -> list[tuple[str, object, bool]]:
     return [
         ("RA", lambda r: r.assessment.ref_no, False),
         ("Building ID", lambda r: r.assessment.location.code, False),
@@ -783,13 +786,13 @@ def export(view: str, filters: Filters, location_id: int | None = None) -> tuple
     if view == "location_ras":
         history = location_history(filters, location_id or 0)
         rows = [{"assessment": row, "mark": history_mark(row, history)} for row in history]
-        columns = _history_columns()
+        columns = _history_columns(filters.kind)
     elif view == "register":
         rows = _register_rows(location_rows(filters))
         columns = _register_columns(filters.kind)
     elif view == "renewals":
         rows, _ = renewals(filters)
-        columns = _renewal_columns()
+        columns = _renewal_columns(filters.kind)
     elif view == "bottlenecks":
         rows = bottlenecks(
             filters.kind,
@@ -798,7 +801,7 @@ def export(view: str, filters: Filters, location_id: int | None = None) -> tuple
             date_to=filters.date_to,
             filters=filters,
         )
-        columns = _approval_columns()
+        columns = _approval_columns(filters.kind)
     else:
         raise ValueError(f"Unknown export view: {view}")
     title = EXPORT_TITLES[view]

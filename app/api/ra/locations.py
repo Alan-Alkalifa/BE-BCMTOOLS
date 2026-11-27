@@ -152,7 +152,15 @@ def ra_location_scope():
 def ra_regions():
     """The region directory for a branch's Region and Area: each region (Sub Directorate) with
     its head and its areas (Groups). Empty until it is imported or LDAP is connected."""
-    return jsonify(items=regions.tree())
+    items = [
+        {
+            "region": item["region"],
+            "directorate": item["directorate"],
+            "areas": [{"area": area["area"]} for area in item["areas"]],
+        }
+        for item in regions.tree()
+    ]
+    return jsonify(items=items)
 
 
 @api_bp.get("/ra/locations/provinces")
