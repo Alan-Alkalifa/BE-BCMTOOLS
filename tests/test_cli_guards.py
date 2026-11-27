@@ -10,6 +10,7 @@ DEMO_COMMANDS = [
     ["ra", "reset-demo"],
     ["bianca", "seed-demo"],
     ["bianca", "reset-demo"],
+    ["users", "fill-phones"],
 ]
 
 

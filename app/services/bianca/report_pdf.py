@@ -175,6 +175,12 @@ def _person(bia: BiancaAssessment, role: str) -> str:
     return "\n".join(p for p in parts if p)
 
 
+def _alternate(row) -> str:
+    phones = " / ".join(p for p in (row.phone, row.phone_2) if p)
+    parts = [row.name, f"NIK {row.nik}" if row.nik else None, phones or None, row.email]
+    return "\n".join(p for p in parts if p)
+
+
 def _location(bia: BiancaAssessment, side: str, cfg) -> str | None:
     label = _location_label(
         getattr(bia, f"{side}_location_id"), getattr(bia, f"{side}_location_mode"), cfg
@@ -189,6 +195,9 @@ def _location(bia: BiancaAssessment, side: str, cfg) -> str | None:
 
 
 def _sign_off(bia: BiancaAssessment, cfg) -> list:
+    from .assessments import alternates_of
+
+    alternates = alternates_of(bia)
     story = [_band("Sign Off Page"), Spacer(1, 3)]
     story.append(
         _pairs(
@@ -201,7 +210,13 @@ def _sign_off(bia: BiancaAssessment, cfg) -> list:
                 ("Alternate work location", _location(bia, "alt", cfg)),
                 ("Group recovery strategy", bia.recovery_strategy),
                 ("BCM Coordinator", _person(bia, "bcm_coordinator")),
-                ("Alternate BCM Coordinator", _person(bia, "bcm_alternate")),
+                *(
+                    (
+                        "Alternate BCM Coordinator" + (f" {number}" if len(alternates) > 1 else ""),
+                        _alternate(row),
+                    )
+                    for number, row in enumerate(alternates, 1)
+                ),
             ]
         )
     )
