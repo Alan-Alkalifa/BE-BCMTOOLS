@@ -651,7 +651,7 @@ def test_renewal_detail_and_reminders_use_directory_coordinators(client, monitor
 
     # Reminders prefer live email from linked active directory users
     assert bianca_reminders._coordinator_email(final_bia) == "coord.live@cimbniaga.co.id"
-    assert bianca_reminders._alternate_email(final_bia) == "alt.live@cimbniaga.co.id"
+    assert bianca_reminders._alternate_emails(final_bia) == ["alt.live@cimbniaga.co.id"]
 
     # Detail exposes coordinator and alternate directory user IDs
     detail = client.get(f"/api/bianca/monitoring/assessments/{final_bia.id}").json

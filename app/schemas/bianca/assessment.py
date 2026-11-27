@@ -15,7 +15,9 @@ from pydantic import Field, field_validator
 from ...models.bianca import constants as c
 from ..common import Medium, Name, Schema, text
 
-Long = text(2_000)
+# A BIA's free texts (justifications, descriptions, strategies...): 500 characters, as BCM set it
+# (MoM 26 Nov); the form counts them down.
+Long = text(500)
 Count = Field(default=None, ge=0, le=1_000_000)
 
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -124,6 +126,18 @@ class FunctionIn(Schema):
         return _periods(values, min(c.SCORES), max(c.SCORES), int)
 
 
+class AlternateIn(Schema):
+    """An Alternate BCM Coordinator: picked from the user directory (`user_id`; the directory's
+    details then replace these), or named by an Excel upload."""
+
+    user_id: int | None = None
+    name: Name | None = None
+    nik: Medium | None = None
+    phone: Medium | None = None
+    phone_2: Medium | None = None
+    email: Medium | None = None
+
+
 class AssessmentIn(Schema):
     """A BIA's content. On update, only the fields sent change; `functions`, when sent,
     replaces the whole list (the order is the Part 1 order, at most 30)."""
@@ -161,6 +175,9 @@ class AssessmentIn(Schema):
     bcm_alternate_phone: Medium | None = None
     bcm_alternate_phone_2: Medium | None = None
     bcm_alternate_email: Medium | None = None
+    # Optional, as many as the Group names (the first is also bcm_alternate_*). Sent: replaces
+    # the list.
+    bcm_alternates: list[AlternateIn] | None = Field(default=None, max_length=10)
     ra_considers_bc: bool | None = None
     ra_tools: Long | None = None
     ra_controls_included: bool | None = None

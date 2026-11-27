@@ -9377,6 +9377,45 @@ paths:
               schema: { type: object, additionalProperties: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/monitoring/assessments:
+    get:
+      tags: [BIANCA]
+      summary: Every BIA in monitoring
+      description: |
+        The BIAs the user may watch, one row each, under the register's filters (status, Directorate,
+        Sub Directorate, Group, period, search), sorted and paged. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/approvals/{view}.xlsx:
+    get:
+      tags: [BIANCA]
+      summary: Export the approval lists
+      description: |
+        The approval inbox, history or BCM board (`view`) as an Excel workbook, under the list's filters
+        (`level`, `step`, `approver_id`...). Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: view
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The workbook
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/bianca/monitoring/history:
     get:
       tags: [BIANCA]

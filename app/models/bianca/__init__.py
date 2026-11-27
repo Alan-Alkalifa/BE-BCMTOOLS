@@ -1,6 +1,7 @@
 """BIANCA models (the business impact analysis)."""
 
 from .assessment import (
+    BiancaAlternate,
     BiancaApprovalEvent,
     BiancaAssessment,
     BiancaAttachment,
@@ -22,6 +23,7 @@ __all__ = [
     "BiancaApprovalEvent",
     "BiancaAssessment",
     "BiancaAttachment",
+    "BiancaAlternate",
     "BiancaComment",
     "BiancaDependency",
     "BiancaFunction",
