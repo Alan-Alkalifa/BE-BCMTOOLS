@@ -36,7 +36,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from ..extensions import db
-from ..models import BiancaAssessment, RaAssessment, SccaAssessment, User
+from ..models import BiancaAssessment, Menu, RaAssessment, SccaAssessment, User
 from .bianca import approval as bia_approval
 from .bianca import monitoring as bia_monitoring
 from .ra import approvals as ra_approvals
@@ -48,6 +48,8 @@ from .scca import monitoring as scca_monitoring
 from .scca.workdays import local_today, now_utc
 
 MODULES = ("scca", "ra", "ra_branch", "bia", "sites")
+# The top-level Sites menu (Administration > Menus).
+SITES_MENU = "locations"
 TYPES = ("signoff", "renewal", "building", "disaster", "incident")
 # Waiting for approval: decided by whoever approves (sites.approve or a manage permission).
 APPROVAL_TYPES = ("building", "disaster", "incident")
@@ -85,11 +87,18 @@ def _name(user: User | None) -> str | None:
 # --- who sees what ------------------------------------------------------------------------
 
 
+def sites_shown() -> bool:
+    """Whether the Sites menu is shown (Administration > Menus). Hidden, Sites is out of the Home
+    overview and Task Management too; the buildings waiting for approval stay with RA."""
+    active = db.session.scalar(db.select(Menu.is_active).where(Menu.code == SITES_MENU))
+    return active is not False
+
+
 def tabs(permissions) -> list[str]:
     """The modules whose tab the user sees in Task Management and at a glance on Home."""
     permissions = set(permissions or ())
     found = [module for module, code in TAB_ACCESS if code in permissions]
-    if _approver(permissions):
+    if _approver(permissions) and sites_shown():
         found.append("sites")
     return found
 
@@ -110,7 +119,7 @@ def overseen(permissions) -> list[str]:
             found.append(module)
     if permissions & set(BIA_ALL):
         found.append("bia")
-    if _approver(permissions):
+    if _approver(permissions) and sites_shown():
         found.append("sites")
     return found
 
@@ -351,9 +360,12 @@ def collect(user: User, permissions, today: date | None = None) -> list:
 
     approver = _approver(permissions)
     master = MASTER in permissions
+    sites = sites_shown()
 
     def add(task: dict) -> None:
         if task["type"] == "building" and not master:
+            return
+        if task["module"] == "sites" and not sites:
             return
         if (
             task["mine"]

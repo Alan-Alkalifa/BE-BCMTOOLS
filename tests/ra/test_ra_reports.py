@@ -281,7 +281,12 @@ def test_branch_workbook(ra):
     response = render(assessment["id"], "xlsx")
     assert response.filename == "RAB_RAB-2025-0001_KCP-Bogor-Pajajaran.xlsx"
     book = load(response.data)
-    assert book.sheetnames[:2] == ["LRP (front)", "LRP(rating)"]
+    # Data BCM Tools is the first sheet and the one that opens (as SCCA's details sheet).
+    assert book.sheetnames[:3] == ["Data BCM Tools", "LRP (front)", "LRP(rating)"]
+    assert book.active.title == "Data BCM Tools"
+    details = {row[0].value: row[1].value for row in book["Data BCM Tools"].iter_rows(min_row=6)}
+    assert details["RA ref. no."] == "RAB-2025-0001"
+    assert details["Branch name"] == "KCP Bogor Pajajaran"
     front = book["LRP (front)"]
     assert (front["F10"].value, front["F11"].value) == ("KCP Bogor Pajajaran", "Region Jabar")
     assert front["F16"].value.splitlines()[1] == "Prepared by BOSM,"

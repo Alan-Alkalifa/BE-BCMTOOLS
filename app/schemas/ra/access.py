@@ -31,3 +31,9 @@ class GenerateIn(Schema):
     assessment_ids: list[int] = Field(min_length=1, max_length=100)
     # The LICOM of every new draft (a user of the rules' contributor levels).
     licom_user_id: int | None = None
+
+
+class BulkNudgeIn(Schema):
+    """BCM board > Send reminder (n): remind the signer of each selected RA."""
+
+    assessment_ids: list[int] = Field(min_length=1, max_length=200)

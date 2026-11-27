@@ -1380,7 +1380,10 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET`, `POST`, `PUT`, `DELETE` | `/api/admin/ra-config/access-rules` (`/{id}`, `/check`) | RA access scope rules (`ra.config.view`; changes `ra.config.manage`) |
 | `GET` | `/api/ra/regions` | The region directory (regions with their heads and areas), for a branch's Region and Area |
 | `GET` | `/api/ra/approvals/inbox`, `/upcoming`, `/history` | My steps waiting, the ones coming to me, my own actions (`kind`, `action` for history, paginated) |
-| `GET` | `/api/ra/approvals/board` | Every RA in sign-off (`ra.manage`; `kind`, `step`, paginated) |
+| `GET` | `/api/ra/approvals/board` | Every RA in sign-off (`ra.manage`; `kind`, `step`, `wait`, `level`, `approver_id`, `date_from`, `date_to`, `q`, paginated) |
+| `POST` | `/api/ra/approvals/nudge` | BCM board: remind the signers of the selected RAs (`ra.manage`; `{sent, skipped, failed}`) |
+| `GET` | `/api/ra/approvals/{inbox,history,board}.xlsx` | Excel of an Approval tab |
+| `GET` | `/api/ra/assessments/export.xlsx` | Excel of Manage (its filters) |
 | `GET` | `/api/ra/assessments/{id}/report.xlsx`, `report.pdf` | The filled official workbook or the PDF report (see *Reports*) |
 | `GET` | `/api/ra/map` | Every pinned building and branch with its latest RA, `is_active`, `in_service` and where its approval stands (`approval`: `{status, action}`; inactive, waiting and rejected places are listed too), the open disasters (only places in service are affected), and how many places in service have no pin |
 | `GET` | `/api/ra/earthquakes?days=7` | BMKG's recent earthquakes kept (magnitude 5.0 or more, or felt), with the places within the alert radius, the disasters declared from them, the poll status and the source (BMKG) |
