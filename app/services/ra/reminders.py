@@ -183,6 +183,20 @@ def _record(assessment: RaAssessment, kind: str, now: datetime) -> None:
     db.session.flush()
 
 
+def nudge_problem(assessment: RaAssessment, now: datetime | None = None) -> str | None:
+    """Why the waiting signer can't be reminded now, or None: the RA isn't in sign-off, its step
+    has no signer, or the signer was already reminded today (as SCCA's, once a day)."""
+    now = now or now_utc()
+    step = _step(assessment)
+    if assessment.status != "in_signoff" or step is None:
+        return "This RA is no longer in sign-off."
+    if step.signer is None:
+        return "The waiting step has no signer."
+    if step.last_reminded_at and local(step.last_reminded_at).date() == local(now).date():
+        return "The signer was already reminded today."
+    return None
+
+
 def nudge(assessment: RaAssessment, actor: User | None, now: datetime | None = None) -> bool:
     """A reminder sent now from the BCM board; it counts as one for the reminder clock."""
     now = now or now_utc()

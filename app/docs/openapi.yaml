@@ -8410,6 +8410,11 @@ paths:
         - $ref: "#/components/parameters/RaSort"
         - $ref: "#/components/parameters/RaSortDir"
         - { name: step, in: query, schema: { type: string } }
+        - { name: wait, in: query, description: "Waiting time.", schema: { type: string, enum: [ok, reminder, escalated] } }
+        - { name: level, in: query, description: "The RA's highest residual.", schema: { type: string } }
+        - { name: approver_id, in: query, description: "Who signs the waiting step.", schema: { type: integer } }
+        - { name: date_from, in: query, description: "Assessment date on or after.", schema: { type: string, format: date } }
+        - { name: date_to, in: query, description: "Assessment date on or before.", schema: { type: string, format: date } }
         - { name: q, in: query, description: "Building name or ID, or RA code.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
@@ -8428,6 +8433,96 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /api/ra/approvals/{view}.xlsx:
+    parameters:
+      - name: view
+        in: path
+        required: true
+        schema: { type: string, enum: [inbox, history, board] }
+    get:
+      tags: [RA monitoring and approval]
+      summary: Export an RA approval tab to Excel
+      description: "`inbox`, `history` or `board` (`board` needs `ra.manage` and takes the board's filters). One sheet, with the filters in words."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: q, in: query, schema: { type: string } }
+        - { name: action, in: query, description: "History only.", schema: { type: string } }
+        - { name: step, in: query, schema: { type: string } }
+        - { name: wait, in: query, schema: { type: string, enum: [ok, reminder, escalated] } }
+        - { name: level, in: query, schema: { type: string } }
+        - { name: approver_id, in: query, schema: { type: integer } }
+        - { name: date_from, in: query, schema: { type: string, format: date } }
+        - { name: date_to, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Excel workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/ra/approvals/nudge:
+    post:
+      tags: [RA monitoring and approval]
+      summary: BCM board > Send reminder to the selected RAs
+      description: "Needs `ra.manage`. The same rules as one reminder: an RA already reminded today, no longer in sign-off or without a signer is skipped; an email that could not be sent is failed."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assessment_ids]
+              properties:
+                assessment_ids: { type: array, items: { type: integer }, minItems: 1, maxItems: 200 }
+      responses:
+        "200":
+          description: Sent n, skipped m, failed k.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sent: { type: array, items: { type: object, properties: { id: { type: integer }, ref_no: { type: string } } } }
+                  skipped: { type: array, items: { type: object, properties: { id: { type: integer }, ref_no: { type: string }, reason: { type: string } } } }
+                  failed: { type: array, items: { type: object, properties: { id: { type: integer }, ref_no: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/assessments/export.xlsx:
+    get:
+      tags: [RA assessments]
+      summary: Export Manage to Excel
+      description: "Every row of Manage's filters, in the table's order. Needs `ra.access`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/RaKind"
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: level, in: query, schema: { type: string } }
+        - { name: reason, in: query, schema: { type: string } }
+        - { name: year, in: query, schema: { type: integer } }
+        - { name: mine, in: query, schema: { type: boolean } }
+        - { name: awaiting, in: query, schema: { type: string, enum: [me] } }
+      responses:
+        "200":
+          description: Excel workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /api/ra/map:
     get:

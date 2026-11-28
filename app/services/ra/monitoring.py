@@ -443,14 +443,25 @@ def bottlenecks(
     date_to: date | None = None,
     now: datetime | None = None,
     filters: Filters | None = None,
+    wait: str | None = None,
+    level: str | None = None,
+    approver_id: int | None = None,
 ) -> list[SignoffRow]:
     """Every RA in sign-off (with an assessment date in the period, if one is given), the
-    longest-waiting step first. `filters` adds the org filters and the user's scope."""
+    longest-waiting step first. `filters` adds the org filters and the user's scope. The BCM
+    board also filters by `wait` (on time, reminder sent, escalated), `level` (the RA's highest
+    residual) and `approver_id` (who signs the waiting step), as SCCA's."""
     now = now or now_utc()
     in_signoff = _in_signoff(kind, q, date_from, date_to, filters)
     rows = [_signoff_row(assessment, now) for assessment in in_signoff]
     if role:
         rows = [row for row in rows if row.role == role]
+    if wait:
+        rows = [row for row in rows if row.level == wait]
+    if level:
+        rows = [row for row in rows if (row.assessment.highest_residual_level or "none") == level]
+    if approver_id:
+        rows = [row for row in rows if row.signer is not None and row.signer.id == approver_id]
     rows.sort(key=lambda row: (-row.working_days_waiting, row.assessment.id))
     return rows
 
@@ -804,14 +815,22 @@ def export(view: str, filters: Filters, location_id: int | None = None) -> tuple
         columns = _approval_columns(filters.kind)
     else:
         raise ValueError(f"Unknown export view: {view}")
-    title = EXPORT_TITLES[view]
+    return write_workbook(
+        filters.kind, EXPORT_TITLES[view], filters.describe(), columns, rows
+    )
 
+
+def write_workbook(
+    kind: str, title: str, filter_text: str, columns: list[tuple[str, object, bool]], rows: list
+) -> tuple[bytes, int]:
+    """One sheet: a title, the filters in words, then a table whose dates are Excel dates.
+    `columns` are (header, value of a row, is a date). Every Excel export of the module."""
     book = Workbook()
     sheet = book.active
     sheet.title = title[:31]
-    sheet.append([f"{MODULE_TITLES.get(filters.kind, 'RA')} {title}"])
+    sheet.append([f"{MODULE_TITLES.get(kind, 'RA')} {title}"])
     sheet["A1"].font = Font(bold=True, size=13)
-    sheet.append([f"Filters: {filters.describe()}"])
+    sheet.append([f"Filters: {filter_text}"])
     sheet.append([f"Exported {local_today().strftime('%d %b %Y')} · {len(rows)} rows"])
     sheet.append([])
     sheet.append([name for name, _, _ in columns])
@@ -847,3 +866,128 @@ def export(view: str, filters: Filters, location_id: int | None = None) -> tuple
     buffer = BytesIO()
     book.save(buffer)
     return buffer.getvalue(), len(rows)
+
+
+# --- Approval and Manage exports (as SCCA's "Export to Excel" on those pages) ---------------
+
+
+def _iso_date(value: str | None) -> date | None:
+    """A date the API gives as text (2026-11-27 or a timestamp), as an Excel date."""
+    try:
+        return date.fromisoformat(value[:10]) if value else None
+    except ValueError:
+        return None
+
+
+def signoff_columns(kind: str, board: bool = False) -> list[tuple[str, object, bool]]:
+    """My inbox (`board` False) and the BCM board, as the tables show them."""
+    columns = [
+        ("RA ref. no.", lambda r: r.assessment.ref_no, False),
+        ("Building ID", lambda r: r.assessment.location.code, False),
+        ("Building", lambda r: r.assessment.location.name, False),
+        ("Highest residual", lambda r: r.assessment.highest_residual_level, False),
+        (
+            "Current approval step" if board else "My step",
+            lambda r: role_title(r.assessment.formula_version, r.role),
+            False,
+        ),
+    ]
+    if board:
+        columns.append(("Approver", lambda r: r.signer.display_name if r.signer else None, False))
+    else:
+        columns += [
+            ("Submitted date", lambda r: _wib_date(r.assessment.submitted_at), True),
+            (
+                "Submitted by",
+                lambda r: r.assessment.submitted_by.display_name
+                if r.assessment.submitted_by
+                else None,
+                False,
+            ),
+        ]
+    columns.append(("Status", lambda r: WAIT_LABELS.get(r.level, r.level), False))
+    if board:
+        columns.append(("Assess since", lambda r: _wib_date(r.waiting_since), True))
+    columns += [
+        ("Assess days", lambda r: r.working_days_waiting, False),
+        ("Reminders sent", lambda r: r.reminders_sent, False),
+    ]
+    if board:
+        columns.append(("Escalated on", lambda r: _wib_date(r.escalated_at), True))
+    return columns
+
+
+HISTORY_DECISIONS = {
+    "approved": "Approved",
+    "returned": "Returned for changes",
+    "submitted": "Submitted",
+    "reassigned": "Signer changed",
+    "accepted": "Accepted the revision",
+}
+
+
+def _decision(event: RaSignoffEvent) -> str:
+    if event.action == "approved" and event.on_behalf:
+        return "Approved on behalf"
+    return HISTORY_DECISIONS.get(event.action, event.action)
+
+
+def history_columns(kind: str) -> list[tuple[str, object, bool]]:
+    """My history, one row a sign-off event."""
+    return [
+        (
+            "Decided on",
+            lambda e: (e.created_at + WIB).strftime("%Y-%m-%d %H:%M") if e.created_at else None,
+            False,
+        ),
+        ("Building", lambda e: e.assessment.location.name, False),
+        ("RA ref. no.", lambda e: e.assessment.ref_no, False),
+        (
+            "Approval step",
+            lambda e: role_title(e.assessment.formula_version, e.role) if e.role else None,
+            False,
+        ),
+        ("Decision", _decision, False),
+        ("By", lambda e: e.user.display_name if e.user else None, False),
+        ("For", lambda e: e.for_user.display_name if e.for_user else None, False),
+        ("Comment", lambda e: e.comment, False),
+        ("Status now", lambda e: status_label(e.assessment), False),
+    ]
+
+
+def manage_columns(kind: str) -> list[tuple[str, object, bool]]:
+    """Manage, in the table's order. A row is the Manage row (a dict, as the list returns it)
+    with the assessment as "a", for the status in words."""
+    return [
+        ("RA ref. no.", lambda r: r["ref_no"], False),
+        ("Building", lambda r: r["location"]["name"], False),
+        ("Building ID", lambda r: r["location"]["code"], False),
+        ("Status", lambda r: status_label(r["a"]), False),
+        ("Reason", lambda r: REASONS.get(r["reason"], r["reason"]), False),
+        ("Period", lambda r: r["period_year"], False),
+        ("Renews", lambda r: r["renewal_of"]["ref_no"] if r.get("renewal_of") else None, False),
+        ("My role", lambda r: r.get("my_role"), False),
+        ("Assessor", lambda r: r.get("created_by"), False),
+        ("Rated hazards", lambda r: f"{r['rated_count']} of {r['hazard_count']}", False),
+        ("Highest residual", lambda r: r["highest_residual_level"], False),
+        ("Due date", lambda r: _iso_date(r.get("due_date") or r.get("renewal_date")), True),
+        ("Next step", lambda r: r.get("next_step"), False),
+        ("Updated", lambda r: _iso_date(r.get("updated_at")), True),
+    ]
+
+
+def describe_board(args: dict) -> str:
+    """The BCM board's filters in words, for the top of its Excel export."""
+    parts = [f"{label} {args[key]}" for key, label in BOARD_LABELS.items() if args.get(key)]
+    return "; ".join(parts) or "No filters"
+
+
+BOARD_LABELS = {
+    "step": "Step",
+    "wait": "Waiting time",
+    "level": "Highest residual",
+    "approver": "Approver",
+    "date_from": "Assessment date from",
+    "date_to": "Assessment date to",
+    "q": "Search",
+}

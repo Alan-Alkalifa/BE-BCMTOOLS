@@ -6,23 +6,27 @@ from __future__ import annotations
 from datetime import date
 from io import BytesIO
 
-from flask import jsonify, request, send_file
+from flask import abort, jsonify, request, send_file
+from werkzeug.exceptions import HTTPException
 
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaAssessment, RaLocation
+from ...models import RaAssessment, RaLocation, User
 from ...models.ra import LEVELS, REASONS
-from ...schemas.ra import GenerateIn
+from ...schemas.ra import BulkNudgeIn, GenerateIn
 from ...services.admin import audit
 from ...services.auth import users as user_service
-from ...services.ra import access, monitoring, renewals, scope, signoff
+from ...services.ra import access, monitoring, reminders, renewals, scope, signoff
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE
 from ...services.ra.texts import role_short, role_title, step_codes
+from ...services.scca.workdays import local_today
 from .. import api_bp
 from .common import (
     at,
+    body,
     display_name,
+    get_assessment,
     json_value,
     kind_arg,
     page_rows,
@@ -466,17 +470,130 @@ def ra_approvals_history():
     return jsonify(_page(events, serialise, keys=HISTORY_SORT))
 
 
+BOARD_WAIT = ("ok", "reminder", "escalated")
+
+
+def _board(kind: str) -> tuple[list, dict]:
+    """The BCM board's rows with its filters (also the Excel export's): step, waiting time,
+    highest residual, approver, search and an assessment-date range, as SCCA's board."""
+    role = request.args.get("step") or None
+    wait = request.args.get("wait")
+    level = request.args.get("level")
+    date_from = _parse_date(request.args.get("date_from") or request.args.get("from"))
+    date_to = _parse_date(request.args.get("date_to") or request.args.get("to"))
+    q = request.args.get("q", "").strip() or None
+    approver_id = request.args.get("approver_id", type=int)
+    role = role if role in step_codes(kind) else None
+    wait = wait if wait in BOARD_WAIT else None
+    level = level if level in (*LEVELS, "none") else None
+    rows = monitoring.bottlenecks(
+        kind,
+        q=q,
+        role=role,
+        date_from=date_from,
+        date_to=date_to,
+        wait=wait,
+        level=level,
+        approver_id=approver_id,
+    )
+    approver = db.session.get(User, approver_id) if approver_id else None
+    described = {
+        "step": role_short_of(kind, role),
+        "wait": monitoring.WAIT_LABELS.get(wait) if wait else None,
+        "level": level,
+        "approver": approver.display_name if approver else None,
+        "date_from": date_from,
+        "date_to": date_to,
+        "q": q,
+    }
+    return rows, described
+
+
+def role_short_of(kind: str, role: str | None) -> str | None:
+    """A step's short name in the active version (for the export's filter line)."""
+    if not role:
+        return None
+    from ...services.ra.formula import active_version
+
+    version = active_version(kind)
+    return (role_short(version, role) if version else None) or role
+
+
 @api_bp.get("/ra/approvals/board")
 @require_permission(*ANY_MANAGE)
 def ra_approvals_board():
     kind = require_kind(kind_arg(), "manage")
-    role = request.args.get("step") or None
-    rows = monitoring.bottlenecks(
-        kind,
-        q=request.args.get("q", "").strip() or None,
-        role=role if role in step_codes(kind) else None,
-    )
+    rows, _ = _board(kind)
     return jsonify(_page(rows, _signoff, keys=SIGNOFF_SORT))
+
+
+@api_bp.post("/ra/approvals/nudge")
+@require_permission(*ANY_MANAGE)
+def ra_bulk_nudge():
+    """BCM board > Send reminder (n): the same rules as one reminder. An RA no longer in sign-off,
+    a step without a signer or a signer already reminded today is skipped; an email that could
+    not be sent is failed."""
+    data = body(BulkNudgeIn)
+    sent, skipped, failed = [], [], []
+    for assessment_id in dict.fromkeys(data.assessment_ids):
+        try:
+            assessment = get_assessment(assessment_id, "manage")
+        except HTTPException as error:
+            skipped.append({"id": assessment_id, "reason": error.description})
+            continue
+        item = {"id": assessment.id, "ref_no": assessment.ref_no}
+        problem = reminders.nudge_problem(assessment)
+        if problem:
+            skipped.append({**item, "reason": problem})
+            continue
+        (sent if reminders.nudge(assessment, current_user()) else failed).append(item)
+    return jsonify(sent=sent, skipped=skipped, failed=failed)
+
+
+APPROVAL_EXPORTS = {
+    "inbox": ("My approval inbox", "My inbox"),
+    "history": ("My approval history", "My history"),
+    "board": ("BCM approval board", None),
+}
+
+
+@api_bp.get("/ra/approvals/<view>.xlsx")
+@require_permission(*ANY_ACCESS)
+def ra_approvals_export(view: str):
+    """Excel of an Approval tab: my inbox, my history, the BCM board (with its filters)."""
+    if view not in APPROVAL_EXPORTS:
+        abort(404)
+    kind = require_kind(kind_arg(), "manage" if view == "board" else "access")
+    title, filter_text = APPROVAL_EXPORTS[view]
+    if view == "inbox":
+        rows = monitoring.inbox(kind, current_user())
+        columns = monitoring.signoff_columns(kind)
+    elif view == "history":
+        rows = monitoring.history(
+            kind,
+            current_user(),
+            request.args.get("action"),
+            request.args.get("q", "").strip() or None,
+        )
+        columns = monitoring.history_columns(kind)
+    else:
+        rows, described = _board(kind)
+        filter_text = monitoring.describe_board(described)
+        columns = monitoring.signoff_columns(kind, board=True)
+    content, count = monitoring.write_workbook(kind, title, filter_text, columns, rows)
+    audit.record(
+        "ra.monitoring_exported",
+        current_user(),
+        detail={"view": f"approvals_{view}", "rows": count},
+    )
+    db.session.commit()
+    return send_file(
+        BytesIO(content),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"{monitoring.MODULE_TITLES.get(kind, 'RA').replace(' ', '-')}-approval-{view}-{local_today():%Y%m%d}.xlsx",
+        max_age=0,
+    )
 
 
 # --- Export ---------------------------------------------------------------------------------

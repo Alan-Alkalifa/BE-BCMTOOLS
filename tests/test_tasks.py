@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 
 from app.extensions import db
-from app.models import RaAssessment
+from app.models import Menu, RaAssessment
 from app.services.ra import notifications as ra_notifications
 from app.services.scca import notifications as scca_notifications
 from tests.conftest import ALAN, sign_in
@@ -88,6 +88,25 @@ def test_tabs_follow_the_roles(signed_in):
     assert data["module"] == data["tabs"][0]["module"]
     modules = [row["module"] for row in signed_in.get(f"{TASKS}/summary").json["modules"]]
     assert modules == [tab["module"] for tab in data["tabs"]]
+
+
+def test_hiding_the_sites_menu_takes_sites_out_of_task_management_and_home(signed_in):
+    """Administration > Menus: Sites hidden is gone from the Home overview and the tabs too."""
+    seed_ra_formula()
+    sign_in(signed_in, ALAN, roles=["bcm_admin"])
+    summary = signed_in.get(f"{TASKS}/summary").json["modules"]
+    assert "sites" in [row["module"] for row in summary]
+    menu = db.session.scalars(db.select(Menu).filter_by(code="locations")).one()
+    menu.is_active = False
+    db.session.commit()
+    data = signed_in.get(TASKS, query_string={"module": "sites"}).json
+    assert "sites" not in [tab["module"] for tab in data["tabs"]]
+    assert data["module"] != "sites"
+    summary = signed_in.get(f"{TASKS}/summary").json["modules"]
+    assert "sites" not in [row["module"] for row in summary]
+    menu.is_active = True
+    db.session.commit()
+    assert "sites" in [tab["module"] for tab in signed_in.get(TASKS).json["tabs"]]
 
 
 def test_an_ra_sign_off_and_renewal_are_tasks(signed_in, quiet):

@@ -501,6 +501,24 @@ def test_a_branch_workbook_exported_by_bcm_tools_reads_back(ra):
     assert (h01["historical"], h01["residual_monetary"], h01["action_plan"]) == (3, 2, "Tanggul.")
 
 
+def test_the_data_bcm_tools_sheet_reads_back_reason_and_dates(ra):
+    branch = create_branch(ra)
+    assessment = create(ra, location_id=branch["id"])
+    book = openpyxl.load_workbook(io.BytesIO(export(assessment["id"])))
+    sheet = book["Data BCM Tools"]
+    rows = {sheet.cell(n, 1).value: n for n in range(1, sheet.max_row + 1)}
+    sheet.cell(rows["Reason for assessment"], 2).value = "Structural change"
+    sheet.cell(rows["Assessment date"], 2).value = "16-Sep-2026"
+    sheet.cell(rows["Renewal (due) date"], 2).value = "not a date"
+    out = io.BytesIO()
+    book.save(out)
+    workbook = read_workbook(out.getvalue())
+    assert workbook.reason == "structural_change"
+    assert str(workbook.assessment_date) == "2026-09-16"
+    assert workbook.due_date is None
+    assert any(note.sheet == "Data BCM Tools" and "not a date" in note.message for note in workbook.warnings)
+
+
 def test_preview_counts_a_hazard_without_its_mitigation_as_not_rated(ra):
     """As on the RA: a hazard needs its existing mitigation to count as rated."""
     book = openpyxl.load_workbook(GRIYA)

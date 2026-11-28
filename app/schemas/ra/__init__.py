@@ -1,6 +1,6 @@
 """RA request bodies: locations, assessments, crisis events and the playbook."""
 
-from .access import AccessRuleIn, GenerateIn
+from .access import AccessRuleIn, BulkNudgeIn, GenerateIn
 from .assessment import (
     ApproveIn,
     AssessmentCreate,
@@ -67,6 +67,7 @@ __all__ = [
     "ImportLocation",
     "ImportOptions",
     "AccessRuleIn",
+    "BulkNudgeIn",
     "GenerateIn",
     "ApproveIn",
     "ChangeSignerIn",
