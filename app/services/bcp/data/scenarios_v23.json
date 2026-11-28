@@ -1,0 +1,209 @@
+[
+  {
+    "code": "k1_alternate_site",
+    "name": "Menggunakan lokasi kerja alternatif",
+    "condition_code": "k1_main_site",
+    "description": "Ruang kerja utama tidak dapat diakses; operasional pindah ke lokasi kerja alternatif.",
+    "active": true,
+    "procedures": [
+      {
+        "code": "relocate",
+        "name": "Pindah ke lokasi kerja alternatif",
+        "procedure": "- Pindah ke ruang kerja alternatif\n- Melakukan login sesuai aplikasi yang digunakan\n- Melakukan proses transaksi",
+        "form": "",
+        "pic": "Ketua RTF atau Ketua IMT",
+        "notes": "",
+        "active": true
+      }
+    ]
+  },
+  {
+    "code": "k1_work_from_home",
+    "name": "Tidak menggunakan lokasi kerja alternatif (WFH)",
+    "condition_code": "k1_main_site",
+    "description": "Ruang kerja utama tidak dapat diakses; fungsi kritikal dilakukan dari rumah.",
+    "active": true,
+    "procedures": [
+      {
+        "code": "wfh",
+        "name": "Bekerja dari rumah",
+        "procedure": "- Lakukan eskalasi perihal gangguan/bencana sesuai prosedur yang telah ditentukan\n- Mintakan persetujuan dari IMT supaya karyawan diperbolehkan untuk Work from Home (WFH) selama ruangan kerja Utama tidak bisa diakses\n- Seluruh fungsi kritikal dilakukan dari rumah\n- Operasional/ Layanan kembali ke posisi normal: pastikan akses ke production environment sudah tercatat dalam Log-book Data Center dan problem yang terjadi sudah ter-log di Clientele",
+        "form": "",
+        "pic": "RTF",
+        "notes": "",
+        "active": true
+      }
+    ]
+  },
+  {
+    "code": "k2_bankwide_a_b_down",
+    "name": "Skenario 1 · Gangguan bankwide (A↓B↓)",
+    "condition_code": "k2_system_network",
+    "description": "Core Banking (A) dan sistem lain (B) tidak berfungsi.",
+    "active": true,
+    "procedures": [
+      {
+        "code": "manual",
+        "name": "Proses manual",
+        "procedure": "- Proses manual dengan bank koresponden\n- RTGS: jika RTGS tidak berfungsi secara keseluruhan Bank CIMB Niaga, koordinasi dengan BI untuk permohonan penggunaan Guest Bank di BI\n- Bila gangguan juga disertai gangguan jaringan/ email, komunikasi dilakukan melalui media lain (phone, fax, manual delivery, atau other secure network)",
+        "form": "",
+        "pic": "Ketua RTF",
+        "notes": "",
+        "active": true
+      }
+    ]
+  },
+  {
+    "code": "k2_bankwide_a_down_b_up",
+    "name": "Skenario 2 · Gangguan bankwide (A↓B↑)",
+    "condition_code": "k2_system_network",
+    "description": "Core Banking (A) tidak berfungsi, sistem lain (B) berjalan.",
+    "active": true,
+    "procedures": [
+      {
+        "code": "other_system",
+        "name": "Transaksi melalui sistem lain",
+        "procedure": "- Transaksi dijalankan melalui sistem lain yang masih berfungsi (contoh: Forex interbank normal melalui MUREX, RTGS, SWIFT, MOSAIC)",
+        "form": "",
+        "pic": "Ketua RTF",
+        "notes": "",
+        "active": true
+      }
+    ]
+  },
+  {
+    "code": "k2_local",
+    "name": "Skenario lainnya (gangguan lokal, komunikasi, dll)",
+    "condition_code": "k2_system_network",
+    "description": "Gangguan pada sistem tertentu, lokal, atau komunikasi.",
+    "active": true,
+    "procedures": [
+      {
+        "code": "local",
+        "name": "Workaround per sistem",
+        "procedure": "- Jelaskan workaround untuk setiap sistem yang terganggu (contoh: Murex down: manual input di RTGS dan SWIFT sesuai Dealing Confirmation dari Treasury Front Office)\n- Jika sistem tidak memiliki workaround: menunggu sistem pulih dan eskalasi sesuai prosedur",
+        "form": "",
+        "pic": "Ketua RTF",
+        "notes": "",
+        "active": true
+      }
+    ]
+  },
+  {
+    "code": "k3_staff_shortage",
+    "name": "Kekurangan karyawan",
+    "condition_code": "k3_staff_shortage",
+    "description": "Keterbatasan jumlah karyawan atau keahlian yang mengganggu operasional secara signifikan.",
+    "active": true,
+    "procedures": [
+      {
+        "code": "report",
+        "name": "Lapor dan isi kekurangan karyawan",
+        "procedure": "Status: Terjadi Kondisi Kekurangan Karyawan\n- Laporkan kondisi kekurangan karyawan kepada Incident Management Team (IMT).\n- Bersama Ketua IMT melakukan review berdasarkan daftar karyawan sesuai dengan mapping kompetensi / job desc.\n- Mendayagunakan karyawan internal / divisi lain yang tetap masuk bekerja untuk mengisi fungsi operasional yang tidak berjalan.\n- Memanggil karyawan internal lain yang sedang cuti / tugas keluar kota sebagai karyawan pengganti.\n- Penggantian karyawan tetap memperhatikan mekanisme dual control dan kemampuan/pengetahuan pegawai pengganti.\n- Jika terjadi kekurangan prosesor, supervisor dapat diturunkan levelnya menjadi prosesor dan supervisor tingkat yang lebih tinggi melakukan fungsi approval setelah persetujuan D-1; perubahan User ID dikoordinasikan dengan team Application Access.\n- Jika masih kurang, unit kerja mengajukan penambahan karyawan kepada Human Resources (HRBP) berdasarkan Lampiran 14. Daftar Jumlah Minimum dan Kapasitas Karyawan.",
+        "form": "",
+        "pic": "Ketua RTF / Division Head yang ditunjuk",
+        "notes": "",
+        "active": true
+      },
+      {
+        "code": "facilitate",
+        "name": "Fasilitasi penambahan karyawan",
+        "procedure": "- Terima laporan dari Ketua RTF yang bernaung di bawahnya yang mengalami kondisi kekurangan pegawai\n- Fasilitasi kebutuhan penambahan karyawan pada unit yang mengalami kekurangan karyawan dengan Human Resources (HRBP)",
+        "form": "",
+        "pic": "IMT / Group Head",
+        "notes": "",
+        "active": true
+      }
+    ]
+  },
+  {
+    "code": "k4_pandemic",
+    "name": "Pandemik",
+    "condition_code": "k4_pandemic",
+    "description": "Penyebaran penyakit menular; prosedur mengikuti tingkat siaga pandemik.",
+    "active": true,
+    "procedures": [
+      {
+        "code": "siaga_3",
+        "name": "Siaga III (Waspada)",
+        "procedure": "- Menerima informasi dari HR melalui HR Info terkait dengan penyebaran wabah penyakit.\n- Melakukan pemantauan pada media televisi, radio, dan media massa dan online.\n- Menyiapkan dan update daftar karyawan berdasarkan fungsi kerjanya masing-masing dalam Lampiran 3 dan 4 (persiapan split operation).",
+        "form": "",
+        "pic": "RTF",
+        "notes": "",
+        "active": true
+      },
+      {
+        "code": "siaga_2",
+        "name": "Siaga II (Awas)",
+        "procedure": "- Mengarahkan karyawan yang menunjukkan gejala tertular penyakit untuk mendapat perawatan medis dan memberikan ijin untuk tidak masuk kantor.\n- Apabila karyawan positif terjangkit penyakit pandemik, IMT melakukan Call Tree.\n- Menjalankan prosedur Kondisi 3: Prosedur kekurangan karyawan",
+        "form": "",
+        "pic": "RTF",
+        "notes": "",
+        "active": true
+      },
+      {
+        "code": "siaga_1",
+        "name": "Siaga I (Darurat)",
+        "procedure": "- Melakukan aktivitas isolasi dengan mempersiapkan lokasi alternatif untuk split operation dan bekerja dari rumah (WFH) ataupun pemindahan seluruh karyawan sesuai kondisi.\n- Menentukan personil kunci yang akan bekerja di lokasi kerja alternatif (Lampiran 3 & 4).\n- Menentukan karyawan yang akan bekerja dari rumah sesuai ketentuan.\n- Memantau kondisi kesehatan karyawan dan perkembangan informasi penularan penyakit berbahaya.\n- Memberikan update kepada Manajemen atau Satuan Tugas Penanganan Pandemik terkait kondisi karyawan, rotasi kerja dan WFH.",
+        "form": "",
+        "pic": "Ketua RTF & Ketua IMT",
+        "notes": "",
+        "active": true
+      },
+      {
+        "code": "recovery",
+        "name": "Fase pemulihan (pasca pandemik reda)",
+        "procedure": "- Lakukan pembersihan peralatan kerja secara berkala.\n- Memonitor/memantau perkembangan pengumuman Pemerintah mengenai penyakit menular",
+        "form": "",
+        "pic": "Business Unit terkait",
+        "notes": "",
+        "active": true
+      },
+      {
+        "code": "normal",
+        "name": "Kembali normal",
+        "procedure": "- Menginstruksikan karyawan untuk kembali ke lokasi kerja Utama setelah kondisi dinyatakan normal oleh pihak berwenang atau sesuai ketentuan Manajemen.\n- Business as Usual (BAU).",
+        "form": "",
+        "pic": "Ketua RTF & Ketua IMT",
+        "notes": "",
+        "active": true
+      }
+    ]
+  },
+  {
+    "code": "k5_endpoint",
+    "name": "Gangguan berdampak pada endpoint",
+    "condition_code": "k5_cyber",
+    "description": "Serangan siber terhadap end-user (malware, bruteforce User ID, phishing, kehilangan data).",
+    "active": true,
+    "procedures": [
+      {
+        "code": "soc",
+        "name": "Penanganan bersama IT SOC",
+        "procedure": "- Melaporkan kepada IT SOC melalui email SOCMonitoring@cimbniaga.co.id\n- IT SOC melakukan proses “containment” mengacu kepada Working Instruction Pedoman Penanganan Ancaman (Threat) dan Insiden Keamanan Siber.\n- Mengikuti arahan unit IT SOC untuk pengecekan laptop & computer yang dicurigai terkena serangan siber sampai proses containment selesai.\n- Meminta bantuan unit IT SOC untuk melakukan scanning network di lokasi kerja alternatif.\n- Melakukan penggantian password/ credential email sesuai rekomendasi unit kerja SOC untuk user yang terdampak.\n- Memindahkan aktivitas operasional pada alternate site yang tidak terkena serangan siber (bila serangan terjadi di main site atau site lokal).\n- Menggunakan infrastruktur end point lain yang tidak terkena serangan siber dan menunggu arahan selanjutnya dari unit IT SOC monitoring.",
+        "form": "",
+        "pic": "Ketua RTF/ IMT, IT SOC",
+        "notes": "",
+        "active": true
+      }
+    ]
+  },
+  {
+    "code": "k5_ransomware",
+    "name": "Malware/ransomware (surrounding system dan jaringan down)",
+    "condition_code": "k5_cyber",
+    "description": "Surrounding system dan jaringan down, endpoint terkunci ransomware, Core Banking (AS/400) tidak terdampak.",
+    "active": true,
+    "procedures": [
+      {
+        "code": "activities",
+        "name": "Aktivitas pemulihan unit",
+        "procedure": "- Untuk BCP 4 transaksi priority, workaround merujuk pada dokumen B.04.07.P.07 Bankwide Business Continuity Plan (BCP) For Cyber Attack.\n- Untuk unit {unit_name}: isikan aktivitas per fungsi bisnis kritikal (bisa disatukan jika dibutuhkan).",
+        "form": "",
+        "pic": "Ketua RTF/ IMT, IT SOC",
+        "notes": "",
+        "active": true
+      }
+    ]
+  }
+]

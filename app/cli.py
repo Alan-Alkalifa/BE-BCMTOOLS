@@ -32,6 +32,7 @@ def register_commands(app: Flask) -> None:
     app.cli.add_command(scca_group)
     app.cli.add_command(ra_group)
     app.cli.add_command(bianca_group)
+    app.cli.add_command(bcp_group)
 
 
 @click.group("rbac", help="Roles, permissions and menus.")
@@ -875,6 +876,55 @@ def ra_import_regions(path: str | None, sample: bool):
     areas = sum(1 for row in rows if row["group_name"])
     names = len({row["sub_directorate"] for row in rows})
     click.echo(f"Region directory: {names} regions and {areas} areas.")
+
+
+@click.group("bcp", help="BCP configuration.")
+def bcp_group():
+    pass
+
+
+@bcp_group.command(
+    "seed-config",
+    help="Create the baseline BCP configuration (template ver.23) if missing; preserve edits.",
+)
+def bcp_seed_config():
+    from .services.bcp import config
+
+    row = config.seed()
+    db.session.commit()
+    rbac.sync()
+    click.echo(f"Active BCP configuration: {row.code}. Existing configuration was preserved.")
+
+
+@bcp_group.command(
+    "seed-demo",
+    help="Create demo BCPs, one Group per step of BCP > Manage (waiting to start, half filled,"
+    " ready to submit, in approval, invalid, no longer required), coordinated by OWNER."
+    " Not in production.",
+)
+@click.option("--owner", required=True, help="Email (or username) of the account you demo with.")
+@click.option("--reset", is_flag=True, help="Delete the demo BCPs and their demo BIAs first.")
+def bcp_seed_demo(owner, reset):
+    from .models import User
+    from .services.auth import users
+    from .services.bcp import demo
+
+    _refuse_in_production("The BCP demo data is not allowed in production.")
+    user = users.get_by_username(owner) or db.session.scalar(
+        db.select(User).where(db.func.lower(User.email) == owner.strip().lower())
+    )
+    if user is None:
+        raise click.ClickException(f"No user {owner}. Sign in once with that account first.")
+    if reset:
+        click.echo(f"Removed {demo.reset()} demo BCPs and their demo BIAs.")
+    try:
+        lines = demo.seed(user)
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"Demo BCPs for {user.display_name or user.email}:")
+    for line in lines:
+        click.echo(f"- {line}")
+    click.echo("Open BCP > Manage with that account.")
 
 
 @click.group(

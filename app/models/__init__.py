@@ -6,6 +6,17 @@ from .admin.mail import EmailOutbox, SmtpProvider
 from .admin.rbac import Menu, Permission, Role, UserRole, role_permissions
 from .auth.passwords import PasswordHistory, PasswordResetToken
 from .auth.user import User
+from .bcp import (
+    BcpAttachment,
+    BcpConfigVersion,
+    BcpEvent,
+    BcpFunction,
+    BcpPlan,
+    BcpProcedure,
+    BcpScenario,
+    BcpSignoff,
+    BcpWorkaround,
+)
 from .bianca import (
     BiancaAlternate,
     BiancaApprovalEvent,
@@ -98,6 +109,15 @@ from .scca import (
 )
 
 __all__ = [
+    "BcpAttachment",
+    "BcpConfigVersion",
+    "BcpEvent",
+    "BcpFunction",
+    "BcpPlan",
+    "BcpWorkaround",
+    "BcpProcedure",
+    "BcpScenario",
+    "BcpSignoff",
     "BiancaConfigVersion",
     "Application",
     "BiancaApprovalEvent",

@@ -1,0 +1,320 @@
+"""Demo data for showing BCP > Manage (`flask bcp seed-demo --owner EMAIL`), one Group per step of
+the flow, all coordinated by OWNER:
+
+1. Trade Operations: a final BIA with business critical functions and no BCP yet ("Waiting to
+   start"): create it live in the demo.
+2. Treasury Operations: a draft half filled; the tab badges show what is still missing.
+3. Payment Operations: a complete draft with an attachment, ready to Submit for approval.
+4. Remittance Operations: submitted (In approval), with its sign-off steps and Workflow History.
+5. Card Operations: Invalid after an organization change, with the reason.
+6. Loan Operations: a draft whose Group's newer final BIA has no business critical function
+   ("No longer required").
+
+The BIA module only makes draft BIAs for demos, so the final BIAs are written straight into the
+BIA tables (as tests/bcp/factories.py does); no BIA code runs. Every demo BIA's reference starts
+with DEMO_PREFIX, and every demo BCP is made from one, so `reset()` removes only them. The signers
+are active users of this database other than OWNER (OWNER when there is none). The history is
+spread over the past days, so the Workflow History and the list read like real use.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from io import BytesIO
+
+from ...extensions import db
+from ...models import (
+    BcpEvent,
+    BcpPlan,
+    BiancaAssessment,
+    BiancaFunction,
+    BiancaItDependency,
+    User,
+)
+from ...schemas.bcp.plan import ConditionIn, FunctionFieldsIn, SummaryIn, WorkaroundRowIn
+from ..admin import rbac
+from ..scca.workdays import now_utc
+from . import attachments, config, plans, sections, signers, submit
+
+DEMO_PREFIX = "BIA-DEMO-"
+DIRECTORATE = "Operations, Technology, Analytics & AI"
+SUB_DIRECTORATE = "Central Operations"
+CRITICAL_MTD = ("1 hour", "2 hours", "3 hours", "4 hours")
+IMPORTANT_MTD = ("8 hours", "1 day")
+
+# Group -> business functions: (name, expected MTD, [(application, RTO)]).
+FUNCTIONS = {
+    "Trade Operations": [
+        ("Penerbitan L/C impor", "2 hours", [("Trade Finance System", "6-12 hrs")]),
+        ("Settlement ekspor", "4 hours", [("SWIFT Alliance", "2-4 hrs")]),
+        ("Laporan bulanan trade", "1 day", []),
+    ],
+    "Treasury Operations": [
+        ("Settlement transaksi FX", "2 hours", [("Murex", "2-6 hrs")]),
+        ("Rekonsiliasi nostro", "4 hours", [("Smartstream TLM", "4-8 hrs")]),
+        ("Laporan posisi harian", "1 day", []),
+    ],
+    "Payment Operations": [
+        ("Proses RTGS", "1 hour", [("RTGS Gateway", "1-2 hrs")]),
+        ("Proses SKN dan BI-FAST", "2 hours", [("BI-FAST Hub", "1-2 hrs")]),
+        ("Rekonsiliasi kliring", "8 hours", []),
+    ],
+    "Remittance Operations": [
+        ("Remitansi masuk", "4 hours", [("SWIFT Alliance", "2-4 hrs")]),
+        ("Remitansi keluar", "4 hours", [("Remittance System", "6-12 hrs")]),
+    ],
+    "Card Operations": [
+        ("Otorisasi kartu", "1 hour", [("Card Management System", "1-2 hrs")]),
+        ("Penagihan kartu kredit", "1 day", []),
+    ],
+    "Loan Operations": [
+        ("Pencairan kredit", "4 hours", [("Loan Origination System", "4-8 hrs")]),
+        ("Administrasi agunan", "1 day", []),
+    ],
+}
+# The Loan Operations renewal: no business critical function any more.
+LOAN_RENEWAL = [("Pencairan kredit", "1 day", []), ("Administrasi agunan", "1 week", [])]
+DESCRIPTIONS = {
+    "Trade Operations": "Memproses transaksi trade finance nasabah: L/C, SKBDN, dan bank garansi.",
+    "Treasury Operations": "Settlement dan rekonsiliasi transaksi treasury dan valuta asing.",
+    "Payment Operations": "Memproses pembayaran RTGS, SKN, dan BI-FAST untuk nasabah dan bank.",
+    "Remittance Operations": "Memproses remitansi masuk dan keluar melalui SWIFT.",
+    "Card Operations": "Otorisasi, settlement, dan penagihan kartu kredit dan debit.",
+    "Loan Operations": "Pencairan dan administrasi kredit serta agunan.",
+}
+CORE_SYSTEM = "SIBS (Core Banking)"
+
+
+def _category(mtd: str) -> str:
+    if mtd in CRITICAL_MTD:
+        return "Business Critical"
+    return "Important" if mtd in IMPORTANT_MTD else "Others"
+
+
+def _bia(
+    owner: User, group: str, ref_no: str, finalised_at: datetime, functions
+) -> BiancaAssessment:
+    bia = BiancaAssessment(
+        ref_no=ref_no,
+        directorate=DIRECTORATE,
+        sub_directorate=SUB_DIRECTORATE,
+        org_group=group,
+        group_description=DESCRIPTIONS[group],
+        status="final",
+        finalised_at=finalised_at,
+        bcm_coordinator_id=owner.id,
+        created_by_id=owner.id,
+    )
+    for seq, (name, mtd, apps) in enumerate(functions, 1):
+        fn = BiancaFunction(seq=seq, name=name, expected_mtd=mtd, category=_category(mtd))
+        for slot, (app, rto) in enumerate(apps, 1):
+            fn.it_dependencies.append(
+                BiancaItDependency(seq=slot, application_name=app, is_other=True, rto=rto)
+            )
+        bia.functions.append(fn)
+    db.session.add(bia)
+    db.session.flush()
+    return bia
+
+
+def demo_bias() -> list[BiancaAssessment]:
+    return list(
+        db.session.scalars(
+            db.select(BiancaAssessment).where(BiancaAssessment.ref_no.startswith(DEMO_PREFIX))
+        )
+    )
+
+
+def reset() -> int:
+    """Remove the demo BCPs and the demo BIAs. Returns how many BCPs went."""
+    bias = demo_bias()
+    ids = [bia.id for bia in bias]
+    removed = 0
+    if ids:
+        for plan in db.session.scalars(
+            db.select(BcpPlan).where(BcpPlan.bia_assessment_id.in_(ids))
+        ):
+            db.session.delete(plan)
+            removed += 1
+        db.session.flush()
+    for bia in bias:
+        db.session.delete(bia)
+    db.session.commit()
+    return removed
+
+
+def _signers(owner: User, codes: list[str]) -> dict[str, int]:
+    users = list(
+        db.session.scalars(
+            db.select(User.id)
+            .where(User.is_active.is_(True), User.id != owner.id)
+            .order_by(User.id)
+            .limit(len(codes))
+        )
+    ) or [owner.id]
+    return {code: users[index % len(users)] for index, code in enumerate(codes)}
+
+
+def _rows(plan: BcpPlan, code: str) -> list[WorkaroundRowIn]:
+    return [
+        WorkaroundRowIn(
+            id=row.id,
+            scenario_code=row.scenario_code,
+            scenario_name=row.scenario_name,
+            procedure=row.procedure,
+            form=row.form or "",
+            pic=row.pic,
+            functions=row.functions if row.functions is not None else "all",
+        )
+        for row in plan.workarounds
+        if row.condition_code == code
+    ]
+
+
+def _fill(plan: BcpPlan, owner: User, *, complete: bool) -> BcpPlan:
+    """Pick the signers (all, or the first two) and fill the condition fields (or leave them)."""
+    payload = config.load(plan.config_version_id).payload
+    codes = [step["code"] for step in signers.steps(plan, payload) if step["pickable"]]
+    picked = _signers(owner, codes)
+    if not complete:
+        picked = dict(list(picked.items())[:2])
+    plan = sections.save_summary(
+        plan,
+        SummaryIn(revision=plan.revision, name=f"BCP {plan.org_group}", signoff_users=picked),
+        owner,
+    )
+    categories = payload["scope"]["workaround_categories"]
+    for condition in payload["workaround"]["conditions"]:
+        if not condition["active"]:
+            continue
+        columns = [col["code"] for col in condition["columns"] if col["active"]]
+        rows = _rows(plan, condition["code"])
+        if condition["code"] == "k1_main_site" and rows:
+            rows[0].procedure += f"\n- Tim {plan.org_group} pindah ke Griya Niaga 2 lantai 5."
+        if not columns and condition["code"] != "k1_main_site":
+            continue
+        fields = (
+            [
+                FunctionFieldsIn(
+                    function_id=fn.id,
+                    values={col: _system(col, fn) for col in columns},
+                )
+                for fn in plan.functions
+                if fn.category in categories
+            ]
+            if columns and complete
+            else []
+        )
+        plan = sections.save_condition(
+            plan,
+            condition["code"],
+            ConditionIn(revision=plan.revision, rows=rows, fields=fields),
+            owner,
+        )
+    return plan
+
+
+def _system(column: str, fn) -> str:
+    """Kondisi 2's fields: the core banking system, and the function's own applications."""
+    if column == "core_banking":
+        return CORE_SYSTEM
+    return ", ".join(app["name"] for app in fn.apps or []) or "Excel dan email"
+
+
+def _backdate(plan: BcpPlan, start: datetime, end: datetime) -> None:
+    """Spread the BCP's history from `start` to `end`, as if it was filled over those days."""
+    events = sorted(plan.events, key=lambda event: event.id)
+    step = (end - start) / max(len(events) - 1, 1)
+    for index, event in enumerate(events):
+        event.created_at = start + step * index
+        if event.action == "submitted":
+            plan.submitted_at = event.created_at
+            for signoff in plan.signoffs:
+                if signoff.pending_since is not None:
+                    signoff.pending_since = event.created_at
+        if event.action == "attachment_added":
+            for row in plan.attachments:
+                row.created_at = event.created_at
+    plan.created_at, plan.updated_at = start, end
+    db.session.commit()
+
+
+def _appendix_pdf(plan: BcpPlan) -> bytes:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+
+    buffer = BytesIO()
+    page = canvas.Canvas(buffer, pagesize=A4)
+    page.setFont("Helvetica-Bold", 16)
+    page.drawString(72, 770, f"Lampiran BCP - {plan.org_group}")
+    page.setFont("Helvetica", 11)
+    page.drawString(72, 745, f"{plan.ref_no} (data demo BCM Tools)")
+    page.drawString(72, 725, "Struktur IMT/RTF, kontak darurat, dan denah lokasi alternatif.")
+    page.showPage()
+    page.save()
+    return buffer.getvalue()
+
+
+def seed(owner: User) -> list[str]:
+    """Create the six demo Groups. Returns one line per Group for the command's output."""
+    if demo_bias():
+        raise ValueError("The demo data is already there. Run with --reset to make it again.")
+    codes = rbac.permission_codes(owner)
+    if "bcp.access" not in codes or "bcp.create" not in codes:
+        raise ValueError(
+            "The owner needs bcp.access and bcp.create (the bcm_user or administrator role)."
+        )
+    config.seed()
+    db.session.commit()
+    now = now_utc().replace(microsecond=0)
+    lines = []
+
+    def create(group: str, number: int, days_ago: int) -> BcpPlan:
+        bia = _bia(
+            owner, group, f"BIA-DEMO-{number:04d}", now - timedelta(days=days_ago), FUNCTIONS[group]
+        )
+        db.session.commit()
+        return plans.create(bia.id, owner)
+
+    bia = _bia(
+        owner,
+        "Trade Operations",
+        "BIA-DEMO-0001",
+        now - timedelta(days=2),
+        FUNCTIONS["Trade Operations"],
+    )
+    db.session.commit()
+    lines.append(f"Trade Operations: {bia.ref_no} final, waiting to start (create it in the demo)")
+
+    plan = _fill(create("Treasury Operations", 2, 6), owner, complete=False)
+    _backdate(plan, now - timedelta(days=5, hours=3), now - timedelta(days=1, hours=2))
+    lines.append(f"Treasury Operations: {plan.ref_no} draft, half filled")
+
+    plan = _fill(create("Payment Operations", 3, 9), owner, complete=True)
+    attachments.store(plan, f"Lampiran BCP {plan.org_group}.pdf", _appendix_pdf(plan), owner)
+    _backdate(plan, now - timedelta(days=8, hours=5), now - timedelta(hours=3))
+    lines.append(f"Payment Operations: {plan.ref_no} draft, complete, ready to submit")
+
+    plan = _fill(create("Remittance Operations", 4, 14), owner, complete=True)
+    attachments.store(plan, f"Lampiran BCP {plan.org_group}.pdf", _appendix_pdf(plan), owner)
+    plan = submit.submit(plan, plan.revision, owner)
+    _backdate(plan, now - timedelta(days=12, hours=4), now - timedelta(days=2, hours=1))
+    lines.append(f"Remittance Operations: {plan.ref_no} in approval")
+
+    plan = _fill(create("Card Operations", 5, 20), owner, complete=False)
+    reason = (
+        f"Organization change: {DIRECTORATE} / {SUB_DIRECTORATE} / Card Operations renamed on"
+        f" {date.today() - timedelta(days=3):%d %b %Y} (SK-DEMO/2026)"
+    )
+    plan.status, plan.invalid_reason, plan.revision = "invalid", reason, plan.revision + 1
+    plan.events.append(BcpEvent(action="invalidated", detail={"reason": reason}))
+    db.session.commit()
+    _backdate(plan, now - timedelta(days=18, hours=2), now - timedelta(days=3, hours=6))
+    lines.append(f"Card Operations: {plan.ref_no} invalid")
+
+    plan = create("Loan Operations", 6, 40)
+    _backdate(plan, now - timedelta(days=35), now - timedelta(days=35))
+    _bia(owner, "Loan Operations", "BIA-DEMO-0007", now - timedelta(days=1), LOAN_RENEWAL)
+    db.session.commit()
+    lines.append(f"Loan Operations: {plan.ref_no} draft, no longer required (BIA-DEMO-0007)")
+    return lines

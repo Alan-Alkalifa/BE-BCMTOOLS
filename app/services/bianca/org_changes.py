@@ -156,6 +156,10 @@ def record(
     )
     if kind in ENDING:
         org_impact.structure_changed(change, affected)
+        # The BCP module's own hook (D50): its running BCPs below the unit become Invalid.
+        from ..bcp import org_impact as bcp_org_impact
+
+        bcp_org_impact.structure_changed(change)
     return change
 
 

@@ -1,0 +1,65 @@
+"""Submit a BCP (D36, D46–D48): the Group's BCM coordinator or alternate sends a complete draft
+for approval. It becomes `in_approval` and read-only (no withdraw, D47); its sign-off steps are
+snapshot from its configuration version with the signers picked on the Summary BIA tab. The
+approval itself (each step's decision, reminders, final) belongs to the approval module.
+"""
+
+from __future__ import annotations
+
+from werkzeug.exceptions import Conflict, Forbidden
+
+from ...errors import ValidationFailed
+from ...extensions import db
+from ...models import BcpEvent, BcpPlan, BcpSignoff, User
+from ..admin import audit
+from ..scca.workdays import now_utc
+from . import completeness, config, plans, signers
+
+
+def submit(plan: BcpPlan, revision: int, actor: User) -> BcpPlan:
+    if plan.status == "draft" and not plans.can_edit(plan, actor):
+        raise Forbidden("Only the Group's BCM coordinator or alternate submits its BCP.")
+    if plan.status != "draft":
+        raise Conflict(plans.LOCKED.get(plan.status, "Only a draft BCP can be submitted."))
+    if plan.revision != revision:
+        raise Conflict("This BCP changed. Reload it before continuing.")
+    payload = config.load(plan.config_version_id).payload
+    missing = [item for items in completeness.missing(plan, payload).values() for item in items]
+    if missing:
+        shown = "; ".join(missing[:3]) + (
+            f"; and {len(missing) - 3} more" if len(missing) > 3 else ""
+        )
+        raise ValidationFailed({"bcp": f"The BCP isn't complete: {shown}"})
+    now = now_utc()
+    plan.signoffs.clear()
+    db.session.flush()
+    pending = None
+    for seq, step in enumerate(signers.steps(plan, payload), 1):
+        user = step["user"]
+        signs = user is not None or step["signer_mode"] == "fixed"
+        if signs and pending is None:
+            pending = step["code"]
+        plan.signoffs.append(
+            BcpSignoff(
+                seq=seq,
+                step_code=step["code"],
+                step_group=step["group"],
+                title=step["title"],
+                signer_mode=step["signer_mode"],
+                user_id=user["id"] if user else None,
+                name=user["display_name"] if user else step["name"],
+                position=user["job_title"] if user else step["position"],
+                required=step["required"],
+                status="pending" if signs else None,
+                pending_since=now if step["code"] == pending else None,
+            )
+        )
+    plan.status = "in_approval"
+    plan.pending_step = pending
+    plan.submitted_at = now
+    plan.revision += 1
+    plan.updated_by_id = actor.id
+    plan.events.append(BcpEvent(action="submitted", actor_id=actor.id, detail={}))
+    audit.record("bcp.submitted", actor, target=plan, detail={"ref_no": plan.ref_no})
+    db.session.commit()
+    return plan

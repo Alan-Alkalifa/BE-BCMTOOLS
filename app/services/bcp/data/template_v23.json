@@ -1,0 +1,1027 @@
+{
+  "scope": {
+    "required_categories": [
+      "Business Critical"
+    ],
+    "workaround_categories": [
+      "Business Critical"
+    ],
+    "chapter_categories": [
+      {
+        "category": "Business Critical",
+        "title": "Fungsi bisnis kritikal",
+        "definition": "Fungsi bisnis ”Kritikal” ditentukan oleh Unit Kerja dan dioperasikan sebagai prioritas apabila terjadi gangguan / bencana, waktu pemulihan sesuai dengan kebijakan BCM yaitu kurang atau sama dengan 4 jam (<=4 jam). Pelaksanaan fungsi bisnis kritikal disesuaikan dengan prioritas transaksi (contoh. Volume Transaksi, Waktu jatuh tempo transaksi, Segmentasi Nasabah)."
+      },
+      {
+        "category": "Important",
+        "title": "Fungsi bisnis important",
+        "definition": "Fungsi bisnis ”Important” dioperasikan dengan prioritas setelah aplikasi kritikal dilakukan, dengan periode waktu MTD yaitu lebih dari 4 Jam dan kurang dari atau sampai dengan 24 jam di hari yang sama (> 4 jam dan <= 24 jam)."
+      },
+      {
+        "category": "Others",
+        "title": "Fungsi bisnis others",
+        "definition": "Fungsi bisnis ”Others” dioperasikan setelah fungsi bisnis ”Important” dilakukan, dengan periode waktu MTD diatas 24 jam atau dapat ditunda sesuai MTD fungsi bisnis terkait."
+      }
+    ]
+  },
+  "standard_text": {
+    "kata_pengantar": "- Business Continuity Plan (BC Plan) ini merupakan suatu dokumen tertulis yang memuat rangkaian kegiatan yang terencana dan terkoordinir mengenai langkah-langkah pengurangan risiko, penanganan dampak gangguan/bencana dan proses pemulihan yang akan digunakan oleh Unit {unit_name} untuk menjamin kegiatan operasional dan pelayanan kepada nasabah/counterparty tetap dapat berjalan. Rencana tindak tertulis tersebut melibatkan seluruh sumber daya Teknologi Informasi (IT) termasuk sumber daya manusia yang mendukung fungsi bisnis dan kegiatan operasional yang kritikal bagi Bank CIMB Niaga.\n- BC Plan ini merupakan dokumen yang tidak terpisahkan dari dokumen Kebijakan Business Continuity Management (BCM).\n- Setiap penggunaan dokumen BC Plan ini harus dilakukan sejalan dengan dokumen Kebijakan BCM yang berlaku.\n- Salinan dokumen BC Plan harus disimpan di lokasi kerja alternatif, sesuai arahan SEOJK no.21/SEOJK.03/2017, B.6.4.1. Pemeliharaan Rencana Pemulihan Bencana.",
+    "tujuan": "Dokumen BC Plan ini disusun sebagai panduan kerja {unit_name} pada saat terjadi gangguan / bencana pada layanan bisnis yang disebabkan oleh TI maupun Non-TI, selama jam kerja termasuk saat proses pemulihan.",
+    "dasar_penyusunan": "- Peraturan Otoritas Jasa Keuangan (POJK) Nomor 11/POJK.03/2022 perihal Penyelenggaraan Teknologi Informasi Oleh Bank Umum;\n- Peraturan Anggota Dewan Komisioner (PADK) OJK No.1 Tahun 2026 tentang Penyelenggaraan Teknologi Informasi oleh Bank Umum.\n- SEOJK No. 21/SEOJK.03/2017 tanggal 6 Juni 2017 perihal “Penerapan Manajemen Risiko Dalam Penggunaan Teknologi Informasi Oleh Bank Umum”.\n- SEOJK No. 34/SEOJK.03/2016 tentang Penerapan Management Resiko Bagi Bank Umum.\n- SEOJK No. 29/SEOJK.03/2022 tentang Ketahanan dan Keamanan Siber Bagi Bank Umum.\n- POJK No. 18/POJK.03/2016 tentang Penerapan Manajemen Risiko Bagi Bank Umum.\n- PBI No. 23/6/PBI/2021 tentang Penyedia Jasa Pembayaran\n- PBI No. 22/23/PBI/2020 tentang Sistem Pembayaran\n- PBI No. 10 Tahun 2025 tentang Pengaturan Industri Sistem Pembayaran\n- B.04.07 Kebijakan Business Continuity Management (BCM).\n- O.02.01 Kebijakan Ketahanan dan Keamanan Siber\n- O.02.01.P.06 SOP Penanggulangan dan Pemulihan Insiden Siber.\n- O.02.01.P.31 Standar Keamanan Informasi\n- B.04.07.P.07 Bankwide Business Continuity Plan (BCP) For Cyber Attack",
+    "ruang_lingkup": "BC Plan ini berlaku untuk fungsi bisnis dan proses bisnis kritikal sebagai prioritas yang menjadi tanggung jawab dari Unit Kerja {unit_name}.\n- Fungsi Bisnis adalah layanan-layanan yang diberikan.\n- Proses Bisnis adalah aktivitas/pekerjaan yang dilakukan agar Fungsi Bisnis terlaksana.\nFungsi Bisnis Kritikal yang dimaksud adalah fungsi bisnis yang memiliki waktu toleransi ketidaktersediaan fungsi / MTD <= 4 jam (kurang dari atau sama dengan 4 jam). Detil fungsi bisnis kritikal pada Bab.4.0.",
+    "penggunaan": "Digunakan pada saat terjadi gangguan / bencana, yang terdiri dari:\n- Prosedur Pemulihan.\n- Prosedur Workaround.\n- Prosedur Kembali pada Operasional Normal.\n- Kebutuhan Minimum Pemulihan.\nDigunakan pada saat melakukan uji coba dokumen BC Plan, sehingga karyawan yang terlibat memahami langkah-langkah serta tugas dan tanggung jawabnya apabila terjadi gangguan / bencana.",
+    "uji_coba": "Ketentuan uji coba dokumen BC Plan dilakukan sesuai Kebijakan BCM yang berlaku, terkait dengan:\n- Periode uji coba.\n- Jadwal uji coba.\n- Pelaporan hasil uji coba\n- Tahapan proses yang tercantum dalam dokumen BC Plan perlu dilaksanakan secara efektif.",
+    "pengkinian": "Pengkinian dokumen BC Plan dilakukan diantaranya bilamana terdapat:\n- Perubahan regulasi (internal/eksternal)\n- Perubahan pada proses bisnis, struktur organisasi, sistem Teknologi Informasi (TI), key personil, fasilitas, counterparties.\n- Hasil uji coba dokumen BC Plan dan DR Plan yang berbeda dari isi dokumen BC Plan dan DR Plan.",
+    "asumsi": "Dokumen BC Plan ini hanya digunakan dalam kondisi:\n- Lokasi kerja utama tidak dapat berfungsi karena force majeure (seperti gempa bumi, tsunami, banjir, kerusuhan, terorisme, pandemik dan lainnya), atau\n- Layanan utama kepada nasabah diproses secara terbatas dan atau tertunda karena terjadi gangguan/bencana yang disebabkan oleh faktor TI maupun Non TI.\nUnit organisasi memiliki fasilitas Disaster Recovery Center (DRC) dan atau ruang kerja di lokasi kerja alternatif (Business Recovery Center).\nBC Plan ini tidak mencakup Prosedur sinkronisasi data, prosedur Disaster Recovery Center (DRC) dan prosedur Backup Dokumentasi, Sistem dan Data. Hal-hal tersebut akan diatur lebih lanjut kedalam dokumen Disaster Recovery Plan (DR Plan).",
+    "budget": "- Unit kerja {unit_name} wajib menganggarkan biaya operasional terkait aktivitas pelaksanaan uji coba Business Continuity Plan serta biaya-biaya yang ditimbulkan pada lokasi alternate site.\n- Pengelolaan anggaran tahunan untuk aktivitas Business Continuity Plan dilakukan oleh Unit kerja {unit_name}.",
+    "cmt": "- CMT terdiri atas Manajemen Senior dari berbagai fungsi bisnis yang akan bertindak dalam penanganan bencana/krisis.\n- CMT ditetapkan keanggotaannya oleh Bank Management Committee (BMC) Bank CIMB Niaga.\n- Peran dan tanggung jawab CMT diatur dalam dokumen Kebijakan BCM.",
+    "cct": "- CCT merupakan tim pemulihan gangguan /bencana di tingkat Kantor Pusat yang dibentuk untuk melakukan setiap tindakan pemulihan atas keputusan yang telah dibuat oleh CMT.\n- Penunjukan CMT Secretary dan anggota CCT dilakukan oleh BMC.\n- Anggota CCT dapat berperan menjadi CCT Head Terkait sesuai dengan sifat-dasar /nature pada saat terjadi bencana /krisis.\n- Peran dan tanggung jawab CCT diatur dalam dokumen Kebijakan BCM.",
+    "imt": "Incident Management Team (IMT) adalah tim koordinator penanganan gangguan/bencana di tingkat Area /Regional /Unit Kerja di Kantor Pusat.\nAlternate Ketua dan anggota IMT ditunjuk oleh Ketua IMT. Alternate Ketua dapat berperan menggantikan Ketua IMT saat berhalangan karena sakit atau tidak bisa dihubungi. Alternate Ketua juga berperan aktif mendukung Ketua IMT dalam memimpin penanganan gangguan/bencana.\nNama-nama anggota IMT harus dicantumkan didalam dokumen Business Continuity Plan (BC Plan) dan/atau Disaster Recovery Plan (DR Plan).\nPeran dan Tanggung Jawab IMT:\n- Ketua IMT bertindak sebagai pemimpin penanganan gangguan/bencana sesuai LoD (tingkat 3 - Amber) setelah mendapat persetujuan dari CCT Head terkait\n- Ketua IMT memberikan persetujuan penanganan gangguan/bencana sesuai LoD (tingkat 1 – Green dan 2 – Yellow).\n- Melakukan pengawasan dan mengelola penanganan insiden pada unit kerjanya dengan memastikan penyebaran dampak insiden seminimal mungkin dan dapat dikendalikan.\n- Menerima laporan terjadinya gangguan/bencana dari Ketua Recovery Task Force (RTF).\n- Menentukan penyebab insiden dan dampak yang ditimbulkan, dan juga menilai tingkat “keseriusan” /keparahan krisis berdasarkan Level of Disruption /Severity Level merujuk Bab 2.8.\n- Melakukan eskalasi kepada Crisis Coordination Team (CCT) Head unit kerja terkait dan CMT Secretary.\n- Berkoordinasi dengan CCT Head unit kerja terkait, CMT Secretary dan Ketua RTF untuk penanganan gangguan/bencana sesuai dokumen BCP dan/atau DRP.\n- Menyampaikan perkembangan penanganan insiden dan pemulihan kepada CCT secara periodik.\n- Berkoordinasi dengan unit kerja BCM dan CCT dalam memberikan rekomendasi deklarasi bencana kepada CMT.\n- Menerima laporan kronologis gangguan/bencana dan tindakan pemulihan (Incident Log Report) yang telah dilakukan oleh Ketua RTF setelah kondisi krisis berakhir atau ketika kondisi sudah memungkinkan.",
+    "rtf": "Recovery Task Force (RTF) adalah tim pelaksana penanganan gangguan/bencana di lokasi kejadian unit kerja. Ketua RTF ditunjuk oleh Ketua Incident Management Team (IMT).\nAlternate Ketua dan anggota RTF ditunjuk oleh Ketua RTF. Alternate Ketua dapat berperan menggantikan Ketua RTF saat berhalangan karena sakit atau tidak bisa dihubungi. Alternate Ketua juga berperan aktif mendukung Ketua RTF dalam memimpin penanganan gangguan/bencana.\nNama-nama anggota RTF harus dicantumkan didalam dokumen Business Continuity Plan (BCP) dan/atau Disaster Recovery Plan (DRP).\nKetua RTF sebagai Koordinator BCM pada unit kerja (setingkat D2), dan memiliki pengetahuan luas mengenai setiap fungsi kerja yang dilakukan. Kriteria yang diperlukan seperti:\n- Mengetahui proses bisnis yang dilakukan Unit/Group.\n- Memahami peraturan terkait dengan aktivitas Unit/Group.\n- Mengetahui Kebijakan dan Prosedur yang dijalankan Unit/Group.\n- Koordinator BCM dapat merangkap sebagai ketua RTF Unit/ Group.\n- Mendapat persetujuan dari Regional Operations/Group Head terkait\nKetua RTF dapat menunjuk anggotanya sebagai penanggung jawab untuk: proses evakuasi; penyelamatan dan pengamanan asset (dokumen, gedung kantor, kendaraan kantor, peralatan kantor, dll); penilaian kerusakan yang diakibatkan terjadinya gangguan/ bencana; pemulihan kegiatan bisnis/operasional; pemulihan lingkungan/area kerja; persiapan akomodasi yang dibutuhkan saat terjadi gangguan/ bencana.\nPeran dan Tanggung Jawab RTF (secara umum, namun tidak terbatas pada):\n- Ketua RTF bertindak sebagai pemimpin penanganan gangguan/bencana sesuai Level of Disruption (tingkat 1 – Green dan 2 – Yellow) setelah mendapat persetujuan dari Ketua IMT.\n- Sebagai pelaksana aktifitas pemulihan secara detil (contoh: ERP, BCP, DRP, LCP) untuk memulihkan operasional bisnis.\n- Menyiapkan dan mengelola lokasi kerja alternatif unit kerja terkait.\n- Menerima laporan terjadinya gangguan/bencana dari pihak yang mengetahui adanya gangguan/bencana.\n- Mengidentifikasi dan menentukan penyebab terjadinya gangguan/ bencana, baik Teknologi Informasi (TI) ataupun non TI.\n- Melakukan eskalasi gangguan kepada IMT.\n- Sebagai fasilitator unit kerja dalam melakukan identifikasi permasalahan utama dan insiden /gangguan yang belum diselesaikan jika ada.\n- Menyampaikan perkembangan penanganan insiden dan pemulihan kepada IMT secara periodik.\n- Melaporkan insiden yang muncul ke dalam Laporan Incident Log (Lampiran 16) dan mengirimkan kepada Ketua IMT unit kerja terkait dan unit kerja BCM.",
+    "keterkaitan": "Prosedur Tanggap Darurat Bencana (Emergency Response Plan)\n- Prosedur Tanggap Darurat (Emergency Response Plan/ ER Plan) adalah prosedur penanganan gangguan/bencana dengan tujuan menghindari jatuhnya korban jiwa/luka-luka serta meminimalisasikan dampak kerusakan aset /kerugian.\n- Prosedur Tanggap Darurat dilakukan untuk penanganan gangguan/bencana yang disebabkan karena: bahaya kebakaran, banjir, gempa bumi, erupsi gunung api, perampokan, ancaman bom, penyebaran penyakit menular yang meluas (pandemik), demonstrasi, kerusuhan/huru-hara.\n- Prosedur untuk menghadapi kondisi darurat dapat dilihat pada Prosedur Emergency Response Plan (ER Plan) pada e-Manual.\nProsedur Sistem Data Center Offline\n- Prosedur Sistem Data Center Offline merupakan suatu masalah yang disebabkan oleh bencana/gangguan pada sistem server di Pusat Data (Data Center), ketiadaan pasokan listrik dan gangguan telekomunikasi untuk jangka waktu maximum 4 jam.\n- Prosedur pemulihan system offline yang menggunakan backup server/DR dapat dilihat pada Prosedur Disaster Recovery Plan (DR Plan).",
+    "eskalasi": "- Eskalasi adalah mekanisme penyampaian masalah ke jenjang yang lebih tinggi dengan tujuan untuk memastikan penanganan gangguan/bencana/krisis dapat diselesaikan dengan baik sesuai dengan kewenangan yang berlaku.\n- Mekanisme eskalasi dilakukan sesuai dengan tingkat kegentingan (Level of Disruption /Severity Level).\n- Notifikasi dilakukan melalui media komunikasi (contoh: email, telepon, WhatsApp) ke tingkat pimpinan yang lebih tinggi, apabila masalah yang dihadapi belum diselesaikan atau ditindaklanjuti oleh pihak penanganan gangguan/bencana terkait, atau membutuhkan bantuan khusus ke tingkat lebih lanjut dalam penangan gangguan/bencana.\n- Eskalasi dilaksanakan sesuai sumber penyebab gangguan/bencana yang terjadi, yaitu Teknologi Informasi (TI) atau Non Teknologi Informasi (Non TI).",
+    "mekanisme_eskalasi": "Setiap orang atau karyawan yang mengetahui adanya insiden, yang berpotensi menjadi kondisi krisis pada unit kerjanya, wajib dengan segera menginformasikan kepada RTF terkait.\nRTF\n- RTF dengan segera melakukan penilaian terhadap situasi yang dihadapi, dengan memperhatikan: kegentingan / severity dan dampak insiden terhadap unit kerja dan pengaruh insiden terhadap transaksi bisnis/ operasional; seberapa luas penyebaran insiden; ketersediaan sumber daya (contoh: perlengkapan, personil, lokasi kerja); estimasi durasi lama insiden akan berlangsung.\n- RTF harus melakukan eskalasi dan menginformasikan seluruh hasil penilaian kepada IMT dan memberitahukan kepada unit BCM jika diperlukan (merujuk kepada dokumen BCP yang telah disetujui).\nIMT\n- IMT akan melakukan penilaian atas situasi gangguan/bencana, dan melakukan eskalasi kepada CCT terkait, seperti tercantum dalam Bab.2.8. Tingkat Gangguan (Level Of Disruption), Otoritas Aktivasi & Notifikasi.\nCCT terkait dan CMT Secretary\n- Melakukan penilaian atas situasi gangguan/bencana, dan melakukan eskalasi ke CMT, seperti tercantum dalam Bab.2.8.\nCMT\n- Menentukan bahwa situasi krisis benar-benar terjadi.\n- Menginformasikan kepada para pemangku kepentingan (stakeholders) seperti tercantum dalam Bab.2.8.\n- Menentukan apabila situasi yang terjadi memerlukan diaktifkannya Crisis Command Center.\n- Deklarasi krisis setelah mendapat persetujuan dari anggota manajemen terkait seperti tercantum dalam Bab.2.8.",
+    "lokasi_assembly": "- Assembly Area adalah lokasi yang digunakan sebagai tempat berkumpul seluruh Karyawan untuk proses evakuasi.\n- Lokasi Assembly Area lihat pada Lampiran 10.",
+    "ccc": "CCC Head Office\n- Adalah lokasi yang digunakan Crisis Coordination Team (CCT) sebagai pusat koordinasi penanganan gangguan/bencana pada tingkat Kantor Pusat atau bankwide.\n- Lokasi dari CCC ditentukan dan disiapkan oleh CCT dan harus berada di luar lokasi yang terkena gangguan/bencana.\n- Lokasi Utama dan Lokasi Alternatif Crisis Command Centre (CCC) perusahaan sesuai pada Kebijakan BCM.",
+    "prosedur_pemulihan": "- Durasi keseluruhan waktu pemulihan harus dilakukan di bawah waktu MTD\n- Pastikan sudah melakukan proses eskalasi sesuai dengan Prosedur Eskalasi Gangguan/Bencana IT maupun non-IT.\nProses Relokasi (PIC: Ketua RTF)\n- Koordinasi penanganan gangguan/bencana dengan Ketua IMT.\n- Tentukan karyawan/staf yang dibutuhkan: di lokasi kerja alternatif untuk kebutuhan proses pemulihan operasional (lihat Lampiran-3); di lokasi kerja utama untuk monitor perkembangan penanganan bencana (lihat Lampiran-4). Karyawan dapat dipulangkan dan dapat dipanggil kembali sewaktu-waktu jika diperlukan.\n- Pastikan kebutuhan di lokasi alternatif telah tersedia sesuai dengan checklist pada Lampiran-12 – Checklist Kesiapan di Lokasi Kerja\n- Mobilisasikan karyawan ke lokasi kerja alternatif\nPemulihan Operasional/Layanan (PIC: Ketua RTF)\n- Pastikan karyawan/staf yang bekerja di lokasi alternatif dapat menggunakan meja dan PC sesuai dengan fungsinya masing-masing.\n- Lakukan Prosedur Pemulihan Operasi sesuai dokumen BC Plan pada Bab.6 Prosedur Workaround.\n- Dokumentasikan setiap tindakan pemulihan yang dilakukan dan laporkan kepada Ketua IMT.\n- Informasikan kepada Ketua IMT bahwa layanan transaksi dilakukan di lokasi kerja alternatif (alamat, no. Telepon, no. Fax).\nPemulihan Operasional/Layanan (PIC: Ketua IMT)\n- Lakukan koordinasi dengan Ketua RTF untuk proses pemulihan dengan cara: lakukan prosedur sesuai dokumen BC Plan Bab.6 Prosedur Workaround; dokumentasikan setiap tindakan yang tidak tercantum dalam lampiran; monitor penanganan gangguan/ bencana.\n- Komunikasikan layanan telah dilakukan di lokasi kerja alternatif kepada Crisis Command Center dan unit organisasi terkait (alamat, no. telepon, no. fax)\nKebutuhan pemulihan yang diperlukan di lokasi alternatif dapat dilihat pada Lampiran 11 Kebutuhan di Lokasi Alternatif.",
+    "kembali_normal": "Proses ini merupakan proses pengembalian layanan di lokasi kerja utama.\nKondisi normal:\n- Seluruh layanan atau fungsi bisnis dapat dilakukan seperti sebelum terjadinya gangguan/bencana.\n- Seluruh sistem aplikasi yang digunakan dapat dioperasikan kembali.\n- Seluruh staf dapat menjalankan aktivitasnya secara normal.\nProsedur (Penanggung jawab: Ketua RTF)\n- Pastikan di lokasi kerja utama telah layak dan fasilitas kantor telah dapat difungsikan secara normal (lihat Lampiran-12).\n- Laporkan kondisi dan mintakan persetujuan ke Ketua IMT untuk kembali ke lokasi kerja utama.\n- Informasikan ke seluruh karyawan tanggal efektif penggunaan lokasi kerja utama.\n- Pastikan tidak ada dokumen dan formulir transaksi yang tertinggal di lokasi kerja alternatif.\n- Informasikan kepada Ketua IMT bahwa layanan transaksi telah berjalan normal di lokasi kerja utama.\n- Membuat incident log report untuk kemudian dilaporkan kepada Unit Kerja BCM\nProsedur (Penanggung jawab: Ketua IMT)\n- Menerima dan mengevaluasi laporan dari RTF atas kesiapan lokasi kerja utama.\n- Menyetujui penggunaan kembali lokasi kerja utama.\n- Monitor proses pengembalian layanan ke lokasi kerja utama.\n- Menerima laporan dari Ketua RTF bahwa layanan transaksi telah berjalan normal di lokasi kerja utama.\n- Komunikasikan layanan telah berjalan normal di lokasi kerja utama kepada Crisis Command Center dan seluruh unit organisasi.",
+    "uji_coba_dokumen": "- Pengaturan pengujian BC Plan dapat dilihat pada dokumen Kebijakan BCM terkait Uji Coba Dokumen;\n- Pengaturan budget uji coba dapat dilihat pada dokumen Kebijakan BCM terkait Budget;\n- Periode pengujian dilakukan minimal setahun sekali sesuai jadwal yang telah ditetapkan sebelumnya (awal tahun);\n- Laporan/Berita Acara hasil uji coba ditandatangani oleh Koordinator Uji coba, Unit Kerja dan pihak ketiga (bila ada) dan didistribusikan ke pejabat terkait.",
+    "pengkinian_dokumen": "- Perubahan bersifat minor beserta persetujuannya dan detail lainnya merujuk kepada ketentuan yang diatur dalam Kebijakan Manual Framework yang berlaku saat ini.\n- Sesuai Kebijakan Manual Framework apabila pengkinian/kaji ulang Kebijakan dan Prosedur Standar (SOP) telah dilakukan, namun tidak ada perubahan apapun atau hanya terdapat perubahan minor (perubahan tidak signifikan) atas Kebijakan dan Prosedur Standar (SOP), maka pemilik Kebijakan dan Prosedur Standar (SOP) cukup menerbitkan Memo yang berisi notifikasi (\"Memo Notifikasi\") yang ditandatangani oleh Pejabat Bank setingkat D-1 (Head of) di unit kerja pemilik Kebijakan dan Prosedur Standar (SOP) dan RCU Head dengan melampirkan dokumen/ link dokumen yang sudah disesuaikan versinya dimana Memo Notifikasi ditujukan kepada: Pejabat Bank yang berwenang memberikan persetujuan atas Kebijakan dan Prosedur Standar (SOP), Mandatory Reviewer atas Kebijakan dan Prosedur Standar (SOP), serta Kustodian.\nPerubahan minor yang dimaksud diatas terbatas kepada:\n- Perubahan Kebijakan atau Prosedur Standar (SOP) yang hanya mengubah nama suatu unit kerja yang disebabkan perubahan nama dan organisasi.\n- Perubahan dasar penyusunan yang tidak menyebabkan perubahan atas pengaturan pada dokumen.\n- Perbaikan redaksional yang tidak mengubah arti, diantaranya typo error, perbaikan penomoran, penambahan kata dan perubahan susunan kata yang tidak mengubah arti.\n- Perubahan penyusunan/penyajian/tampilan Kebijakan atau Prosedur Standar (SOP) yang tidak mengubah isi dari ketentuan maupun alur proses di dalam Kebijakan atau Prosedur Standar (SOP).",
+    "proposal_objective": "Permohonan persetujuan perihal penambahan update tahunan dokumen BC Plan {unit_name}",
+    "proposal_reasons": "Kebijakan Manual Framework bahwa persetujuan Standard Operating Procedure (SOP) wajib mendapat persetujuan pejabat D-1 yang membidangi pemohon SOP.",
+    "proposal_background": "Periode kaji ulang/ pengkinian 1 tahun sekali sesuai Kebijakan Manual Framework untuk dokumen SOP"
+  },
+  "glossary": [
+    {
+      "code": "bencana",
+      "term": "Bencana (Disaster)",
+      "definition": "Kejadian tidak terduga yang dapat menyebabkan kerusakan atau kerugian yang sangat besar. Kejadian yang dapat menyebabkan kegagalan fungsi, proses, dan layanan selama periode waktu yang tidak dapat ditoleransi. Kejadian dimana manajemen perusahaan harus melakukan pemulihan."
+    },
+    {
+      "code": "bcm",
+      "term": "Business Continuity Management (BCM)",
+      "definition": "Proses manajemen terpadu dan menyeluruh untuk menjamin kegiatan operasional Bank tetap dapat berfungsi walaupun terdapat gangguan/bencana guna melindungi kepentingan para stakeholder."
+    },
+    {
+      "code": "bcp",
+      "term": "Business Continuity Plan (BCP)",
+      "definition": "Dokumen tertulis yang memuat rangkaian kegiatan yang terencana dan terkoordinir mengenai langkah-langkah pengurangan risiko, penanganan dampak gangguan/bencana dan proses pemulihan agar kegiatan operasional Bank dan pelayanan kepada nasabah tetap dapat berjalan."
+    },
+    {
+      "code": "bia",
+      "term": "Business Impact Analysis (BIA)",
+      "definition": "Proses identifikasi tingkat kepentingan (criticality) berbagai proses kerja atau aktivitas yang ada di Bank sebelum Rencana Pemulihan Bencana disusun atau dikaji ulang (sumber SEOJK no.21/SEOJK.03/2017)."
+    },
+    {
+      "code": "eskalasi",
+      "term": "Eskalasi / Proses Eskalasi",
+      "definition": "Proses eskalasi yang menggambarkan peran dan tanggung jawab, dan tingkatan eskalasi untuk menghubungi manajemen, karyawan, nasabah, vendor dan personil kunci lain pada saat terjadi gangguan/bencana."
+    },
+    {
+      "code": "cmt",
+      "term": "Crisis Management Team (CMT) / Tim Manajemen Krisis",
+      "definition": "Tim Manajemen Krisis adalah tim yang keanggotaannya ditetapkan oleh Dewan Direksi / Senior Manajemen, berwenang untuk menerapkan dan memutuskan tindakan BCM saat terjadi kondisi darurat."
+    },
+    {
+      "code": "drp",
+      "term": "Disaster Recovery Plan (DRP)",
+      "definition": "Dokumen tertulis yang memuat rangkaian kegiatan yang terencana dan terkoordinir untuk pemulihan sistem dan proses terkait Teknologi Informasi yang dibutuhkan untuk memulihkan operasional bisnis pada saat terjadi gangguan (best-practice)."
+    },
+    {
+      "code": "drc",
+      "term": "Disaster Recovery Center (DRC)",
+      "definition": "Suatu lokasi alternatif yang dapat digunakan pada saat Pusat Data (Data Center) mengalami gangguan atau tidak dapat berfungsi akibat adanya disaster antara lain karena tidak adanya aliran listrik ke ruang komputer, kebakaran, ledakan atau kerusakan pada komputer, yang digunakan sementara waktu selama dilakukannya pemulihan Pusat Data (Data Center) Bank untuk menjaga kelangsungan kegiatan usaha (business continuity)."
+    },
+    {
+      "code": "gangguan",
+      "term": "Gangguan",
+      "definition": "Suatu kejadian yang mengganggu operasional bisnis atau proses kerja normal dalam jangka waktu pendek ataupun lama. Gangguan yang jika tidak ditangani dengan baik dapat berkembang menjadi situasi darurat, krisis atau bencana. Dan dampak yang ditimbulkan dari suatu insiden dapat berkembang menjadi situasi darurat, bencana, dan krisis"
+    },
+    {
+      "code": "lokasi_alternatif",
+      "term": "Lokasi Alternatif (Alternate Site) / Business Recovery Center (BRC)",
+      "definition": "Merujuk kepada lokasi alternatif bagi unit kerja untuk melanjutkan operasional /bisnis pada saat terjadi gangguan/bencana. Contoh pemilihan lokasi alternatif adalah:\n- Dedicated site – Lokasi kerja alternatif khusus yang akan digunakan bila terjadi gangguan di lokasi kerja utama.\n- Split Operations – Pemisahan operasional dengan menggunakan lokasi kerja utama dan alternatif secara bersamaan (cth. sebagai mitigasi pandemik)\n- Reciprocal site – Lokasi kerja alternatif yang digunakan bersama unit kerja lain, dengan didahului perjanjian sebelumnya."
+    },
+    {
+      "code": "stakeholders",
+      "term": "Stakeholders",
+      "definition": "Termasuk stakeholders adalah: Pemegang Saham (Shareholder); Komisaris, Dewan Direksi and Management; Pemerintah (Bapepam, Pajak, dll); Regulator (BI/OJK); Nasabah; Karyawan; Supplier /pemasok /pihak ketiga; Pihak-pihak berkepentingan lainnya"
+    },
+    {
+      "code": "mtd",
+      "term": "Maximum Tolerable Downtime (MTD)",
+      "definition": "Waktu maksimum yang dapat diterima oleh unit bisnis akibat ketidaktersedianya atau terhentinya fungsi bisnis akibat gangguan/bencana sebelum mengalami kerugian yang signifikan."
+    },
+    {
+      "code": "rto",
+      "term": "Recovery Time Objective (RTO)",
+      "definition": "Periode waktu yang dibutuhkan untuk pemulihan sistem, aplikasi, atau fungsi setelah terjadinya gangguan/ bencana. Termasuk dalam RTO adalah waktu untuk eskalasi, assessment, pelaksanaan, dan verifikasi."
+    },
+    {
+      "code": "lod",
+      "term": "Level of Disruption (LoD)",
+      "definition": "Tingkat Gangguan/kerusakan. Penentuan dan persetujuan tingkat LoD dilakukan oleh PIC yang berwenang dengan minimal salah satu parameter terpenuhi pada kriteria tingkat keparahan (severity level) Level of Disruption. LOD ini menandakan kebutuhan untuk aktivasi Business Continuity Plan (BCP) dan/atau Disaster Recovery Plan (DRP), bilamana diperlukan"
+    }
+  ],
+  "crisis_teams": {
+    "imt": [
+      {
+        "code": "lead",
+        "label": "Ketua",
+        "min_level": "D2",
+        "required": true,
+        "min_count": 1
+      },
+      {
+        "code": "alternate",
+        "label": "Ketua Alternatif",
+        "min_level": "D2/D3",
+        "required": true,
+        "min_count": 1
+      },
+      {
+        "code": "member",
+        "label": "Anggota",
+        "min_level": null,
+        "required": false,
+        "min_count": 0
+      }
+    ],
+    "rtf": [
+      {
+        "code": "lead",
+        "label": "Ketua",
+        "min_level": "D3",
+        "required": true,
+        "min_count": 1
+      },
+      {
+        "code": "alternate",
+        "label": "Ketua Alternatif",
+        "min_level": "D3/D4",
+        "required": true,
+        "min_count": 1
+      },
+      {
+        "code": "member",
+        "label": "Anggota",
+        "min_level": null,
+        "required": false,
+        "min_count": 0
+      }
+    ],
+    "cmt_members": [
+      {
+        "code": "vice_otaa",
+        "title": "Vice Chairman (Operations, Technology, Analytics & AI)",
+        "name": "Rico Usthavia Frans"
+      },
+      {
+        "code": "vice_risk",
+        "title": "Vice Chairman (Risk Management)",
+        "name": "Henky Sulistyo"
+      },
+      {
+        "code": "vice_finance",
+        "title": "Vice Chairman (Strategy & Finance)",
+        "name": "Lee Kai Kwong"
+      }
+    ],
+    "cmt_secretary": {
+      "code": "cmt_secretary",
+      "title": "Head of OTAA Risk Control Unit",
+      "name": "Daniel Liunando"
+    }
+  },
+  "lod": {
+    "levels": [
+      {
+        "code": "black",
+        "label": "Black",
+        "color": "black"
+      },
+      {
+        "code": "red",
+        "label": "Red",
+        "color": "red"
+      },
+      {
+        "code": "amber",
+        "label": "Amber",
+        "color": "amber"
+      },
+      {
+        "code": "yellow",
+        "label": "Yellow",
+        "color": "yellow"
+      },
+      {
+        "code": "green",
+        "label": "Green",
+        "color": "green"
+      }
+    ],
+    "criteria": [
+      {
+        "code": "system_downtime",
+        "label": "Penilaian Insiden Siber: 1. System Downtime & Business Operation",
+        "descriptions": {
+          "black": "Lebih dari 15% penurunan layanan kritikal dan atau lebih dari 5 jam critical system downtime setelah berakhirnya SLA.",
+          "red": "Lebih dari 10% s/d 15% penurunan layanan kritikal dan atau >=4 s/d <=5 jam critical system downtime setelah berakhirnya SLA.",
+          "amber": ">5% s/d <=10% penurunan layanan kritikal dan atau >1 s/d <4 jam critical system downtime setelah berakhirnya SLA.",
+          "yellow": "<=5% penurunan layanan kritikal dan atau <=1 jam critical system downtime setelah berakhirnya SLA.",
+          "green": "Tidak ada dampak pada sistem dan layanan kritikal. Waktu henti layanan kritikal berada dalam SLA"
+        }
+      },
+      {
+        "code": "pii_disclosure",
+        "label": "Penilaian Insiden Siber: 2. Pengungkapan Informasi Identitas Pribadi (IIP)",
+        "descriptions": {
+          "black": "Jutaan IIP diungkapkan.",
+          "red": "Ribuan IIP diungkapkan.",
+          "amber": "Ratusan IIP diungkapkan.",
+          "yellow": "Satu IIP diungkapkan.",
+          "green": "Tidak ada pengungkapan IIP."
+        }
+      },
+      {
+        "code": "financial_loss",
+        "label": "Penilaian Insiden Siber: 3. Kerugian Finansial",
+        "descriptions": {
+          "black": "Kerugian harian >10% pendapatan harian.",
+          "red": "Kerugian harian >5% s/d <=10% pendapatan harian.",
+          "amber": "Kerugian harian 2% s/d <=5% pendapatan harian.",
+          "yellow": "Kerugian harian <2% pendapatan harian.",
+          "green": "Tidak ada kerugian finansial."
+        }
+      },
+      {
+        "code": "system_availability",
+        "label": "System Availability and Performance",
+        "descriptions": {
+          "black": "Semua channel yang berhubungan langsung dengan nasabah terdampak dan melebihi MTD dan dapat menyebabkan dampak sistemik.",
+          "red": "1 atau lebih channel kritikal yang berhubungan langsung dengan nasabah tidak tersedia lebih dari 1 hari dan dapat menyebabkan dampak sistemik",
+          "amber": "1 channel kritikal yang berhubungan langsung dengan nasabah tidak tersedia dan melebihi MTD",
+          "yellow": "Sistem Kritikal tidak tersedia, namun dapat diselesaikan sesuai MTD. Sistem dengan rating “Very Important” tidak tersedia melebihi MTD",
+          "green": "Sistem dengan rating “Very Important” tidak tersedia dalam periode waktu MTD"
+        }
+      },
+      {
+        "code": "mdo",
+        "label": "Impact of Meeting Depository Obligation (MDO)",
+        "descriptions": {
+          "black": "Semua cabang dalam satu wilayah meminta same-day Cash in Transit (CIT). Berkurangnya saldo Cash Payment Center (CPC) dalam satu wilayah lebih dari 50%. Sebanyak 50% ATM secara nasional mengalami kekurangan uang setiap harinya. *kecuali ada faktor lainnya seperti periode gajian, festival dll.",
+          "red": "Sebanyak 20% - 50% cabang nasional mendesak/ urgent meminta same-day Cash in Transit (CIT). Sebanyak 20% - 50% ATM nasional mengalami kekurangan uang setiap harinya. *kecuali ada faktor lainnya seperti periode gajian, festival dll.",
+          "amber": "Sebanyak 20% cabang atau > 5 cabang dalam satu wilayah mendesak/ urgent meminta same-day Cash in Transit (CIT). Sebanyak 15% ATM / sejumlah 120 ATM nasional mengalami kekurangan uang setiap harinya. *kecuali ada faktor lainnya seperti periode gajian, festival dll.",
+          "yellow": "Sebanyak 10% cabang atau > 3 cabang dalam satu wilayah mendesak/ urgent meminta same-day Cash in Transit (CIT). Sebanyak 10% ATM / sejumlah 100 ATM dalam satu wilayah mengalami kekurangan uang setiap harinya. *kecuali ada faktor lainnya seperti periode gajian, festival dll.",
+          "green": "Satu cabang mendesak/ urgent meminta same-day Cash in Transit (CIT). Sebanyak 5% ATM / sejumlah 50 ATM dalam satu wilayah mengalami kekurangan uang setiap harinya. *kecuali ada faktor lainnya seperti periode gajian, festival dll."
+        }
+      },
+      {
+        "code": "health_safety",
+        "label": "Health & Safety",
+        "descriptions": {
+          "black": "Bencana besar: Setiap peristiwa terkait kesehatan dan keselamatan yang menyebabkan banyak kematian pada karyawan dan/atau publik. Dampak karyawan: Lebih dari 10% karyawan dalam organisasi terdampak. Dampak Publik: Peristiwa di mana masyarakat luas terdampak.",
+          "red": "Ancaman Bencana: Setiap bencana yang mengancam kesehatan dan keselamatan yang menyebabkan kematian satu orang pada karyawan dan/atau publik. Dampak karyawan: Antara 6 s/d 10% karyawan dalam organisasi terdampak. Dampak Publik: Suatu peristiwa yang mempengaruhi beberapa area lokal, yang berdampak pada masyarakat umum.",
+          "amber": "Kemungkinan Bencana: Kemungkinan ancaman terhadap kesehatan dan keselamatan yang menyebabkan cedera serius, tidak fatal, atau permanen pada karyawan dan/atau masyarakat. Perawatan medis: Insiden di mana perawatan medis diperlukan untuk staf dan/atau masyarakat (misalnya pelanggan atau vendor). Dampak karyawan: Antara 1 s/d <6 % karyawan dalam organisasi terdampak. Dampak Publik: Laporan dari suatu wilayah tertentu dimana masyarakat terkena dampak",
+          "yellow": "Ancaman minor: Ancaman minor terhadap kesehatan dan keselamatan karyawan dan/atau masyarakat. Cedera ringan: Cedera ringan pada karyawan dan / atau masyarakat (misalnya pelanggan atau vendor) seperti luka, memar, lecet dan cedera non permanen lainnya. Dampak karyawan: <1% karyawan dalam organisasi terdampak. Dampak Publik: Setidaknya 1 laporan mengenai anggota masyarakan yang terdampak.",
+          "green": "Tidak ada ancaman keselamatan dan kesehatan karyawan dan publik. Tidak ada korban luka-luka terhadap karyawan atau pihak ketiga, cth. Nasabah atau vendor."
+        }
+      },
+      {
+        "code": "regulatory",
+        "label": "Regulatory",
+        "descriptions": {
+          "black": "Pelanggaran regulasi yang dapat berdampak atau berpotensi penangguhan /penghentian bisnis, penahanan badan terhadap karyawan (penjara), atau denda.",
+          "red": "Pelanggaran regulasi yang dapat berdampak atau berpotensi adanya peringatan tertulis mengenai sanksi penangguhan /penghentian bisnis, atau denda.",
+          "amber": "Pelanggaran regulasi yang dapat berdampak atau berpotensi adanya peringatan tertulis, atau denda.",
+          "yellow": "Pelanggaran regulasi yang dapat berdampak atau berpotensi adanya peringatan, atau denda.",
+          "green": "Pelanggaran regulasi dengan dampak minimal atau tidak ada dampak."
+        }
+      },
+      {
+        "code": "reputation",
+        "label": "Reputasi",
+        "descriptions": {
+          "black": "Penyebaran publikasi negatif sangat luas yang berdampak besar terhadap perusahaan dan/atau berpotensi menyebabkan penangguhan lisensi perusahaan.",
+          "red": "Penyebaran publikasi negatif secara luas yang berdampak besar terhadap perusahaan dan/atau berpotensi menyebabkan kasus hukum.",
+          "amber": "Penyebaran publikasi negatif secara terbatas atau terlihat memiliki dampak terhadap reputasi perusahaan dan/atau permasalahan telah terpublikasi.",
+          "yellow": "Tidak ada publikasi dan berdampak minimal terhadap reputasi perusahaan dan/atau permasalahan diketahui secara resmi oleh manajemen.",
+          "green": "Tidak ada dampak signifikan terhadap citra perusahaan atau reputasi."
+        }
+      },
+      {
+        "code": "customer",
+        "label": "Pelanggan (Customer)",
+        "descriptions": {
+          "black": "Pengalaman Negatif* pelanggan pada segmentasi, negara atau channel tertentu dimana jumlah pelanggan terdampak berada diantara: 50% & lebih dari basis pelanggan aktif atau 50,000 & lebih dari jumlah pelanggan sebenarnya. (dilihat dari yang lebih rendah)",
+          "red": "Pengalaman Negatif* pelanggan pada segmentasi, negara atau channel tertentu dimana jumlah pelanggan terdampak berada diantara: 30% - 49.99% dari basis pelanggan aktif atau 30,000 - 49999 dari jumlah pelanggan sebenarnya. (dilihat dari yang lebih rendah)",
+          "amber": "Pengalaman Negatif* pelanggan pada segmentasi, negara atau channel tertentu dimana jumlah pelanggan terdampak berada diantara: 10% - 29.99% dari basis pelanggan aktif atau 10,000 – 29,999 dari jumlah pelanggan sebenarnya. (dilihat dari yang lebih rendah)",
+          "yellow": "Pengalaman Negatif* pelanggan pada segmentasi, negara atau channel tertentu dimana jumlah pelanggan terdampak berada diantara: 5% - 9.99% dari basis pelanggan aktif atau 500 – 9,999 pada jumlah pelanggan sebenarnya. (dilihat dari yang lebih rendah)",
+          "green": "Pengalaman Negatif* pelanggan pada segmentasi, negara atau channel tertentu dimana jumlah pelanggan terdampak berada diantara: Dibawah 4.99% dari basis pelanggan aktif atau Dibawah 500 dari jumlah pelanggan sebenarnya. (dilihat dari yang lebih rendah)"
+        }
+      }
+    ],
+    "activation": [
+      {
+        "code": "plans",
+        "label": "Aktivasi Plans",
+        "by_level": {
+          "black": "Crisis Management Plan (CMP) + Business Continuity Plan (BCP) (untuk bisnis terdampak) + Disaster Recovery Plan (DRP) (untuk sistem/ jaringan terdampak) + Contingency Funding Plan (CFP) (jika diperlukan) + Crisis Communication Guideline",
+          "red": "Business Continuity Plan (BCP) (untuk bisnis terdampak) + Disaster Recovery Plan (DRP) (untuk sistem/ jaringan terdampak) + Contingency Funding Plan (CFP) (jika diperlukan) + Crisis Communication Guideline",
+          "amber": "Business Continuity Plan (BCP) (untuk bisnis terdampak) + Disaster Recovery Plan (DRP) (untuk sistem/ jaringan terdampak) + Contingency Funding Plan (CFP) (jika diperlukan) + Crisis Communication Guideline",
+          "yellow": "Business Continuity Plan (BCP) (untuk bisnis terdampak) + Disaster Recovery Plan (DRP) (untuk sistem/ jaringan terdampak) + Contingency Funding Plan (CFP) (jika diperlukan)",
+          "green": "Business Continuity Plan (BCP) (untuk bisnis terdampak) + Disaster Recovery Plan (DRP) (untuk sistem/ jaringan terdampak) + Contingency Funding Plan (CFP) (jika diperlukan)"
+        }
+      },
+      {
+        "code": "authority",
+        "label": "Pejabat Berwenang untuk Aktivasi Plans",
+        "by_level": {
+          "black": "1. CMT Chairman /Presiden Direktur, atau\n2. Vice CMT Chairman",
+          "red": "1. CMT Chairman /Presiden Direktur, atau\n2. Vice CMT Chairman",
+          "amber": "1. CCT terkait (D1)\n2. Ketua Incident Management Team (IMT), atau\n3. Alternate Ketua IMT",
+          "yellow": "1. CCT terkait (D1)\n2. Ketua Incident Management Team (IMT), atau\n3. Alternate Ketua IMT",
+          "green": "1. CCT terkait (D1)\n2. Ketua Incident Management Team (IMT), atau\n3. Alternate Ketua IMT"
+        }
+      },
+      {
+        "code": "approval",
+        "label": "Persetujuan Wajib Sebelum Aktivasi Plans",
+        "by_level": {
+          "black": "1. CMT Chairman /Presiden Direktur\n2. Vice CMT Chairman\nJika personil di atas tidak dapat dihubungi, maka:\n3. Direktur Risk Management",
+          "red": "1. CMT Chairman /Presiden Direktur\n2. Vice CMT Chairman\nJika personil di atas tidak dapat dihubungi, maka:\n3. Direktur Risk Management",
+          "amber": "1. CMT (Direktur terkait) dan CCT terkait (D1) dan Ketua Incident Management Team",
+          "yellow": "1. CCT terkait (D1)\n2. Ketua Incident Management Team (IMT), atau\n3. Alternate Ketua IMT",
+          "green": "1. CCT terkait (D1)\n2. Ketua Incident Management Team (IMT), atau\n3. Alternate Ketua IMT"
+        }
+      },
+      {
+        "code": "notification",
+        "label": "Notifikasi kepada Pemangku kepentingan Setelah Aktivasi",
+        "by_level": {
+          "black": "CMT Chairman / Presiden Direktur atau Vice CMT Chairman akan memberitahukan kepada:\n1. Bank Management Committee (BMC)\n2. Anggota CMT\n3. Regulator melalui Regulatory Liaison\n4. Unit BCM",
+          "red": "CMT Chairman / Presiden Direktur atau Vice CMT Chairman akan memberitahukan kepada:\n1. Bank Management Committee (BMC)\n2. Anggota CMT\n3. Regulator melalui Regulatory Liaison\n4. Unit BCM",
+          "amber": "CCT Head atau Ketua IMT (jika CCT Head berhalangan) akan memberitahukan Aktivasi BCM Plans (BCP/DRP) kepada:\n1. CMT Chairman, atau\n2. Vice CMT Chairman\n3. Direktur terkait\n4. Head of unit kerja lain yang terkait\n5. Unit BCM\n6. Regulator melalui Regulatory Liaison",
+          "yellow": "CCT Head atau Ketua IMT (jika CCT Head berhalangan) akan memberitahukan Aktivasi BCM Plans (BCP/DRP) kepada:\n1. CMT Chairman, atau\n2. Vice CMT Chairman\n3. Direktur terkait\n4. Head of unit kerja lain yang terkait\n5. Unit BCM\n6. Regulator melalui Regulatory Liaison",
+          "green": "Ketua IMT/Alternate Ketua IMT atau Ketua RTF (jika IMT berhalangan) akan memberitahukan Aktivasi BCP kepada:\n1. CCT Terkait (D1)\n2. Regulator melalui Regulatory Liaison\n3. Unit BCM"
+        }
+      }
+    ],
+    "notes": "*) Pengalaman negatif timbul dari suatu insiden yang menimbulkan ketidaknyamanan terhadap pelanggan Bank, pengalaman tidak menyenangkan atau keputusan yang tidak adil, sebagai akibat dari tindakan Bank (atau rekanan) atau kegagalan layanan. Hal ini dapat menimbulkan atau berpotensi menimbulkan keluhan secara formal ataupun reaksi di Media Sosial.\nUntuk LoD tingkat 1, 2, 3 pada tabel ini TIDAK berarti secara langsung menimbulkan Invokasi Krisis. Hal ini menandakan kebutuhan untuk aktivasi Business Continuity Plan (BCP) dan/atau Disaster Recovery Plan (DRP), sesuai kebutuhan."
+  },
+  "workaround": {
+    "conditions": [
+      {
+        "code": "k1_main_site",
+        "title": "Kondisi 1: Ruang kerja utama tidak dapat diakses",
+        "intro": "",
+        "scope": "per_function",
+        "active": true,
+        "show_pandemic_levels": false,
+        "columns": []
+      },
+      {
+        "code": "k2_system_network",
+        "title": "Kondisi 2: Gangguan Sistem dan Jaringan pada Unit Kerja",
+        "intro": "Gangguan system dan jaringan dapat menyebabkan system tidak dapat diakses oleh user internal maupun eksternal. Gangguan system dan jaringan dapat dipengaruhi faktor: system malfunction/ error, serangan siber/ malware.\nUntuk menentukan respon yang harus dilakukan pada saat gangguan sistem terjadi dan memutuskan proses workaround yang harus dilakukan, dapat mengacu pada tahapan sebagai berikut dibawah, dan bila gangguan tersebut juga disertai oleh gangguan pada jaringan/ email maka komunikasi pada workaround dapat dilakukan melalui media lainnya (phone, fax, manual delivery, atau other secure network (jika ada)).\nRange RTO 2-6 Jam masih mencakup MTD 4 Jam. Jika terjadi gap dimana RTO>MTD maka perlu ditambahkan workaround / penjelasan pada kondisi ini.",
+        "scope": "per_function",
+        "active": true,
+        "show_pandemic_levels": false,
+        "columns": [
+          {
+            "code": "core_banking",
+            "label": "Core System (A)",
+            "example": "Aplikasi Core Banking SIBS-ETP",
+            "active": true
+          },
+          {
+            "code": "other_system",
+            "label": "Other System (B)",
+            "example": "RTGS, SWIFT, MUREX, MOSAIC",
+            "active": true
+          }
+        ]
+      },
+      {
+        "code": "k3_staff_shortage",
+        "title": "Kondisi 3: Ruang kerja utama dan sistem dapat diakses, namun terdapat Gangguan Kekurangan Karyawan",
+        "intro": "Definisi kekurangan karyawan di prosedur ini adalah keterbatasan jumlah karyawan atau keterbatasan skill yang dimiliki karyawan yang ada sehingga mengganggu secara signifikan operasional unit tertentu (operasional terhenti). Kondisi tersebut bisa terjadi karena gangguan/bencana banjir yang berlangsung lama atau pandemic.\nKetua Incident Management Team (IMT) harus memiliki daftar karyawan pengganti bila salah satu atau beberapa karyawan pada lokasi kerja utama di bawah koordinasinya tidak dapat masuk kerja dan berwenang untuk melakukan penggantian.\nDalam melakukan penanganan kekurangan karyawan, layanan terhadap nasabah harus tetap diutamakan.",
+        "scope": "per_function",
+        "active": true,
+        "show_pandemic_levels": false,
+        "columns": []
+      },
+      {
+        "code": "k4_pandemic",
+        "title": "Kondisi 4: Ruang kerja utama dan sistem dapat diakses, namun terdapat gangguan/bencana pandemik",
+        "intro": "Penyebaran penyakit menular atau sering disebut dengan epidemi atau untuk skala lebih luas dikenal sebagai pandemik telah diidentifikasi sebagai suatu kejadian luar biasa yang dapat berdampak kepada bisnis dan operasional Bank. Beberapa dampak yang dapat ditimbulkan diantaranya: tidak hadirnya karyawan kunci (key person) karena sakit; kehilangan karyawan kunci; fasilitas bisnis atau lokasi kerja operasional dikarantina.",
+        "scope": "per_function",
+        "active": true,
+        "show_pandemic_levels": true,
+        "columns": []
+      },
+      {
+        "code": "k5_cyber",
+        "title": "Kondisi 5: Gangguan Layanan Diakibatkan oleh Serangan Keamanan Siber (Cyber Attack)",
+        "intro": "Gangguan layanan bisnis dapat dipengaruhi attack vector sebagai berikut:\n- Serangan keamanan siber terhadap end-user: serangan malware, serangan Bruteforce terhadap User ID, phishing terhadap informasi karyawan, kehilangan data atau informasi yang digunakan dalam bekerja.\n- Serangan keamanan siber terhadap infrastruktur, jaringan dan aplikasi: serangan distributed denial-of-service (DDoS) pada jaringan, serangan terhadap web dan mobile application, serangan internal terhadap platform aplikasi dan infrastruktur.\nWorkaround dibawah ini berlaku untuk semua fungsi bisnis kritikal di unit kerja {unit_name}.\nSkenario Gangguan Berdampak pada Endpoint (PIC: Ketua RTF/ IMT, IT SOC):\n- Melaporkan kepada IT SOC melalui email SOCMonitoring@cimbniaga.co.id\n- IT SOC melakukan proses “containment” mengacu kepada Working Instruction Pedoman Penanganan Ancaman (Threat) dan Insiden Keamanan Siber.\n- Mengikuti arahan dari unit IT SOC untuk dilakukan pengecekan pada laptop & computer yang dicurigai terkena serangan siber sampai proses containment selesai.\n- Meminta bantuan unit IT SOC untuk melakukan scaning network di lokasi kerja alternatif.\n- Melakukan penggantian password/ credential email yang sesuai dengan rekomendasi unit kerja SOC untuk user yang terdampak.\n- Memindahkan aktivitas operasional pada alternate site yang tidak terkena serangan siber (bila serangan terjadi di main site atau site lokal).\n- Menggunakan infrastruktur end point lain yang tidak terkena serangan siber dan menunggu arahan selanjutnya dari unit IT SOC monitoring.\nSkenario gangguan malware/ ransomware (surrounding system dan jaringan down, endpoint terkunci, Core Banking tidak terdampak): untuk BCP 4 transaksi priority merujuk pada dokumen B.04.07.P.07 Bankwide Business Continuity Plan (BCP) For Cyber Attack; BCP unit lainnya mengisi aktivitas di bawah.",
+        "scope": "all_critical",
+        "active": true,
+        "show_pandemic_levels": false,
+        "columns": []
+      }
+    ],
+    "pandemic_levels": [
+      {
+        "code": "normal",
+        "phase": "Aman",
+        "level": "Normal",
+        "description": "Tidak ada wabah penyakit menular"
+      },
+      {
+        "code": "siaga_3",
+        "phase": "Waspada",
+        "level": "Siaga III",
+        "description": "Adanya informasi wabah penyakit dari media nasional yang terjadi di dalam dan luar negeri (Regional ASEAN khususnya). Adanya Informasi virus pandemik menyebar di sekitar lingkungan Bank atau kediaman Karyawan. Terdapat 1 sd 3 Karyawan yang terindikasi terjangkit pandemik dalam satu lokasi kerja"
+      },
+      {
+        "code": "siaga_2",
+        "phase": "Awas",
+        "level": "Siaga II",
+        "description": "Terdapat 1 – 3 karyawan Bank yang positif terjangkit pandemik dalam satu lokasi kerja. Peringatan pemerintah waspada pandemic"
+      },
+      {
+        "code": "siaga_1",
+        "phase": "Darurat",
+        "level": "Siaga I",
+        "description": "Secara akumulasi terdapat lebih dari 3 orang karyawan yang tertular virus/pandemik di beberapa lokasi kerja baik di kantor pusat dan cabang-cabang. Peringatan Pemerintah Darurat Pandemik"
+      }
+    ],
+    "split_wfh_text": "Saat terjadi kondisi Pandemik maka diperlukan suatu tindakan/upaya untuk tetap menjaga kesehatan dan keselamatan karyawan Bank CIMB Niaga serta untuk mematuhi arahan yang dikeluarkan oleh pemerintah pusat/daerah terkait kondisi Pandemik terkait.\nPemisahan Lokasi Kerja (Split Operations)\n- Strategi Split Operations dapat dilakukan sebagai tindakan/upaya mengurangi risiko penularan Pandemik antar karyawan dalam satu kantor/cabang.\n- Dalam kondisi Pandemik berskala luas (SIAGA PANDEMIK 1 – DARURAT) dan/atau dinyatakan Bencana Nasional oleh pemerintah maka pengambilan keputusan Split Operations akan dilakukan secara terpusat oleh Manajemen Bank CIMB Niaga.\n- Unit kerja kritikal agar menghitung kapasitas dan mempersiapkan sarana pendukung masing-masing apabila diputuskan operasional sepenuhnya dialihkan ke lokasi kerja alternatif atau lokasi alternatif tambahan lainnya.\n- Unit kerja kritikal agar menyiapkan lokasi kerja alternatif kedua dengan berkoordinasi unit kerja BCM dan Core Support terkait (seperti IT, General Admin/Pengelola Gedung dan HR).\n- Split operations akan berlangsung hingga mendapat arahan lebih lanjut dari Manajemen.\nBekerja Dari Rumah (Work From Home/WFH)\n- Kebijakan WFH dapat dijalankan oleh karyawan Unit Kerja Fungsi Non Kritikal dan karyawan yang jenis pekerjaannya dapat dilakukan di rumah: tidak memiliki keterlibatan langsung dengan Operasional Cabang; tidak menjalankan proses otentifikasi / validasi dokumen yang memerlukan tanda tangan basah; telah memiliki laptop dan dapat mengakses sistem internal Bank menggunakan VPN.\n- Dalam pelaksanaanya agar unit kerja selalu mengikuti ketentuan yang dikeluarkan oleh Management baik unit Human Resources (HR) atau Satuan Gugus Tugas (Task Force) yang dibuat oleh Bank CIMB Niaga."
+  },
+  "contacts": {
+    "internal": [
+      {
+        "code": "bcm",
+        "name": "Bernard Budidharma",
+        "organization": "Business Continuity Management",
+        "service": "",
+        "phone_mobile": "08176415583",
+        "phone_office": "021-29972400",
+        "email": "bernard.budidharma@cimbniaga.co.id"
+      },
+      {
+        "code": "it_servicedesk",
+        "name": "IT Servicedesk",
+        "organization": "IT SDM – CTS",
+        "service": "Teknologi Informasi",
+        "phone_mobile": "081905055416",
+        "phone_office": "021 – 29972499 ext. 85100",
+        "email": ""
+      },
+      {
+        "code": "it_incident",
+        "name": "Incident, Problem & Monitoring",
+        "organization": "Liano Imansyah H; Risydi Malisi",
+        "service": "Teknologi Informasi",
+        "phone_mobile": "0818-7372-39 / 0815-1921-2450",
+        "phone_office": "N/A",
+        "email": ""
+      },
+      {
+        "code": "it_soc",
+        "name": "Cyber Security",
+        "organization": "IT SOC",
+        "service": "Teknologi Informasi",
+        "phone_mobile": "08119182622 (WA)",
+        "phone_office": "",
+        "email": "SOCMonitoring@cimbniaga.co.id"
+      },
+      {
+        "code": "cms",
+        "name": "Crispina Arumardi / Central Monitoring System (CMS)",
+        "organization": "General Admin, Corporate Security & Insurance Head",
+        "service": "Monitoring insiden / keamanan gedung cabang 24/7",
+        "phone_mobile": "0817-0027-911 (WA CMS)",
+        "phone_office": "-",
+        "email": ""
+      },
+      {
+        "code": "regulatory_liaison",
+        "name": "Tjahjo Bawono",
+        "organization": "Regulatory Liaison Head",
+        "service": "Support pelaporan kepada OJK jika cabang tutup tidak normal",
+        "phone_mobile": "0817-6823426",
+        "phone_office": "021-2505252 ext. 65090",
+        "email": ""
+      },
+      {
+        "code": "benefit_services",
+        "name": "Aurel Natasha Dachi",
+        "organization": "Benefit Services Head",
+        "service": "Support staff untuk kondisi gangguan/bencana terkait fasilitas kesehatan & bantuan",
+        "phone_mobile": "0822-13500570",
+        "phone_office": "-",
+        "email": ""
+      }
+    ],
+    "emergency": [
+      {
+        "code": "e01",
+        "name": "(Call Centre) Dinas Pemadam Kebakaran",
+        "phone": "113",
+        "fax": "-"
+      },
+      {
+        "code": "e02",
+        "name": "(Call Centre) Polisi",
+        "phone": "112",
+        "fax": "-"
+      },
+      {
+        "code": "e03",
+        "name": "(Call Centre) Penerangan",
+        "phone": "108",
+        "fax": "-"
+      },
+      {
+        "code": "e04",
+        "name": "(Call Centre) PLN",
+        "phone": "123",
+        "fax": "-"
+      },
+      {
+        "code": "e05",
+        "name": "Badan SAR (Search and Rescue)",
+        "phone": "021-3521111",
+        "fax": "-"
+      },
+      {
+        "code": "e06",
+        "name": "RS Prof. Dr. Sulianti Saroso (Pandemic)",
+        "phone": "021-6506559",
+        "fax": "021-6401411"
+      },
+      {
+        "code": "e07",
+        "name": "RS Pertamina",
+        "phone": "021-7219800",
+        "fax": "021-7261126"
+      },
+      {
+        "code": "e08",
+        "name": "Bank Indonesia",
+        "phone": "021-2310408",
+        "fax": "-"
+      },
+      {
+        "code": "e09",
+        "name": "BMKG",
+        "phone": "021-4246321",
+        "fax": "-"
+      },
+      {
+        "code": "e10",
+        "name": "Unit Pemadam Kebakaran",
+        "phone": "113 / 021.7694519",
+        "fax": "-"
+      },
+      {
+        "code": "e11",
+        "name": "Polisi",
+        "phone": "112 / 021.7315001",
+        "fax": "-"
+      },
+      {
+        "code": "e12",
+        "name": "RS Pertamina",
+        "phone": "021.7200290",
+        "fax": "-"
+      },
+      {
+        "code": "e13",
+        "name": "RS Premiere Bintaro",
+        "phone": "021.7455500",
+        "fax": "-"
+      },
+      {
+        "code": "e14",
+        "name": "Niaga Manajemen Citra",
+        "phone": "021.7458288",
+        "fax": "-"
+      },
+      {
+        "code": "e15",
+        "name": "Graha Niaga Tata Utama",
+        "phone": "021.2505250",
+        "fax": "-"
+      }
+    ],
+    "needs_categories": [
+      {
+        "code": "furniture",
+        "label": "Mebel & Perlengkapan",
+        "example": "Meja dan kursi kerja, Personal Computer (PC), Telepon - PABX, Mesin MFP"
+      },
+      {
+        "code": "network",
+        "label": "Jaringan / Network",
+        "example": "Intranet, Email, Internet"
+      },
+      {
+        "code": "applications",
+        "label": "Aplikasi",
+        "example": "Sebutkan nama aplikasi yang diperlukan, contoh: ETP, Bank Trade, Murex MLC, BCS, BWCCS, TBO ER"
+      },
+      {
+        "code": "documents",
+        "label": "Dokumen",
+        "example": "Jika ada lengkapi dengan nama dokumen / form"
+      },
+      {
+        "code": "stationery",
+        "label": "Alat tulis kantor (ATK)",
+        "example": "Sharing"
+      },
+      {
+        "code": "others",
+        "label": "Lain-lain",
+        "example": ""
+      }
+    ],
+    "checklist": [
+      {
+        "code": "c01",
+        "label": "Meja dan kursi kerja"
+      },
+      {
+        "code": "c02",
+        "label": "Listrik"
+      },
+      {
+        "code": "c03",
+        "label": "Pendingin udara (AC)"
+      },
+      {
+        "code": "c04",
+        "label": "Personal Computer (PC)"
+      },
+      {
+        "code": "c05",
+        "label": "Koneksi Intranet (LAN)"
+      },
+      {
+        "code": "c06",
+        "label": "Koneksi Internet"
+      },
+      {
+        "code": "c07",
+        "label": "Koneksi Email Server"
+      },
+      {
+        "code": "c08",
+        "label": "Koneksi Pihak ke-3"
+      },
+      {
+        "code": "c09",
+        "label": "Sistem Aplikasi"
+      },
+      {
+        "code": "c10",
+        "label": "Modem"
+      },
+      {
+        "code": "c11",
+        "label": "Telepon - PABX"
+      },
+      {
+        "code": "c12",
+        "label": "Mesin MFP"
+      },
+      {
+        "code": "c13",
+        "label": "Alat Tulis Kantor (ATK)"
+      },
+      {
+        "code": "c14",
+        "label": "Lain-lain"
+      }
+    ]
+  },
+  "approval_steps": [
+    {
+      "code": "rtf_lead",
+      "group": "prepared",
+      "title": "Disiapkan oleh: Ketua RTF",
+      "signer_mode": "plan_role",
+      "plan_role": "rtf_lead",
+      "name": null,
+      "position": null,
+      "required": true
+    },
+    {
+      "code": "imt_lead",
+      "group": "prepared",
+      "title": "Disiapkan oleh: Ketua IMT",
+      "signer_mode": "plan_role",
+      "plan_role": "imt_lead",
+      "name": null,
+      "position": null,
+      "required": true
+    },
+    {
+      "code": "bcm_head",
+      "group": "reviewed",
+      "title": "Kaji ulang: Business Continuity Management Head",
+      "signer_mode": "fixed",
+      "plan_role": null,
+      "name": "Bernard Budidharma",
+      "position": "Business Continuity Management Head",
+      "required": true
+    },
+    {
+      "code": "dw_bcm_head",
+      "group": "reviewed",
+      "title": "Kaji ulang: Digital Workplace DevOps & BCM Head",
+      "signer_mode": "fixed",
+      "plan_role": null,
+      "name": "Yonathan Lesmana",
+      "position": "Digital Workplace DevOps & BCM Head",
+      "required": true
+    },
+    {
+      "code": "rcu_head",
+      "group": "rcu",
+      "title": "Kaji ulang: Risk Control Unit Head",
+      "signer_mode": "chosen",
+      "plan_role": null,
+      "name": null,
+      "position": null,
+      "required": true
+    },
+    {
+      "code": "compliance",
+      "group": "mandatory",
+      "title": "Mandatory reviewer: Compliance",
+      "signer_mode": "fixed",
+      "plan_role": null,
+      "name": "Aryo Pratomo",
+      "position": "Head of Compliance Management (Bank & Sharia)",
+      "required": true
+    },
+    {
+      "code": "orm",
+      "group": "mandatory",
+      "title": "Mandatory reviewer: Operational Risk",
+      "signer_mode": "fixed",
+      "plan_role": null,
+      "name": "Liuw Hary",
+      "position": "Head of Operational Risk Management",
+      "required": true
+    },
+    {
+      "code": "legal",
+      "group": "mandatory",
+      "title": "Mandatory reviewer: Legal",
+      "signer_mode": "fixed",
+      "plan_role": null,
+      "name": "Surya Sulistiyo",
+      "position": "Head of Legal / General Counsel",
+      "required": true
+    },
+    {
+      "code": "aml",
+      "group": "mandatory",
+      "title": "Mandatory reviewer: Anti Money Laundering",
+      "signer_mode": "fixed",
+      "plan_role": null,
+      "name": "Peter Gunawan",
+      "position": "Head of Anti Money Laundering",
+      "required": true
+    },
+    {
+      "code": "head_of",
+      "group": "approval",
+      "title": "Approval by: Head of terkait",
+      "signer_mode": "chosen",
+      "plan_role": null,
+      "name": null,
+      "position": null,
+      "required": true
+    }
+  ],
+  "scenarios": [
+    {
+      "code": "k1_alternate_site",
+      "name": "Menggunakan lokasi kerja alternatif",
+      "condition_code": "k1_main_site",
+      "description": "Ruang kerja utama tidak dapat diakses; operasional pindah ke lokasi kerja alternatif.",
+      "active": true,
+      "procedures": [
+        {
+          "code": "relocate",
+          "name": "Pindah ke lokasi kerja alternatif",
+          "procedure": "- Pindah ke ruang kerja alternatif\n- Melakukan login sesuai aplikasi yang digunakan\n- Melakukan proses transaksi",
+          "form": "",
+          "pic": "Ketua RTF atau Ketua IMT",
+          "notes": "",
+          "active": true
+        }
+      ]
+    },
+    {
+      "code": "k1_work_from_home",
+      "name": "Tidak menggunakan lokasi kerja alternatif (WFH)",
+      "condition_code": "k1_main_site",
+      "description": "Ruang kerja utama tidak dapat diakses; fungsi kritikal dilakukan dari rumah.",
+      "active": true,
+      "procedures": [
+        {
+          "code": "wfh",
+          "name": "Bekerja dari rumah",
+          "procedure": "- Lakukan eskalasi perihal gangguan/bencana sesuai prosedur yang telah ditentukan\n- Mintakan persetujuan dari IMT supaya karyawan diperbolehkan untuk Work from Home (WFH) selama ruangan kerja Utama tidak bisa diakses\n- Seluruh fungsi kritikal dilakukan dari rumah\n- Operasional/ Layanan kembali ke posisi normal: pastikan akses ke production environment sudah tercatat dalam Log-book Data Center dan problem yang terjadi sudah ter-log di Clientele",
+          "form": "",
+          "pic": "RTF",
+          "notes": "",
+          "active": true
+        }
+      ]
+    },
+    {
+      "code": "k2_bankwide_a_b_down",
+      "name": "Skenario 1 · Gangguan bankwide (A↓B↓)",
+      "condition_code": "k2_system_network",
+      "description": "Core Banking (A) dan sistem lain (B) tidak berfungsi.",
+      "active": true,
+      "procedures": [
+        {
+          "code": "manual",
+          "name": "Proses manual",
+          "procedure": "- Proses manual dengan bank koresponden\n- RTGS: jika RTGS tidak berfungsi secara keseluruhan Bank CIMB Niaga, koordinasi dengan BI untuk permohonan penggunaan Guest Bank di BI\n- Bila gangguan juga disertai gangguan jaringan/ email, komunikasi dilakukan melalui media lain (phone, fax, manual delivery, atau other secure network)",
+          "form": "",
+          "pic": "Ketua RTF",
+          "notes": "",
+          "active": true
+        }
+      ]
+    },
+    {
+      "code": "k2_bankwide_a_down_b_up",
+      "name": "Skenario 2 · Gangguan bankwide (A↓B↑)",
+      "condition_code": "k2_system_network",
+      "description": "Core Banking (A) tidak berfungsi, sistem lain (B) berjalan.",
+      "active": true,
+      "procedures": [
+        {
+          "code": "other_system",
+          "name": "Transaksi melalui sistem lain",
+          "procedure": "- Transaksi dijalankan melalui sistem lain yang masih berfungsi (contoh: Forex interbank normal melalui MUREX, RTGS, SWIFT, MOSAIC)",
+          "form": "",
+          "pic": "Ketua RTF",
+          "notes": "",
+          "active": true
+        }
+      ]
+    },
+    {
+      "code": "k2_local",
+      "name": "Skenario lainnya (gangguan lokal, komunikasi, dll)",
+      "condition_code": "k2_system_network",
+      "description": "Gangguan pada sistem tertentu, lokal, atau komunikasi.",
+      "active": true,
+      "procedures": [
+        {
+          "code": "local",
+          "name": "Workaround per sistem",
+          "procedure": "- Jelaskan workaround untuk setiap sistem yang terganggu (contoh: Murex down: manual input di RTGS dan SWIFT sesuai Dealing Confirmation dari Treasury Front Office)\n- Jika sistem tidak memiliki workaround: menunggu sistem pulih dan eskalasi sesuai prosedur",
+          "form": "",
+          "pic": "Ketua RTF",
+          "notes": "",
+          "active": true
+        }
+      ]
+    },
+    {
+      "code": "k3_staff_shortage",
+      "name": "Kekurangan karyawan",
+      "condition_code": "k3_staff_shortage",
+      "description": "Keterbatasan jumlah karyawan atau keahlian yang mengganggu operasional secara signifikan.",
+      "active": true,
+      "procedures": [
+        {
+          "code": "report",
+          "name": "Lapor dan isi kekurangan karyawan",
+          "procedure": "Status: Terjadi Kondisi Kekurangan Karyawan\n- Laporkan kondisi kekurangan karyawan kepada Incident Management Team (IMT).\n- Bersama Ketua IMT melakukan review berdasarkan daftar karyawan sesuai dengan mapping kompetensi / job desc.\n- Mendayagunakan karyawan internal / divisi lain yang tetap masuk bekerja untuk mengisi fungsi operasional yang tidak berjalan.\n- Memanggil karyawan internal lain yang sedang cuti / tugas keluar kota sebagai karyawan pengganti.\n- Penggantian karyawan tetap memperhatikan mekanisme dual control dan kemampuan/pengetahuan pegawai pengganti.\n- Jika terjadi kekurangan prosesor, supervisor dapat diturunkan levelnya menjadi prosesor dan supervisor tingkat yang lebih tinggi melakukan fungsi approval setelah persetujuan D-1; perubahan User ID dikoordinasikan dengan team Application Access.\n- Jika masih kurang, unit kerja mengajukan penambahan karyawan kepada Human Resources (HRBP) berdasarkan Lampiran 14. Daftar Jumlah Minimum dan Kapasitas Karyawan.",
+          "form": "",
+          "pic": "Ketua RTF / Division Head yang ditunjuk",
+          "notes": "",
+          "active": true
+        },
+        {
+          "code": "facilitate",
+          "name": "Fasilitasi penambahan karyawan",
+          "procedure": "- Terima laporan dari Ketua RTF yang bernaung di bawahnya yang mengalami kondisi kekurangan pegawai\n- Fasilitasi kebutuhan penambahan karyawan pada unit yang mengalami kekurangan karyawan dengan Human Resources (HRBP)",
+          "form": "",
+          "pic": "IMT / Group Head",
+          "notes": "",
+          "active": true
+        }
+      ]
+    },
+    {
+      "code": "k4_pandemic",
+      "name": "Pandemik",
+      "condition_code": "k4_pandemic",
+      "description": "Penyebaran penyakit menular; prosedur mengikuti tingkat siaga pandemik.",
+      "active": true,
+      "procedures": [
+        {
+          "code": "siaga_3",
+          "name": "Siaga III (Waspada)",
+          "procedure": "- Menerima informasi dari HR melalui HR Info terkait dengan penyebaran wabah penyakit.\n- Melakukan pemantauan pada media televisi, radio, dan media massa dan online.\n- Menyiapkan dan update daftar karyawan berdasarkan fungsi kerjanya masing-masing dalam Lampiran 3 dan 4 (persiapan split operation).",
+          "form": "",
+          "pic": "RTF",
+          "notes": "",
+          "active": true
+        },
+        {
+          "code": "siaga_2",
+          "name": "Siaga II (Awas)",
+          "procedure": "- Mengarahkan karyawan yang menunjukkan gejala tertular penyakit untuk mendapat perawatan medis dan memberikan ijin untuk tidak masuk kantor.\n- Apabila karyawan positif terjangkit penyakit pandemik, IMT melakukan Call Tree.\n- Menjalankan prosedur Kondisi 3: Prosedur kekurangan karyawan",
+          "form": "",
+          "pic": "RTF",
+          "notes": "",
+          "active": true
+        },
+        {
+          "code": "siaga_1",
+          "name": "Siaga I (Darurat)",
+          "procedure": "- Melakukan aktivitas isolasi dengan mempersiapkan lokasi alternatif untuk split operation dan bekerja dari rumah (WFH) ataupun pemindahan seluruh karyawan sesuai kondisi.\n- Menentukan personil kunci yang akan bekerja di lokasi kerja alternatif (Lampiran 3 & 4).\n- Menentukan karyawan yang akan bekerja dari rumah sesuai ketentuan.\n- Memantau kondisi kesehatan karyawan dan perkembangan informasi penularan penyakit berbahaya.\n- Memberikan update kepada Manajemen atau Satuan Tugas Penanganan Pandemik terkait kondisi karyawan, rotasi kerja dan WFH.",
+          "form": "",
+          "pic": "Ketua RTF & Ketua IMT",
+          "notes": "",
+          "active": true
+        },
+        {
+          "code": "recovery",
+          "name": "Fase pemulihan (pasca pandemik reda)",
+          "procedure": "- Lakukan pembersihan peralatan kerja secara berkala.\n- Memonitor/memantau perkembangan pengumuman Pemerintah mengenai penyakit menular",
+          "form": "",
+          "pic": "Business Unit terkait",
+          "notes": "",
+          "active": true
+        },
+        {
+          "code": "normal",
+          "name": "Kembali normal",
+          "procedure": "- Menginstruksikan karyawan untuk kembali ke lokasi kerja Utama setelah kondisi dinyatakan normal oleh pihak berwenang atau sesuai ketentuan Manajemen.\n- Business as Usual (BAU).",
+          "form": "",
+          "pic": "Ketua RTF & Ketua IMT",
+          "notes": "",
+          "active": true
+        }
+      ]
+    },
+    {
+      "code": "k5_endpoint",
+      "name": "Gangguan berdampak pada endpoint",
+      "condition_code": "k5_cyber",
+      "description": "Serangan siber terhadap end-user (malware, bruteforce User ID, phishing, kehilangan data).",
+      "active": true,
+      "procedures": [
+        {
+          "code": "soc",
+          "name": "Penanganan bersama IT SOC",
+          "procedure": "- Melaporkan kepada IT SOC melalui email SOCMonitoring@cimbniaga.co.id\n- IT SOC melakukan proses “containment” mengacu kepada Working Instruction Pedoman Penanganan Ancaman (Threat) dan Insiden Keamanan Siber.\n- Mengikuti arahan unit IT SOC untuk pengecekan laptop & computer yang dicurigai terkena serangan siber sampai proses containment selesai.\n- Meminta bantuan unit IT SOC untuk melakukan scanning network di lokasi kerja alternatif.\n- Melakukan penggantian password/ credential email sesuai rekomendasi unit kerja SOC untuk user yang terdampak.\n- Memindahkan aktivitas operasional pada alternate site yang tidak terkena serangan siber (bila serangan terjadi di main site atau site lokal).\n- Menggunakan infrastruktur end point lain yang tidak terkena serangan siber dan menunggu arahan selanjutnya dari unit IT SOC monitoring.",
+          "form": "",
+          "pic": "Ketua RTF/ IMT, IT SOC",
+          "notes": "",
+          "active": true
+        }
+      ]
+    },
+    {
+      "code": "k5_ransomware",
+      "name": "Malware/ransomware (surrounding system dan jaringan down)",
+      "condition_code": "k5_cyber",
+      "description": "Surrounding system dan jaringan down, endpoint terkunci ransomware, Core Banking (AS/400) tidak terdampak.",
+      "active": true,
+      "procedures": [
+        {
+          "code": "activities",
+          "name": "Aktivitas pemulihan unit",
+          "procedure": "- Untuk BCP 4 transaksi priority, workaround merujuk pada dokumen B.04.07.P.07 Bankwide Business Continuity Plan (BCP) For Cyber Attack.\n- Untuk unit {unit_name}: isikan aktivitas per fungsi bisnis kritikal (bisa disatukan jika dibutuhkan).",
+          "form": "",
+          "pic": "Ketua RTF/ IMT, IT SOC",
+          "notes": "",
+          "active": true
+        }
+      ]
+    }
+  ],
+  "document": {
+    "review_period_months": 12,
+    "test_period_months": 12,
+    "template_label": "ver.23_2026"
+  }
+}

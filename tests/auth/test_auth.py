@@ -186,6 +186,7 @@ def test_menu_follows_permissions(app, client):
         "home",
         "scca",
         "bianca",
+        "bcp",
         "ra",
         "ra_branch",
         "locations",
@@ -200,18 +201,19 @@ def test_menu_follows_permissions(app, client):
         "/bianca/manage",
         "/bianca/approval",
     ]
-    assert [child["route"] for child in tree[3]["children"]] == [
+    assert [child["route"] for child in tree[3]["children"]] == ["/bcp/manage"]
+    assert [child["route"] for child in tree[4]["children"]] == [
         "/ra/monitoring",
         "/ra/manage",
         "/ra/approval",
     ]
-    assert [child["route"] for child in tree[4]["children"]] == [
+    assert [child["route"] for child in tree[5]["children"]] == [
         "/ra-branch/monitoring",
         "/ra-branch/manage",
         "/ra-branch/approval",
     ]
     # Sites: the building map, then Disaster and Incident under it, each with its Guidebook.
-    sites = tree[5]
+    sites = tree[6]
     assert sites["label"] == "Sites"
     assert [child["code"] for child in sites["children"]] == [
         "locations.map",
@@ -245,6 +247,7 @@ def test_menu_follows_permissions(app, client):
         "home",
         "scca",
         "bianca",
+        "bcp",
         "ra",
         "ra_branch",
         "locations",
@@ -252,8 +255,8 @@ def test_menu_follows_permissions(app, client):
         "admin",
     ]
     # Task Management is one page, across every module.
-    assert (tree[6]["route"], tree[6]["children"]) == ("/tasks", [])
-    assert [child["code"] for child in tree[7]["children"]] == [
+    assert (tree[7]["route"], tree[7]["children"]) == ("/tasks", [])
+    assert [child["code"] for child in tree[8]["children"]] == [
         "admin.users",
         "admin.roles",
         "admin.menus",
@@ -267,9 +270,10 @@ def test_menu_follows_permissions(app, client):
         "admin.sites_config",
         "admin.audit",
         "admin.bianca-config",
+        "admin.bcp-config",
     ]
     # BIA configuration is a group: one submenu per tab of /admin/bianca-config.
-    config = next(child for child in tree[7]["children"] if child["code"] == "admin.bianca-config")
+    config = next(child for child in tree[8]["children"] if child["code"] == "admin.bianca-config")
     assert config["route"] is None
     assert [(child["code"], child["route"]) for child in config["children"]] == [
         (f"bianca_config.{tab}", f"/admin/bianca-config?tab={tab}")

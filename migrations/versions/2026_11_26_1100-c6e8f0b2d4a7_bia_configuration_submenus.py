@@ -31,7 +31,7 @@ def upgrade():
 
 def downgrade():
     conn = op.get_bind()
-    conn.execute(sa.text("DELETE FROM menus WHERE code LIKE 'bianca\_config.%'"))
+    conn.execute(sa.text(r"DELETE FROM menus WHERE code LIKE 'bianca\_config.%'"))
     conn.execute(
         sa.text(
             "UPDATE menus SET route = '/admin/bianca-config', permission_id ="
