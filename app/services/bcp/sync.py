@@ -11,10 +11,20 @@ from __future__ import annotations
 from werkzeug.exceptions import Conflict, Forbidden
 
 from ...extensions import db
-from ...models import Application, BcpEvent, BcpFunction, BcpPlan, BiancaAssessment, User
+from ...models import (
+    Application,
+    BcpContact,
+    BcpEvent,
+    BcpFunction,
+    BcpHistory,
+    BcpPlan,
+    BiancaAssessment,
+    User,
+)
 from ..admin import audit, rbac
 from ..bianca import config as bianca_config
-from . import config, copy, plans, signers
+from ..scca.workdays import local_today
+from . import config, copy, plans, signers, template
 
 CHECKED = ("draft", "in_approval")
 
@@ -202,6 +212,7 @@ def preview(plan: BcpPlan, user: User) -> dict:
             for item in change["rows"]
         ],
         "kept": KEPT,
+        "locations": _location_changes(plan, target) if change["newer"] else [],
         "you_keep_editing": user.id in editors,
         "you_keep_access": keeps_access,
         # Signers who could no longer sign with the new coordinators (D73): fix before Submit.
@@ -227,12 +238,17 @@ def run(plan: BcpPlan, revision: int, bia_id: int, actor: User) -> BcpPlan:
         for field, value in values.items():
             setattr(fn, field, value)
         fn.in_bia = True
+    added = []
     for values in change["added"]:
-        plan.functions.append(BcpFunction(**values, in_bia=True, fields={}))
+        fn = BcpFunction(**values, in_bia=True, fields={}, min_staff=values.get("staff_required"))
+        plan.functions.append(fn)
+        added.append(fn)
     for fn in change["removed"]:
         fn.in_bia = False
     for item in change["rows"]:
         item["row"].functions = item["keep"]
+    if change["newer"]:
+        _refresh_template(plan, change["target"], change["payload"], added, actor)
     plan.revision += 1
     plan.updated_by_id = actor.id
     detail = {
@@ -247,3 +263,59 @@ def run(plan: BcpPlan, revision: int, bia_id: int, actor: User) -> BcpPlan:
     audit.record("bcp.synced", actor, target=plan, detail={"ref_no": plan.ref_no, **detail})
     db.session.commit()
     return plan
+
+
+# --- Template ver.23 tabs (Rencana 5) ----------------------------------------------------
+
+
+def _site_text(site: dict | None) -> str:
+    site = site or {}
+    return ", ".join(part for part in (site.get("building"), site.get("address")) if part)
+
+
+def _location_changes(plan: BcpPlan, target) -> list[dict]:
+    """The buildings the newer BIA moves the BCP to (Bab 3)."""
+    fresh = template.location_values(target)
+    current = plan.locations or {}
+    rows = []
+    for which in ("main", "alt"):
+        if not fresh[which]["location_id"]:
+            continue  # No building in the BIA (e.g. WFH): what the unit typed stays.
+        before, after = _site_text(current.get(which)), _site_text(fresh[which])
+        if before != after:
+            rows.append({"which": which, "before": before, "after": after})
+    return rows
+
+
+def _refresh_template(plan: BcpPlan, target, payload: dict, added: list, actor: User) -> None:
+    """What a sync brings into the template tabs (desain §8): the BIA's part of the locations,
+    the recovery order and minimum staff of new functions, the new outsourced parties and a
+    history row. What the unit filled in stays."""
+    fresh = template.location_values(target)
+    current = dict(plan.locations or {})
+    for which in ("main", "alt"):
+        if fresh[which]["location_id"]:
+            current[which] = {**(current.get(which) or {}), **fresh[which]}
+    plan.locations = current
+    categories = payload["scope"]["workaround_categories"]
+    last = max((fn.recovery_order or 0 for fn in plan.functions if fn not in added), default=0)
+    for fn in added:
+        if fn.category in categories:
+            last += 1
+            fn.recovery_priority = fn.recovery_order = last
+            fn.recovery_unit = plan.org_group or ""
+    known = {c.name.strip().casefold() for c in plan.contacts if c.kind == "external"}
+    seq = max((c.seq for c in plan.contacts), default=0)
+    for name in template.outsourced(target):
+        if name.casefold() not in known:
+            seq += 1
+            plan.contacts.append(BcpContact(seq=seq, kind="external", name=name, source="bia"))
+    plan.history.append(
+        BcpHistory(
+            seq=len(plan.history) + 1,
+            version_label=f"{plan.doc_version or 1}.{len(plan.history)}",
+            date=local_today(),
+            changed_sections=f"Synced from {target.ref_no}",
+            revised_by=actor.display_name or actor.email,
+        )
+    )

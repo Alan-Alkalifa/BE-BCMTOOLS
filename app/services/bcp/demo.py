@@ -33,10 +33,19 @@ from ...models import (
     BiancaItDependency,
     User,
 )
-from ...schemas.bcp.plan import ConditionIn, FunctionFieldsIn, SummaryIn, WorkaroundRowIn
+from ...schemas.bcp.plan import (
+    ConditionIn,
+    DocumentIn,
+    FunctionFieldsIn,
+    LocationsIn,
+    StaffIn,
+    SummaryIn,
+    TeamsIn,
+    WorkaroundRowIn,
+)
 from ..admin import rbac
 from ..scca.workdays import now_utc
-from . import attachments, config, plans, sections, signers, submit
+from . import attachments, config, images, plans, sections, signers, submit, template
 
 DEMO_PREFIX = "BIA-DEMO-"
 DIRECTORATE = "Operations, Technology, Analytics & AI"
@@ -227,6 +236,8 @@ def _fill(plan: BcpPlan, owner: User, *, complete: bool) -> BcpPlan:
             ConditionIn(revision=plan.revision, rows=rows, fields=fields),
             owner,
         )
+    if complete:
+        plan = _fill_template(plan, owner)
     return plan
 
 
@@ -353,3 +364,131 @@ def seed(owner: User) -> list[str]:
     db.session.commit()
     lines.append(f"FX Operations: {plan.ref_no} draft, needs sync (BIA-DEMO-0009)")
     return lines
+
+
+# --- Template ver.23 tabs (Rencana 5) ----------------------------------------------------
+
+BUILDINGS = {
+    "main": ("Graha CIMB Niaga", "Jl. Jend. Sudirman Kav. 58, Jakarta", "Lt. 10 - Ruang Operasi"),
+    "alt": ("Griya Niaga 2", "Jl. Wahid Hasyim Blok B4 No. 3, Bintaro", "Lt. 3 - Ruang RTGS"),
+}
+
+
+def _png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
+    """A plain PNG for the demo's lampiran images (no image library needed)."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    row = b"\x00" + bytes(rgb) * width
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(row * height))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _person(user: User | None, name: str, role: str | None = None) -> dict:
+    row = {
+        "user_id": user.id if user else None,
+        "name": (user.display_name or user.email) if user else name,
+        "position": (user.job_title if user else None) or "Kepala Bagian",
+        "phone_mobile": (user.mobile_phone if user else None) or "0812-0000-0000",
+        "phone_office": "021-2997-2400",
+    }
+    return {**row, "crisis_role": role} if role else row
+
+
+def _fill_template(plan: BcpPlan, owner: User) -> BcpPlan:
+    """Fill the template tabs of a complete demo BCP so nothing is missing."""
+    others = list(
+        db.session.scalars(
+            db.select(User)
+            .where(User.is_active.is_(True), User.id != owner.id)
+            .order_by(User.id)
+            .limit(1)
+        )
+    )
+    imt_lead = others[0] if others else owner
+    sites = {
+        which: {"building": b, "address": a, "floor_room": f, "phone": "021-2997-2400"}
+        for which, (b, a, f) in BUILDINGS.items()
+    }
+    plan = template.save_section(
+        plan,
+        "locations",
+        LocationsIn(
+            revision=plan.revision,
+            main=sites["main"],
+            alt=sites["alt"],
+            assembly_note_main="Titik kumpul di depan gedung, dekat Jl. Jend. Sudirman.",
+            layout_note="Processing 8 orang, checker 2 orang.",
+        ),
+        owner,
+    )
+    plan = template.save_section(
+        plan,
+        "teams",
+        TeamsIn(
+            revision=plan.revision,
+            imt=[_person(imt_lead, "", "lead"), _person(None, "Rudi Santoso", "alternate")],
+            rtf=[_person(owner, "", "lead"), _person(None, "Sari Wulandari", "alternate")],
+            director={"name": "Direktur Operations", "position": "Director"},
+            cct_head={"name": "Daniel Liunando", "phone": "0811-000-111"},
+        ),
+        owner,
+    )
+    payload = config.load(plan.config_version_id).payload
+    categories = payload["scope"]["workaround_categories"]
+    plan = template.save_section(
+        plan,
+        "staff",
+        StaffIn(
+            revision=plan.revision,
+            alt=[_person(None, "Andi Pratama"), _person(None, "Maya Lestari")],
+            main=[],
+            functions=[
+                {
+                    "function_id": fn.id,
+                    "min_staff": fn.staff_required or 2,
+                    "skills": "Menguasai SIBS/ETP dan aplikasi fungsi ini",
+                }
+                for fn in plan.functions
+                if fn.in_bia and fn.category in categories
+            ],
+        ),
+        owner,
+    )
+    plan = template.save_section(
+        plan,
+        "document",
+        DocumentIn(
+            revision=plan.revision,
+            history=[
+                {
+                    "version_label": h.version_label,
+                    "date": h.date,
+                    "changed_sections": h.changed_sections,
+                    "revised_by": h.revised_by,
+                }
+                for h in plan.history
+            ],
+            rational="Penyesuaian struktur organisasi terkini dan pengkinian tahunan dokumen BCP.",
+            changes=[],
+        ),
+        owner,
+    )
+    colours = {"alt_site_map": (200, 225, 240), "alt_layout": (230, 230, 210)}
+    for purpose in images.REQUIRED:
+        images.store(
+            plan,
+            purpose,
+            f"{purpose}.png",
+            _png(64, 40, colours.get(purpose, (215, 235, 215))),
+            owner,
+        )
+    return plan

@@ -17,7 +17,7 @@ from ...models import BcpEvent, BcpPlan, BiancaAssessment, User
 from ...models.bcp.plan import ENDED
 from ..admin import audit, rbac
 from ..scca.workdays import local_today
-from . import attachments, completeness, config, copy, signers, sync
+from . import attachments, completeness, config, copy, images, signers, sync, template
 
 PATH = ("directorate", "sub_directorate", "org_group")
 
@@ -126,6 +126,7 @@ def create(bia_id: int, actor: User) -> BcpPlan:
     )
     copy.from_bia(plan, bia)
     copy.workarounds(plan, version.payload)
+    template.fill_defaults(plan, bia, version.payload, actor, only_empty=False)
     plan.events.append(BcpEvent(action="created", actor_id=actor.id, detail={"bia": bia.ref_no}))
     db.session.add(plan)
     db.session.flush()
@@ -281,6 +282,13 @@ def view(plan: BcpPlan, user: User) -> dict:
                 "critical": fn.in_bia and fn.category in critical,
                 "in_bia": fn.in_bia,
                 "fields": fn.fields or {},
+                "staff_required": fn.staff_required,
+                "recovery_priority": fn.recovery_priority,
+                "recovery_order": fn.recovery_order,
+                "recovery_unit": fn.recovery_unit or "",
+                "min_staff": fn.min_staff,
+                "skills": fn.skills or "",
+                "staff_note": fn.staff_note or "",
             }
             for fn in plan.functions
         ],
@@ -328,6 +336,69 @@ def view(plan: BcpPlan, user: User) -> dict:
         "invalid_reason": plan.invalid_reason,
         "no_longer_required": no_longer_required(plan),
         "attachment": attachments.info(plan),
+        # Template ver.23 tabs (Rencana 5).
+        "images": images.info(plan),
+        "locations": plan.locations,
+        "escalation": plan.escalation or {"director": {}, "cct_head": {}},
+        "proposal": plan.proposal or {"rational": "", "changes": []},
+        "people": [
+            {
+                "id": p.id,
+                "team": p.team,
+                "crisis_role": p.crisis_role,
+                "user_id": p.user_id,
+                "name": p.name,
+                "position": p.position or "",
+                "phone_mobile": p.phone_mobile or "",
+                "phone_office": p.phone_office or "",
+            }
+            for p in plan.people
+        ],
+        "contacts": [
+            {
+                "id": c.id,
+                "kind": c.kind,
+                "name": c.name,
+                "organization": c.organization or "",
+                "service": c.service or "",
+                "phone_mobile": c.phone_mobile or "",
+                "phone_office": c.phone_office or "",
+                "fax": c.fax or "",
+                "email": c.email or "",
+                "source": c.source,
+            }
+            for c in plan.contacts
+        ],
+        "readiness": [
+            {
+                "id": r.id,
+                "kind": r.kind,
+                "category": r.category,
+                "item": r.item,
+                "note": r.note or "",
+                "quantity": r.quantity or "",
+                "source": r.source,
+            }
+            for r in plan.readiness
+        ],
+        "history": [
+            {
+                "id": h.id,
+                "version_label": h.version_label,
+                "date": h.date.isoformat(),
+                "changed_sections": h.changed_sections,
+                "revised_by": h.revised_by,
+            }
+            for h in plan.history
+        ],
+        "needs_fill": template.needs_fill(plan),
+        "crisis_roles": {
+            team: (payload.get("crisis_teams") or {}).get(team, []) for team in ("imt", "rtf")
+        },
+        "cmt": {
+            "members": (payload.get("crisis_teams") or {}).get("cmt_members", []),
+            "secretary": (payload.get("crisis_teams") or {}).get("cmt_secretary"),
+        },
         "events": events(plan),
         "created_at": _iso(plan.created_at),
         "updated_at": _iso(plan.updated_at),

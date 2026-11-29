@@ -43,6 +43,7 @@ def function_values(fn: BiancaFunction, cfg) -> dict:
         "expected_mtd": fn.expected_mtd,
         "mtd_hours": calculator.mtd_hours(fn.expected_mtd, cfg),
         "apps": apps,
+        "staff_required": fn.staff_required,
     }
 
 

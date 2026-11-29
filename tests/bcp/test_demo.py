@@ -35,8 +35,14 @@ def test_seed_shows_every_step_of_the_flow(owner):
     }
     half = plans.view(groups["Treasury Operations"], owner)
     assert half["status"] == "draft" and any(half["missing"].values())
+    assert half["missing"]["teams"] and half["missing"]["locations"]
     ready = plans.view(groups["Payment Operations"], owner)
     assert not any(ready["missing"].values()) and ready["attachment"] is not None
+    assert set(ready["images"]) == {"alt_site_map", "alt_layout", "assembly_main"}
+    assert [p["crisis_role"] for p in ready["people"] if p["team"] == "imt"] == [
+        "lead",
+        "alternate",
+    ]
     assert ready["can_submit"] is True
     waiting = plans.view(groups["Remittance Operations"], owner)
     assert waiting["status"] == "in_approval" and waiting["pending_step"] == "rtf_lead"

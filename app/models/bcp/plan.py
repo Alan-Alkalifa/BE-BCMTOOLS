@@ -5,12 +5,13 @@ never changes by itself), one table of scenario procedures per workaround condit
 extra fields per business function some conditions ask for (Kondisi 2: Core and Other System).
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -54,6 +55,10 @@ class BcpPlan(db.Model):
     invalid_reason: Mapped[str | None] = mapped_column(Text)
     # The signer the coordinator picked per sign-off step ({step_code: user_id}), while a draft.
     signoff_users: Mapped[dict | None] = mapped_column(JSON)
+    # Template ver.23 (Rencana 5, D76): Bab 3 locations, Lampiran 5 escalation, the Proposal.
+    locations: Mapped[dict | None] = mapped_column(JSON)
+    escalation: Mapped[dict | None] = mapped_column(JSON)
+    proposal: Mapped[dict | None] = mapped_column(JSON)
     # Per-BCP options of a condition (D70): {condition_code: {"priority_unit": bool}}.
     condition_options: Mapped[dict | None] = mapped_column(JSON)
     # The sign-off step whose turn it is while in approval (bcp_signoffs.step_code).
@@ -84,6 +89,18 @@ class BcpPlan(db.Model):
     signoffs: Mapped[list["BcpSignoff"]] = relationship(
         order_by="BcpSignoff.seq", cascade="all, delete-orphan"
     )
+    people: Mapped[list["BcpPerson"]] = relationship(
+        order_by="BcpPerson.seq", cascade="all, delete-orphan"
+    )
+    contacts: Mapped[list["BcpContact"]] = relationship(
+        order_by="BcpContact.seq", cascade="all, delete-orphan"
+    )
+    readiness: Mapped[list["BcpReadinessItem"]] = relationship(
+        order_by="BcpReadinessItem.seq", cascade="all, delete-orphan"
+    )
+    history: Mapped[list["BcpHistory"]] = relationship(
+        order_by="BcpHistory.seq", cascade="all, delete-orphan"
+    )
 
 
 class BcpFunction(db.Model):
@@ -104,6 +121,14 @@ class BcpFunction(db.Model):
     in_bia: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     # {condition_code: {column_code: text}}: the condition's extra fields for this function.
     fields: Mapped[dict | None] = mapped_column(JSON)
+    # Copied from the BIA (Lampiran 14 default); the rest is the unit's (Bab 5.1, Lampiran 14).
+    staff_required: Mapped[int | None] = mapped_column(Integer)
+    recovery_priority: Mapped[int | None] = mapped_column(Integer)
+    recovery_order: Mapped[int | None] = mapped_column(Integer)
+    recovery_unit: Mapped[str | None] = mapped_column(String(255))
+    min_staff: Mapped[int | None] = mapped_column(Integer)
+    skills: Mapped[str | None] = mapped_column(Text)
+    staff_note: Mapped[str | None] = mapped_column(Text)
 
 
 class BcpWorkaround(db.Model):
@@ -180,3 +205,78 @@ class BcpSignoff(db.Model):
     pending_since: Mapped[datetime | None] = mapped_column(DateTime)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
     note: Mapped[str | None] = mapped_column(Text)
+
+
+def _plan_id() -> Mapped[int]:
+    return mapped_column(ForeignKey("bcp_plans.id", ondelete="CASCADE"), index=True)
+
+
+class BcpPerson(db.Model):
+    """Lampiran 1-4: IMT and RTF members (with their crisis role) and the staff at the
+    alternate and main locations. Picked from Users or typed (D28)."""
+
+    __tablename__ = "bcp_people"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = _plan_id()
+    seq: Mapped[int] = mapped_column(Integer)
+    # imt | rtf | staff_alt | staff_main
+    team: Mapped[str] = mapped_column(String(16))
+    # A role code of the team in BCP configuration > Crisis teams (lead, alternate, member).
+    crisis_role: Mapped[str | None] = mapped_column(String(40))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str] = mapped_column(String(255))
+    position: Mapped[str | None] = mapped_column(String(255))
+    phone_mobile: Mapped[str | None] = mapped_column(String(255))
+    phone_office: Mapped[str | None] = mapped_column(String(255))
+
+
+class BcpContact(db.Model):
+    """Lampiran 6 (internal), 7 (external) and 13 (emergency numbers)."""
+
+    __tablename__ = "bcp_contacts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = _plan_id()
+    seq: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(255))
+    organization: Mapped[str | None] = mapped_column(String(255))
+    service: Mapped[str | None] = mapped_column(String(255))
+    phone_mobile: Mapped[str | None] = mapped_column(String(255))
+    phone_office: Mapped[str | None] = mapped_column(String(255))
+    fax: Mapped[str | None] = mapped_column(String(255))
+    email: Mapped[str | None] = mapped_column(String(255))
+    # config | bia | manual
+    source: Mapped[str] = mapped_column(String(16), default="manual", server_default="manual")
+
+
+class BcpReadinessItem(db.Model):
+    """Lampiran 11 (needs at the alternate location) and 12 (readiness checklist items)."""
+
+    __tablename__ = "bcp_readiness_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = _plan_id()
+    seq: Mapped[int] = mapped_column(Integer)
+    # need | checklist
+    kind: Mapped[str] = mapped_column(String(16))
+    category: Mapped[str | None] = mapped_column(String(40))
+    item: Mapped[str] = mapped_column(String(255))
+    note: Mapped[str | None] = mapped_column(Text)
+    quantity: Mapped[str | None] = mapped_column(String(255))
+    source: Mapped[str] = mapped_column(String(16), default="manual", server_default="manual")
+
+
+class BcpHistory(db.Model):
+    """Histori dokumen: one row per version of the document (the cover's history table)."""
+
+    __tablename__ = "bcp_history"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = _plan_id()
+    seq: Mapped[int] = mapped_column(Integer)
+    version_label: Mapped[str] = mapped_column(String(255))
+    date: Mapped[date] = mapped_column(Date)
+    changed_sections: Mapped[str] = mapped_column(Text)
+    revised_by: Mapped[str] = mapped_column(String(255))

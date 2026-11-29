@@ -4,12 +4,16 @@ import pytest
 
 from app.extensions import db
 from app.services.bcp import config as bcp_config
-from tests.bcp.factories import make_active_config, make_final_bia
+from tests.bcp.factories import complete_template, make_active_config, make_final_bia
 from tests.conftest import ALAN, RINA, make_user, sign_in
 
 BASE = "/api/bcp/plans"
-PICKED = ("rtf_lead", "imt_lead", "rcu_head", "head_of")
-PEOPLE = {code: {"email": f"{code}@example.co.id", "name": f"Signer {code}"} for code in PICKED}
+# Ketua RTF/IMT come from the Crisis teams tab (D79); the other two are picked on Sign-off.
+PICKED = ("rcu_head", "head_of")
+LEADS = ("rtf_lead", "imt_lead")
+PEOPLE = {
+    code: {"email": f"{code}@example.co.id", "name": f"Signer {code}"} for code in PICKED + LEADS
+}
 
 
 @pytest.fixture
@@ -23,11 +27,17 @@ def plan(client):
     return client, created.json
 
 
-def signers() -> dict[str, int]:
+def people() -> dict[str, int]:
     return {
         code: make_user(person, roles=("viewer",), job_title=f"{code} head").id
         for code, person in PEOPLE.items()
     }
+
+
+def signers() -> dict[str, int]:
+    """The picks of the chosen steps (RCU Head, Head of terkait)."""
+    ids = people()
+    return {code: ids[code] for code in PICKED}
 
 
 def save_summary(client, body, **extra):
@@ -38,8 +48,9 @@ def save_summary(client, body, **extra):
 
 
 def complete(client, body) -> dict:
-    """Fill what a new BCP misses: the signers and Kondisi 2's fields."""
-    body = save_summary(client, body, signoff_users=signers()).json
+    """Fill what a new BCP misses: the signers, Kondisi 2's fields and the template tabs."""
+    ids = people()
+    body = save_summary(client, body, signoff_users={code: ids[code] for code in PICKED}).json
     k2 = next(c for c in body["conditions"] if c["code"] == "k2_system_network")
     kliring = next(f for f in body["functions"] if f["critical"])
     saved = client.put(
@@ -70,7 +81,7 @@ def complete(client, body) -> dict:
         },
     )
     assert saved.status_code == 200, saved.json
-    return saved.json
+    return complete_template(client, saved.json, rtf_lead=ids["rtf_lead"], imt_lead=ids["imt_lead"])
 
 
 # --- Signers and completeness (Task 3) -----------------------------------------------------------
@@ -82,21 +93,22 @@ def test_summary_saves_signers(plan):
     saved = save_summary(client, body, signoff_users=ids)
     assert saved.status_code == 200, saved.json
     steps = {step["code"]: step for step in saved.json["steps"]}
-    assert steps["rtf_lead"]["user"]["id"] == ids["rtf_lead"]
-    assert steps["rtf_lead"]["pickable"] is True
+    assert steps["head_of"]["user"]["id"] == ids["head_of"]
+    assert steps["head_of"]["pickable"] is True
+    assert steps["rtf_lead"]["pickable"] is False and steps["rtf_lead"]["from_teams"] is True
     assert steps["bcm_head"]["pickable"] is False
     assert steps["bcm_head"]["name"] == "Bernard Budidharma" and steps["bcm_head"]["user"] is None
     body = saved.json
-    fixed = save_summary(client, body, signoff_users={"bcm_head": ids["rtf_lead"]})
+    fixed = save_summary(client, body, signoff_users={"bcm_head": ids["head_of"]})
     assert fixed.status_code == 422 and "signoff_users.bcm_head" in fixed.json["details"]
-    unknown = save_summary(client, body, signoff_users={"nobody": ids["rtf_lead"]})
+    unknown = save_summary(client, body, signoff_users={"nobody": ids["head_of"]})
     assert unknown.status_code == 422
 
 
 def test_completeness_lists_what_is_missing(plan):
     client, body = plan
     missing = body["missing"]
-    assert sum("Choose the signer for" in m for m in missing["summary"]) == 4
+    assert sum("Choose the signer for" in m for m in missing["summary"]) == 2
     assert "Core System (A) of Kliring is required." in missing["k2_system_network"]
     assert "Core System (A) of Laporan is required." not in missing["k2_system_network"]
     assert missing["k1_main_site"] == []
@@ -215,7 +227,8 @@ def test_submit_rejects_a_deleted_signer(plan):
     client, body = plan
     body = complete(client, body)
     db.session.execute(
-        db.text("DELETE FROM users WHERE id = :id"), {"id": body["steps"][1]["user"]["id"]}
+        db.text("DELETE FROM users WHERE id = :id"),
+        {"id": next(s for s in body["steps"] if s["code"] == "head_of")["user"]["id"]},
     )
     db.session.commit()
     response = submit(client, body)
@@ -240,8 +253,9 @@ def test_coordinator_cannot_sign_a_review_or_approval_step(plan):
     refused = save_summary(client, body, signoff_users={"head_of": me})
     assert refused.status_code == 422
     assert "signoff_users.head_of" in refused.json["details"]
-    prepared = save_summary(client, body, signoff_users={"rtf_lead": me})
-    assert prepared.status_code == 200, prepared.json
+    # The coordinator may still prepare it: by default they are Ketua RTF (Crisis teams).
+    steps = {s["code"]: s for s in body["steps"]}
+    assert steps["rtf_lead"]["user"]["id"] == me
 
 
 def test_chosen_step_with_a_bcm_role_needs_the_assignment(client):

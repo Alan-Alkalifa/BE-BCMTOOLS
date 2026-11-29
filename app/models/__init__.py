@@ -9,10 +9,14 @@ from .auth.user import User
 from .bcp import (
     BcpAttachment,
     BcpConfigVersion,
+    BcpContact,
     BcpEvent,
     BcpFunction,
+    BcpHistory,
+    BcpPerson,
     BcpPlan,
     BcpProcedure,
+    BcpReadinessItem,
     BcpScenario,
     BcpSignoff,
     BcpWorkaround,
@@ -110,6 +114,10 @@ from .scca import (
 
 __all__ = [
     "BcpAttachment",
+    "BcpContact",
+    "BcpHistory",
+    "BcpPerson",
+    "BcpReadinessItem",
     "BcpConfigVersion",
     "BcpEvent",
     "BcpFunction",

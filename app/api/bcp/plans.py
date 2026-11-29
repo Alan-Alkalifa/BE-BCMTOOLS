@@ -10,7 +10,7 @@ from ...auth import current_user, require_permission
 from ...extensions import db
 from ...models import BcpPlan
 from ...schemas.bcp.plan import ConditionIn, CreateIn, MoveVersionIn, SubmitIn, SummaryIn, SyncIn
-from ...services.bcp import attachments, move_version, plans, sections, submit, sync
+from ...services.bcp import attachments, move_version, plans, sections, submit, sync, template
 from .. import api_bp
 from ..admin.common import _body
 
@@ -252,3 +252,71 @@ def bcp_bcm_role_candidates(role):
             for user in users
         ]
     )
+
+
+@api_bp.post(BASE + "/<int:plan_id>/fill-template")
+@require_permission("bcp.access")
+def bcp_plans_fill_template(plan_id):
+    actor = current_user()
+    plan = template.fill(_plan(plan_id, lock=True), _body(SubmitIn).revision, actor)
+    return jsonify(plans.view(plan, actor))
+
+
+@api_bp.put(BASE + "/<int:plan_id>/sections/<section>")
+@require_permission("bcp.access")
+def bcp_plans_save_section(plan_id, section):
+    from ...schemas.bcp.plan import SECTION_SCHEMAS
+
+    if section not in SECTION_SCHEMAS:
+        raise NotFound()
+    actor = current_user()
+    body = _body(SECTION_SCHEMAS[section])
+    plan = template.save_section(_plan(plan_id, lock=True), section, body, actor)
+    return jsonify(plans.view(plan, actor))
+
+
+def _purpose(purpose: str) -> str:
+    from ...services.bcp import images
+
+    if purpose not in images.PURPOSES:
+        raise NotFound()
+    return purpose
+
+
+@api_bp.post(BASE + "/<int:plan_id>/images/<purpose>")
+@require_permission("bcp.access")
+def bcp_plans_upload_image(plan_id, purpose):
+    from ...services.bcp import images
+
+    _purpose(purpose)
+    # As the appendix: refuse a body far over the limit unread, read before locking the row.
+    request.max_content_length = images.MAX_IMAGE_BYTES + 1024 * 1024
+    upload = request.files.get("file")
+    data = upload.read(images.MAX_IMAGE_BYTES + 1) if upload else b""
+    plan = _editable(plan_id)
+    images.store(plan, purpose, upload.filename if upload else None, data, current_user())
+    return jsonify(plans.view(plan, current_user()))
+
+
+@api_bp.get(BASE + "/<int:plan_id>/images/<purpose>")
+@require_permission("bcp.access")
+def bcp_plans_image(plan_id, purpose):
+    from ...services.bcp import images
+
+    row = images.image(_plan(plan_id), _purpose(purpose))
+    if row is None:
+        abort(404)
+    response = send_file(BytesIO(row.data), mimetype=row.content_type, max_age=0)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@api_bp.delete(BASE + "/<int:plan_id>/images/<purpose>")
+@require_permission("bcp.access")
+def bcp_plans_remove_image(plan_id, purpose):
+    from ...services.bcp import images
+
+    _purpose(purpose)
+    plan = _editable(plan_id)
+    images.remove(plan, purpose, current_user())
+    return jsonify(plans.view(plan, current_user()))

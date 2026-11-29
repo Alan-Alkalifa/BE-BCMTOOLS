@@ -116,3 +116,88 @@ def sign_fixed_steps(client, version: dict) -> dict:
     )
     assert response.status_code == 200, response.json
     return response.json
+
+
+# A 1x1 PNG, for the lampiran images (Rencana 5).
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
+)
+
+
+def complete_template(
+    client, body: dict, *, rtf_lead: int | None = None, imt_lead: int | None = None
+) -> dict:
+    """Fill every template ver.23 tab of a BCP until it misses nothing there (Rencana 5).
+    The Ketua RTF/IMT are these users (default: the coordinator); the images are stored straight
+    in the database (the image API is tested on its own)."""
+    from app.models import BcpAttachment, BcpPlan
+    from app.services.bcp import images
+
+    base = f"/api/bcp/plans/{body['id']}"
+    me = body["coordinator"]["id"]
+
+    def person(user_id, role=None, name="Signer"):
+        row = {"user_id": user_id, "name": name, "position": "Head", "phone_mobile": "0811"}
+        return {**row, "crisis_role": role} if role else row
+
+    def put(section, value):
+        nonlocal body
+        response = client.put(
+            f"{base}/sections/{section}", json={"revision": body["revision"], **value}
+        )
+        assert response.status_code == 200, response.json
+        body = response.json
+
+    site = {"building": "Graha CIMB Niaga", "address": "Jl. Jend. Sudirman Kav. 58"}
+    put("locations", {"main": site, "alt": {**site, "building": "Griya Niaga 2"}})
+    put(
+        "teams",
+        {
+            "imt": [person(imt_lead or me, "lead"), person(None, "alternate", "IMT Alt")],
+            "rtf": [person(rtf_lead or me, "lead"), person(None, "alternate", "RTF Alt")],
+            "director": {"name": "Direktur Unit", "position": "Director"},
+            "cct_head": {"name": "CCT Head", "phone": "0813"},
+        },
+    )
+    critical = [fn for fn in body["functions"] if fn["critical"]]
+    put(
+        "staff",
+        {
+            "alt": [person(None, name="Staf Alternatif")],
+            "main": [],
+            "functions": [
+                {"function_id": fn["id"], "min_staff": 2, "skills": "SIBS"} for fn in critical
+            ],
+        },
+    )
+    put(
+        "document",
+        {
+            "history": [
+                {
+                    "version_label": h["version_label"],
+                    "date": h["date"],
+                    "changed_sections": h["changed_sections"],
+                    "revised_by": h["revised_by"],
+                }
+                for h in body["history"]
+            ],
+            "rational": "Penyesuaian struktur organisasi terkini",
+            "changes": [],
+        },
+    )
+    plan = db.session.get(BcpPlan, body["id"])
+    for purpose in images.REQUIRED:
+        plan.attachments.append(
+            BcpAttachment(
+                purpose=purpose,
+                filename=f"{purpose}.png",
+                content_type="image/png",
+                size=len(PNG),
+                sha256="0" * 64,
+                data=PNG,
+            )
+        )
+    db.session.commit()
+    return client.get(base).json

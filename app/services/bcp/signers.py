@@ -15,7 +15,8 @@ from ...extensions import db
 from ...models import BcpPlan, User
 from ...models.bianca.bcm_role import BcmRoleAssignment
 
-PICKABLE = ("plan_role", "chosen")
+# Ketua RTF/IMT come from the Crisis teams tab (D79); only chosen steps are picked here.
+PICKABLE = ("chosen",)
 # Ketua RTF/IMT: the crisis team whose minimum level (Crisis teams tab) the coordinator sees.
 TEAMS = {"rtf_lead": "rtf", "imt_lead": "imt"}
 
@@ -76,7 +77,11 @@ def steps(plan: BcpPlan, payload: dict) -> list[dict]:
     rows = []
     for step in payload["approval_steps"]:
         pickable = step["signer_mode"] in PICKABLE
-        user_id = picked.get(step["code"]) if pickable else step.get("user_id")
+        from_teams = step["signer_mode"] == "plan_role"
+        if from_teams:
+            user_id = lead_of(plan, TEAMS.get(step.get("plan_role") or ""))
+        else:
+            user_id = picked.get(step["code"]) if pickable else step.get("user_id")
         user = _user(user_id)
         fixed = step["signer_mode"] == "fixed"
         rows.append(
@@ -93,6 +98,7 @@ def steps(plan: BcpPlan, payload: dict) -> list[dict]:
                 if fixed
                 else None,
                 "pickable": pickable,
+                "from_teams": from_teams,
                 "bcm_role": step.get("bcm_role"),
                 "min_level": _min_level(step, payload),
                 "user": {
@@ -106,6 +112,12 @@ def steps(plan: BcpPlan, payload: dict) -> list[dict]:
             }
         )
     return rows
+
+
+def lead_of(plan: BcpPlan, team: str | None) -> int | None:
+    """The Ketua of a crisis team (the first one, D79), when they are a user."""
+    lead = next((p for p in plan.people if p.team == team and p.crisis_role == "lead"), None)
+    return lead.user_id if lead else None
 
 
 def pickable_codes(payload: dict) -> set[str]:
@@ -145,6 +157,9 @@ def problems(plan: BcpPlan, payload: dict) -> list[str]:
                 if step["required"]:
                     found.append(f"Choose the signer for {step['title']}.")
                 continue
+        elif step["signer_mode"] == "plan_role":
+            # Reported on the Crisis teams tab (completeness.template_missing).
+            continue
         else:
             user_id = step.get("user_id")
             if not user_id:

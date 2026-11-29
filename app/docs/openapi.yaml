@@ -746,6 +746,88 @@ paths:
                 revision: { type: integer, minimum: 1 }
       responses: *bcpPlanResponses
 
+  /api/bcp/plans/{plan_id}/sections/{section}:
+    put:
+      tags: [BCP]
+      summary: Save one template ver.23 tab
+      description: "Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft (Rencana 5). section is locations (Bab 3), recovery (Bab 5.1), teams (Lampiran 1, 2, 5), staff (Lampiran 3, 4, 14), contacts (Lampiran 6, 7, 13), readiness (Lampiran 11, 12) or document (Histori dokumen, Proposal for Approval). Lists are replaced in the order sent. A crisis role must be one of the team's roles in BCP configuration > Crisis teams (422). Requires the latest revision (409); 404 for an unknown section."
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - *bcpPlanId
+        - { name: section, in: path, required: true, schema: { type: string, enum: [locations, recovery, teams, staff, contacts, readiness, document] } }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: true
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/fill-template:
+    post:
+      tags: [BCP]
+      summary: Fill the template tabs of an older BCP from its BIA and the configuration
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft (D77). Fills only the sections that are still empty (locations, recovery order, RTF lead and alternate, minimum staff, contacts, needs and checklist, first history row). Requires the latest revision (409).
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/images/{purpose}:
+    parameters:
+      - *bcpPlanId
+      - { name: purpose, in: path, required: true, schema: { type: string, enum: [alt_site_map, alt_layout, assembly_main, assembly_alt, workaround_flow] } }
+    post:
+      tags: [BCP]
+      summary: Upload a lampiran image (PNG or JPEG, 5 MB at most)
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. Lampiran 8 (alt_site_map), 9 (alt_layout), 10 (assembly_main, assembly_alt) and 15 (workaround_flow); the first three are required before Submit. The type is checked from the content (422); a body over 6 MB is refused unread (413). Replaces the image of that purpose; does not change the revision.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses: *bcpPlanResponses
+    get:
+      tags: [BCP]
+      summary: Show a lampiran image
+      description: Needs bcp.access and access to the BCP. 404 when there is none.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: The image.
+          content:
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [BCP]
+      summary: Remove a lampiran image
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      responses: *bcpPlanResponses
+
   /api/bcp/plans/{plan_id}/sync-preview:
     get:
       tags: [BCP]
