@@ -24,6 +24,19 @@ class SubmitIn(Schema):
     revision: int = Field(ge=1)
 
 
+class MoveVersionIn(Schema):
+    revision: int = Field(ge=1)
+    # The version the preview showed; another one active since is a conflict.
+    version_id: int = Field(ge=1)
+
+
+class SyncIn(Schema):
+    revision: int = Field(ge=1)
+    # The BIA the preview showed; a newer one since is a conflict. None only for an RTO-only
+    # sync of a BCP whose BIA row is gone.
+    bia_id: int | None = Field(default=None, ge=1)
+
+
 class WorkaroundRowIn(Schema):
     id: int | None = None
     scenario_code: Code | None = None
@@ -44,3 +57,5 @@ class ConditionIn(Schema):
     revision: int = Field(ge=1)
     rows: list[WorkaroundRowIn] = Field(default_factory=list, max_length=60)
     fields: list[FunctionFieldsIn] = Field(default_factory=list, max_length=200)
+    # The condition's priority-unit option (D70); left out, it stays as it is.
+    priority_unit: bool | None = None

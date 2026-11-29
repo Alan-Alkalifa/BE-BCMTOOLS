@@ -533,12 +533,13 @@ paths:
     get:
       tags: [BCP]
       summary: List my draft BCPs (Manage)
-      description: Needs bcp.access. The drafts of the Groups the user coordinates (BCM coordinator or alternate). Filters q (ref no, group, name), directorate, sub_directorate; sort ref_no, name, org_group, directorate, bia_ref_no, updated_at with dir asc|desc.
+      description: Needs bcp.access. The drafts of the Groups the user coordinates (BCM coordinator or alternate). Each item has needs_sync. Filters q (ref no, group, name), directorate, sub_directorate, sync=needed (only the BCPs behind their BIA); sort ref_no, name, org_group, directorate, bia_ref_no, updated_at with dir asc|desc.
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: q, in: query, schema: { type: string } }
         - { name: directorate, in: query, schema: { type: string } }
         - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: sync, in: query, schema: { type: string, enum: [needed] } }
         - { name: page, in: query, schema: { type: integer, minimum: 1 } }
         - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
         - { name: sort, in: query, schema: { type: string } }
@@ -581,6 +582,48 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/bcp/plans/export.xlsx:
+    get:
+      tags: [BCP]
+      summary: Export the Manage list to Excel
+      description: Needs bcp.access. The same BCPs and filters as GET /api/bcp/plans (q, directorate, sub_directorate, sync=needed, sort, dir), all rows, with the columns of the production Inquiry BCP (BIA version, BCP version, Submitted by/at). Audited as bcp.exported.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: sync, in: query, schema: { type: string, enum: [needed] } }
+        - { name: sort, in: query, schema: { type: string } }
+        - { name: dir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        "200":
+          description: The workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/bcp/bcm-roles/{role}/candidates:
+    get:
+      tags: [BCP]
+      summary: Users who can sign a step limited to a BCM role
+      description: Needs bcp.access or bcp.config.view. Active users with an active assignment of the role (Master data › Mapping BCM Roles), for the approval template's fixed steps and the BCP's chosen steps. Unlike BIA's list, BIANCA access is not required. q searches name, email and employee id; 20 at most.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: role, in: path, required: true, schema: { type: string, enum: [bcm_head, bcm_admin, bcm_coordinator] } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The candidates.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/bcp/eligible:
     get:
@@ -703,6 +746,102 @@ paths:
                 revision: { type: integer, minimum: 1 }
       responses: *bcpPlanResponses
 
+  /api/bcp/plans/{plan_id}/sync-preview:
+    get:
+      tags: [BCP]
+      summary: Preview a sync from the BIA
+      description: Needs bcp.access and access to the BCP (read-only). Lists what a sync would change when the Group has a newer final BIA with a business critical function, or an application RTO changed in the master (reasons newer_bia, rto_changed); to_bia.id is the bia_id to send to the sync. 409 when the BCP is up to date.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId]
+      responses:
+        "200":
+          description: The differences, what is kept, and whether the user can still edit after the sync.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/bcp/plans/{plan_id}/sync:
+    post:
+      tags: [BCP]
+      summary: Sync a draft BCP from the BIA
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. Copies the BIA again (functions matched by name, then by number) and keeps what the unit filled in; functions no longer in the BIA stay marked; procedure rows drop functions that are no longer business critical. 409 for an old revision, when a newer BIA was finalised after the preview (bia_id differs), or when the BCP is up to date.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+                bia_id: { type: [integer, "null"], minimum: 1, description: "Null only for an RTO-only sync of a BCP whose BIA row is gone." }
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/functions/{function_id}:
+    delete:
+      tags: [BCP]
+      summary: Remove a function that is no longer in the BIA
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. Removes the function with its condition fields; procedure rows drop it. 409 for a function still in the BIA or an old revision.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - *bcpPlanId
+        - { name: function_id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/move-version-preview:
+    get:
+      tags: [BCP]
+      summary: Preview moving a draft to the active BCP configuration version
+      description: Needs bcp.access and access to the BCP. Lists the conditions added and hidden, new columns, new standard procedures (counted, not added), signer picks dropped and procedure rows affected; to_id is the version_id to send. 409 when the BCP already uses the active version.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId]
+      responses:
+        "200":
+          description: What the move changes.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/bcp/plans/{plan_id}/move-version:
+    post:
+      tags: [BCP]
+      summary: Move a draft BCP to the active BCP configuration version
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. 409 for an old revision, when the BCP already uses the active version, or when another version became active after the preview.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, version_id]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+                version_id: { type: integer, minimum: 1 }
+      responses: *bcpPlanResponses
+
   /api/bcp/plans/{plan_id}/conditions/{code}:
     put:
       tags: [BCP]
@@ -748,6 +887,9 @@ paths:
                     properties:
                       function_id: { type: integer }
                       values: { type: object, additionalProperties: { type: string } }
+                priority_unit:
+                  type: boolean
+                  description: The condition's priority-unit choice (e.g. Kondisi 5, the 4 priority transactions); only for a condition with a priority option (422 otherwise). Left out, it stays as it is.
       responses: *bcpPlanResponses
 
   /api/masterdata/bcp-scenarios:

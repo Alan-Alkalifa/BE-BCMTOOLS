@@ -47,8 +47,17 @@ def submit(plan: BcpPlan, revision: int, actor: User) -> BcpPlan:
                 title=step["title"],
                 signer_mode=step["signer_mode"],
                 user_id=user["id"] if user else None,
-                name=user["display_name"] if user else step["name"],
-                position=user["job_title"] if user else step["position"],
+                # A fixed step prints the configuration's name and position (else the profile).
+                name=step["name"]
+                if step["signer_mode"] == "fixed"
+                else user["display_name"]
+                if user
+                else None,
+                position=step["position"]
+                if step["signer_mode"] == "fixed"
+                else user["job_title"]
+                if user
+                else None,
                 required=step["required"],
                 status="pending" if signs else None,
                 pending_since=now if step["code"] == pending else None,

@@ -126,7 +126,9 @@ def test_new_draft_and_publish_take_the_master(admin):
 
 
 def test_save_withdraws_a_pending_publication_request(admin):
-    draft = admin.post(CONFIG).json
+    from tests.bcp.factories import sign_fixed_steps
+
+    draft = sign_fixed_steps(admin, admin.post(CONFIG).json)
     url = f"{CONFIG}/{draft['code']}"
     requested = admin.post(url + "/request-publish", json={"revision": draft["revision"]})
     assert requested.status_code == 200, requested.json

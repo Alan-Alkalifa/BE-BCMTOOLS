@@ -11,6 +11,7 @@ from typing import Annotated, Any, Literal, get_args
 from pydantic import Field, StringConstraints, TypeAdapter, model_validator
 from werkzeug.exceptions import NotFound
 
+from ...models.bianca.bcm_role import BcmRole
 from ..common import Long, Name, Schema, text
 
 Code = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[a-z][a-z0-9_]{0,39}$")]
@@ -182,6 +183,18 @@ class WorkaroundColumn(Schema):
     label: Name = Field(min_length=1)
     example: Long = ""
     active: bool = True
+    # Which business functions must fill it in (D69): every business critical one (the
+    # default), only those whose RTO exceeds their MTD (template Bab 4: explain it in Kondisi 2),
+    # or none (optional).
+    required_for: Literal["critical", "rto_over_mtd", "none"] = "critical"
+
+
+class PriorityOption(Schema):
+    """A choice the BCP makes for the condition (D70), e.g. Kondisi 5 for a unit that runs one
+    of the 4 priority transactions; `text` is shown (and printed) when it is chosen."""
+
+    label: Name = Field(min_length=1)
+    text: Long = Field(min_length=1)
 
 
 class WorkaroundCondition(Schema):
@@ -194,6 +207,7 @@ class WorkaroundCondition(Schema):
     columns: list[WorkaroundColumn] = Field(default_factory=list, max_length=8)
     active: bool = True
     show_pandemic_levels: bool = False
+    priority_option: PriorityOption | None = None
 
     @model_validator(mode="after")
     def unique_columns(self):
@@ -302,6 +316,10 @@ class ApprovalStep(Schema):
     name: Name | None = None
     position: Name | None = None
     required: bool = True
+    # A fixed step's signer (D71); left empty, the draft can be saved but not published.
+    user_id: int | None = Field(default=None, gt=0)
+    # Only users with an active assignment of this BCM role sign the step (as BIA, D73).
+    bcm_role: BcmRole | None = None
 
     @model_validator(mode="after")
     def signer_fits_the_mode(self):
@@ -310,9 +328,16 @@ class ApprovalStep(Schema):
                 f"Step {self.code}: pick the plan role (Ketua RTF or Ketua IMT) only when the"
                 " signer comes from the BCP."
             )
-        # A fixed signer is printed by name on the Proposal for Approval page.
-        if self.signer_mode == "fixed" and not (self.name and self.position):
-            raise ValueError(f"Step {self.code}: a fixed signer needs a name and a position.")
+        # A fixed signer is printed by name on the Proposal for Approval page: the name and
+        # position given here, or else the user's profile.
+        if self.signer_mode == "fixed" and not (self.user_id or (self.name and self.position)):
+            raise ValueError(
+                f"Step {self.code}: a fixed signer needs a user, or a name and a position."
+            )
+        if self.signer_mode != "fixed" and self.user_id is not None:
+            raise ValueError(f"Step {self.code}: only a fixed step has its signer set here.")
+        if self.signer_mode == "plan_role" and self.bcm_role is not None:
+            raise ValueError(f"Step {self.code}: Ketua RTF and Ketua IMT come from the BCP.")
         return self
 
 

@@ -188,4 +188,4 @@ def test_group_with_empty_sub_directorate_has_one_bcp(coordinator):
     assert plans.eligible(coordinator) == []
     with pytest.raises(Conflict, match="This Group already has a BCP."):
         plans.create(bia.id, coordinator)
-    assert plans.bia_version(plan) == 0
+    assert plans.bia_version(plan) == 1  # D61: the first final BIA is version 1

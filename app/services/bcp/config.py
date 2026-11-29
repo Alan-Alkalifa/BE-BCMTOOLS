@@ -18,7 +18,7 @@ from ..admin import audit, rbac
 from ..bianca import config as bianca_config
 from ..bianca.config_diff import parameter_changes
 from ..scca.workdays import now_utc
-from . import scenario_master
+from . import scenario_master, signers
 from .defaults import default_payload
 
 
@@ -142,7 +142,38 @@ def problems(row: BcpConfigVersion) -> list[str]:
         *lost_conditions,
         *lost_columns,
         *_scenario_problems(row.payload),
+        *_signer_problems(row.payload),
     ]
+
+
+def _signer_problems(payload: dict) -> list[str]:
+    """Each fixed step needs an active user (D71), holding the step's BCM role if it has one."""
+    found = []
+    for step in payload["approval_steps"]:
+        if step["signer_mode"] != "fixed":
+            continue
+        if not step.get("user_id"):
+            found.append(f"Approval template: pick the user who signs {step['title']}.")
+        elif problem := signers.user_problem(step["user_id"], step):
+            found.append(f"Approval template: {step['title']} {problem}.")
+    return found
+
+
+def signer_profiles(payload: dict) -> dict:
+    """The users the fixed steps name, for the editor's pickers."""
+    ids = {step.get("user_id") for step in payload["approval_steps"] if step.get("user_id")}
+    profiles = {}
+    for user_id in ids:
+        user = db.session.get(User, user_id)
+        if user is not None:
+            profiles[str(user.id)] = {
+                "id": user.id,
+                "display_name": user.display_name or user.email,
+                "email": user.email,
+                "job_title": user.job_title,
+                "department": user.department,
+            }
+    return profiles
 
 
 def _scenario_problems(payload: dict) -> list[str]:
@@ -235,6 +266,7 @@ def view(row: BcpConfigVersion, actor: User) -> dict:
         **meta(row),
         "payload": row.payload,
         "problems": found,
+        "signers": signer_profiles(row.payload),
         "locked": locked_codes(),
         "can": {
             "edit": manage,

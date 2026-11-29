@@ -4,7 +4,7 @@ import pytest
 
 from app.extensions import db
 from app.models import BcpPlan, BiancaAssessment
-from app.services.bcp import demo, plans
+from app.services.bcp import demo, plans, sync
 from tests.conftest import ALAN, RINA, make_user
 
 
@@ -20,7 +20,7 @@ def by_group():
 
 def test_seed_shows_every_step_of_the_flow(owner):
     lines = demo.seed(owner)
-    assert len(lines) == 6
+    assert len(lines) == 7
     # The invalid BCP's Group waits for a new BCP again.
     waiting = sorted(item["org_group"] for item in plans.eligible(owner))
     assert waiting == ["Card Operations", "Trade Operations"]
@@ -31,6 +31,7 @@ def test_seed_shows_every_step_of_the_flow(owner):
         "Remittance Operations",
         "Card Operations",
         "Loan Operations",
+        "FX Operations",
     }
     half = plans.view(groups["Treasury Operations"], owner)
     assert half["status"] == "draft" and any(half["missing"].values())
@@ -44,6 +45,12 @@ def test_seed_shows_every_step_of_the_flow(owner):
     assert invalid["status"] == "invalid" and "renamed" in invalid["invalid_reason"]
     loan = plans.view(groups["Loan Operations"], owner)
     assert loan["no_longer_required"]["bia_ref_no"] == "BIA-DEMO-0007"
+    fx = plans.view(groups["FX Operations"], owner)
+    assert fx["sync"]["reasons"] == ["newer_bia"]
+    assert fx["sync"]["bia"]["ref_no"] == "BIA-DEMO-0009"
+    preview = sync.preview(groups["FX Operations"], owner)
+    assert [f["name"] for f in preview["functions"]["added"]] == ["Rekonsiliasi FX"]
+    assert [f["name"] for f in preview["functions"]["removed"]] == ["Laporan FX harian"]
     # The history reads like real use: spread over days, oldest first at the bottom.
     times = [event["at"] for event in waiting["events"]]
     assert times == sorted(times, reverse=True) and times[0] != times[-1]
@@ -60,10 +67,10 @@ def test_seed_twice_asks_for_reset_and_reset_removes_only_demo_data(owner):
     demo.seed(owner)
     with pytest.raises(ValueError, match="--reset"):
         demo.seed(owner)
-    assert demo.reset() == 5
+    assert demo.reset() == 6
     assert db.session.scalar(db.select(db.func.count(BcpPlan.id))) == 0
     assert [bia.id for bia in db.session.scalars(db.select(BiancaAssessment))] == [real.id]
-    assert len(demo.seed(owner)) == 6
+    assert len(demo.seed(owner)) == 7
 
 
 def test_seed_needs_an_owner_who_can_create_bcps(app):
@@ -80,6 +87,6 @@ def test_the_command_seeds_and_resets(owner, app):
     again = runner.invoke(args=["bcp", "seed-demo", "--owner", ALAN["email"]])
     assert again.exit_code != 0 and "--reset" in again.output
     reset = runner.invoke(args=["bcp", "seed-demo", "--owner", ALAN["email"], "--reset"])
-    assert reset.exit_code == 0 and "Removed 5 demo BCPs" in reset.output
+    assert reset.exit_code == 0 and "Removed 6 demo BCPs" in reset.output
     unknown = runner.invoke(args=["bcp", "seed-demo", "--owner", "nobody@example.co.id"])
     assert unknown.exit_code != 0 and "No user" in unknown.output

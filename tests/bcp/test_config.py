@@ -12,6 +12,7 @@ from app.models import Menu, Permission, Role
 from app.schemas.bcp.config import STANDARD_TEXT_KEYS, BcpConfigPayload, validate_part
 from app.services.bcp import config
 from app.services.bcp.defaults import default_payload
+from tests.bcp.factories import sign_fixed_steps
 from tests.conftest import ALAN, RINA, sign_in
 
 
@@ -187,10 +188,11 @@ def admin(client):
     return client, user
 
 
-def draft(client):
+def draft(client, *, signed=True):
+    """A new draft; `signed`: its fixed approval steps already have a user (D71)."""
     response = client.post(BASE)
     assert response.status_code == 201, response.json
-    return response.json
+    return sign_fixed_steps(client, response.json) if signed else response.json
 
 
 def save_part(client, version, part, value):
@@ -201,6 +203,7 @@ def save_part(client, version, part, value):
 
 
 def publish(client, version):
+    version = sign_fixed_steps(client, version)
     url = f"{BASE}/{version['code']}"
     response = client.post(url + "/request-publish", json={"revision": version["revision"]})
     assert response.status_code == 200, response.json
@@ -420,13 +423,15 @@ def test_view_names_the_published_codes_only(admin):
     assert saved["locked"]["columns"]["k2_system_network"] == ["core_banking", "other_system"]
 
 
-def test_fixed_signer_needs_a_name_and_position(admin):
+def test_fixed_signer_needs_a_user_or_a_name_and_position(admin):
     client, _ = admin
-    d = draft(client)
+    d = draft(client, signed=False)
     steps = d["payload"]["approval_steps"]
     steps[2]["name"] = ""
-    response = save_part(client, d, "approval_steps", steps)
-    assert response.status_code == 422
+    assert save_part(client, d, "approval_steps", steps).status_code == 422
+    # With a user, the profile gives the printed name.
+    steps[2]["user_id"] = client.get("/api/me").json["id"]
+    assert save_part(client, d, "approval_steps", steps).status_code == 200
 
 
 def test_manager_without_publish_permission_cannot_publish(admin):
@@ -459,3 +464,48 @@ def test_reserved_column_codes_are_rejected(code):
     )
     with pytest.raises(ValidationError):
         validate_part("workaround", value)
+
+
+# --- Fixed signers are users (D71) ------------------------------------------------------------
+
+
+def test_fixed_signer_needs_a_user_before_publish(admin):
+    client, user = admin
+    d = draft(client, signed=False)
+    fixed = [s for s in d["payload"]["approval_steps"] if s["signer_mode"] == "fixed"]
+    assert len(fixed) == 6
+    assert (
+        "Approval template: pick the user who signs Kaji ulang: Business Continuity Management"
+        " Head." in d["problems"]
+    )
+    assert d["can"]["request_publish"] is False
+    signed = sign_fixed_steps(client, d)
+    assert not [p for p in signed["problems"] if p.startswith("Approval template")]
+    step = next(s for s in signed["payload"]["approval_steps"] if s["code"] == "bcm_head")
+    assert step["user_id"] == user.id and step["name"] == "Bernard Budidharma"
+    assert signed["signers"][str(user.id)]["display_name"] == "Alan Alkalifa"
+
+
+def test_fixed_signer_with_a_bcm_role_needs_the_assignment(admin):
+    from app.models.bianca.bcm_role import BcmRoleAssignment
+
+    client, user = admin
+    d = draft(client)
+    steps = deepcopy(d["payload"]["approval_steps"])
+    next(s for s in steps if s["code"] == "bcm_head")["bcm_role"] = "bcm_head"
+    saved = save_part(client, d, "approval_steps", steps).json
+    assert (
+        "Approval template: Kaji ulang: Business Continuity Management Head needs a user with an"
+        " active BCM HEAD assignment." in saved["problems"]
+    )
+    db.session.add(BcmRoleAssignment(role="bcm_head", user_id=user.id, is_active=True))
+    db.session.commit()
+    assert not [p for p in client.get(f"{BASE}/{d['code']}").json["problems"] if "BCM HEAD" in p]
+
+
+def test_only_a_fixed_step_has_a_set_user(admin):
+    client, user = admin
+    d = draft(client)
+    steps = deepcopy(d["payload"]["approval_steps"])
+    next(s for s in steps if s["code"] == "head_of")["user_id"] = user.id
+    assert save_part(client, d, "approval_steps", steps).status_code == 422

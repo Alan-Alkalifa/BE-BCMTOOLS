@@ -54,6 +54,8 @@ class BcpPlan(db.Model):
     invalid_reason: Mapped[str | None] = mapped_column(Text)
     # The signer the coordinator picked per sign-off step ({step_code: user_id}), while a draft.
     signoff_users: Mapped[dict | None] = mapped_column(JSON)
+    # Per-BCP options of a condition (D70): {condition_code: {"priority_unit": bool}}.
+    condition_options: Mapped[dict | None] = mapped_column(JSON)
     # The sign-off step whose turn it is while in approval (bcp_signoffs.step_code).
     pending_step: Mapped[str | None] = mapped_column(String(40))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime)

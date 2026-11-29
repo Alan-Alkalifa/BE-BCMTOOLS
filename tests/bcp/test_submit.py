@@ -4,7 +4,7 @@ import pytest
 
 from app.extensions import db
 from app.services.bcp import config as bcp_config
-from tests.bcp.factories import make_final_bia
+from tests.bcp.factories import make_active_config, make_final_bia
 from tests.conftest import ALAN, RINA, make_user, sign_in
 
 BASE = "/api/bcp/plans"
@@ -221,3 +221,120 @@ def test_submit_rejects_a_deleted_signer(plan):
     response = submit(client, body)
     assert response.status_code == 422
     assert "The signer is no longer an active user." in response.json["details"]["bcp"]
+
+
+# --- Signer rules (D71-D73) ----------------------------------------------------------------
+
+
+def test_steps_show_the_minimum_level_of_ketua_rtf_and_imt(plan):
+    _, body = plan
+    steps = {step["code"]: step for step in body["steps"]}
+    assert steps["rtf_lead"]["min_level"] == "D3"
+    assert steps["imt_lead"]["min_level"] == "D2"
+    assert steps["head_of"]["min_level"] is None
+
+
+def test_coordinator_cannot_sign_a_review_or_approval_step(plan):
+    client, body = plan
+    me = body["coordinator"]["id"]
+    refused = save_summary(client, body, signoff_users={"head_of": me})
+    assert refused.status_code == 422
+    assert "signoff_users.head_of" in refused.json["details"]
+    prepared = save_summary(client, body, signoff_users={"rtf_lead": me})
+    assert prepared.status_code == 200, prepared.json
+
+
+def test_chosen_step_with_a_bcm_role_needs_the_assignment(client):
+    from app.models.bianca.bcm_role import BcmRoleAssignment
+
+    bcp_config.seed()
+    db.session.commit()
+
+    def head_of_is_bcm_head(payload):
+        next(s for s in payload["approval_steps"] if s["code"] == "head_of")["bcm_role"] = (
+            "bcm_head"
+        )
+
+    make_active_config(head_of_is_bcm_head)
+    user = sign_in(client, ALAN, roles=("bcm_user",))
+    bia = make_final_bia(user)
+    body = client.post(BASE, json={"bia_id": bia.id}).json
+    other = make_user(RINA, roles=("viewer",))
+    refused = save_summary(client, body, signoff_users={"head_of": other.id})
+    assert (
+        refused.status_code == 422
+        and "BCM HEAD" in refused.json["details"]["signoff_users.head_of"]
+    )
+    db.session.add(BcmRoleAssignment(role="bcm_head", user_id=other.id, is_active=True))
+    db.session.commit()
+    assert save_summary(client, body, signoff_users={"head_of": other.id}).status_code == 200
+
+
+def test_fixed_signers_are_snapshot_with_their_user(client):
+    bcp_config.seed()
+    db.session.commit()
+    head = make_user({"email": "bcm.head@example.co.id", "name": "Bernard"}, roles=("viewer",))
+
+    def sign(payload):
+        for step in payload["approval_steps"]:
+            if step["signer_mode"] == "fixed":
+                step["user_id"] = head.id
+
+    make_active_config(sign)
+    user = sign_in(client, ALAN, roles=("bcm_user",))
+    bia = make_final_bia(user, functions=(("Kliring", "4 hours", ()), ("Laporan", "1 day", ())))
+    body = complete(client, client.post(BASE, json={"bia_id": bia.id}).json)
+    steps = {step["code"]: step for step in body["steps"]}
+    assert steps["bcm_head"]["user"]["id"] == head.id
+    assert steps["bcm_head"]["name"] == "Bernard Budidharma"
+    submitted = client.post(f"{BASE}/{body['id']}/submit", json={"revision": body["revision"]})
+    assert submitted.status_code == 200, submitted.json
+    row = next(s for s in submitted.json["signoffs"] if s["code"] == "bcm_head")
+    assert row["user_id"] == head.id and row["name"] == "Bernard Budidharma"
+
+
+def test_bcm_role_candidates_list_active_assignments(plan):
+    from app.models.bianca.bcm_role import BcmRoleAssignment
+
+    client, _ = plan
+    head = make_user({"email": "head@example.co.id", "name": "Hana Head"}, roles=("viewer",))
+    other = make_user({"email": "other@example.co.id", "name": "Oscar"}, roles=("viewer",))
+    db.session.add(BcmRoleAssignment(role="bcm_head", user_id=head.id, is_active=True))
+    db.session.add(BcmRoleAssignment(role="bcm_head", user_id=other.id, is_active=False))
+    db.session.commit()
+    found = client.get("/api/bcp/bcm-roles/bcm_head/candidates").json["items"]
+    assert [person["id"] for person in found] == [head.id]
+    assert client.get("/api/bcp/bcm-roles/nobody/candidates").status_code == 404
+
+
+def test_a_fixed_signer_who_is_the_coordinator_says_who_can_fix_it(client):
+    bcp_config.seed()
+    db.session.commit()
+    user = sign_in(client, ALAN, roles=("bcm_user",))
+
+    def coordinator_signs(payload):
+        next(s for s in payload["approval_steps"] if s["code"] == "bcm_head")["user_id"] = user.id
+
+    make_active_config(coordinator_signs)
+    bia = make_final_bia(user)
+    body = client.post(BASE, json={"bia_id": bia.id}).json
+    found = [m for m in body["missing"]["summary"] if "Business Continuity Management Head" in m]
+    assert found and "ask BCM" in found[0] and "coordinator or alternate in the BIA" in found[0]
+
+
+def test_summary_save_checks_only_the_picks_that_changed(plan):
+    from app.models import BcpPlan
+
+    client, body = plan
+    me = body["coordinator"]["id"]
+    row = db.session.get(BcpPlan, body["id"])
+    row.signoff_users = {"head_of": me}  # stale: picked before D73
+    db.session.commit()
+    body = client.get(f"{BASE}/{body['id']}").json
+    renamed = save_summary(client, body, signoff_users={"head_of": me})
+    assert renamed.status_code == 200, renamed.json
+    refused = save_summary(client, renamed.json, signoff_users={"head_of": me, "rcu_head": me})
+    assert refused.status_code == 422
+    assert refused.json["details"]["signoff_users.rcu_head"].startswith(
+        "Kaji ulang: Risk Control Unit Head:"
+    )

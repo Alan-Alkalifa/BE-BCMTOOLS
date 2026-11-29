@@ -17,7 +17,7 @@ from ...models import BcpEvent, BcpPlan, BiancaAssessment, User
 from ...models.bcp.plan import ENDED
 from ..admin import audit, rbac
 from ..scca.workdays import local_today
-from . import attachments, completeness, config, copy, signers
+from . import attachments, completeness, config, copy, signers, sync
 
 PATH = ("directorate", "sub_directorate", "org_group")
 
@@ -185,7 +185,8 @@ def _person(user_id: int | None) -> dict | None:
 
 
 def bia_version(plan: BcpPlan) -> int | None:
-    """Earlier final BIAs of the Group, as the production BIANCA's "BIA Version" counts them."""
+    """The BCP's BIA as the Group's n-th final BIA, from 1 (D61, "BIA Version" of the
+    production Inquiry BCP)."""
     if plan.bia_finalised_at is None:
         return None
     query = db.select(db.func.count(BiancaAssessment.id)).where(
@@ -194,7 +195,7 @@ def bia_version(plan: BcpPlan) -> int | None:
     )
     for field, value in zip(PATH, path_of(plan), strict=True):
         query = query.where(_normalised(getattr(BiancaAssessment, field)) == value)
-    return db.session.scalar(query)
+    return (db.session.scalar(query) or 0) + 1
 
 
 def events(plan: BcpPlan) -> list[dict]:
@@ -260,7 +261,12 @@ def view(plan: BcpPlan, user: User) -> dict:
             "version_id": cfg.version_id,
             "code": cfg.code,
             "latest_code": latest.code if latest else None,
+            "latest_id": latest.id if latest else None,
+            "can_move": plan.status == "draft"
+            and latest is not None
+            and plan.config_version_id != latest.id,
         },
+        "sync": sync.status(plan),
         "coordinator": _person(plan.coordinator_id),
         "alternate": _person(plan.alternate_id),
         "functions": [
@@ -272,7 +278,7 @@ def view(plan: BcpPlan, user: User) -> dict:
                 "expected_mtd": fn.expected_mtd,
                 "apps": fn.apps or [],
                 "rto_over_mtd": copy.rto_over_mtd(fn),
-                "critical": fn.category in critical,
+                "critical": fn.in_bia and fn.category in critical,
                 "in_bia": fn.in_bia,
                 "fields": fn.fields or {},
             }
@@ -283,8 +289,16 @@ def view(plan: BcpPlan, user: User) -> dict:
                 "code": c["code"],
                 "title": c["title"],
                 "intro": c["intro"],
-                "columns": [col for col in c["columns"] if col["active"]],
+                "columns": [
+                    {**col, "required_for": col.get("required_for", "critical")}
+                    for col in c["columns"]
+                    if col["active"]
+                ],
                 "show_pandemic_levels": c.get("show_pandemic_levels", False),
+                "priority_option": c.get("priority_option"),
+                "priority_unit": bool(
+                    ((plan.condition_options or {}).get(c["code"]) or {}).get("priority_unit")
+                ),
                 "rows": rows_by_condition.get(c["code"], []),
             }
             for c in conditions
@@ -328,15 +342,27 @@ NEXT_STEP = {
 }
 
 
-def no_longer_required(plan: BcpPlan) -> dict | None:
-    """The Group's latest final BIA, when it is a later one than the BCP's and no longer has a
-    function in a category the scope requires (D39): the BCP stays, with a warning."""
+def latest_final_for(plan: BcpPlan) -> BiancaAssessment | None:
+    """The latest final BIA of the BCP's Group."""
     query = db.select(BiancaAssessment).where(BiancaAssessment.status == "final")
     for field, value in zip(PATH, path_of(plan), strict=True):
         query = query.where(_normalised(getattr(BiancaAssessment, field)) == value)
-    latest = db.session.scalar(
+    return db.session.scalar(
         query.order_by(BiancaAssessment.finalised_at.desc(), BiancaAssessment.id.desc()).limit(1)
     )
+
+
+def bia_of(plan: BcpPlan) -> BiancaAssessment | None:
+    """The BIA the BCP copied, when it still exists."""
+    return (
+        db.session.get(BiancaAssessment, plan.bia_assessment_id) if plan.bia_assessment_id else None
+    )
+
+
+def no_longer_required(plan: BcpPlan) -> dict | None:
+    """The Group's latest final BIA, when it is a later one than the BCP's and no longer has a
+    function in a category the scope requires (D39): the BCP stays, with a warning."""
+    latest = latest_final_for(plan)
     if latest is None or latest.id == plan.bia_assessment_id:
         return None
     if critical_count(latest):
@@ -354,13 +380,11 @@ LIST_SORT = {
 }
 
 
-def list_drafts(
+def drafts_query(
     user: User,
     q: str | None = None,
     directorate: str | None = None,
     sub_directorate: str | None = None,
-    page: int = 1,
-    per_page: int = 20,
     sort: str | None = None,
     direction: str = "desc",
 ):
@@ -385,13 +409,62 @@ def list_drafts(
         query = query.order_by(ordered, BcpPlan.id.desc())
     else:
         query = query.order_by(BcpPlan.updated_at.desc(), BcpPlan.id.desc())
-    return db.paginate(query, page=page, per_page=per_page, max_per_page=100, error_out=False)
+    return query
+
+
+def _with_sync(plans: list[BcpPlan]) -> list[BcpPlan]:
+    """Work out each BCP's sync state once (D64), for the filter and the summary."""
+    for plan in plans:
+        plan._sync = sync.status(plan)
+    return plans
+
+
+def all_drafts(user: User, sync_state: str | None = None, **filters) -> list[BcpPlan]:
+    """Every row of the Manage list (the Excel export)."""
+    rows = _with_sync(list(db.session.scalars(drafts_query(user, **filters))))
+    return [plan for plan in rows if plan._sync is not None] if sync_state == "needed" else rows
+
+
+def list_drafts(
+    user: User,
+    page: int = 1,
+    per_page: int = 20,
+    sync_state: str | None = None,
+    **filters,
+):
+    query = drafts_query(user, **filters)
+    if sync_state == "needed":
+        # Worked out per BCP (D64); the list holds only the BCPs of the user's own Groups.
+        rows = all_drafts(user, sync_state, **filters)
+        per_page = max(1, min(per_page, 100))
+        page = max(1, page)
+        start = (page - 1) * per_page
+        return _Page(rows[start : start + per_page], len(rows), page, per_page)
+    found = db.paginate(query, page=page, per_page=per_page, max_per_page=100, error_out=False)
+    _with_sync(found.items)
+    return found
+
+
+class _Page:
+    """A page of a list filtered in Python, shaped as db.paginate's."""
+
+    def __init__(self, items: list, total: int, page: int, per_page: int):
+        self.items, self.total, self.page, self.per_page = items, total, page, per_page
 
 
 def summary(plan: BcpPlan) -> dict:
     cfg = config.load(plan.config_version_id)
     critical = cfg.payload["scope"]["workaround_categories"]
     coordinator = _person(plan.coordinator_id)
+    found = getattr(plan, "_sync", ...)
+    needs_sync = (sync.status(plan) if found is ... else found) is not None
+    next_step = NEXT_STEP.get(plan.status, "")
+    submitted = next((e for e in reversed(plan.events) if e.action == "submitted"), None)
+    submitter = (
+        db.session.get(User, submitted.actor_id) if submitted and submitted.actor_id else None
+    )
+    if needs_sync and plan.status == "draft":
+        next_step = "Review and sync"
     return {
         "id": plan.id,
         "ref_no": plan.ref_no,
@@ -401,10 +474,15 @@ def summary(plan: BcpPlan) -> dict:
         "directorate": plan.directorate,
         "sub_directorate": plan.sub_directorate,
         "bia_ref_no": plan.bia_ref_no,
-        "critical": sum(1 for fn in plan.functions if fn.category in critical),
+        "bia_version": bia_version(plan),
+        "doc_version": plan.doc_version,
+        "submitted_by": (submitter.display_name or submitter.email) if submitter else None,
+        "submitted_at": _iso(plan.submitted_at),
+        "critical": sum(1 for fn in plan.functions if fn.in_bia and fn.category in critical),
         "coordinator": coordinator["name"] if coordinator else None,
         "config_code": cfg.code,
-        "next_step": NEXT_STEP.get(plan.status, ""),
+        "next_step": next_step,
+        "needs_sync": needs_sync,
         "no_longer_required": no_longer_required(plan) is not None,
         "updated_at": _iso(plan.updated_at),
     }

@@ -9,6 +9,8 @@ the flow, all coordinated by OWNER:
 5. Card Operations: Invalid after an organization change, with the reason.
 6. Loan Operations: a draft whose Group's newer final BIA has no business critical function
    ("No longer required").
+7. FX Operations: a draft whose Group has a newer final BIA (one function new, one gone, one MTD
+   shorter): "Review and sync".
 
 The BIA module only makes draft BIAs for demos, so the final BIAs are written straight into the
 BIA tables (as tests/bcp/factories.py does); no BIA code runs. Every demo BIA's reference starts
@@ -71,9 +73,22 @@ FUNCTIONS = {
         ("Pencairan kredit", "4 hours", [("Loan Origination System", "4-8 hrs")]),
         ("Administrasi agunan", "1 day", []),
     ],
+    "FX Operations": [
+        ("Settlement FX spot", "2 hours", [("Murex", "2-6 hrs")]),
+        ("Konfirmasi deal", "4 hours", [("SWIFT Alliance", "2-4 hrs")]),
+        ("Laporan FX harian", "1 day", []),
+    ],
 }
 # The Loan Operations renewal: no business critical function any more.
 LOAN_RENEWAL = [("Pencairan kredit", "1 day", []), ("Administrasi agunan", "1 week", [])]
+# The FX Operations renewal: settlement goes to 1 hour, the daily report is gone, and the FX
+# reconciliation is new. It takes the report's seq, but with another category and MTD it is not
+# taken for a rename (copy.match_functions).
+FX_RENEWAL = [
+    ("Settlement FX spot", "1 hour", [("Murex", "2-6 hrs")]),
+    ("Konfirmasi deal", "4 hours", [("SWIFT Alliance", "2-4 hrs")]),
+    ("Rekonsiliasi FX", "4 hours", [("Smartstream TLM", "4-8 hrs")]),
+]
 DESCRIPTIONS = {
     "Trade Operations": "Memproses transaksi trade finance nasabah: L/C, SKBDN, dan bank garansi.",
     "Treasury Operations": "Settlement dan rekonsiliasi transaksi treasury dan valuta asing.",
@@ -81,6 +96,7 @@ DESCRIPTIONS = {
     "Remittance Operations": "Memproses remitansi masuk dan keluar melalui SWIFT.",
     "Card Operations": "Otorisasi, settlement, dan penagihan kartu kredit dan debit.",
     "Loan Operations": "Pencairan dan administrasi kredit serta agunan.",
+    "FX Operations": "Settlement, konfirmasi, dan rekonsiliasi transaksi valuta asing.",
 }
 CORE_SYSTEM = "SIBS (Core Banking)"
 
@@ -214,10 +230,23 @@ def _fill(plan: BcpPlan, owner: User, *, complete: bool) -> BcpPlan:
     return plan
 
 
+# Demo text for the template ver.23 fields of the draft V2 (Rencana 4b), when it is published.
+TEMPLATE_FIELDS = {
+    "business_process": "Input, verifikasi, dan otorisasi transaksi",
+    "scenario_1": "Proses manual dengan bank koresponden",
+    "scenario_2": "Transaksi melalui sistem lain yang masih berjalan",
+    "scenario_other": "Input manual sesuai prosedur unit",
+    "rto_gap": "Workaround manual selama aplikasi dipulihkan; prioritas per jatuh tempo",
+}
+
+
 def _system(column: str, fn) -> str:
-    """Kondisi 2's fields: the core banking system, and the function's own applications."""
+    """Kondisi 2's fields: the core banking system, the function's own applications, and the
+    template ver.23 fields (scenarios, RTO gap) when the configuration has them."""
     if column == "core_banking":
         return CORE_SYSTEM
+    if column in TEMPLATE_FIELDS:
+        return TEMPLATE_FIELDS[column]
     return ", ".join(app["name"] for app in fn.apps or []) or "Excel dan email"
 
 
@@ -256,7 +285,7 @@ def _appendix_pdf(plan: BcpPlan) -> bytes:
 
 
 def seed(owner: User) -> list[str]:
-    """Create the six demo Groups. Returns one line per Group for the command's output."""
+    """Create the seven demo Groups. Returns one line per Group for the command's output."""
     if demo_bias():
         raise ValueError("The demo data is already there. Run with --reset to make it again.")
     codes = rbac.permission_codes(owner)
@@ -317,4 +346,10 @@ def seed(owner: User) -> list[str]:
     _bia(owner, "Loan Operations", "BIA-DEMO-0007", now - timedelta(days=1), LOAN_RENEWAL)
     db.session.commit()
     lines.append(f"Loan Operations: {plan.ref_no} draft, no longer required (BIA-DEMO-0007)")
+
+    plan = create("FX Operations", 8, 30)
+    _backdate(plan, now - timedelta(days=29), now - timedelta(days=20))
+    _bia(owner, "FX Operations", "BIA-DEMO-0009", now - timedelta(days=1), FX_RENEWAL)
+    db.session.commit()
+    lines.append(f"FX Operations: {plan.ref_no} draft, needs sync (BIA-DEMO-0009)")
     return lines

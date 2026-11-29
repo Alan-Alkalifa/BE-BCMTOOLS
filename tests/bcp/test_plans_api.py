@@ -52,7 +52,7 @@ def test_view_shape(coordinator):
     client, user = coordinator
     plan = created(client, user)
     assert plan["group"]["org_group"] == "Trade Operations"
-    assert plan["bia"]["ref_no"] == "BIA-2026-0001" and plan["bia"]["version"] == 0
+    assert plan["bia"]["ref_no"] == "BIA-2026-0001" and plan["bia"]["version"] == 1
     assert plan["coordinator"]["name"] == "Alan Alkalifa"
     assert [c["code"] for c in plan["conditions"]][:2] == ["k1_main_site", "k2_system_network"]
     k2 = next(c for c in plan["conditions"] if c["code"] == "k2_system_network")
@@ -270,3 +270,64 @@ def test_fields_of_inactive_columns_are_kept(coordinator):
         first: "A2",
         second: "B",
     }
+
+
+def test_list_marks_and_filters_needs_sync(coordinator):
+    from datetime import datetime
+
+    client, user = coordinator
+    first = created(client, user)
+    created(
+        client,
+        user,
+        group=(
+            "Operations, Technology, Analytics & AI",
+            "Central Operations",
+            "Treasury Operations",
+        ),
+        ref_no="BIA-2026-0005",
+    )
+    make_final_bia(user, ref_no="BIA-2026-0009", finalised_at=datetime(2026, 11, 28))
+    rows = {row["id"]: row for row in client.get(BASE).json["items"]}
+    assert rows[first["id"]]["needs_sync"] is True
+    assert rows[first["id"]]["next_step"] == "Review and sync"
+    assert [row["needs_sync"] for row in rows.values()].count(False) == 1
+    needed = client.get(BASE, query_string={"sync": "needed"}).json
+    assert needed["total"] == 1 and needed["items"][0]["id"] == first["id"]
+    plan = client.get(f"{BASE}/{first['id']}").json
+    assert plan["sync"]["reasons"] == ["newer_bia"]
+    assert plan["config"]["can_move"] is False
+
+
+def test_list_has_the_inquiry_columns(coordinator):
+    client, user = coordinator
+    first = created(client, user)
+    row = client.get(BASE).json["items"][0]
+    assert row["bia_version"] == 1 and row["doc_version"] == 1
+    assert row["sub_directorate"] == "Central Operations"
+    assert row["submitted_by"] is None and row["submitted_at"] is None
+    assert (
+        client.get(BASE, query_string={"sub_directorate": "Central Operations"}).json["total"] == 1
+    )
+    assert client.get(BASE, query_string={"sub_directorate": "Elsewhere"}).json["total"] == 0
+    assert first["bia"]["version"] == 1
+
+
+def test_export_to_excel(coordinator):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    client, user = coordinator
+    created(client, user)
+    response = client.get(f"{BASE}/export.xlsx", query_string={"q": "Trade"})
+    assert response.status_code == 200
+    assert response.headers["Content-Disposition"].startswith("attachment; filename=BCP-manage-")
+    sheet = load_workbook(BytesIO(response.data)).active
+    values = [[cell.value for cell in row] for row in sheet.iter_rows()]
+    assert values[0][0] == "BCP Manage"
+    assert "q: Trade" in values[1][0]
+    header = values[4]
+    assert header[:3] == ["Current BCP ref. no.", "BCP name", "Group"]
+    assert "BIA version" in header and "Submitted by" in header
+    assert len(values) == 6 and values[5][0].startswith("BCP-")
