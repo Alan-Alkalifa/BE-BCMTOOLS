@@ -501,23 +501,23 @@ def test_a_branch_workbook_exported_by_bcm_tools_reads_back(ra):
     assert (h01["historical"], h01["residual_monetary"], h01["action_plan"]) == (3, 2, "Tanggul.")
 
 
-def test_the_data_bcm_tools_sheet_reads_back_reason_and_dates(ra):
+def test_the_details_sheet_reads_back_reason_dates_and_building_id(ra):
     branch = create_branch(ra)
     assessment = create(ra, location_id=branch["id"])
     book = openpyxl.load_workbook(io.BytesIO(export(assessment["id"])))
-    sheet = book["Data BCM Tools"]
-    rows = {sheet.cell(n, 1).value: n for n in range(1, sheet.max_row + 1)}
-    sheet.cell(rows["Reason for assessment"], 2).value = "Structural change"
-    sheet.cell(rows["Assessment date"], 2).value = "16-Sep-2026"
-    sheet.cell(rows["Renewal (due) date"], 2).value = "not a date"
+    sheet = book["RA Branch Details"]
+    sheet["C16"] = "Structural change"
+    sheet["C17"] = "16/09/2026"
+    sheet["C18"] = "not a date"
     out = io.BytesIO()
     book.save(out)
     workbook = read_workbook(out.getvalue())
     assert workbook.reason == "structural_change"
     assert str(workbook.assessment_date) == "2026-09-16"
     assert workbook.due_date is None
+    assert workbook.building_code == branch["code"]
     assert any(
-        note.sheet == "Data BCM Tools" and "not a date" in note.message
+        (note.sheet, note.cell) == ("RA Branch Details", "C18") and "not a date" in note.message
         for note in workbook.warnings
     )
 
