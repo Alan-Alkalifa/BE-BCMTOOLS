@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # One image, two targets: `dev` (hot reload, compose.yaml) and `prod` (gunicorn, every server).
 # The base is pinned to a patch release; Dependabot proposes the next one every week.
-FROM python:3.12.16-slim-trixie AS base
+FROM python:3.15.1-slim-trixie AS base
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
