@@ -476,6 +476,24 @@ paths:
                   status: { type: string, example: ok }
                   version: { type: string, description: "Git commit SHA, or `dev` locally.", example: dev }
 
+  /api/csp-report:
+    post:
+      tags: [Health]
+      summary: Content-Security-Policy violation report
+      description: >-
+        Sent by the browser for the frontend's report-only CSP (`report-uri` and the Reporting
+        API). Each violation is logged as `bcm.csp` (tokens in URLs redacted). At most 16 KB and
+        30 reports a minute per IP; always answers 204.
+      requestBody:
+        content:
+          application/csp-report:
+            schema: { type: object }
+          application/reports+json:
+            schema: { type: array, items: { type: object } }
+      responses:
+        "204":
+          description: Received (or ignored).
+
   /api/health/ready:
     get:
       tags: [Health]

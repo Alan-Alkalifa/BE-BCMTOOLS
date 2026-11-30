@@ -194,7 +194,7 @@ def transport(settings: SmtpProvider, message: EmailMessage) -> None:
         server.send_message(message)
 
 
-_SECRET_LINK = re.compile(r"([?&]token=)[^&\"'<\s]+")
+_SECRET_LINK = re.compile(r"([?&#]token=)[^&#\"'<\s]+")
 
 
 def deliver(row: EmailOutbox, provider: SmtpProvider | None = None) -> bool:

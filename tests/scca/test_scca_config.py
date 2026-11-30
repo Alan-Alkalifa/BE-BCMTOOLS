@@ -524,3 +524,25 @@ def test_the_standard_sets_rpo_ha_dr_capacity_and_dr_type_per_category(signed_in
     )
     other = next(s for s in saved["recovery_standards"] if s["category"] == "Other")
     assert other["ha"] is None  # every category is listed, Other included
+
+
+def test_the_configuration_loads_question_options_in_one_query(signed_in):
+    from sqlalchemy import event
+
+    from app.extensions import db
+
+    statements = []
+
+    def count(conn, cursor, statement, *args):
+        if "FROM scca_question_options" in statement:
+            statements.append(statement)
+
+    engine = db.engine
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        db.session.expire_all()
+        body = signed_in.get("/api/scca/config").json
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    assert body["questions"] and body["questions"][0]["options"]
+    assert len(statements) <= 1
