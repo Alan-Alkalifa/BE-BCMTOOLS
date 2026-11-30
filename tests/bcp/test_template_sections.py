@@ -386,6 +386,18 @@ def test_sync_keeps_a_typed_building_when_the_bia_has_none(plan):
     assert synced["locations"]["alt"]["address"] == "Jl. X"
 
 
+def test_a_new_bcp_from_a_bia_without_staff_required_needs_no_fill(client):
+    bcp_config.seed()
+    db.session.commit()
+    user = sign_in(client, ALAN, roles=("bcm_user",))
+    bia = make_final_bia(user, functions=(("Kliring", "2 hours", ()), ("Laporan", "1 day", ())))
+    assert all(fn.staff_required is None for fn in bia.functions)
+    body = client.post(BASE, json={"bia_id": bia.id}).json
+    assert all(fn["min_staff"] is None for fn in body["functions"])
+    assert body["needs_fill"] is False
+    assert any("minimum staff" in item for item in body["missing"]["staff"])
+
+
 def test_fill_gives_an_old_bcp_the_bia_staff_and_the_default_contacts(plan):
     from app.models import BcpContact, BcpHistory
 

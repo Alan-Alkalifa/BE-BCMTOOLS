@@ -230,7 +230,16 @@ def needs_fill(plan: BcpPlan) -> bool:
         and {"internal", "emergency"} <= {c.kind for c in plan.contacts}
         and plan.readiness
         and _has_first_version(plan)
-        and any(fn.min_staff is not None for fn in plan.functions)
+        and _staff_filled(plan)
+    )
+
+
+def _staff_filled(plan: BcpPlan) -> bool:
+    """The minimum staff comes from the BIA's staff required. A BIA without it leaves nothing to
+    fill, so the BCP is not taken for one made before the template tabs (the Staff tab still
+    asks for the minimum before Submit)."""
+    return any(fn.min_staff is not None for fn in plan.functions) or all(
+        fn.staff_required is None for fn in plan.functions
     )
 
 
