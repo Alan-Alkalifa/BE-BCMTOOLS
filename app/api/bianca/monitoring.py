@@ -12,7 +12,7 @@ from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaAssessment
-from ...services.bianca import assessments, monitoring, reminders, section_export
+from ...services.bianca import activity, assessments, monitoring, reminders, section_export
 from .. import api_bp
 
 
@@ -238,6 +238,10 @@ def bianca_monitoring_assessment_section_export(bia_id: int):
     issues_only = request.args.get("issues_only") == "1"
     detail = monitoring.assessment_detail(bia, current_user())
     content = section_export.render_detail_section_xlsx(detail, section, issues_only=issues_only)
+    activity.record(
+        "section_exported", bia, current_user(), format="xlsx", section=section
+    )
+    db.session.commit()
     return send_file(
         BytesIO(content),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -250,6 +254,10 @@ def bianca_monitoring_assessment_section_export(bia_id: int):
 @require_permission("bianca.report.download")
 def bianca_monitoring_export_xlsx():
     tab = (request.args.get("tab") or "").strip().lower()
+    activity.record(
+        "monitoring_exported", None, current_user(), format="xlsx", tab=tab or "register"
+    )
+    db.session.commit()
     if tab == "bottlenecks":
         content = monitoring.export_bottlenecks_xlsx(_filters())
         return send_file(

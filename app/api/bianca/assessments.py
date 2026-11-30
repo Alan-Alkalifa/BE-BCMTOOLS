@@ -11,7 +11,14 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaAssessment, BiancaAttachment, BiancaSignoff
 from ...models.bianca import constants as c
-from ...schemas.bianca.assessment import AssessmentIn, BulkNudgeIn, DecisionIn, ReassignIn
+from ...schemas.bianca.assessment import (
+    AssessmentIn,
+    BulkNudgeIn,
+    DecisionIn,
+    EmailActionIn,
+    ReassignIn,
+)
+from ...services.auth import ratelimit
 from ...services.bianca import (
     activity,
     approval,
@@ -148,8 +155,11 @@ def bianca_get_assessment(bia_id: int):
 @require_permission("bianca.access")
 def bianca_update_assessment(bia_id: int):
     bia = _get(bia_id, edit=True)
+    before = activity.snapshot(bia)
+    category_before = calc.highest_category([fn.category for fn in bia.functions])
     assessments.update(bia, _body(), current_user())
     activity.log(bia, "saved", current_user())
+    activity.log_changes(bia, current_user(), before, category_before)
     db.session.commit()
     return jsonify(_detail(bia))
 
@@ -158,6 +168,7 @@ def bianca_update_assessment(bia_id: int):
 @require_permission("bianca.access")
 def bianca_delete_assessment(bia_id: int):
     bia = _get(bia_id, edit=True)
+    activity.record("deleted", bia, current_user())
     assessments.delete(bia)
     db.session.commit()
     return "", 204
@@ -188,7 +199,8 @@ def bianca_upload_org_structure(bia_id: int):
     row = attachments.store_org_structure(
         bia, current_user(), upload.filename if upload else None, data
     )
-    activity.log(bia, "attached", current_user(), row.filename)
+    activity.log(bia, "attached", current_user(), row.filename, mirror_audit=False)
+    activity.record("attached", bia, current_user(), filename=row.filename)
     db.session.commit()
     return jsonify(_detail(bia))
 
@@ -239,6 +251,10 @@ def bianca_export(bia_id: int):
         raise ValidationFailed({"functions": "Give the function numbers, e.g. 1,3."}) from None
     functions = export.pick_functions(bia, numbers)
     data = export.build_export(bia, numbers)
+    activity.record(
+        "workbook_exported", bia, current_user(), format="xlsx", functions=len(functions)
+    )
+    db.session.commit()
     return send_file(
         BytesIO(data),
         mimetype=export.MIME_TYPE,
@@ -257,8 +273,11 @@ def bianca_report_pdf(bia_id: int):
     """The whole BIA as a PDF: Sign off page, RA questionnaire, every business function (Part
     1 to 4) and where its approval stands."""
     bia = _get(bia_id)
+    pdf_bytes = report_pdf.build_pdf(bia)
+    activity.record("report_downloaded", bia, current_user(), format="pdf")
+    db.session.commit()
     return send_file(
-        BytesIO(report_pdf.build_pdf(bia)),
+        BytesIO(pdf_bytes),
         mimetype=report_pdf.MIME_TYPE,
         as_attachment=True,
         download_name=report_pdf.filename(bia),
@@ -328,6 +347,32 @@ def bianca_reject_assessment(bia_id: int):
     approval.reject(bia, current_user(), _decision().note)
     db.session.commit()
     return jsonify(_detail(bia))
+
+
+@api_bp.get("/bianca/approvals/email-action")
+def bianca_inspect_email_action():
+    """Verify an email-action token (read-only; safe against email link scanners)."""
+    if not ratelimit.hit(ratelimit.client_key("bianca-email-action-get"), 60, 60):
+        return (
+            jsonify(error="too_many_requests", message="Too many requests. Try again shortly."),
+            429,
+        )
+    token = request.args.get("token", "").strip()
+    return jsonify(approval.inspect_email_action(token))
+
+
+@api_bp.post("/bianca/approvals/email-action")
+def bianca_execute_email_action():
+    """Confirm Approve or Return for changes using a single-use signed email token."""
+    if not ratelimit.hit(ratelimit.client_key("bianca-email-action-post"), 20, 60):
+        return (
+            jsonify(error="too_many_requests", message="Too many attempts. Try again shortly."),
+            429,
+        )
+    data = EmailActionIn.model_validate(request.get_json(silent=True) or {})
+    result = approval.execute_email_action(data.token, action=data.action, note=data.note)
+    db.session.commit()
+    return jsonify(result)
 
 
 def _paged(rows: list[dict], default: int = 20):

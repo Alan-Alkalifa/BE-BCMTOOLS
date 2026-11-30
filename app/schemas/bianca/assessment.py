@@ -211,3 +211,11 @@ class BulkNudgeIn(Schema):
     """Send a reminder to the current approver of each selected BIA."""
 
     assessment_ids: list[int] = Field(min_length=1, max_length=100)
+
+
+class EmailActionIn(Schema):
+    """Confirm an email-link BIA approval or return decision without a browser session."""
+
+    token: str = Field(min_length=16, max_length=2048)
+    action: Literal["approve", "reject"] | None = None
+    note: text(2_000) | None = None
