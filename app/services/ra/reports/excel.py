@@ -193,7 +193,6 @@ def _decimal_text(value) -> str:
 def _details_cells(data: ReportData) -> dict[int, tuple[str, object, str, str]]:
     """Row -> (label, value, style, format and example), as in the PRD's table."""
     branch = data.kind == "branch"
-    signers = {signoff.box: signoff.email or "" for signoff in data.signoffs if signoff.box}
     email = "name@cimbniaga.co.id"
     org = "As in the organisation list"
     rows: dict[int, tuple[str, object, str, str]] = {
@@ -237,14 +236,28 @@ def _details_cells(data: ReportData) -> dict[int, tuple[str, object, str, str]]:
             "fill_in",
             "Date, dd/mm/yyyy; only for a Structural change, at most a year after C17",
         ),
-        19: ("Email LIC", data.lic_email or "", "fill_in", email),
-        20: ("Email LICOM", data.licom_email or "", "fill_in", email),
-        21: ("Email Prepared by", signers.get(1, ""), "fill_in", email),
-        22: ("Email Approved by" if branch else "Email Acknowledged by", signers.get(2, ""), "fill_in", email),
-        23: ("Email Reviewed by", signers.get(3, ""), "fill_in", email),
+        19: (
+            "Email BOSM" if branch else "Email Location Incident Coordinator (LIC)",
+            data.lic_email or "",
+            "fill_in",
+            email,
+        ),
+        20: (
+            "Email NRSOH" if branch else "Email Alternate Location Incident Commander (LICOM)",
+            data.licom_email or "",
+            "fill_in",
+            email,
+        ),
     }
-    if not branch:
-        rows[24] = ("Email Acknowledged by, BCM", signers.get(4, ""), "fill_in", email)
+    # Rows 21 to 24: the sign-off boxes 1 to 4, each under its step's title in RA configuration.
+    for signoff in data.signoffs:
+        if signoff.box and 1 <= signoff.box <= 4:
+            rows[20 + signoff.box] = (
+                f"Email {signoff.heading}",
+                signoff.email or "",
+                "fill_in",
+                email,
+            )
     return rows
 
 

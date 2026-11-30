@@ -154,6 +154,14 @@ def test_head_office_workbook(griya):
     assert cells["B4"] == "Building ID" and cells["C4"].startswith("HO-")
     assert (cells["C5"], cells["C6"], cells["C7"]) == ("DKI Jakarta", "Jakarta Selatan", "Setiabudi")
     assert (cells["B16"], cells["C17"]) == ("Reason for assessment", "10/03/2025")
+    assert [details[f"B{row}"].value for row in range(19, 25)] == [
+        "Email Location Incident Coordinator (LIC)",
+        "Email Alternate Location Incident Commander (LICOM)",
+        "Email Prepared by Location Incident Coordinator (LIC)",
+        "Email Acknowledged by Unit Critical Business Function",
+        "Email Reviewed by Alternate Location Incident Commander (LICOM)",
+        "Email Acknowledged by Business Continuity Management Head",
+    ]
     emails = [details[f"C{row}"].value for row in range(19, 25)]
     assert emails == [ALAN["email"], BUDI["email"], ALAN["email"], RINA["email"], BUDI["email"], DEWI["email"]]
     # The wardens after the fifth, from row 28 (No. 6).
@@ -301,7 +309,14 @@ def test_branch_workbook(ra):
     assert book.active.title == "RA Branch Details"
     details = book["RA Branch Details"]
     assert (details["B4"].value, details["C4"].value) == ("Branch ID", branch["code"])
-    assert (details["B10"].value, details["B11"].value, details["B22"].value) == ("Region", "Area", "Email Approved by")
+    assert (details["B10"].value, details["B11"].value) == ("Region", "Area")
+    assert [details[f"B{row}"].value for row in range(19, 24)] == [
+        "Email BOSM",
+        "Email NRSOH",
+        "Email Prepared by BOSM",
+        "Email Approved by Branch Manager (BM)",
+        "Email Reviewed by NRSOH",
+    ]
     assert details["B24"].value is None  # three steps on the Cabang form
     front = book["LRP (front)"]
     assert (front["F10"].value, front["F11"].value) == ("KCP Bogor Pajajaran", "Region Jabar")
