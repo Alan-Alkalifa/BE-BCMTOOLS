@@ -14,6 +14,7 @@ def record(
     username: str | None = None,
     target: object | None = None,
     detail: dict | None = None,
+    client: tuple[str | None, str | None] | None = None,
 ) -> AuditEvent:
     row = AuditEvent(
         event=event,
@@ -23,7 +24,10 @@ def record(
         target_id=getattr(target, "id", None),
         detail=detail,
     )
-    if has_request_context():
+    if client is not None:
+        # Captured by the caller while the request was open (work deferred past the response).
+        row.ip, row.user_agent = client
+    elif has_request_context():
         row.ip = request.remote_addr
         row.user_agent = (request.user_agent.string or "")[:255] or None
     db.session.add(row)

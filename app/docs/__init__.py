@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from flask import Blueprint, Response, render_template_string, send_file, url_for
+from flask import Blueprint, Response, current_app, render_template_string, send_file, url_for
 from swagger_ui_bundle import swagger_ui_path
 
 SPEC_PATH = Path(__file__).with_name("openapi.yaml")
@@ -22,6 +22,17 @@ PAGE = """<!doctype html>
   </body>
 </html>
 """
+
+
+@docs_bp.before_request
+def signed_in_when_deployed():
+    """Locally the docs are open; on a deployed server (API_DOCS_ENABLED outside prod) only a
+    signed-in user sees them, so the API map isn't public."""
+    if current_app.config["APP_ENV"] == "local":
+        return None
+    from ..auth import check_signed_in
+
+    return check_signed_in()
 
 
 @docs_bp.get("/")
