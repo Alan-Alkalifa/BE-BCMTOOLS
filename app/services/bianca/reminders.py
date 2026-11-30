@@ -20,8 +20,8 @@ from ...models import BiancaApprovalEvent, BiancaAssessment, User
 from ...models.bianca import constants as c
 from ..admin import audit, mail, rbac
 from ..scca.workdays import in_window, local, local_today, now_utc, working_days_between
+from . import activity, approval, config, monitoring, organization
 from . import calculator as calc
-from . import config, monitoring, organization
 from . import settings as bianca_settings
 
 logger = logging.getLogger(__name__)
@@ -80,7 +80,15 @@ def _title(bia: BiancaAssessment) -> str:
     return f"{ref} – {bia.org_group or 'Group'}"
 
 
-def _body(bia: BiancaAssessment, lines: list[str], bia_cfg=None) -> str:
+def _body(
+    bia: BiancaAssessment,
+    lines: list[str],
+    bia_cfg=None,
+    *,
+    action_url: str | None = None,
+    action_label: str = "Open BIA in Monitoring",
+    actions: list[tuple[str, str, str]] | None = None,
+) -> str:
     bia_cfg = bia_cfg or config.load(bia)
     paragraphs = "".join(f"<p>{line}</p>" for line in lines)
     cat = escape(
@@ -94,7 +102,13 @@ def _body(bia: BiancaAssessment, lines: list[str], bia_cfg=None) -> str:
         f"<b>Ref. no.:</b> {escape(bia.ref_no or '—')}<br>"
         f"<b>Highest criticality:</b> {cat} (Shortest MTD: {mtd})</p>"
     )
-    return mail.layout(_title(bia), details, _link(bia), "Open BIA in Monitoring")
+    return mail.layout(
+        _title(bia),
+        details,
+        action_url or _link(bia),
+        action_label,
+        actions=actions,
+    )
 
 
 def run(now: datetime | None = None, *, ignore_window: bool = False) -> RunResult:
@@ -136,6 +150,46 @@ def _alternate_emails(bia: BiancaAssessment) -> list[str]:
         if email:
             emails.append(email)
     return emails
+
+
+def _send_signer_reminder(
+    bia: BiancaAssessment,
+    step,
+    bia_cfg,
+    lead_line: str,
+) -> bool:
+    """Send an approval reminder solely to the active signer (with action buttons), or fall back
+    to the coordinator only when the step has no assigned user email (without action buttons)."""
+    recipients: list[str] = []
+    actions = None
+    action_url = None
+    action_label = "Open BIA in Monitoring"
+    if step.user and step.user.email:
+        recipients.append(step.user.email)
+        actions = approval.email_action_buttons(bia, step, rotate=False)
+        base = current_app.config.get("PUBLIC_BASE_URL", "http://localhost:3000").rstrip("/")
+        action_url = f"{base}/bianca/approval/{bia.id}"
+        action_label = "Review full BIA in BCM Tools"
+    elif (coord_email := _coordinator_email(bia)):
+        recipients.append(coord_email)
+    prompt = (
+        "Choose an action below, or review the full BIA in BCM Tools."
+        if actions
+        else "Please review it in BCM Tools."
+    )
+    return _deliver(
+        recipients,
+        f"Reminder: BIA waiting for your approval – {_title(bia)}",
+        _body(
+            bia,
+            [lead_line, prompt],
+            bia_cfg,
+            action_url=action_url,
+            action_label=action_label,
+            actions=actions,
+        ),
+        related=bia,
+    )
 
 
 def _approvals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> None:
@@ -210,24 +264,12 @@ def _approvals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> 
         if not due:
             continue
 
-        signer_emails = []
-        if step.user and step.user.email:
-            signer_emails.append(step.user.email)
-        elif coord_email := _coordinator_email(bia):
-            signer_emails.append(coord_email)
-        _deliver(
-            signer_emails,
-            f"Reminder: BIA waiting for your approval – {_title(bia)}",
-            _body(
-                bia,
-                [
-                    f"This BIA has been waiting <b>{days} working days</b> for your sign-off "
-                    f"at step <b>{role_label}</b>.",
-                    "Please review it in BCM Tools.",
-                ],
-                bia_cfg,
-            ),
-            related=bia,
+        _send_signer_reminder(
+            bia,
+            step,
+            bia_cfg,
+            f"This BIA has been waiting <b>{days} working days</b> for your sign-off "
+            f"at step <b>{role_label}</b>.",
         )
         step.reminders_sent = (step.reminders_sent or 0) + 1
         step.last_reminded_at = now
@@ -237,6 +279,14 @@ def _approvals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> 
                 role=pending_role,
                 note=f"Reminder #{step.reminders_sent} sent ({days} working days).",
             )
+        )
+        activity.record(
+            "reminded",
+            bia,
+            None,
+            role=pending_role,
+            working_days=days,
+            count=step.reminders_sent,
         )
         result.reminded += 1
         db.session.flush()
@@ -374,25 +424,12 @@ def remind_approvals_manual(ids: list[int], actor: User | None) -> dict:
         )
         sender_name = escape((actor.display_name or actor.email) if actor else "BCM Administration")
 
-        signer_emails = []
-        if step.user and step.user.email:
-            signer_emails.append(step.user.email)
-        if coord_email := _coordinator_email(bia):
-            signer_emails.append(coord_email)
-
-        _deliver(
-            signer_emails,
-            f"Reminder: BIA waiting for your approval – {_title(bia)}",
-            _body(
-                bia,
-                [
-                    f"{sender_name} sent a manual reminder for this BIA, which has been waiting "
-                    f"<b>{days} working days</b> at step <b>{role_label}</b>.",
-                    "Please review it in BCM Tools.",
-                ],
-                bia_cfg,
-            ),
-            related=bia,
+        _send_signer_reminder(
+            bia,
+            step,
+            bia_cfg,
+            f"{sender_name} sent a manual reminder for this BIA, which has been waiting "
+            f"<b>{days} working days</b> at step <b>{role_label}</b>.",
         )
         step.reminders_sent = (step.reminders_sent or 0) + 1
         step.last_reminded_at = now

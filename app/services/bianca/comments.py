@@ -84,6 +84,7 @@ def add(bia: BiancaAssessment, user: User, tab: str, body: str | None) -> Bianca
         created_at=now_utc(),
     )
     db.session.add(row)
-    activity.log(bia, "commented", user, f"{TABS[tab]}: {text[:200]}")
+    activity.log(bia, "commented", user, f"{TABS[tab]}: {text[:200]}", mirror_audit=False)
+    activity.record("comment_added", bia, user, tab=tab, role=row.role, note=activity.short(text))
     db.session.flush()
     return row

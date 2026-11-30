@@ -604,6 +604,172 @@ paths:
               schema: { type: string, format: binary }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/bcp/monitoring/org-values:
+    get:
+      tags: [BCP]
+      summary: Directorates, sub directorates and groups in BCP Monitoring
+      description: Needs bcp.monitor. The organisation filter choices of the BCPs (and of the Groups still waiting for a BCP) the user can see; sub directorates follow the directorate filter, groups both.
+      security: [{ sessionCookie: [] }]
+      parameters: &bcpMonitoringFilters
+        - { name: q, in: query, schema: { type: string } }
+        - { name: state, in: query, description: "A status group (draft_group, in_signoff, final_group, in_renewal), one status detail, not_started or needs_sync.", schema: { type: string } }
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: org_group, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: sync, in: query, schema: { type: string, enum: [needed] } }
+      responses:
+        "200":
+          description: The choices.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/bcp/monitoring/overview:
+    get:
+      tags: [BCP]
+      summary: BCP Monitoring Overview
+      description: Needs bcp.monitor. Counts per status detail in BIA Monitoring's four status groups (Draft, In Approval, Final, In Renewal), BCPs per directorate and BCPs final per month. A Group whose latest final BIA has a business critical function and no BCP counts as Waiting for Submission Task.
+      security: [{ sessionCookie: [] }]
+      parameters: *bcpMonitoringFilters
+      responses:
+        "200":
+          description: The overview.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/bcp/monitoring/renewals:
+    get:
+      tags: [BCP]
+      summary: Final BCPs due for review
+      description: Needs bcp.monitor. Final BCPs overdue or due for review within 90 days (12 months after they became final), soonest first, with the count per bucket.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: bucket, in: query, schema: { type: string, enum: [overdue, due_30, due_60, due_90] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: A page of BCPs.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/bcp/monitoring/renewals/remind:
+    post:
+      tags: [BCP]
+      summary: Send renewal reminders for final BCPs
+      description: Needs bcp.remind. Emails each final BCP's coordinator and alternate that its review is due or overdue, and records a renewal_notice event. Not final, or no email → skipped with the reason.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody: &bcpRemindIds
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, items: { type: integer }, minItems: 1, maxItems: 200 }
+      responses:
+        "200":
+          description: Who was reminded and what was skipped.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/bcp/monitoring/bottlenecks/remind:
+    post:
+      tags: [BCP]
+      summary: Remind the signers of BCPs in approval
+      description: Needs bcp.remind. Emails the signer of each BCP's current sign-off step (the coordinator when the step has no signer with an email) and records a reminded event; reminders_sent counts them per step.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody: *bcpRemindIds
+      responses:
+        "200":
+          description: Who was reminded and what was skipped.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/bcp/monitoring/register:
+    get:
+      tags: [BCP]
+      summary: The list of BCPs in Monitoring
+      description: Needs bcp.monitor. Every BCP, and each Group waiting for its first BCP (kind not_started, id null), with the page's filters. By default what needs attention comes first; sort by ref_no, org_group, status, critical, finalised_at, renewal_date or updated_at.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: sort, in: query, schema: { type: string } }
+        - { name: dir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        "200":
+          description: A page of rows.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/bcp/monitoring/bottlenecks:
+    get:
+      tags: [BCP]
+      summary: BCPs in approval, longest-waiting first
+      description: Needs bcp.monitor. The current sign-off step, its signer, the working days it has waited (Escalated at 7) and the working days since Submit.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: sort, in: query, schema: { type: string } }
+        - { name: dir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        "200":
+          description: A page of BCPs.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/bcp/monitoring/bottlenecks/step-averages:
+    get:
+      tags: [BCP]
+      summary: Average working days per BCP sign-off step
+      description: Needs bcp.monitor. From the steps decided so far and the steps still waiting.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: One row per step.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/bcp/monitoring/export.xlsx:
+    get:
+      tags: [BCP]
+      summary: Export a BCP Monitoring tab to Excel
+      description: Needs bcp.monitor. view is register (default), renewals or bottlenecks; the same rows and filters as that tab, all pages. Audited as bcp.exported.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: view, in: query, schema: { type: string, enum: [register, renewals, bottlenecks] } }
+      responses:
+        "200":
+          description: The workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/bcp/bcm-roles/{role}/candidates:
     get:
       tags: [BCP]

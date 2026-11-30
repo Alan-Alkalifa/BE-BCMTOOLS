@@ -217,13 +217,22 @@ class DecisionIn(Schema):
 
 
 class ReassignIn(Schema):
-    """Hand the current approval step to another user, with a reason."""
+    """Hand the current (or admin-selected) approval step to another user, with a reason."""
 
     user_id: int
     reason: Medium
+    role: str | None = None
 
 
 class BulkNudgeIn(Schema):
     """Send a reminder to the current approver of each selected BIA."""
 
     assessment_ids: list[int] = Field(min_length=1, max_length=100)
+
+
+class EmailActionIn(Schema):
+    """Confirm an email-link BIA approval or return decision without a browser session."""
+
+    token: str = Field(min_length=16, max_length=2048)
+    action: Literal["approve", "reject"] | None = None
+    note: text(2_000) | None = None

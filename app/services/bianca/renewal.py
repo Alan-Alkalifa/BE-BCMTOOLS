@@ -103,8 +103,14 @@ def link(src: BiancaAssessment, draft: BiancaAssessment, actor: User) -> None:
             dep_new.up_justification = dep_src.up_justification
             dep_new.down_justification = dep_src.down_justification
     db.session.flush()
-    activity.log(draft, "renewal_started", actor, f"Renews {src.ref_no or 'a final BIA'}")
-    activity.log(src, "renewal_created", actor, f"Renewal draft {draft.ref_no}")
+    activity.log(
+        draft, "renewal_started", actor, f"Renews {src.ref_no or 'a final BIA'}", mirror_audit=False
+    )
+    activity.log(
+        src, "renewal_created", actor, f"Renewal draft {draft.ref_no}", mirror_audit=False
+    )
+    activity.record("renewal_started", draft, actor, renewal_of=src.ref_no)
+    activity.record("renewal_created", src, actor, draft_ref=draft.ref_no)
     owner = draft.created_by
     assigned = None
     from . import organization

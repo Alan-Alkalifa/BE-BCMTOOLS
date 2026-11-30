@@ -12,7 +12,7 @@ from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaAssessment
-from ...services.bianca import assessments, monitoring, reminders
+from ...services.bianca import activity, assessments, monitoring, reminders, section_export
 from .. import api_bp
 
 
@@ -37,6 +37,7 @@ def _filters() -> monitoring.Filters:
         category=_text("category"),
         state=_text("state"),
         reason=_text("reason"),
+        basis=_text("basis"),
         date_from=_date("from"),
         date_to=_date("to"),
         directorate=_text("directorate"),
@@ -220,10 +221,43 @@ def bianca_monitoring_assessment_detail(bia_id: int):
     return jsonify(monitoring.assessment_detail(bia, current_user()))
 
 
+@api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/export")
+@require_permission("bianca.access")
+def bianca_monitoring_assessment_section_export(bia_id: int):
+    section = (request.args.get("section") or "all").strip().lower()
+    if section not in section_export.DETAIL_SECTIONS:
+        valid = ", ".join(section_export.DETAIL_SECTIONS)
+        raise ValidationFailed({"section": f"Invalid section. Must be one of {valid}."})
+    bia = db.session.get(BiancaAssessment, bia_id)
+    perms = current_permissions()
+    can_see = bia is not None and (
+        "bianca.monitor" in perms or assessments.can_view(bia, current_user(), perms)
+    )
+    if not can_see:
+        abort(404)
+    issues_only = request.args.get("issues_only") == "1"
+    detail = monitoring.assessment_detail(bia, current_user())
+    content = section_export.render_detail_section_xlsx(detail, section, issues_only=issues_only)
+    activity.record(
+        "section_exported", bia, current_user(), format="xlsx", section=section
+    )
+    db.session.commit()
+    return send_file(
+        BytesIO(content),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=section_export.detail_section_filename(detail, section),
+    )
+
+
 @api_bp.get("/bianca/monitoring/export.xlsx")
 @require_permission("bianca.report.download")
 def bianca_monitoring_export_xlsx():
     tab = (request.args.get("tab") or "").strip().lower()
+    activity.record(
+        "monitoring_exported", None, current_user(), format="xlsx", tab=tab or "register"
+    )
+    db.session.commit()
     if tab == "bottlenecks":
         content = monitoring.export_bottlenecks_xlsx(_filters())
         return send_file(

@@ -146,10 +146,15 @@ def delete_provider(row: SmtpProvider) -> None:
 
 
 def layout(
-    title: str, body_html: str, action_url: str | None = None, action_label: str = "Open BCM Tools"
+    title: str,
+    body_html: str,
+    action_url: str | None = None,
+    action_label: str = "Open BCM Tools",
+    *,
+    actions: list[tuple[str, str, str]] | None = None,
 ) -> str:
     """The HTML frame every BCM Tools email uses (see mail_layout.py)."""
-    return mail_layout.render(title, body_html, action_url, action_label)
+    return mail_layout.render(title, body_html, action_url, action_label, actions=actions)
 
 
 def _message(settings: SmtpProvider, row: EmailOutbox) -> EmailMessage:
