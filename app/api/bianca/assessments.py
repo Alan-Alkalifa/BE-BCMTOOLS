@@ -375,6 +375,33 @@ def bianca_execute_email_action():
     return jsonify(result)
 
 
+@api_bp.get("/bianca/approvals/email-action/export")
+def bianca_export_email_action():
+    """Download the BIA Excel workbook using a verified email-action token (no login needed)."""
+    if not ratelimit.hit(ratelimit.client_key("bianca-email-action-export"), 30, 60):
+        return (
+            jsonify(error="too_many_requests", message="Too many requests. Try again shortly."),
+            429,
+        )
+    token = request.args.get("token", "").strip()
+    bia, signer = approval.export_from_email_action(token)
+    functions = export.pick_functions(bia, None)
+    data = export.build_export(bia, None)
+    activity.record(
+        "workbook_exported", bia, signer, format="xlsx", functions=len(functions), via="email"
+    )
+    db.session.commit()
+    response = send_file(
+        BytesIO(data),
+        mimetype=export.MIME_TYPE,
+        as_attachment=True,
+        download_name=export.export_filename(bia, functions),
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 def _paged(rows: list[dict], default: int = 20):
     per_page = max(1, min(request.args.get("per_page", default, type=int), 100))
     page = max(1, request.args.get("page", 1, type=int))

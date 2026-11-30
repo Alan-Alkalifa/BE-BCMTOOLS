@@ -98,6 +98,11 @@ class BcpPlan(db.Model):
     readiness: Mapped[list["BcpReadinessItem"]] = relationship(
         order_by="BcpReadinessItem.seq", cascade="all, delete-orphan"
     )
+
+    @property
+    def in_revision(self) -> bool:
+        """True while back in draft after an approver returned the BCP for changes."""
+        return self.status == "draft" and any(s.status == "rejected" for s in self.signoffs)
     history: Mapped[list["BcpHistory"]] = relationship(
         order_by="BcpHistory.seq", cascade="all, delete-orphan"
     )
@@ -205,6 +210,13 @@ class BcpSignoff(db.Model):
     pending_since: Mapped[datetime | None] = mapped_column(DateTime)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
     note: Mapped[str | None] = mapped_column(Text)
+    on_behalf_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    evidence_attachment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bcp_attachments.id", ondelete="SET NULL")
+    )
+
+    on_behalf_by = relationship("User", foreign_keys=[on_behalf_by_id])
+    evidence_attachment = relationship("BcpAttachment", foreign_keys=[evidence_attachment_id])
 
 
 def _plan_id() -> Mapped[int]:

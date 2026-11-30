@@ -247,7 +247,7 @@ def _ensure_action_jti(step: BiancaSignoff, *, rotate: bool = False) -> str:
 def email_action_buttons(
     bia: BiancaAssessment, step: BiancaSignoff, *, rotate: bool = False
 ) -> list[tuple[str, str, str]]:
-    """Build single-use signed confirmation URLs (Approve & Return) for the current signer."""
+    """Build single-use confirmation URLs (Approve & Return) plus Excel download for the signer."""
     if not step.user_id:
         return []
     jti = _ensure_action_jti(step, rotate=rotate)
@@ -255,9 +255,15 @@ def email_action_buttons(
     base_payload = {"jti": jti, "bia_id": bia.id, "role": step.role, "user_id": step.user_id}
     approve_token = serializer.dumps({**base_payload, "intent": "approve"})
     reject_token = serializer.dumps({**base_payload, "intent": "reject"})
+    export_token = serializer.dumps({**base_payload, "intent": "export"})
     return [
         (_url(f"/bianca/email-action?token={approve_token}"), "Approve BIA", "approve"),
         (_url(f"/bianca/email-action?token={reject_token}"), "Return for changes", "reject"),
+        (
+            _url(f"/api/bianca/approvals/email-action/export?token={export_token}"),
+            "Download Excel",
+            "neutral",
+        ),
     ]
 
 
@@ -842,7 +848,10 @@ def approve_on_behalf(
 
 
 def _resolve_email_action(
-    token: str, *, lock: bool = False
+    token: str,
+    *,
+    lock: bool = False,
+    allowed_intents: tuple[str, ...] = ("approve", "reject"),
 ) -> tuple[BiancaAssessment, BiancaSignoff, User, str]:
     """Verify signed token, TTL, single-use JTI, active BIA state and current signer."""
     if not token:
@@ -872,7 +881,7 @@ def _resolve_email_action(
         or not isinstance(bia_id, int)
         or not isinstance(role, str)
         or not isinstance(user_id, int)
-        or intent not in ("approve", "reject")
+        or intent not in allowed_intents
     ):
         raise EmailActionError(400, "invalid", "This approval link is invalid.")
 
@@ -919,6 +928,14 @@ def _resolve_email_action(
             "Your account is no longer active or authorized for BIANCA approval.",
         )
     return bia, step, signer, intent
+
+
+def export_from_email_action(token: str) -> tuple[BiancaAssessment, User]:
+    """Verify an email-action/export token without consuming it so the signer can read Excel."""
+    bia, _step, signer, _intent = _resolve_email_action(
+        token, lock=False, allowed_intents=("approve", "reject", "export")
+    )
+    return bia, signer
 
 
 def inspect_email_action(token: str) -> dict:

@@ -28,6 +28,14 @@ logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 3
 TIMEOUT_SECONDS = 20
+DUMMY_DOMAINS = (
+    "example.com",
+    "example.org",
+    "example.net",
+    "example.edu",
+    "example.co.id",
+)
+DUMMY_TLDS = (".example", ".test", ".invalid", ".local", ".localhost")
 PROVIDER_FIELDS = (
     "name",
     "kind",
@@ -50,6 +58,23 @@ def _now() -> datetime:
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() + "Z" if value else None
+
+
+def is_dummy_address(address: str) -> bool:
+    """True for reserved/demo domains (example.com, .test, etc.) rejected by real SMTP relays."""
+    clean = (address or "").strip().lower()
+    if "@" not in clean:
+        return True
+    domain = clean.rsplit("@", 1)[-1]
+    return domain in DUMMY_DOMAINS or domain == "localhost" or domain.endswith(DUMMY_TLDS)
+
+
+def split_recipients(addresses: list[str]) -> tuple[list[str], list[str]]:
+    """Return `(real_addresses, dummy_addresses)`, sorted and deduplicated."""
+    unique = sorted({address.strip() for address in addresses if address and "@" in address})
+    real = [address for address in unique if not is_dummy_address(address)]
+    dummy = [address for address in unique if is_dummy_address(address)]
+    return real, dummy
 
 
 # --- providers ---------------------------------------------------------------------------
@@ -204,6 +229,18 @@ _SECRET_LINK = re.compile(r"([?&#]token=)[^&#\"'<\s]+")
 
 def deliver(row: EmailOutbox, provider: SmtpProvider | None = None) -> bool:
     """Send one outbox row through `provider`, by default the active one."""
+    real, dummy = split_recipients(row.to or [])
+    if real and dummy:
+        logger.info(
+            "Skipped dummy recipient(s) %s for email %s; sending to %s", dummy, row.id, real
+        )
+        row.to = real
+    elif not real and not current_app.config.get("TESTING"):
+        logger.info(
+            "Skipped email %s (%r): all recipients are dummy (%s)", row.id, row.subject, dummy
+        )
+        return False
+
     settings = provider or active_provider()
     row.attempts += 1
     row.provider_name = settings.name if settings else None
@@ -239,8 +276,17 @@ def send(
 ) -> bool:
     """Queue and send one email now, through `provider` or the active one. True when the SMTP
     server accepted it."""
-    recipients = sorted({address for address in to if address})
-    if not recipients:
+    real, dummy = split_recipients(to)
+    if real:
+        if dummy:
+            logger.info("Skipped dummy recipient(s) %s; sending %r to %s", dummy, subject, real)
+        recipients = real
+    elif current_app.config.get("TESTING") and dummy:
+        # Unit tests intentionally use @example.com / @example.co.id fixtures against mocks.
+        recipients = dummy
+    else:
+        if dummy:
+            logger.info("Skipped sending %r: all recipients are dummy (%s)", subject, dummy)
         return False
     row = EmailOutbox(
         to=recipients,

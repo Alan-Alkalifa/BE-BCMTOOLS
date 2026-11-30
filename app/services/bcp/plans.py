@@ -136,11 +136,14 @@ def create(bia_id: int, actor: User) -> BcpPlan:
 
 
 def can_view(plan: BcpPlan, user: User) -> bool:
-    return user.id in (
-        plan.coordinator_id,
-        plan.alternate_id,
-        plan.created_by_id,
-    ) or bool({"bcp.view_all", "bcp.monitor"} & set(rbac.permission_codes(user)))
+    is_signer = any(
+        s.user_id == user.id or s.on_behalf_by_id == user.id for s in plan.signoffs
+    )
+    return (
+        user.id in (plan.coordinator_id, plan.alternate_id, plan.created_by_id)
+        or is_signer
+        or bool({"bcp.view_all", "bcp.monitor"} & set(rbac.permission_codes(user)))
+    )
 
 
 def can_edit(plan: BcpPlan, user: User) -> bool:
@@ -220,6 +223,8 @@ def events(plan: BcpPlan) -> list[dict]:
 
 
 def view(plan: BcpPlan, user: User) -> dict:
+    from . import approval
+
     cfg = config.load(plan.config_version_id)
     latest = config.active_version()
     payload = cfg.payload
@@ -316,23 +321,14 @@ def view(plan: BcpPlan, user: User) -> dict:
         "steps": signers.steps(plan, payload),
         "missing": completeness.missing(plan, payload),
         "can_submit": can_edit(plan, user),
-        "signoffs": [
-            {
-                "code": row.step_code,
-                "title": row.title,
-                "signer_mode": row.signer_mode,
-                "user_id": row.user_id,
-                "name": row.name,
-                "position": row.position,
-                "required": row.required,
-                "status": row.status,
-                "pending_since": _iso(row.pending_since),
-                "decided_at": _iso(row.decided_at),
-            }
-            for row in plan.signoffs
-        ],
+        "can_decide": approval.can_decide(plan, user),
+        "can_board_act": approval.can_board_act(plan, user),
+        "in_revision": plan.in_revision,
+        "last_rejection": approval.last_rejection(plan),
+        "signoffs": approval.signoff_rows(plan),
         "pending_step": plan.pending_step,
         "submitted_at": _iso(plan.submitted_at),
+        "finalised_at": _iso(plan.finalised_at),
         "invalid_reason": plan.invalid_reason,
         "no_longer_required": no_longer_required(plan),
         "attachment": attachments.info(plan),

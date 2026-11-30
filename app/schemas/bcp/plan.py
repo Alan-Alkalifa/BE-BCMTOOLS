@@ -25,6 +25,20 @@ class SubmitIn(Schema):
     revision: int = Field(ge=1)
 
 
+class DecisionIn(Schema):
+    note: Long | None = None
+
+
+class RejectIn(Schema):
+    note: Long = Field(min_length=1)
+
+
+class ReassignIn(Schema):
+    user_id: int = Field(ge=1)
+    reason: Long = Field(min_length=1)
+    step_code: Code | None = None
+
+
 class MoveVersionIn(Schema):
     revision: int = Field(ge=1)
     # The version the preview showed; another one active since is a conflict.
