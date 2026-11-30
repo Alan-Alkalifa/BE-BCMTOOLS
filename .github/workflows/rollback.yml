@@ -21,6 +21,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Needs the self-hosted runners
         if: vars.BACKEND_RUNNERS != 'true'

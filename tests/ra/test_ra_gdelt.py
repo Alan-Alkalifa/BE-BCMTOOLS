@@ -27,6 +27,13 @@ BANDUNG = {"latitude": -6.9175, "longitude": 107.6191, "city": "Kota Bandung"}
 NATURAL = ("H01", "H02", "H03", "H04", "H05", "H08", "H09")
 
 
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch):
+    """GDELT's clock reads AT: the map keeps 7 days of news counted back from now(), so with the
+    real clock these tests began to fail a week after AT."""
+    monkeypatch.setattr(gdelt, "now", lambda: AT)
+
+
 @pytest.fixture
 def ra(signed_in):
     seed_ra_formula()

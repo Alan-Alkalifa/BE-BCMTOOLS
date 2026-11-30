@@ -234,9 +234,10 @@ def rule_users() -> dict[str, str]:
     when there is one, else the active version (which the next draft starts from)."""
     from .config import active_version
 
-    version = db.session.scalar(
-        db.select(BiancaConfigVersion).where(BiancaConfigVersion.slot == "draft")
-    ) or active_version()
+    version = (
+        db.session.scalar(db.select(BiancaConfigVersion).where(BiancaConfigVersion.slot == "draft"))
+        or active_version()
+    )
     if version is None:
         return {}
     payload = supplementary_payload(version.payload)
@@ -255,26 +256,30 @@ def save_suggested(data: SuggestedList, actor: User) -> dict:
                     f"{code}. Change that rule in a draft BIA configuration first."
                 }
             )
-    _replace(SUGGESTED, [
-        BiancaMtd(
-            kind=SUGGESTED,
-            sort_order=order,
-            value=row.value,
-            label=row.label,
-            description=row.description,
-            is_active=row.active,
-            updated_by_id=actor.id,
-        )
-        for order, row in enumerate(data.items)
-    ])
+    _replace(
+        SUGGESTED,
+        [
+            BiancaMtd(
+                kind=SUGGESTED,
+                sort_order=order,
+                value=row.value,
+                label=row.label,
+                description=row.description,
+                is_active=row.active,
+                updated_by_id=actor.id,
+            )
+            for order, row in enumerate(data.items)
+        ],
+    )
     return _saved("suggested", before, actor)
 
 
 def save_options(data: OptionList, actor: User) -> dict:
     before = current()
-    _replace(OPTION, [
-        _option_row(row.model_dump(), order, actor) for order, row in enumerate(data.items)
-    ])
+    _replace(
+        OPTION,
+        [_option_row(row.model_dump(), order, actor) for order, row in enumerate(data.items)],
+    )
     return _saved("options", before, actor)
 
 
@@ -288,9 +293,7 @@ def _replace(kind: str, rows: list[BiancaMtd]) -> None:
 def _saved(part: str, before: dict, actor: User) -> dict:
     after = current()
     draft = db.session.scalar(
-        db.select(BiancaConfigVersion)
-        .where(BiancaConfigVersion.slot == "draft")
-        .with_for_update()
+        db.select(BiancaConfigVersion).where(BiancaConfigVersion.slot == "draft").with_for_update()
     )
     if draft is not None:
         draft.payload = apply(draft.payload)

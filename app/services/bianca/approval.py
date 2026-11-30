@@ -342,7 +342,7 @@ def _notify_owner(bia, subject, lines, cfg, link: str | None = None) -> bool:
     owner = bia.created_by
     if owner and owner.email:
         recipients.append(owner.email)
-    if (assigned := organization.assigned_owner_email(bia)):
+    if assigned := organization.assigned_owner_email(bia):
         recipients.append(assigned)
     return _send(
         recipients,

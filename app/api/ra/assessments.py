@@ -134,15 +134,14 @@ def ra_export_assessments():
         monitoring.manage_columns(kind),
         serialised,
     )
-    audit.record(
-        "ra.monitoring_exported", current_user(), detail={"view": "manage", "rows": count}
-    )
+    audit.record("ra.monitoring_exported", current_user(), detail={"view": "manage", "rows": count})
     db.session.commit()
+    prefix = monitoring.MODULE_TITLES.get(kind, "RA").replace(" ", "-")
     return send_file(
         BytesIO(content),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         as_attachment=True,
-        download_name=f"{monitoring.MODULE_TITLES.get(kind, 'RA').replace(' ', '-')}-manage-{local_today():%Y%m%d}.xlsx",
+        download_name=f"{prefix}-manage-{local_today():%Y%m%d}.xlsx",
         max_age=0,
     )
 

@@ -1,19 +1,46 @@
-# Weekly dependency updates, one grouped pull request per ecosystem, into DEV-BCMTOOLS.
+# Weekly dependency updates into DEV-BCMTOOLS, one grouped pull request per ecosystem, each run
+# through CI like any change:
+#   pip            requirements*.in and the hashed lock files compiled from them
+#   github-actions the actions, pinned to commit SHAs (the comment shows the version)
+#   docker         the Dockerfile's base image
+#   docker-compose the MySQL, Redis and ngrok images in compose.yaml and deploy/compose.server.yaml
+# The tools in scripts/ci/install-tool.sh (gitleaks, trivy, hadolint, actionlint) are updated by
+# hand: version and checksum together.
 version: 2
 updates:
   - package-ecosystem: pip
     directory: /
     target-branch: DEV-BCMTOOLS
     schedule: {interval: weekly, day: monday, time: "08:00", timezone: Asia/Jakarta}
+    open-pull-requests-limit: 5
     groups:
       python: {patterns: ["*"]}
   - package-ecosystem: github-actions
-    directory: /
+    directories: [/, /.github/actions/*]
     target-branch: DEV-BCMTOOLS
     schedule: {interval: weekly, day: monday, time: "08:00", timezone: Asia/Jakarta}
+    open-pull-requests-limit: 5
     groups:
       actions: {patterns: ["*"]}
   - package-ecosystem: docker
     directory: /
     target-branch: DEV-BCMTOOLS
     schedule: {interval: weekly, day: monday, time: "08:00", timezone: Asia/Jakarta}
+    open-pull-requests-limit: 5
+    # Patch releases only: Python stays 3.12 (a new minor is a planned change, not a weekly PR).
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: docker-compose
+    directories: [/, /deploy]
+    target-branch: DEV-BCMTOOLS
+    schedule: {interval: weekly, day: monday, time: "08:00", timezone: Asia/Jakarta}
+    open-pull-requests-limit: 5
+    groups:
+      compose: {patterns: ["*"]}
+    # MySQL stays on the 8.4 LTS and Redis on 7.4: patch releases only.
+    ignore:
+      - dependency-name: mysql
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: redis
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

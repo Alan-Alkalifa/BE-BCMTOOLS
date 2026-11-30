@@ -815,9 +815,7 @@ def export(view: str, filters: Filters, location_id: int | None = None) -> tuple
         columns = _approval_columns(filters.kind)
     else:
         raise ValueError(f"Unknown export view: {view}")
-    return write_workbook(
-        filters.kind, EXPORT_TITLES[view], filters.describe(), columns, rows
-    )
+    return write_workbook(filters.kind, EXPORT_TITLES[view], filters.describe(), columns, rows)
 
 
 def write_workbook(
@@ -899,9 +897,9 @@ def signoff_columns(kind: str, board: bool = False) -> list[tuple[str, object, b
             ("Submitted date", lambda r: _wib_date(r.assessment.submitted_at), True),
             (
                 "Submitted by",
-                lambda r: r.assessment.submitted_by.display_name
-                if r.assessment.submitted_by
-                else None,
+                lambda r: (
+                    r.assessment.submitted_by.display_name if r.assessment.submitted_by else None
+                ),
                 False,
             ),
         ]

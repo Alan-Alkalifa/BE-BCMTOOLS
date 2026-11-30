@@ -109,9 +109,7 @@ def _validate(data: dict) -> dict:
         or not raw_days
         or any(not isinstance(d, int) or isinstance(d, bool) or d < 0 or d > 365 for d in raw_days)
     ):
-        errors["renewal_notice_days"] = (
-            "Whole numbers of days from 0 to 365, separated by commas."
-        )
+        errors["renewal_notice_days"] = "Whole numbers of days from 0 to 365, separated by commas."
     else:
         out["renewal_notice_days"] = sorted(set(raw_days), reverse=True)
 

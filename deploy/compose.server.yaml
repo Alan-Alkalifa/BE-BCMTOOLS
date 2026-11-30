@@ -19,6 +19,9 @@ x-backend: &backend
     RUN_MIGRATIONS: "false"
   restart: unless-stopped
   logging: *logging
+  # The app needs no Linux capabilities and never gains privileges (CIS Docker 5.3, 5.25).
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
   depends_on:
     redis:
       condition: service_healthy
@@ -30,7 +33,7 @@ services:
   # Only when the database runs on this server (`--profile db`, COMPOSE_PROFILES=db in .env).
   # With the bank's database server instead, leave the profile off and point DB_HOST at it.
   mysql:
-    image: mysql:8.4
+    image: mysql:8.4.13
     profiles: [db]
     environment:
       MYSQL_DATABASE: ${DB_NAME}
@@ -48,7 +51,7 @@ services:
     logging: *logging
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis-data:/data
@@ -78,15 +81,17 @@ services:
           memory: ${BACKEND_MEMORY:-1g}
 
   # BMKG earthquakes every 2 minutes (flask ra poll-bmkg: 3 requests; BMKG allows 60 a minute),
-  # and the SCCA and RA reminders, escalations and renewal notices every 15th run, 30 minutes
-  # (nothing is sent twice). Each run touches /tmp/scheduler-heartbeat; the healthcheck fails
+  # and the SCCA, RA and BIA reminders, escalations and renewal notices every 15th run, 30 minutes
+  # (nothing is sent twice), as in compose.yaml. Each run touches /tmp/scheduler-heartbeat; the healthcheck fails
   # after 2 hours without a run. The server must reach https://data.bmkg.go.id.
   scheduler:
     <<: *backend
+    # A shell loop is PID 1 here; init passes `docker stop` on so the container stops at once.
+    init: true
     command:
       - sh
       - -c
-      - i=0; while true; do flask ra poll-bmkg || true; if [ $$((i % 15)) -eq 0 ]; then flask scca run-reminders || true; flask ra run-reminders || true; fi; i=$$((i + 1)); touch /tmp/scheduler-heartbeat; sleep 120; done
+      - i=0; while true; do flask ra poll-bmkg || true; if [ $$((i % 15)) -eq 0 ]; then flask scca run-reminders || true; flask ra run-reminders || true; flask bianca run-reminders || true; fi; i=$$((i + 1)); touch /tmp/scheduler-heartbeat; sleep 120; done
     healthcheck:
       test: ["CMD-SHELL", "test -n \"$$(find /tmp/scheduler-heartbeat -mmin -120 2>/dev/null)\""]
       interval: 5m
@@ -113,6 +118,8 @@ services:
       - --log=stdout
     volumes:
       - ./ngrok-policy.yml:/etc/ngrok/policy.yml:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       backend:
         condition: service_healthy
@@ -122,7 +129,7 @@ services:
   # One-off: the database backup before every deploy (deploy.sh step 2). Works for the db profile
   # and for the bank's database server alike.
   backup:
-    image: mysql:8.4
+    image: mysql:8.4.13
     profiles: [tools]
     env_file:
       - path: .env
