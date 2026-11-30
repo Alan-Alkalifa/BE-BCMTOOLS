@@ -18,7 +18,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import PasswordHistory, PasswordResetToken, User
 from ..admin import audit, mail, rbac
-from . import passwords
+from . import passwords, ratelimit
 
 MAX_FAILED_LOGINS = 5
 LOCK_MINUTES = 15
@@ -58,6 +58,11 @@ class LoginError(Exception):
 
 
 INVALID = LoginError("invalid_credentials", "Invalid ID or password.")
+LOCKED = LoginError(
+    "locked",
+    f"Too many failed attempts. Try again in {LOCK_MINUTES} minutes or ask an administrator to "
+    "unlock your account.",
+)
 
 
 def _now() -> datetime:
@@ -104,6 +109,11 @@ def is_locked(user: User) -> bool:
 # --- sign-in -----------------------------------------------------------------------------
 
 
+# Verified against when the ID is unknown, so a wrong ID costs the same Argon2 time as a wrong
+# password and the response time doesn't tell whether an account exists.
+_DUMMY_HASH = passwords.hash_password(token_bytes.token_urlsafe(24))
+
+
 def _check_password(user: User, password: str) -> bool:
     if user.auth_provider == "ldap":
         # The LDAP API integration plugs in here; until then LDAP users cannot sign in.
@@ -115,21 +125,20 @@ def authenticate(username: str, password: str) -> User:
     """The signed-in user, or LoginError. Counts failures and locks after MAX_FAILED_LOGINS."""
     user = get_by_username(username) if username else None
     if user is None or not user.is_active:
-        audit.record(
-            "auth.login_failed",
-            username=normalize(username or ""),
-            detail={"reason": "unknown_or_inactive"},
-        )
+        # Same work and same answers as a real account: the Argon2 check, and "locked" after
+        # MAX_FAILED_LOGINS failures, so neither tells whether the ID exists.
+        passwords.verify(_DUMMY_HASH, password)
+        name = normalize(username or "")
+        audit.record("auth.login_failed", username=name, detail={"reason": "unknown_or_inactive"})
         db.session.commit()
+        if not ratelimit.hit(f"ghost-fail:{name}", MAX_FAILED_LOGINS, LOCK_MINUTES * 60):
+            raise LOCKED
         raise INVALID
     if is_locked(user):
+        passwords.verify(_DUMMY_HASH, password)
         audit.record("auth.login_locked", user)
         db.session.commit()
-        raise LoginError(
-            "locked",
-            f"Too many failed attempts. Try again in {LOCK_MINUTES} minutes or ask an "
-            "administrator to unlock your account.",
-        )
+        raise LOCKED
     if not _check_password(user, password):
         user.failed_login_count += 1
         detail = {"attempt": user.failed_login_count}
@@ -173,6 +182,16 @@ def set_password(user: User, password: str, *, temporary: bool = False) -> None:
     user.failed_login_count = 0
     user.locked_until = None
     db.session.add(PasswordHistory(user_id=user.id, password_hash=user.password_hash))
+    _expire_links(user)
+
+
+def _expire_links(user: User) -> None:
+    """Unused reset and invitation links stop working once a new password is set."""
+    db.session.execute(
+        db.update(PasswordResetToken)
+        .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
+        .values(used_at=_now())
+    )
 
 
 def change_password(user: User, current: str, new: str) -> None:
@@ -260,6 +279,49 @@ def reset_with_token(token: str, password: str) -> User:
 
 # --- admin -------------------------------------------------------------------------------
 
+# Holding it means managing every user and every role (the Administrator).
+ROLES_MANAGE = "admin.roles.manage"
+NOT_YOURS = "Only an Administrator can change this: the user holds permissions you don't."
+
+
+def _codes(roles) -> set[str]:
+    return {permission.code for role in roles for permission in role.permissions}
+
+
+def _actor_codes(actor: User | None) -> set[str] | None:
+    """What `actor` may hand out or manage; None = everything (CLI, or an Administrator)."""
+    if actor is None:
+        return None
+    codes = set(rbac.permission_codes(actor))
+    return None if ROLES_MANAGE in codes else codes
+
+
+def can_manage(actor: User | None, user: User) -> bool:
+    """`actor` may change `user`'s ID, password or status only when `user` holds no permission
+    the actor lacks: someone who manages users can't take over an Administrator's account."""
+    allowed = _actor_codes(actor)
+    return allowed is None or _codes(user.roles) <= allowed
+
+
+def _check_manage(actor: User | None, user: User, field: str) -> None:
+    if not can_manage(actor, user):
+        raise ValidationFailed({field: NOT_YOURS})
+
+
+def _check_grant(actor: User | None, before: set[int], role_ids: list[int]) -> None:
+    """Roles given or taken away must hold only permissions the actor has."""
+    allowed = _actor_codes(actor)
+    changed = before ^ set(role_ids)
+    if allowed is None or not changed:
+        return
+    from ...models import Role
+
+    roles = db.session.scalars(db.select(Role).where(Role.id.in_(changed))).all()
+    if _codes(roles) - allowed:
+        raise ValidationFailed(
+            {"role_ids": "You can only give or remove roles whose permissions you hold yourself."}
+        )
+
 
 def _check_unique(username: str, user: User | None = None) -> None:
     other = get_by_username(username)
@@ -288,6 +350,7 @@ def create(
     link_supervisor(user)
     if password:
         set_password(user, password, temporary=True)
+    _check_grant(actor, set(), role_ids)
     rbac.set_user_roles(user, role_ids, actor)
     audit.record(
         "admin.user_created", actor, target=user, detail={"email": email, "roles": role_ids}
@@ -299,9 +362,12 @@ def create(
 
 def update(user: User, data: dict, role_ids: list[int] | None, actor: User | None) -> User:
     changes = {}
+    if "is_active" in data and data["is_active"] != user.is_active:
+        _check_manage(actor, user, "is_active")
     if "email" in data and data["email"]:
         email = normalize(data["email"])
         if email != user.username:
+            _check_manage(actor, user, "email")
             _check_unique(email, user)
             changes["email"] = [user.username, email]
             user.username = user.email = email
@@ -318,6 +384,7 @@ def update(user: User, data: dict, role_ids: list[int] | None, actor: User | Non
     if role_ids is not None:
         before = sorted(role.id for role in user.roles)
         if before != sorted(set(role_ids)):
+            _check_grant(actor, set(before), role_ids)
             _keep_an_administrator(user, role_ids)
             rbac.set_user_roles(user, role_ids, actor)
             changes["roles"] = [before, sorted(set(role_ids))]
@@ -385,6 +452,7 @@ def unlock(user: User, actor: User | None) -> None:
 
 def admin_reset(user: User, actor: User | None, password: str | None) -> bool:
     """Set a temporary password, or (without one) email a reset link. True if an email went."""
+    _check_manage(actor, user, "password")
     if password:
         set_password(user, password, temporary=True)
         audit.record("admin.password_set", actor, target=user)

@@ -4,21 +4,27 @@
 # repos; running it again updates the same rules. Secrets are never in this file: `gh secret set`
 # asks for each value and you paste it (or press Enter to skip one you set before).
 #
-#   OWNER=Alan-Alkalifa PROD_APPROVERS=Alan-Alkalifa \
-#   DEV_DOMAIN=bcm-tools-dev.vercel.app PROD_URL=https://bcm-tools.vercel.app \
-#   scripts/github/apply-settings.sh
+#   OWNER=Alan-Alkalifa PROD_APPROVERS=Alan-Alkalifa bash scripts/github/apply-settings.sh
 #
-# Branch rules and required reviews in PRIVATE repos need GitHub Pro, Team or Enterprise; on the
-# free plan the ruleset calls fail with HTTP 403 and the script says so (variables still apply).
+# Optional:
+#   DEV_DOMAIN=<the DEV frontend's Vercel domain> PROD_URL=https://<the PROD frontend URL>
+#       sets the frontend's DEV_DOMAIN, DEV_URL and PROD_URL variables; left out, the values
+#       already in FE-BCMTOOLS are kept (never guess them: DEV_DOMAIN is the alias Deploy DEV
+#       points at).
+#   SKIP_SECRETS=1   don't ask for the Vercel secrets (keeps the ones already set).
+#
+# Both repos are public, so rulesets work on the free plan. A PRIVATE repo needs GitHub Pro,
+# Team or Enterprise for them; there the ruleset calls fail with HTTP 403 and the script says so
+# (variables still apply).
 set -euo pipefail
 
 OWNER="${OWNER:-Alan-Alkalifa}"
 FE="${FE_REPO:-FE-BCMTOOLS}"
 BE="${BE_REPO:-BE-BCMTOOLS}"
 PROD_APPROVERS="${PROD_APPROVERS:?PROD_APPROVERS: comma-separated GitHub logins who may release to PROD}"
-DEV_DOMAIN="${DEV_DOMAIN:?DEV_DOMAIN: the fixed DEV frontend domain, e.g. bcm-tools-dev.vercel.app}"
-PROD_URL="${PROD_URL:?PROD_URL: the PROD frontend URL, e.g. https://bcm-tools.vercel.app}"
-DEV_URL="${DEV_URL:-https://${DEV_DOMAIN}}"
+DEV_DOMAIN="${DEV_DOMAIN:-}"
+PROD_URL="${PROD_URL:-}"
+DEV_URL="${DEV_URL:-${DEV_DOMAIN:+https://${DEV_DOMAIN}}}"
 # Approvals a pull request needs. With two developers, 1 is the most GitHub allows
 # (nobody approves their own pull request); raise PROD_APPROVALS to 2 when a third reviewer joins.
 DEV_APPROVALS="${DEV_APPROVALS:-1}"
@@ -82,6 +88,18 @@ lock_main() {
   echo "  main: read-only"
 }
 
+# Rulesets this script does not manage (an old one can require checks that no longer exist).
+other_rulesets() {
+  local repo="$1" others
+  others=$(gh api "repos/${OWNER}/${repo}/rulesets" --jq \
+    '.[] | select(.name != "DEV-BCMTOOLS" and .name != "PROD-BCMTOOLS" and .name != "main is retired") | "\(.id) \(.name) [\(.enforcement)]"' \
+    2>/dev/null || true)
+  if [ -n "${others}" ]; then
+    echo "  !! Other rulesets in ${repo} (check them in Settings > Rules > Rulesets; delete what is obsolete):"
+    printf '     %s\n' "${others}"
+  fi
+}
+
 repo_settings() {
   local repo="$1" checks="$2"
   say "${OWNER}/${repo}"
@@ -94,10 +112,10 @@ repo_settings() {
     ruleset "${repo}" "PROD-BCMTOOLS" PROD-BCMTOOLS "${PROD_APPROVALS}" \
       "$(printf '%s' "${checks}" | sed 's/]$/,"deploy-dev"]/')" true '["merge"]' &&
     lock_main "${repo}"; then
-    :
+    other_rulesets "${repo}"
   else
-    echo "  !! Branch rules were refused. A private repo on the free plan has no rulesets:"
-    echo "     upgrade to GitHub Pro (docs/ci-cd.md, GitHub plan) and run this again."
+    echo "  !! Branch rules were refused: the account needs admin on ${repo}, and a PRIVATE repo"
+    echo "     needs GitHub Pro (docs/ci-cd.md, GitHub plan). Fix that and run this again."
   fi
 }
 
@@ -115,17 +133,25 @@ secret() { # repo name hint
 }
 
 repo_settings "${FE}" "${FE_CHECKS}"
-gh variable set DEV_URL --repo "${OWNER}/${FE}" --body "${DEV_URL}"
-gh variable set DEV_DOMAIN --repo "${OWNER}/${FE}" --body "${DEV_DOMAIN}"
-gh variable set PROD_URL --repo "${OWNER}/${FE}" --body "${PROD_URL}"
-echo "  variables DEV_URL, DEV_DOMAIN, PROD_URL"
+if [ -n "${DEV_DOMAIN}" ] && [ -n "${PROD_URL}" ]; then
+  gh variable set DEV_URL --repo "${OWNER}/${FE}" --body "${DEV_URL}"
+  gh variable set DEV_DOMAIN --repo "${OWNER}/${FE}" --body "${DEV_DOMAIN}"
+  gh variable set PROD_URL --repo "${OWNER}/${FE}" --body "${PROD_URL}"
+  echo "  variables DEV_URL, DEV_DOMAIN, PROD_URL"
+else
+  echo "  variables DEV_URL, DEV_DOMAIN, PROD_URL: kept (give DEV_DOMAIN and PROD_URL to change them)"
+fi
 repo_settings "${BE}" "${BE_CHECKS}"
 
-say "Secrets (typed here, stored encrypted by GitHub, never printed)"
-secret "${FE}" VERCEL_TOKEN "vercel.com > Account Settings > Tokens, scoped to the project's team"
-secret "${FE}" VERCEL_ORG_ID "orgId in .vercel/project.json after 'vercel link'"
-secret "${FE}" VERCEL_PROJECT_ID "projectId in .vercel/project.json"
-secret "${FE}" VERCEL_AUTOMATION_BYPASS_SECRET "Vercel project > Settings > Deployment Protection > Protection Bypass for Automation"
+if [ "${SKIP_SECRETS:-}" = 1 ]; then
+  say "Secrets: skipped (SKIP_SECRETS=1), the ones already set are kept"
+else
+  say "Secrets (typed here, stored encrypted by GitHub, never printed)"
+  secret "${FE}" VERCEL_TOKEN "vercel.com > Account Settings > Tokens, scoped to the project's team"
+  secret "${FE}" VERCEL_ORG_ID "orgId in .vercel/project.json after 'vercel link'"
+  secret "${FE}" VERCEL_PROJECT_ID "projectId in .vercel/project.json"
+  secret "${FE}" VERCEL_AUTOMATION_BYPASS_SECRET "Vercel project > Settings > Deployment Protection > Protection Bypass for Automation"
+fi
 
 say "Left for you in the GitHub web UI"
 echo "  - Delete the old Azure variables (AZURE_*, ACR_NAME, *_APP_NAME, APP_URL, BACKEND_URL, DEPLOY_RUNNER) in both repos."
