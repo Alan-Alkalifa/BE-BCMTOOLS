@@ -118,14 +118,17 @@ def auth_forgot():
         # or not the ID has an account (sending over SMTP takes long).
         app = current_app._get_current_object()
         username = data.username
-        response.call_on_close(lambda: _send_reset(app, username))
+        # The request is closed when the callback runs, so the audit row's IP and user agent
+        # are captured now.
+        client = (request.remote_addr, (request.user_agent.string or "")[:255] or None)
+        response.call_on_close(lambda: _send_reset(app, username, client))
     return response, 202
 
 
-def _send_reset(app, username: str) -> None:
+def _send_reset(app, username: str, client: tuple[str | None, str | None]) -> None:
     with app.app_context():
         try:
-            users.request_reset(username)
+            users.request_reset(username, client=client)
         except Exception:  # noqa: BLE001 - the answer is already sent; log, don't raise
             app.logger.exception("Couldn't send the password reset email")
             db.session.rollback()

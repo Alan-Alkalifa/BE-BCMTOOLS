@@ -14,6 +14,7 @@ from .admin import (  # noqa: E402, F401
     scca_migration,  # noqa: E402, F401
     users,
 )
+from .auth import csp as auth_csp  # noqa: E402, F401
 from .auth import health  # noqa: E402, F401
 from .auth import users as auth_users  # noqa: E402, F401
 from .bcp import config as bcp_config  # noqa: E402, F401

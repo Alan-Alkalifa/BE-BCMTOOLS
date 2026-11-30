@@ -11,6 +11,7 @@ import hashlib
 import secrets as token_bytes
 import string
 from datetime import UTC, datetime, timedelta
+from typing import NoReturn
 
 from flask import current_app
 
@@ -56,13 +57,19 @@ class LoginError(Exception):
         self.code = code
         self.message = message
 
+    # A new instance per failure: a shared, re-raised instance keeps growing its __traceback__,
+    # whose frames hold the plaintext password, and is mutated by concurrent requests.
+    @classmethod
+    def invalid(cls) -> LoginError:
+        return cls("invalid_credentials", "Invalid ID or password.")
 
-INVALID = LoginError("invalid_credentials", "Invalid ID or password.")
-LOCKED = LoginError(
-    "locked",
-    f"Too many failed attempts. Try again in {LOCK_MINUTES} minutes or ask an administrator to "
-    "unlock your account.",
-)
+    @classmethod
+    def locked(cls) -> LoginError:
+        return cls(
+            "locked",
+            f"Too many failed attempts. Try again in {LOCK_MINUTES} minutes or ask an "
+            "administrator to unlock your account.",
+        )
 
 
 def _now() -> datetime:
@@ -114,11 +121,38 @@ def is_locked(user: User) -> bool:
 _DUMMY_HASH = passwords.hash_password(token_bytes.token_urlsafe(24))
 
 
+# An unknown ID's failures are counted like a real account's failed_login_count (kept, not a
+# short window), and MAX_FAILED_LOGINS of them lock it for LOCK_MINUTES, so the answers over
+# time are the same as for a real account.
+GHOST_COUNT_SECONDS = 30 * 24 * 3600
+
+
 def _check_password(user: User, password: str) -> bool:
     if user.auth_provider == "ldap":
-        # The LDAP API integration plugs in here; until then LDAP users cannot sign in.
+        # The LDAP API integration plugs in here; until then LDAP users cannot sign in. The
+        # dummy check keeps the timing the same as a local account's.
+        passwords.verify(_DUMMY_HASH, password)
         return False
     return passwords.verify(user.password_hash, password)
+
+
+def masked_id(text: str) -> str:
+    """What the audit log keeps of an ID that is no account: people sometimes type their
+    password in the ID field, so only the shape of an email address is kept."""
+    local, at, domain = text.partition("@")
+    if at and local and "." in domain and " " not in text:
+        return f"{local[0]}***@{domain}"[:255]
+    return "[not an account]"
+
+
+def _ghost_failure(name: str) -> NoReturn:
+    """Count a failed sign-in for an unknown or inactive ID; raise as a real account would."""
+    if ratelimit.is_set(f"ghost-lock:{name}"):
+        raise LoginError.locked()
+    if ratelimit.incr(f"ghost-fail:{name}", GHOST_COUNT_SECONDS) >= MAX_FAILED_LOGINS:
+        ratelimit.clear(f"ghost-fail:{name}")
+        ratelimit.flag(f"ghost-lock:{name}", LOCK_MINUTES * 60)
+    raise LoginError.invalid()
 
 
 def authenticate(username: str, password: str) -> User:
@@ -129,16 +163,19 @@ def authenticate(username: str, password: str) -> User:
         # MAX_FAILED_LOGINS failures, so neither tells whether the ID exists.
         passwords.verify(_DUMMY_HASH, password)
         name = normalize(username or "")
-        audit.record("auth.login_failed", username=name, detail={"reason": "unknown_or_inactive"})
+        audit.record(
+            "auth.login_failed",
+            user,
+            username=None if user else masked_id(name),
+            detail={"reason": "inactive" if user else "unknown"},
+        )
         db.session.commit()
-        if not ratelimit.hit(f"ghost-fail:{name}", MAX_FAILED_LOGINS, LOCK_MINUTES * 60):
-            raise LOCKED
-        raise INVALID
+        _ghost_failure(name)
     if is_locked(user):
         passwords.verify(_DUMMY_HASH, password)
         audit.record("auth.login_locked", user)
         db.session.commit()
-        raise LOCKED
+        raise LoginError.locked()
     if not _check_password(user, password):
         user.failed_login_count += 1
         detail = {"attempt": user.failed_login_count}
@@ -149,7 +186,7 @@ def authenticate(username: str, password: str) -> User:
         else:
             audit.record("auth.login_failed", user, detail=detail)
         db.session.commit()
-        raise INVALID
+        raise LoginError.invalid()
     user.failed_login_count = 0
     user.locked_until = None
     user.last_login_at = _now()
@@ -234,7 +271,9 @@ def send_password_link(user: User, *, invite: bool = False) -> bool:
     minutes = INVITE_HOURS * 60 if invite else RESET_MINUTES
     token = _issue_token(user, minutes)
     db.session.commit()
-    link = f"{current_app.config['PUBLIC_BASE_URL']}/reset-password?token={token}"
+    # The token goes in the fragment (#), which browsers never send to a server: it stays out
+    # of Vercel's and nginx's request logs. The page also still reads ?token= (older links).
+    link = f"{current_app.config['PUBLIC_BASE_URL']}/reset-password#token={token}"
     if invite:
         title, intro, label = (
             "Your BCM Tools account",
@@ -253,10 +292,18 @@ def send_password_link(user: User, *, invite: bool = False) -> bool:
     return mail.send([user.email or user.username], title, body, related=user)
 
 
-def request_reset(username: str) -> None:
-    """Send a reset link when the ID belongs to an active local user. Same outcome otherwise."""
+def request_reset(username: str, *, client: tuple[str | None, str | None] | None = None) -> None:
+    """Send a reset link when the ID belongs to an active local user. Same outcome otherwise.
+
+    `client` is the requester's (ip, user agent) when this runs after the request has closed.
+    """
     user = get_by_username(username) if username else None
-    audit.record("auth.reset_requested", user, username=normalize(username or ""))
+    audit.record(
+        "auth.reset_requested",
+        user,
+        username=None if user else masked_id(normalize(username)),
+        client=client,
+    )
     db.session.commit()
     if user is not None and user.is_active and user.auth_provider == "local":
         send_password_link(user)

@@ -109,6 +109,12 @@ def _load_user():
     return None
 
 
+def check_signed_in():
+    """None when a user is signed in (and `g.user` is set), else the 401/403 response. For
+    blueprints that guard every route with before_request."""
+    return _load_user()
+
+
 def login_required(view):
     @wraps(view)
     def wrapper(*args, **kwargs):

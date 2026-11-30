@@ -482,7 +482,11 @@ sequenceDiagram
 
 **Sessions.** Each session holds a stamp of the user's ID and password hash: a new password (own change, reset link or admin) or a new ID signs out the user's other sessions, and voids their unused reset and invitation links. The session that changed its own password gets a new ID and CSRF token. Sessions end after 1 hour idle and `SESSION_MAX_HOURS` after sign-in.
 
-**Account enumeration.** An unknown ID costs the same Argon2 check as a wrong password and is reported `locked` after 5 failures like a real account; `/api/auth/forgot` sends its email after answering, and allows 3 per ID per hour. Sent reset emails are stored with `token=[redacted]`.
+**Account enumeration.** An unknown ID (and an LDAP account, until the LDAP API exists) costs the same Argon2 check as a wrong password. Unknown IDs count failures and lock for 15 minutes after 5, exactly like a real account. `/api/auth/forgot` sends its email after answering, and allows 3 per ID per hour. The audit log keeps only the shape of an unknown ID (`a***@example.co.id`, else `[not an account]`), never the text typed. Rate-limit counts and their expiry are set in one Redis round trip.
+
+**Reset links** are `/reset-password#token=…`: the fragment never reaches a server, so the token stays out of Vercel's and nginx's request logs (the page still reads `?token=` from older links). Sent reset emails are stored with `token=[redacted]`.
+
+**API docs and CSP reports.** On a deployed server (`APP_ENV` dev or test, where `API_DOCS_ENABLED` defaults to on) `/api/docs` needs a signed-in session. `POST /api/csp-report` receives the frontend's report-only CSP violations and logs them as `bcm.csp` (16 KB, 30 per minute per IP).
 
 **Managing users.** Without `admin.roles.manage`, `admin.users.manage` only gives or removes roles whose permissions the actor holds, and can't change the ID, password or status of a user holding permissions the actor lacks (the HR import skips such email changes).
 

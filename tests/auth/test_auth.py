@@ -164,7 +164,7 @@ def test_forgot_and_reset_password(app, client, outbox):
     assert response.status_code == 202 and response.json == unknown.json
     assert len(outbox) == 1 and outbox[0]["To"] == ALAN["email"]
     html = outbox[0].get_body(("html",)).get_content()
-    token = re.search(r"reset-password\?token=([\w-]+)", html).group(1)
+    token = re.search(r"reset-password#token=([\w-]+)", html).group(1)
 
     bad = client.post("/api/auth/reset", json={"token": "nope", "password": "Another-pass-55"})
     assert bad.status_code == 422
