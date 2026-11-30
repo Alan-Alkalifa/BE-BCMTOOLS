@@ -15,8 +15,10 @@ REPO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 DEPLOY="${REPO_DIR}/scripts/server/deploy.sh"
 
 fail() { echo "::error::$*"; exit 1; }
+# deploy.sh passes TAG to compose inline (compose.server.yaml requires it), so do the same here
+# with whatever tag deploy.sh says is running.
 dc() {
-  docker compose --project-name bcm --project-directory "${BCM_DIR}" \
+  TAG="$(running_tag)" docker compose --project-name bcm --project-directory "${BCM_DIR}" \
     --env-file "${BCM_DIR}/.env" -f "${BCM_DIR}/compose.server.yaml" "$@"
 }
 running_tag() { cat "${BCM_DIR}/current.tag"; }
@@ -67,7 +69,9 @@ if dc exec -T backend sh -c 'touch /app/wsgi.py' 2>/dev/null; then
 fi
 bounding="$(dc exec -T backend sh -c "sed -n 's/^CapBnd:[[:space:]]*//p' /proc/1/status")"
 [ "${bounding}" = 0000000000000000 ] || fail "The backend keeps Linux capabilities (CapBnd ${bounding})"
-[ "$(docker inspect -f '{{.State.Running}}' "$(dc ps -q scheduler)")" = true ] ||
+scheduler="$(dc ps -q scheduler)"
+[ -n "${scheduler}" ] || fail "No scheduler container was found"
+[ "$(docker inspect -f '{{.State.Running}}' "${scheduler}")" = true ] ||
   fail "The scheduler is not running"
 echo "uid 10001, code read-only, no capabilities, scheduler running"
 echo "::endgroup::"
