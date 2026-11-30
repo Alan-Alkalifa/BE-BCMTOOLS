@@ -1,34 +1,81 @@
-"""A fixed-window counter: at most `limit` hits per `window` seconds per key.
+"""Counters and flags with an expiry, for rate limits and the sign-in lock of unknown IDs.
 
-Uses Redis when sessions are in Redis (shared by every app instance), else memory.
+A fixed-window counter: at most `limit` hits per `window` seconds per key. Uses Redis when
+sessions are in Redis (shared by every app instance), else memory (tests, local).
+
+The count and its expiry are set in one round trip (INCR, then EXPIRE NX on every hit), so a
+worker that dies in between can't leave a key that never expires and blocks an ID for good.
 """
 
 import time
 
 from flask import current_app, request
 
-_memory: dict[str, tuple[int, float]] = {}
+PREFIX = "bcm:rate:"
+_memory: dict[str, tuple[int, float]] = {}  # key -> (value, expires at, monotonic)
+
+
+def _redis():
+    if current_app.config.get("SESSION_TYPE") == "redis":
+        return current_app.config.get("SESSION_REDIS")
+    return None
+
+
+def _memory_get(full: str) -> int:
+    value, expires = _memory.get(full, (0, 0.0))
+    if expires <= time.monotonic():
+        _memory.pop(full, None)
+        return 0
+    return value
+
+
+def incr(key: str, window: int) -> int:
+    """Add one to `key` and return the new count. The count starts over `window` seconds after
+    its first hit."""
+    full = PREFIX + key
+    client = _redis()
+    if client is not None:
+        pipe = client.pipeline()
+        pipe.incr(full)
+        pipe.expire(full, window, nx=True)
+        count, _ = pipe.execute()
+        return int(count)
+    count = _memory_get(full)
+    expires = _memory[full][1] if count else time.monotonic() + window
+    _memory[full] = (count + 1, expires)
+    return count + 1
 
 
 def hit(key: str, limit: int, window: int = 60) -> bool:
     """Count one hit. False when the key is over its limit."""
-    full = f"bcm:rate:{key}"
-    client = (
-        current_app.config.get("SESSION_REDIS")
-        if current_app.config.get("SESSION_TYPE") == "redis"
-        else None
-    )
+    return incr(key, window) <= limit
+
+
+def flag(key: str, seconds: int) -> None:
+    """Set `key` for `seconds`."""
+    full = PREFIX + key
+    client = _redis()
     if client is not None:
-        count = client.incr(full)
-        if count == 1:
-            client.expire(full, window)
-        return count <= limit
-    now = time.monotonic()
-    count, start = _memory.get(full, (0, now))
-    if now - start >= window:
-        count, start = 0, now
-    _memory[full] = (count + 1, start)
-    return count + 1 <= limit
+        client.set(full, 1, ex=seconds)
+    else:
+        _memory[full] = (1, time.monotonic() + seconds)
+
+
+def is_set(key: str) -> bool:
+    full = PREFIX + key
+    client = _redis()
+    if client is not None:
+        return bool(client.exists(full))
+    return _memory_get(full) > 0
+
+
+def clear(key: str) -> None:
+    full = PREFIX + key
+    client = _redis()
+    if client is not None:
+        client.delete(full)
+    else:
+        _memory.pop(full, None)
 
 
 def reset() -> None:

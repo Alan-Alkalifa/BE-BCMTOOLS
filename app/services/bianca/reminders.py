@@ -170,7 +170,7 @@ def _send_signer_reminder(
         base = current_app.config.get("PUBLIC_BASE_URL", "http://localhost:3000").rstrip("/")
         action_url = f"{base}/bianca/approval/{bia.id}"
         action_label = "Review full BIA in BCM Tools"
-    elif (coord_email := _coordinator_email(bia)):
+    elif coord_email := _coordinator_email(bia):
         recipients.append(coord_email)
     prompt = (
         "Choose an action below, or review the full BIA in BCM Tools."

@@ -2,6 +2,7 @@
 
 from datetime import date
 from io import BytesIO
+from typing import cast
 
 from flask import abort, jsonify, request, send_file
 from werkzeug.exceptions import Forbidden, NotFound
@@ -9,13 +10,20 @@ from werkzeug.exceptions import Forbidden, NotFound
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BcpAttachment, BcpPlan, BcpSignoff
+from ...models import BcpAttachment, BcpPlan, BcpSignoff, User
 from ...schemas.bcp.plan import DecisionIn, ReassignIn, RejectIn
 from ...services.admin import audit
 from ...services.bcp import approval, attachments, plans
 from ...services.scca.workdays import local_today
 from .. import api_bp
 from ..admin.common import _body
+
+
+def _actor() -> User:
+    user = current_user()
+    assert user is not None  # require_permission has signed the user in
+    return user
+
 
 APPROVAL_BASE = "/bcp/approvals"
 PLAN_BASE = "/bcp/plans"
@@ -28,7 +36,7 @@ def _plan(plan_id: int, *, lock: bool = False) -> BcpPlan:
     plan = db.session.scalar(query)
     if plan is None:
         raise NotFound()
-    if not plans.can_view(plan, current_user()):
+    if not plans.can_view(plan, _actor()):
         raise Forbidden("Only the Group's BCM coordinator, signers, or BCM can open this BCP.")
     return plan
 
@@ -147,7 +155,7 @@ def bcp_approvals_export(view: str):
     """Export BCP approval inbox, history, or BCM board as an Excel workbook."""
     if view not in ("inbox", "history", "board"):
         abort(404)
-    actor = current_user()
+    actor = _actor()
     sort, direction = _sort()
     if view == "board":
         if "bcp.approval.manage" not in current_permissions():
@@ -167,19 +175,26 @@ def bcp_approvals_export(view: str):
         action = (request.args.get("action") or "").strip() or None
         q = (request.args.get("q") or "").strip() or None
         date_from, date_to = _date("from"), _date("to")
-        rows = approval.history(
-            actor, action=action, q=q, date_from=date_from, date_to=date_to, paginate=False
+        # Unpaginated, history() and inbox() return the plain list of rows.
+        rows = cast(
+            list[dict],
+            approval.history(
+                actor, action=action, q=q, date_from=date_from, date_to=date_to, paginate=False
+            ),
         )
-        filter_text = ", ".join(
-            p
-            for p in (
-                f"action: {action}" if action else None,
-                f"q: {q}" if q else None,
-                f"from: {date_from}" if date_from else None,
-                f"to: {date_to}" if date_to else None,
+        filter_text = (
+            ", ".join(
+                p
+                for p in (
+                    f"action: {action}" if action else None,
+                    f"q: {q}" if q else None,
+                    f"from: {date_from}" if date_from else None,
+                    f"to: {date_to}" if date_to else None,
+                )
+                if p
             )
-            if p
-        ) or "none"
+            or "none"
+        )
         content = approval.export_xlsx(
             "BCP My approval history",
             filter_text,
@@ -188,7 +203,9 @@ def bcp_approvals_export(view: str):
             rows,
         )
     else:
-        rows = approval.inbox(actor, sort=sort, direction=direction, paginate=False)
+        rows = cast(
+            list[dict], approval.inbox(actor, sort=sort, direction=direction, paginate=False)
+        )
         content = approval.export_xlsx(
             "BCP My approval inbox",
             "Waiting for my sign-off",

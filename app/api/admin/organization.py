@@ -31,7 +31,7 @@ class UnitPath(Schema):
 
 class UnitIn(UnitPath):
     code: Medium | None = None
-    description: text(2000) | None = None
+    description: text(2000) | None = None  # type: ignore[valid-type]  # pydantic constrained type
     owner_id: int | None = Field(default=None, gt=0)
     is_active: bool = True
 
@@ -231,7 +231,7 @@ class ChangeIn(Schema):
     current: PathIn | None = None
     effective_date: date | None = None
     reference: Name | None = None
-    note: text(2000) | None = None
+    note: text(2000) | None = None  # type: ignore[valid-type]  # pydantic constrained type
 
 
 def _path_arg(model):

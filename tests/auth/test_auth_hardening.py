@@ -1,6 +1,7 @@
 """Auth hardening (security review 30 Nov 2026, AUTH-02 to AUTH-09)."""
 
 import io
+import json
 import re
 import time
 
@@ -27,7 +28,7 @@ def forgot(client, username):
 
 def reset_token(message) -> str:
     html = message.get_body(("html",)).get_content()
-    return re.search(r"reset-password\?token=([\w-]+)", html).group(1)
+    return re.search(r"reset-password#token=([\w-]+)", html).group(1)
 
 
 # --- AUTH-02: a new password or ID ends the user's other sessions ---------------------------
@@ -156,7 +157,7 @@ def test_a_sent_reset_email_is_stored_without_its_token(app, client, outbox):
     token = reset_token(outbox[0])
     row = db.session.scalars(db.select(EmailOutbox)).one()
     assert row.status == "sent" and token not in row.html_body
-    assert "reset-password?token=[redacted]" in row.html_body
+    assert "reset-password#token=[redacted]" in row.html_body
 
 
 # --- AUTH-04: managing users doesn't reach Administrator --------------------------------------
@@ -249,3 +250,169 @@ def test_hr_import_by_a_user_manager_keeps_an_administrators_email(app, helpdesk
     row = response.json["rows"][0]
     assert "email" not in row["changes"] and row["remark"].startswith("Email not changed")
     assert users.get_by_username(ADMIN["email"]) is not None
+
+
+# --- Round 2 (R2-01 to R2-06, I1, I3) ----------------------------------------------------------
+
+
+def test_unknown_ids_answer_like_real_accounts_over_time(app, client, monkeypatch):
+    """R2-01: failures count until a lock (not a short window), then lock for 15 minutes."""
+    from app.services.auth import ratelimit
+
+    make_user(ALAN, password=PASSWORD)
+    clock = [1000.0]
+    monkeypatch.setattr(ratelimit.time, "monotonic", lambda: clock[0])
+    answers = {}
+    for username in (ALAN["email"], "nobody@example.co.id"):
+        for _ in range(4):
+            login(client, username, "wrong-password-1")
+        clock[0] += 16 * 60  # 16 minutes later
+        answers[username] = [
+            login(client, username, "wrong-password-1").json["error"] for _ in range(2)
+        ]
+    assert answers[ALAN["email"]] == ["invalid_credentials", "locked"]
+    assert answers["nobody@example.co.id"] == ["invalid_credentials", "locked"]
+    clock[0] += 16 * 60  # the lock is over
+    assert login(client, "nobody@example.co.id", "x").json["error"] == "invalid_credentials"
+
+
+def test_the_audit_log_keeps_only_the_shape_of_unknown_ids(app, client):
+    """R2-03: a password typed in the ID field never reaches the audit log."""
+    login(client, "My-secret-password-1", "x")
+    login(client, "ghost@example.co.id", "x")
+    forgot(client, "Another-secret-2")
+    names = [row.username for row in db.session.scalars(db.select(AuditEvent))]
+    assert names == ["[not an account]", "g***@example.co.id", "[not an account]"]
+    assert users.masked_id("a b@c.d") == "[not an account]"
+
+
+def test_ldap_accounts_cost_the_same_password_check(app, client, monkeypatch):
+    """R2-04."""
+    alan = make_user(ALAN, password=PASSWORD)
+    alan.auth_provider = "ldap"
+    db.session.commit()
+    calls = []
+    real = passwords.verify
+    monkeypatch.setattr(passwords, "verify", lambda h, p: calls.append(1) or real(h, p))
+    assert login(client).status_code == 401
+    assert len(calls) == 1
+
+
+def test_a_rate_count_and_its_expiry_go_in_one_round_trip(app):
+    """R2-05: INCR and EXPIRE NX in one pipeline, on every hit."""
+    from app.services.auth import ratelimit
+
+    calls = []
+
+    class Pipe:
+        def incr(self, key):
+            calls.append(("incr", key))
+
+        def expire(self, key, seconds, nx=False):
+            calls.append(("expire", key, seconds, nx))
+
+        def execute(self):
+            return [len([c for c in calls if c[0] == "incr"]), True]
+
+    class Client:
+        def pipeline(self):
+            return Pipe()
+
+    app.config.update(SESSION_TYPE="redis", SESSION_REDIS=Client())
+    assert ratelimit.hit("k", 2, 60) and ratelimit.hit("k", 2, 60)
+    assert not ratelimit.hit("k", 2, 60)
+    assert calls.count(("expire", "bcm:rate:k", 60, True)) == 3
+
+
+def test_reset_links_carry_the_token_in_the_fragment(app, client, outbox):
+    """R2-06: the fragment never reaches a server's request log."""
+    make_user(ALAN, password=PASSWORD)
+    forgot(client, ALAN["email"])
+    html = outbox[0].get_body(("html",)).get_content()
+    assert "/reset-password#token=" in html and "?token=" not in html
+
+
+def test_api_docs_need_a_sign_in_on_a_deployed_server(monkeypatch):
+    """I1."""
+    from cachelib import SimpleCache
+
+    from app.services.admin import rbac
+
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setenv("SETTINGS_ENCRYPTION_KEY", "x" * 32)
+    deployed = create_app(
+        {"TESTING": True, "SESSION_TYPE": "cachelib", "SESSION_CACHELIB": SimpleCache()}
+    )
+    with deployed.app_context():
+        db.create_all()
+        rbac.sync()
+        client = deployed.test_client()
+        assert client.get("/api/docs/").status_code == 401
+        assert client.get("/api/docs/openapi.yaml").status_code == 401
+        sign_in(client, ALAN)
+        assert client.get("/api/docs/").status_code == 200
+        db.session.remove()
+        db.drop_all()
+
+
+def test_csp_reports_are_logged_with_tokens_redacted(app, client, caplog):
+    """I3: both report formats; oversized bodies are dropped."""
+    legacy = {
+        "csp-report": {
+            "document-uri": "https://bcm.example/reset-password#token=SECRET1",
+            "effective-directive": "script-src-elem",
+            "blocked-uri": "https://evil.example/x.js",
+        }
+    }
+    modern = [
+        {
+            "type": "csp-violation",
+            "body": {"documentURL": "https://bcm.example/?token=SECRET2", "blockedURL": "inline"},
+        }
+    ]
+    with caplog.at_level("WARNING", logger="bcm.csp"):
+        first = client.post(
+            "/api/csp-report", data=json.dumps(legacy), content_type="application/csp-report"
+        )
+        second = client.post(
+            "/api/csp-report", data=json.dumps(modern), content_type="application/reports+json"
+        )
+        big = client.post(
+            "/api/csp-report", data="x" * 20_000, content_type="application/csp-report"
+        )
+    assert first.status_code == second.status_code == big.status_code == 204
+    text = caplog.text
+    assert text.count("CSP violation") == 2
+    assert "evil.example" in text and "SECRET" not in text
+
+
+# --- review 30 Nov 2026: reset audit rows keep the client; login errors are not shared --------
+
+
+def test_a_reset_request_is_audited_with_the_client_ip_and_user_agent(app, client, outbox):
+    make_user(ALAN, password=PASSWORD)
+    response = client.post(
+        "/api/auth/forgot",
+        json={"username": ALAN["email"]},
+        headers={"User-Agent": "reset-test/1.0"},
+        environ_base={"REMOTE_ADDR": "203.0.113.7"},
+    )
+    response.close()  # the lookup, audit and email run when the answer is closed
+    with app.app_context():
+        row = db.session.scalars(
+            db.select(AuditEvent).filter_by(event="auth.reset_requested")
+        ).one()
+    assert row.ip == "203.0.113.7"
+    assert row.user_agent == "reset-test/1.0"
+
+
+def test_each_failed_sign_in_raises_a_new_error(app):
+    make_user(ALAN, password=PASSWORD)
+    errors = []
+    with app.app_context():
+        for username in (ALAN["email"], ALAN["email"], "nobody@example.co.id"):
+            with pytest.raises(users.LoginError) as caught:
+                users.authenticate(username, "Wrong-password-1")
+            errors.append(caught.value)
+    assert len({id(error) for error in errors}) == 3
+    assert {error.code for error in errors} == {"invalid_credentials"}

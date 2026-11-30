@@ -26,7 +26,7 @@ def _user(user_id) -> User | None:
 
 
 def _label(user: User | None) -> str:
-    return (user.display_name or user.email) if user else "The signer"
+    return (user.display_name or user.email or "The signer") if user else "The signer"
 
 
 def role_problem(user_id: int, bcm_role: str | None) -> str | None:
@@ -47,7 +47,9 @@ def role_problem(user_id: int, bcm_role: str | None) -> str | None:
     )
 
 
-def user_problem(user_id: int | None, step: dict, plan: BcpPlan | None = None) -> str | None:
+def user_problem(
+    user_id: int | None, step: dict, plan: BcpPlan | SimpleNamespace | None = None
+) -> str | None:
     """Why this user can't sign `step` (None when they can), without the step title."""
     user = _user(user_id)
     if user is None or not user.is_active:

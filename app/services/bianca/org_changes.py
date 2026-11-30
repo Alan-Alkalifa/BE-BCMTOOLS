@@ -266,7 +266,7 @@ def history(filters: dict, page: int = 1, per_page: int = 20) -> tuple[list, int
             )
         )
     query = query.order_by(c.effective_date.desc(), c.id.desc())
-    rows = db.session.scalars(query).all()
+    rows = list(db.session.scalars(query).all())
     if filters.get("path"):
         names = _names_of(filters["path"])
         rows = [row for row in rows if _touches(row, names)]
@@ -282,9 +282,9 @@ def hr_paths() -> dict[int, tuple]:
     query = db.select(User.id, User.directorate, User.sub_directorate, User.org_group).where(
         User.is_active.is_(True)
     )
-    out = {}
-    for user_id, *path in db.session.execute(query):
-        path = clean(path)
+    out: dict[int, tuple] = {}
+    for user_id, *raw in db.session.execute(query):
+        path = clean(raw)
         if path[0]:
             out[user_id] = path
     return out
@@ -312,7 +312,7 @@ def detect(before: dict[int, tuple], after: dict[int, tuple], import_file: str |
     explained: dict[tuple, tuple] = {}  # old prefix -> new prefix
     found = []
     for size in (1, 2, 3):
-        moves = defaultdict(Counter)
+        moves: defaultdict[tuple, Counter] = defaultdict(Counter)
         for user_id, old in before.items():
             new = after.get(user_id)
             if new is None or depth(old) < size or depth(new) < size:

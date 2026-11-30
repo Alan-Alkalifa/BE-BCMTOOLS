@@ -79,6 +79,23 @@ def test_seed_twice_asks_for_reset_and_reset_removes_only_demo_data(owner):
     assert len(demo.seed(owner)) == 7
 
 
+def test_seed_on_a_database_with_only_the_owner_makes_a_demo_signer(app):
+    from app.models import User
+
+    owner = make_user(ALAN, roles=("bcm_user",))
+    lines = demo.seed(owner)
+    signer = db.session.scalar(db.select(User).filter_by(email=demo.SIGNER_EMAIL))
+    assert signer is not None and signer.is_active and signer.id != owner.id
+    assert demo.SIGNER_EMAIL in lines[0] and len(lines) == 8
+    ready = plans.view(by_group()["Payment Operations"], owner)
+    assert not any(ready["missing"].values()) and ready["can_submit"] is True
+    # A second run uses the same signer.
+    demo.reset()
+    assert len(demo.seed(owner)) == 7
+    count = db.select(db.func.count(User.id)).filter_by(email=demo.SIGNER_EMAIL)
+    assert db.session.scalar(count) == 1
+
+
 def test_seed_needs_an_owner_who_can_create_bcps(app):
     viewer = make_user(RINA, roles=("viewer",))
     with pytest.raises(ValueError, match="bcp.create"):

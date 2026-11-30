@@ -312,9 +312,7 @@ def build_xlsx(
     thin_side = Side(style="thin", color="E2E8F0")
     header_side = Side(style="thin", color="5C0006")
     cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
-    header_border = Border(
-        left=header_side, right=header_side, top=header_side, bottom=header_side
-    )
+    header_border = Border(left=header_side, right=header_side, top=header_side, bottom=header_side)
     header_fill = PatternFill("solid", fgColor="790008")
     header_font = Font(bold=True, color="FFFFFF")
     zebra_fill = PatternFill("solid", fgColor="F8FAFC")
@@ -601,11 +599,7 @@ def build_pdf(
             [
                 [
                     _wib_str(row.created_at),
-                    (
-                        f"{ref}\n{org_group}"
-                        if org_group != "—"
-                        else ref
-                    ),
+                    (f"{ref}\n{org_group}" if org_group != "—" else ref),
                     action_label(row.event),
                     format_detail(row) or "—",
                     actor_name,

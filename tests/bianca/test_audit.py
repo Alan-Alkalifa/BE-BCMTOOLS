@@ -63,9 +63,7 @@ def test_bianca_audit_trail_scoping_and_excel_pdf_reports(client_a):
     assert all(row["target_id"] == bia1["id"] for row in scoped_items)
 
     # Excel report scoped by assessment_id contains ONLY bia1 rows
-    xlsx_res = client_a.get(
-        f"/api/admin/audit/events.xlsx?kind=bianca&assessment_id={bia1['id']}"
-    )
+    xlsx_res = client_a.get(f"/api/admin/audit/events.xlsx?kind=bianca&assessment_id={bia1['id']}")
     assert xlsx_res.status_code == 200
     assert (
         xlsx_res.headers["Content-Type"]
@@ -75,10 +73,7 @@ def test_bianca_audit_trail_scoping_and_excel_pdf_reports(client_a):
     assert wb.sheetnames == ["Summary", "Audit Trail"]
     ws_sum = wb["Summary"]
     sum_values = [
-        cell.value
-        for row in ws_sum.iter_rows()
-        for cell in row
-        if cell.value is not None
+        cell.value for row in ws_sum.iter_rows() for cell in row if cell.value is not None
     ]
     assert "Breakdown by Action" in sum_values
     assert "Event Code" not in sum_values
@@ -87,16 +82,12 @@ def test_bianca_audit_trail_scoping_and_excel_pdf_reports(client_a):
     log_headers = [ws_log.cell(4, c).value for c in range(1, ws_log.max_column + 1)]
     assert "Action" in log_headers
     assert "Event Code" not in log_headers
-    exported_refs = {
-        ws_log.cell(row_idx, 3).value for row_idx in range(5, ws_log.max_row + 1)
-    }
+    exported_refs = {ws_log.cell(row_idx, 3).value for row_idx in range(5, ws_log.max_row + 1)}
     assert exported_refs == {bia1["ref_no"]}
     assert bia2["ref_no"] not in exported_refs
 
     # PDF report scoped by assessment_id produces valid PDF scoped to bia1
-    pdf_res = client_a.get(
-        f"/api/admin/audit/events.pdf?kind=bianca&assessment_id={bia1['id']}"
-    )
+    pdf_res = client_a.get(f"/api/admin/audit/events.pdf?kind=bianca&assessment_id={bia1['id']}")
     assert pdf_res.status_code == 200
     assert pdf_res.headers["Content-Type"] == "application/pdf"
     assert pdf_res.data.startswith(b"%PDF")

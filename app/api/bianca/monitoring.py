@@ -216,7 +216,7 @@ def bianca_monitoring_assessment_detail(bia_id: int):
     can_see = bia is not None and (
         "bianca.monitor" in perms or assessments.can_view(bia, current_user(), perms)
     )
-    if not can_see:
+    if bia is None or not can_see:
         abort(404)
     return jsonify(monitoring.assessment_detail(bia, current_user()))
 
@@ -233,14 +233,12 @@ def bianca_monitoring_assessment_section_export(bia_id: int):
     can_see = bia is not None and (
         "bianca.monitor" in perms or assessments.can_view(bia, current_user(), perms)
     )
-    if not can_see:
+    if bia is None or not can_see:
         abort(404)
     issues_only = request.args.get("issues_only") == "1"
     detail = monitoring.assessment_detail(bia, current_user())
     content = section_export.render_detail_section_xlsx(detail, section, issues_only=issues_only)
-    activity.record(
-        "section_exported", bia, current_user(), format="xlsx", section=section
-    )
+    activity.record("section_exported", bia, current_user(), format="xlsx", section=section)
     db.session.commit()
     return send_file(
         BytesIO(content),

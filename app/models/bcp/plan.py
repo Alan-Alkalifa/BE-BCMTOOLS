@@ -31,7 +31,7 @@ STATUSES = ("draft", "in_approval", "final", "invalid", "cancelled", "superseded
 ENDED = ("invalid", "cancelled", "superseded")
 
 
-class BcpPlan(db.Model):
+class BcpPlan(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     __tablename__ = "bcp_plans"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -103,12 +103,13 @@ class BcpPlan(db.Model):
     def in_revision(self) -> bool:
         """True while back in draft after an approver returned the BCP for changes."""
         return self.status == "draft" and any(s.status == "rejected" for s in self.signoffs)
+
     history: Mapped[list["BcpHistory"]] = relationship(
         order_by="BcpHistory.seq", cascade="all, delete-orphan"
     )
 
 
-class BcpFunction(db.Model):
+class BcpFunction(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """A business function of the BIA, as the BCP copied it, with the BCP's own fields."""
 
     __tablename__ = "bcp_functions"
@@ -136,7 +137,7 @@ class BcpFunction(db.Model):
     staff_note: Mapped[str | None] = mapped_column(Text)
 
 
-class BcpWorkaround(db.Model):
+class BcpWorkaround(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """One procedure row of a condition: copied from the scenario master, then the unit's."""
 
     __tablename__ = "bcp_workarounds"
@@ -156,7 +157,7 @@ class BcpWorkaround(db.Model):
     functions: Mapped[str | list | None] = mapped_column(JSON)
 
 
-class BcpAttachment(db.Model):
+class BcpAttachment(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """A file kept with a BCP (the optional BCP appendix document)."""
 
     __tablename__ = "bcp_attachments"
@@ -175,7 +176,7 @@ class BcpAttachment(db.Model):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
-class BcpEvent(db.Model):
+class BcpEvent(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """What happened to a BCP: created, saved, submitted, ... (the Workflow History)."""
 
     __tablename__ = "bcp_events"
@@ -188,7 +189,7 @@ class BcpEvent(db.Model):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
-class BcpSignoff(db.Model):
+class BcpSignoff(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """One sign-off step of a submitted BCP, as its configuration and the coordinator set it at
     Submit. The approval module (Claudio) records the decisions."""
 
@@ -223,7 +224,7 @@ def _plan_id() -> Mapped[int]:
     return mapped_column(ForeignKey("bcp_plans.id", ondelete="CASCADE"), index=True)
 
 
-class BcpPerson(db.Model):
+class BcpPerson(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """Lampiran 1-4: IMT and RTF members (with their crisis role) and the staff at the
     alternate and main locations. Picked from Users or typed (D28)."""
 
@@ -243,7 +244,7 @@ class BcpPerson(db.Model):
     phone_office: Mapped[str | None] = mapped_column(String(255))
 
 
-class BcpContact(db.Model):
+class BcpContact(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """Lampiran 6 (internal), 7 (external) and 13 (emergency numbers)."""
 
     __tablename__ = "bcp_contacts"
@@ -263,7 +264,7 @@ class BcpContact(db.Model):
     source: Mapped[str] = mapped_column(String(16), default="manual", server_default="manual")
 
 
-class BcpReadinessItem(db.Model):
+class BcpReadinessItem(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """Lampiran 11 (needs at the alternate location) and 12 (readiness checklist items)."""
 
     __tablename__ = "bcp_readiness_items"
@@ -280,7 +281,7 @@ class BcpReadinessItem(db.Model):
     source: Mapped[str] = mapped_column(String(16), default="manual", server_default="manual")
 
 
-class BcpHistory(db.Model):
+class BcpHistory(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """Histori dokumen: one row per version of the document (the cover's history table)."""
 
     __tablename__ = "bcp_history"

@@ -213,7 +213,7 @@ def run(filename: str, data: bytes, actor: User | None, dry_run: bool) -> dict:
         for action in ("create", "update", "unchanged", "skip", "error")
     }
     detected = 0
-    if not dry_run:
+    if not dry_run and before is not None:
         detected = org_changes.detect(before, org_changes.hr_paths(), filename)
         audit.record(
             "admin.users_imported", actor, detail={"file": filename, **counts, "detected": detected}

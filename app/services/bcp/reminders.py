@@ -61,7 +61,11 @@ def _body(plan: BcpPlan, lines: list[str]) -> str:
 
 
 def _sender(actor: User | None) -> str:
-    return escape((actor.display_name or actor.email) if actor else "BCM Administration")
+    return escape(
+        (actor.display_name or actor.email or "BCM Administration")
+        if actor
+        else "BCM Administration"
+    )
 
 
 def reminders_sent(plan: BcpPlan, step_code: str | None) -> int:

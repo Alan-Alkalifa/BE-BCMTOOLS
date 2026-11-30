@@ -15,8 +15,10 @@ the flow, all coordinated by OWNER:
 The BIA module only makes draft BIAs for demos, so the final BIAs are written straight into the
 BIA tables (as tests/bcp/factories.py does); no BIA code runs. Every demo BIA's reference starts
 with DEMO_PREFIX, and every demo BCP is made from one, so `reset()` removes only them. The signers
-are active users of this database other than OWNER (OWNER when there is none). The history is
-spread over the past days, so the Workflow History and the list read like real use.
+are active users of this database other than OWNER: a coordinator can't sign the review and
+approval steps, so on a new database where OWNER is the only active user the seed makes one demo
+signer (SIGNER_EMAIL, no password, kept by `reset()` and used again). The history is spread over
+the past days, so the Workflow History and the list read like real use.
 """
 
 from __future__ import annotations
@@ -48,6 +50,8 @@ from ..scca.workdays import now_utc
 from . import attachments, config, images, plans, sections, signers, submit, template
 
 DEMO_PREFIX = "BIA-DEMO-"
+# Made up, like the organization demo's people (bianca/org_demo.py).
+SIGNER_EMAIL = "bcp.demo.signer@example.co.id"
 DIRECTORATE = "Operations, Technology, Analytics & AI"
 SUB_DIRECTORATE = "Central Operations"
 CRITICAL_MTD = ("1 hour", "2 hours", "3 hours", "4 hours")
@@ -89,7 +93,10 @@ FUNCTIONS = {
     ],
 }
 # The Loan Operations renewal: no business critical function any more.
-LOAN_RENEWAL = [("Pencairan kredit", "1 day", []), ("Administrasi agunan", "1 week", [])]
+LOAN_RENEWAL: list[tuple[str, str, list]] = [
+    ("Pencairan kredit", "1 day", []),
+    ("Administrasi agunan", "1 week", []),
+]
 # The FX Operations renewal: settlement goes to 1 hour, the daily report is gone, and the FX
 # reconciliation is new. It takes the report's seq, but with another category and MTD it is not
 # taken for a rename (copy.match_functions).
@@ -166,6 +173,30 @@ def reset() -> int:
         db.session.delete(bia)
     db.session.commit()
     return removed
+
+
+def _ensure_signer(owner: User) -> User | None:
+    """The demo signer, made (or switched back on) when OWNER is the only active user; None when
+    another active user can sign."""
+    other = db.session.scalar(
+        db.select(User.id).where(User.is_active.is_(True), User.id != owner.id).limit(1)
+    )
+    if other is not None:
+        return None
+    user = db.session.scalar(db.select(User).filter_by(email=SIGNER_EMAIL))
+    if user is None:
+        user = User(
+            username=SIGNER_EMAIL,
+            email=SIGNER_EMAIL,
+            auth_provider="local",
+            must_change_password=True,
+        )
+        db.session.add(user)
+    user.display_name = "Demo Signer (BCP)"
+    user.job_title = "Risk Control Unit Head (demo)"
+    user.is_active = True
+    db.session.flush()
+    return user
 
 
 def _signers(owner: User, codes: list[str]) -> dict[str, int]:
@@ -304,10 +335,15 @@ def seed(owner: User) -> list[str]:
         raise ValueError(
             "The owner needs bcp.access and bcp.create (the bcm_user or administrator role)."
         )
+    lines = []
+    if signer := _ensure_signer(owner):
+        lines.append(
+            f"Signer: {signer.email} made, as {owner.display_name or owner.email} is the only"
+            " active user (no password; for the sign-off steps only)"
+        )
     config.seed()
     db.session.commit()
     now = now_utc().replace(microsecond=0)
-    lines = []
 
     def create(group: str, number: int, days_ago: int) -> BcpPlan:
         bia = _bia(

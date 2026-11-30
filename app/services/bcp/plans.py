@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import Conflict, Forbidden, NotFound
 
 from ...extensions import db
@@ -23,7 +24,8 @@ PATH = ("directorate", "sub_directorate", "org_group")
 
 
 def path_of(row) -> tuple[str, str, str]:
-    return tuple((getattr(row, field) or "").strip() for field in PATH)
+    directorate, sub_directorate, org_group = ((getattr(row, f) or "").strip() for f in PATH)
+    return directorate, sub_directorate, org_group
 
 
 def _normalised(column):
@@ -85,13 +87,21 @@ def eligible(user: User) -> list[dict]:
     return sorted(items, key=lambda item: (item["org_group"] or "").lower())
 
 
+# Two coordinators creating at once may still pick the same number (the year's first one has no
+# row to lock): the loser takes the next free number instead of failing.
+REF_NO_ATTEMPTS = 3
+
+
 def next_ref_no(on: date) -> str:
     prefix = f"BCP-{on.year}-"
+    # A locking read: it sees numbers committed since this transaction began and makes a
+    # concurrent create wait on the year's latest number until this one commits.
     latest = db.session.scalar(
         db.select(BcpPlan.ref_no)
         .where(BcpPlan.ref_no.like(f"{prefix}%"))
         .order_by(BcpPlan.ref_no.desc())
         .limit(1)
+        .with_for_update()
     )
     number = int(latest.rsplit("-", 1)[-1]) + 1 if latest else 1
     return f"{prefix}{number:04d}"
@@ -128,17 +138,24 @@ def create(bia_id: int, actor: User) -> BcpPlan:
     copy.workarounds(plan, version.payload)
     template.fill_defaults(plan, bia, version.payload, actor, only_empty=False)
     plan.events.append(BcpEvent(action="created", actor_id=actor.id, detail={"bia": bia.ref_no}))
-    db.session.add(plan)
-    db.session.flush()
+    for attempt in range(1, REF_NO_ATTEMPTS + 1):
+        try:
+            with db.session.begin_nested():
+                db.session.add(plan)
+                db.session.flush()
+            break
+        except IntegrityError:
+            if attempt == REF_NO_ATTEMPTS:
+                raise
+            with db.session.no_autoflush:
+                plan.ref_no = next_ref_no(local_today())
     audit.record("bcp.created", actor, target=plan, detail={"ref_no": plan.ref_no})
     db.session.commit()
     return plan
 
 
 def can_view(plan: BcpPlan, user: User) -> bool:
-    is_signer = any(
-        s.user_id == user.id or s.on_behalf_by_id == user.id for s in plan.signoffs
-    )
+    is_signer = any(s.user_id == user.id or s.on_behalf_by_id == user.id for s in plan.signoffs)
     return (
         user.id in (plan.coordinator_id, plan.alternate_id, plan.created_by_id)
         or is_signer

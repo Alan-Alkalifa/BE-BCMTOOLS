@@ -216,8 +216,15 @@ def fill_defaults(
     return filled
 
 
+# The cover's history row a sync adds; it is not the document's own first version.
+SYNCED_FROM = "Synced from "
+
+
 def _has_first_version(plan: BcpPlan) -> bool:
-    return any(row.version_label.endswith(".0") for row in plan.history)
+    """The history has a row of the document's own (the template's "Dokumen baru" or whatever the
+    coordinator saved on the Document tab). Labels are free text, so they can't tell; a history
+    holding only the rows a sync added still lacks its first version."""
+    return any(not row.changed_sections.startswith(SYNCED_FROM) for row in plan.history)
 
 
 def needs_fill(plan: BcpPlan) -> bool:
@@ -230,7 +237,16 @@ def needs_fill(plan: BcpPlan) -> bool:
         and {"internal", "emergency"} <= {c.kind for c in plan.contacts}
         and plan.readiness
         and _has_first_version(plan)
-        and any(fn.min_staff is not None for fn in plan.functions)
+        and _staff_filled(plan)
+    )
+
+
+def _staff_filled(plan: BcpPlan) -> bool:
+    """The minimum staff comes from the BIA's staff required. A BIA without it leaves nothing to
+    fill, so the BCP is not taken for one made before the template tabs (the Staff tab still
+    asks for the minimum before Submit)."""
+    return any(fn.min_staff is not None for fn in plan.functions) or all(
+        fn.staff_required is None for fn in plan.functions
     )
 
 
