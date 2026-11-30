@@ -27,6 +27,10 @@ updates:
     target-branch: DEV-BCMTOOLS
     schedule: {interval: weekly, day: monday, time: "08:00", timezone: Asia/Jakarta}
     open-pull-requests-limit: 5
+    # Patch releases only: Python stays 3.12 (a new minor is a planned change, not a weekly PR).
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: docker-compose
     directories: [/, /deploy]
     target-branch: DEV-BCMTOOLS
@@ -34,3 +38,9 @@ updates:
     open-pull-requests-limit: 5
     groups:
       compose: {patterns: ["*"]}
+    # MySQL stays on the 8.4 LTS and Redis on 7.4: patch releases only.
+    ignore:
+      - dependency-name: mysql
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: redis
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
