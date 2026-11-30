@@ -114,3 +114,40 @@ def test_what_the_mom_of_23_november_leaves_optional(app):
     assert completeness.problems(bia) == []
     fn.alt_site_strategy = "Dedicated BCP Site"
     assert any("PC is required" in problem for problem in completeness.problems(bia))
+
+
+def test_others_rows_each_need_who_and_how_many(app):
+    """Others in rows (added with + on the form): each row names who they are and how many; a note
+    typed as plain text (the workbook's) is only required."""
+    masters()
+    owner = make_user(ALAN, **GROUP)
+    bia = next(b for b in demo.seed(owner, 10) if completeness.problems(b) == [])
+    bia.personnel_counts = {**(bia.personnel_counts or {}), "staff_others": 8}
+    bia.personnel_notes = {"staff_others": "Contract staff (5); Outsourced (3)"}
+    assert completeness.problems(bia) == []
+    bia.personnel_notes = {"staff_others": " (5); Outsourced ()"}
+    found = completeness.problems(bia)
+    assert any("Others 1: say who they are." in p for p in found)
+    assert any("Others 2: say how many." in p for p in found)
+    bia.personnel_notes = {"staff_others": "Contractors from the vendor"}
+    assert completeness.problems(bia) == []
+    assert completeness.other_rows("A (1); B (2)") == [("A", 1), ("B", 2)]
+    assert completeness.other_rows("plain text") is None
+
+
+def test_a_function_has_no_more_staff_than_the_group(app):
+    """Part 3's total staff of a function is at most the Group's personnel (RA questionnaire);
+    a function working from home isn't asked its BCP seats."""
+    masters()
+    owner = make_user(ALAN, **GROUP)
+    bia = next(b for b in demo.seed(owner, 10) if completeness.problems(b) == [])
+    personnel = sum(int(n or 0) for n in bia.personnel_counts.values())
+    fn = bia.functions[0]
+    fn.total_staff = personnel
+    assert completeness.problems(bia) == []
+    fn.total_staff = personnel + 1
+    assert any("more than the Group's" in p for p in completeness.problems(bia))
+    fn.total_staff = personnel
+    fn.alt_site_strategy = "Work from Home/ Place with Internet/ Office Network Connection"
+    fn.seats_current = fn.seats_required = None
+    assert completeness.problems(bia) == []

@@ -2,7 +2,10 @@
 
 `POST /api/ra/imports/preview` reads the workbook and says what it holds, what it lacks and what
 will be left out, without saving anything. `POST /api/ra/imports` sends the same file with the
-review page's choices (multipart field `options`, JSON) and saves. `GET /api/ra/imports/template`
+review page's choices (multipart field `options`, JSON) and saves, unless the workbook has an
+error (a required input missing or unreadable, as SCCA's import).
+`POST /api/ra/assessments/{id}/import` (and `/import/preview`) replaces an open draft's ratings
+with the workbook's, as SCCA's Upload Excel on a draft. `GET /api/ra/imports/template`
 gives the empty workbook to fill in.
 """
 
@@ -16,7 +19,7 @@ from ...services.ra import imports
 from ...services.ra.access import ANY_EDIT
 from ...services.ra.reports import excel
 from .. import api_bp
-from .common import require_kind, require_version
+from .common import detail, get_editable, require_kind, require_version
 
 
 def _upload() -> tuple[bytes, str | None]:
@@ -66,3 +69,27 @@ def ra_import():
         data, filename, options, kind, current_user(), current_permissions()
     )
     return jsonify(result), 201
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/import/preview")
+@require_permission(*ANY_EDIT)
+def ra_import_into_draft_preview(assessment_id: int):
+    """Read a workbook for replacing this draft (its assessor or LICOM, while a draft): the
+    same answer as the preview, with `draft`. A workbook of the other kind is refused."""
+    assessment = get_editable(assessment_id)
+    data, filename = _upload()
+    return jsonify(imports.preview(data, filename, current_user(), draft=assessment))
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/import")
+@require_permission(*ANY_EDIT)
+def ra_import_into_draft(assessment_id: int):
+    """Replace the draft's hazard ratings, existing mitigation and action plans with the
+    workbook's (multipart `file`; `replace_profile=true` replaces the building's contacts and LCP
+    sheets too). The building, reason, dates, people and review years stay. Logged as
+    `ra.draft_replaced_from_workbook`."""
+    assessment = get_editable(assessment_id)
+    data, filename = _upload()
+    replace_profile = (request.form.get("replace_profile") or "").lower() in ("1", "true", "yes")
+    updated = imports.apply_to_draft(assessment, data, filename, replace_profile, current_user())
+    return jsonify(detail(updated))

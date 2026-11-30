@@ -159,6 +159,12 @@ class BiancaAssessment(db.Model):
     comments: Mapped[list["BiancaComment"]] = relationship(
         order_by="[BiancaComment.created_at, BiancaComment.id]", cascade="all, delete-orphan"
     )
+    # The Alternate BCM Coordinators (none, one or more). The bcm_alternate_* columns hold the
+    # first one's user and all of their names, NIKs, phones and emails, comma-separated: the
+    # workbook's one set of cells.
+    alternates: Mapped[list["BiancaAlternate"]] = relationship(
+        order_by="BiancaAlternate.seq", cascade="all, delete-orphan"
+    )
 
     @property
     def in_revision(self) -> bool:
@@ -374,3 +380,24 @@ class BiancaComment(db.Model):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     author = relationship("User", foreign_keys=[author_id])
+
+
+class BiancaAlternate(db.Model):
+    """An Alternate BCM Coordinator of a BIA, picked from the user directory (or named by an
+    Excel upload); its details are copied from the directory when picked."""
+
+    __tablename__ = "bianca_alternates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("bianca_assessments.id", ondelete="CASCADE"), index=True
+    )
+    seq: Mapped[int] = mapped_column(default=1)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    name: Mapped[str | None] = mapped_column(String(255))
+    nik: Mapped[str | None] = mapped_column(String(64))
+    phone: Mapped[str | None] = mapped_column(String(64))
+    phone_2: Mapped[str | None] = mapped_column(String(64))
+    email: Mapped[str | None] = mapped_column(String(255))
+
+    user = relationship("User", foreign_keys=[user_id])

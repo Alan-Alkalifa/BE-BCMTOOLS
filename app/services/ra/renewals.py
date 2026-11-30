@@ -19,6 +19,7 @@ from ...schemas.ra.types import phone_problem
 from ..scca.workdays import local_today
 from . import access, activity, assessments, notifications, scope
 from .formula import active_version
+from .texts import team_name
 
 
 def is_editor(assessment: RaAssessment, user: User | None) -> bool:
@@ -45,7 +46,8 @@ def can_generate(state: scope.LocationState, user: User | None, permissions, rul
 def _check_licom(licom: User | None, actor: User | None, kind: str, rules) -> None:
     problem = scope.contributor_problem(licom, kind, scope.contributor_levels(rules))
     if problem is None and actor is not None and licom.id == actor.id:
-        problem = "Pick someone else. You are the assessor and LIC."
+        lic = team_name(kind, "lic")
+        problem = f"Pick someone else. You are the assessor and {lic}."
     if problem:
         raise ValidationFailed({"licom_user_id": problem})
 
@@ -104,11 +106,12 @@ def generate(
             continue
         phone = _licom_phone(licom, source)
         if phone is None:
+            licom_label = team_name(source.location.kind, "licom")
             refused.append(
                 {
                     **ref,
                     "reason": f"{licom.name} has no mobile number in their user profile, so they"
-                    " can't be the LICOM. Ask an administrator to add it.",
+                    f" can't be the {licom_label}. Ask an administrator to add it.",
                 }
             )
             continue

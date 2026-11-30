@@ -128,7 +128,7 @@ def content(index: int, locations: list, apps: list) -> dict:
     rng = random.Random(1000 + index)  # noqa: S311 (demo data, not security)
     first, second = rng.sample(locations, k=min(2, len(locations)))
     names = rng.sample(FUNCTIONS, k=rng.randint(1, 4))
-    return {
+    data = {
         "group_description": f"{DEMO_MARK}Demo BIA {index + 1}: daily operations of the Group.",
         "main_location_id": first.id,
         "main_floor": _pick(rng, CITIES_FLOORS),
@@ -160,6 +160,13 @@ def content(index: int, locations: list, apps: list) -> dict:
         "justification_dependency": "The upstream team has lower capacity; a workaround exists.",
         "functions": [_function(rng, name, apps) for name in names],
     }
+    # A function has at most the Group's staff (RA questionnaire).
+    grades = ("staff_senior", "staff_middle", "staff_manager", "staff_non_staff", "staff_others")
+    personnel = sum(data[grade] for grade in grades)
+    for fn in data["functions"]:
+        fn["total_staff"] = min(fn["total_staff"], personnel)
+        fn["staff_required"] = min(fn["staff_required"], fn["total_staff"])
+    return data
 
 
 def _make_incomplete(data: dict, index: int) -> dict:

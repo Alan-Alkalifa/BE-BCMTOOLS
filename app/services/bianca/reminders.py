@@ -139,12 +139,17 @@ def _coordinator_email(bia: BiancaAssessment) -> str | None:
     return bia.bcm_coordinator_email
 
 
-def _alternate_email(bia: BiancaAssessment) -> str | None:
-    """Prefer the linked active alternate user's email; fall back to the stored copy."""
-    user = bia.alternate_user
-    if user is not None and user.is_active and user.email:
-        return user.email
-    return bia.bcm_alternate_email
+def _alternate_emails(bia: BiancaAssessment) -> list[str]:
+    """Every Alternate's email: the linked active user's, else the stored copy."""
+    from . import assessments
+
+    emails = []
+    for row in assessments.alternates_of(bia):
+        user = row.user
+        email = user.email if user is not None and user.is_active and user.email else row.email
+        if email:
+            emails.append(email)
+    return emails
 
 
 def _send_signer_reminder(
@@ -314,7 +319,7 @@ def _renewals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> N
             e
             for e in (
                 _coordinator_email(bia),
-                _alternate_email(bia),
+                *_alternate_emails(bia),
                 organization.assigned_owner_email(bia),
             )
             if e
@@ -497,7 +502,7 @@ def remind_renewals_manual(ids: list[int], actor: User | None) -> dict:
             e
             for e in (
                 _coordinator_email(bia),
-                _alternate_email(bia),
+                *_alternate_emails(bia),
                 organization.assigned_owner_email(bia),
             )
             if e

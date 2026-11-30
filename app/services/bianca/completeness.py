@@ -8,6 +8,8 @@ Part 2a > IT system 1 > Workaround".
 
 from __future__ import annotations
 
+import re
+
 from . import calculator as calc
 from . import config
 
@@ -21,17 +23,13 @@ HEADER_REQUIRED = {
     "bcm_coordinator_nik": "BCM Coordinator NIK",
     "bcm_coordinator_phone": "BCM Coordinator phone",
     "bcm_coordinator_email": "BCM Coordinator email",
-    "bcm_alternate": "Alternate BCM Coordinator name",
-    "bcm_alternate_nik": "Alternate BCM Coordinator NIK",
-    "bcm_alternate_phone": "Alternate BCM Coordinator phone",
-    "bcm_alternate_email": "Alternate BCM Coordinator email",
     "ra_considers_bc": "Risk assessment considers business continuity",
     "ra_controls_included": "Risk assessment controls included",
     "ra_completed": "RA questionnaire completed",
 }
-# Part 3's resources at the alternate site: not asked when the function works from home (the
-# workbook's heading: "... at alternate site ... (exclude work from home)").
-RESOURCES = {"res_pc", "res_phone", "res_fax", "res_copier"}
+# Part 3's resources and BCP seats at the alternate site: not asked when the function works from
+# home (the workbook's heading: "... at alternate site ... (exclude work from home)").
+RESOURCES = {"res_pc", "res_phone", "res_fax", "res_copier", "seats_current", "seats_required"}
 
 
 def works_from_home(strategy: str | None) -> bool:
@@ -70,6 +68,21 @@ def _blank(value) -> bool:
 ORG_STRUCTURE_MISSING = "RA Questionnaire > The Group's organisation structure is required."
 
 
+# "Others" (a grade asking who they are) in rows of a label and a number, as the form keeps them in
+# the note: "Contract staff (5); Outsourced (3)".
+OTHER_ROW = re.compile(r"^(.*?)\s*\((\d*)\)$")
+
+
+def other_rows(note: str | None) -> list[tuple[str, int | None]] | None:
+    """The rows of an Others note; None for a note typed as plain text (the workbook's)."""
+    if not note or not note.strip():
+        return None
+    matches = [OTHER_ROW.match(part) for part in re.split(r";\s*", note.strip())]
+    if not all(matches):
+        return None
+    return [(m.group(1).strip(), int(m.group(2)) if m.group(2) else None) for m in matches]
+
+
 def problems(bia, files: bool = True) -> list[str]:
     """What Submit needs and the BIA lacks. `files=False` leaves out the attached files (an Excel
     import can't carry them; they're attached on the web)."""
@@ -88,6 +101,11 @@ def problems(bia, files: bool = True) -> list[str]:
             and _blank(notes.get(grade["code"]))
         ):
             found.append(f"RA Questionnaire > Please specify the {grade['label']} grade.")
+        for i, (who, many) in enumerate(other_rows(notes.get(grade["code"])) or [], start=1):
+            if not who:
+                found.append(f"RA Questionnaire > {grade['label']} {i}: say who they are.")
+            if not many or many < 1:
+                found.append(f"RA Questionnaire > {grade['label']} {i}: say how many.")
     if files and not any(row.purpose == "org_structure" for row in bia.attachments):
         found.append(ORG_STRUCTURE_MISSING)
     for field, label in HEADER_REQUIRED.items():
@@ -96,6 +114,17 @@ def problems(bia, files: bool = True) -> list[str]:
             continue
         if _blank(getattr(bia, field)):
             found.append(f"Sign Off / RA Questionnaire > {label} is required.")
+    # Alternate BCM Coordinators are optional (MoM 26 Nov); one that is added is filled in.
+    for number, row in enumerate(bia.alternates, 1):
+        where = f"Sign Off Page > Alternate BCM Coordinator {number}"
+        if _blank(row.name):
+            found.append(f"{where}: pick the person.")
+            continue
+        for name, label in (("nik", "NIK"), ("email", "email")):
+            if _blank(getattr(row, name)):
+                found.append(f"{where}: {label} is required.")
+        if _blank(row.phone) and _blank(row.phone_2):
+            found.append(f"{where}: phone is required.")
     for side, label in (("main", "Main location"), ("alt", "Alternate location")):
         if getattr(bia, f"{side}_location_mode") is None:
             if getattr(bia, f"{side}_location_id") is None:
@@ -111,8 +140,15 @@ def problems(bia, files: bool = True) -> list[str]:
         found.append("Add at least one business function.")
 
     rto_note = False
+    # A function has at most the Group's staff (RA questionnaire); fewer is fine.
+    personnel = sum(int(count or 0) for count in (bia.personnel_counts or {}).values())
     for number, fn in enumerate(bia.functions, 1):
         where = f"Function {number} ({fn.name})"
+        if personnel and fn.total_staff is not None and fn.total_staff > personnel:
+            found.append(
+                f"{where} > Total staff ({fn.total_staff}) is more than the Group's {personnel}"
+                " personnel on the RA Questionnaire."
+            )
         for field, label in FUNCTION_REQUIRED.items():
             if (
                 field in {"vital_record", "vital_record_location"}

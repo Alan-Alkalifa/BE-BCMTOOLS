@@ -84,6 +84,7 @@ def publish(client, version):
 def test_formula_carries_the_texts_and_role_titles(ra):
     data = ra.get("/api/ra/formula").json
     assert data["status"] == "active"
+    assert data["renewal_months"] == 12
     assert data["signoff_steps"][1] == {
         "code": "prepared_by",
         "role": "prepared_by",
@@ -155,8 +156,13 @@ def test_draft_edit_and_four_eyes_publish(admin):
     code = version["code"]
     assert code == "2025-r5"
     assert version["status"] == "draft" and version["based_on"] == "2025-r4"
+    assert version["renewal_months"] == 12
     assert admin.post(VERSIONS, json={"kind": "head_office"}).status_code == 409
     assert admin.get(VERSIONS).json["can_start_draft"] == {"head_office": False, "branch": True}
+    period = admin.patch(f"{VERSIONS}/{code}", json={"renewal_months": 18})
+    assert period.json["renewal_months"] == 18
+    assert admin.get(f"/api/ra/formula?version={code}").json["renewal_months"] == 18
+    assert admin.patch(f"{VERSIONS}/{code}", json={"renewal_months": 0}).status_code == 422
 
     # Rename one hazard, drop the last one and add a new one to the first group.
     body = hazards_body(version, H01="Banjir")
@@ -208,6 +214,7 @@ def test_draft_edit_and_four_eyes_publish(admin):
     assert changes["against"] == "2025-r4"
     parts = {(row["part"], row["item"], row["field"]) for row in changes["changes"]}
     assert ("Hazards", "H01", "Type of hazard") in parts
+    assert ("Version", "", "Renewal months") in parts
     assert ("Sign-off steps", "prepared_by", "Title") in parts
     assert ("Statements and notes", "hazard_intro", "Text") in parts
 
@@ -265,6 +272,9 @@ def test_monitoring_shows_the_step_titles(ra):
     assert register[0]["open"]["current_step_title"] == (
         "Prepared by Location Incident Coordinator (LIC)"
     )
+    # The tables name the step by its short name, like SCCA's.
+    assert rows[0]["step_short"] == "LIC"
+    assert register[0]["open"]["current_step_short"] == "LIC"
     averages = ra.get("/api/ra/monitoring/bottlenecks/step-averages").json["items"]
     assert averages[1]["step_title"] == "Acknowledged by Unit Critical Business Function"
     assert [row["step_short"] for row in averages] == [
@@ -480,27 +490,35 @@ def test_renewal_notices_go_once_and_stop_with_a_renewal(ra, mails):
     assert reminders.run(noon).renewal_notices == 0  # a renewal is being worked on
 
 
-def test_version_codes_are_numbered_per_kind(admin):
-    """Codes like V.04 (what the migration renames 2025-r4 to) are unique per kind."""
+def test_version_codes_are_numbered_per_kind_like_sccas(admin):
+    """Codes like V.4 are unique per kind and given when the draft starts (V.5), with the name
+    after the tool, as SCCA's. The draft's name and notes change, its code doesn't."""
     for row in db.session.scalars(db.select(RaFormulaVersion)):
-        row.code = "V.04"
+        row.code = "V.4"
+        row.name = f"{'RA Branch Tools' if row.kind == 'branch' else 'RA HO Tools'} V.4"
     db.session.commit()
     created = draft(admin)
-    assert created["code"] == "V.05"
-    # Both kinds have V.04: the kind picks one.
-    assert admin.get(f"{VERSIONS}/V.04").status_code == 422
-    assert admin.get(f"{VERSIONS}/V.04?kind=branch").json["kind"] == "branch"
-    branch = admin.get("/api/ra/formula?version=V.04&kind=branch").json
+    assert (created["code"], created["name"]) == ("V.5", "RA HO Tools V.5")
+    # Both kinds have V.4: the kind picks one.
+    assert admin.get(f"{VERSIONS}/V.4").status_code == 422
+    assert admin.get(f"{VERSIONS}/V.4?kind=branch").json["kind"] == "branch"
+    branch = admin.get("/api/ra/formula?version=V.4&kind=branch").json
     assert branch["kind"] == "branch"
-    # The draft's code is edited on the Versions tab; unique within its kind.
-    url = f"{VERSIONS}/V.05?kind=head_office"
-    assert admin.patch(url, json={"code": "V.04"}).json["details"] == {
-        "code": "V.04 is already used."
-    }
-    assert admin.patch(url, json={"code": "bad code"}).status_code == 422
-    renamed = admin.patch(url, json={"code": "V.06", "name": "RA V.06"}).json
-    assert (renamed["code"], renamed["name"]) == ("V.06", "RA V.06")
-    assert draft(admin, kind="branch")["code"] == "V.05"
+    url = f"{VERSIONS}/V.5?kind=head_office"
+    renamed = admin.patch(url, json={"name": "RA HO Tools V.5 for CIMB Niaga"}).json
+    assert (renamed["code"], renamed["name"]) == ("V.5", "RA HO Tools V.5 for CIMB Niaga")
+    # The code isn't edited any more.
+    assert admin.patch(url, json={"code": "V.6"}).status_code == 422
+    other = draft(admin, kind="branch")
+    assert (other["code"], other["name"]) == ("V.5", "RA Branch Tools V.5")
+
+
+def test_a_draft_without_the_code_in_its_name_is_named_after_the_tool(admin):
+    for row in db.session.scalars(db.select(RaFormulaVersion)):
+        row.code, row.name = "V.04", "HO Risk Assessment Location Version 2025 r4"
+    db.session.commit()
+    assert draft(admin)["code"] == "V.5"
+    assert admin.get(f"{VERSIONS}/V.5?kind=head_office").json["name"] == "RA HO Tools V.5"
 
 
 def test_a_draft_moves_to_the_active_version_like_sccas(admin):

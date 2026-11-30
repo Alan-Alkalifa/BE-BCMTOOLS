@@ -35,11 +35,12 @@ class DraftCreate(Schema):
 
 
 class VersionUpdate(Schema):
-    """The draft's code (e.g. V.05, unique within its kind), name and notes."""
+    """The draft's name and notes. Its code is given when the draft starts (the next one,
+    V.4 then V.5), as SCCA's."""
 
-    code: VersionCode | None = None
     name: Label | None = None
     notes: Long | None = None
+    renewal_months: int | None = Field(default=None, ge=1, le=120)
 
 
 class HazardIn(Schema):

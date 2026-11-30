@@ -52,6 +52,11 @@ class RaLocation(db.Model):
     zip_code: Mapped[str | None] = mapped_column(String(16))
     # How many people the building can hold on site (Buildings: On-site Capacity).
     onsite_capacity: Mapped[int | None] = mapped_column(Integer)
+    # Whether the building has a Hyspace (Building details: "Hyspace Available?"), and then on
+    # which floor and for how many people. Both are cleared when it has none.
+    hyspace_available: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    hyspace_floor: Mapped[str | None] = mapped_column(String(100))
+    hyspace_capacity: Mapped[int | None] = mapped_column(Integer)
     # A branch's place in the Network organisation (the region directory, RaNetworkUnit):
     # directorate, region (the Sub Directorate) and area (the Group).
     directorate: Mapped[str | None] = mapped_column(String(255), index=True)

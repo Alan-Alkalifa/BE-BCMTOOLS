@@ -175,6 +175,8 @@ class ReportData:
     diagrams: dict[str, team_diagrams.Picture] = field(default_factory=dict)
     # The empty workbook offered as the import template: no building, ratings or approvals.
     template: bool = False
+    # The building ID BCM Tools gave it (the "Data BCM Tools" sheet; empty on the template).
+    location_code: str | None = None
 
     @property
     def single_risk(self) -> bool:
@@ -303,6 +305,7 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         formula_code=version.code,
         formula_name=version.name,
         location_name=location.name,
+        location_code=getattr(location, "code", None),
         location_address=location.address,
         region=location.region,
         lic_name=assessment.lic_name,

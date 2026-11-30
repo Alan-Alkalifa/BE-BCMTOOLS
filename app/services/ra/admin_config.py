@@ -64,6 +64,13 @@ SIGNER_MODE_NAMES = {
     "licom": "The LICOM",
 }
 
+def _signer_mode_name(version: RaFormulaVersion, mode: str) -> str:
+    if mode == "lic":
+        return f"The {texts.team_name(version.kind, 'lic')}"
+    if mode == "licom":
+        return f"The {texts.team_name(version.kind, 'licom')}"
+    return SIGNER_MODE_NAMES[mode]
+
 
 def _now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
@@ -112,6 +119,7 @@ def meta(version: RaFormulaVersion, used_by: int | None = None) -> dict:
         "code": version.code,
         "kind": version.kind,
         "name": version.name,
+        "renewal_months": version.renewal_months,
         "status": version.status,
         "notes": version.notes,
         "based_on": version.based_on.code if version.based_on else None,
@@ -128,7 +136,7 @@ def meta(version: RaFormulaVersion, used_by: int | None = None) -> dict:
 
 def get(code: str, kind: str | None = None) -> RaFormulaVersion:
     """A version by its code. Codes are numbered per kind (RA and RA Branch can both have
-    V.04), so `kind` picks one when both have the code."""
+    V.4), so `kind` picks one when both have the code."""
     query = db.select(RaFormulaVersion).filter_by(code=code)
     if kind:
         query = query.filter_by(kind=kind)
@@ -169,17 +177,27 @@ def _changed(version: RaFormulaVersion, actor: User | None, part: str, **detail)
 # --- draft lifecycle ------------------------------------------------------------------------
 
 
+# A version's default name, with its code after it: RA HO Tools V.5, RA Branch Tools V.5.
+TOOL_NAMES = {"head_office": "RA HO Tools", "branch": "RA Branch Tools"}
+
+
 def _next_code(kind: str, code: str) -> str:
-    """The code after `code` in its kind: V.04 → V.05 (the zero padding is kept)."""
+    """The code after `code` in its kind, as SCCA's: V.4 → V.5 (no zero padding)."""
     match = re.match(r"^(.*?)(\d+)$", code)
-    base, number, width = (
-        (match.group(1), int(match.group(2)), len(match.group(2))) if match else ("V.", 0, 2)
-    )
+    base, number = (match.group(1), int(match.group(2))) if match else ("V.", 0)
     while True:
         number += 1
-        candidate = f"{base}{number:0{width}d}"
+        candidate = f"{base}{number}"
         if not _code_used(kind, candidate):
             return candidate
+
+
+def default_name(kind: str, code: str, source: RaFormulaVersion | None = None) -> str:
+    """The source's name with its code swapped for the new one (RA HO Tools V.4 → V.5), as
+    SCCA's, else the tool's name and the code."""
+    if source is not None and source.code and source.code in (source.name or ""):
+        return source.name.replace(source.code, code)
+    return f"{TOOL_NAMES.get(kind, 'RA Tools')} {code}"
 
 
 def start_draft(
@@ -200,7 +218,7 @@ def start_draft(
     code = code or _next_code(kind, source.code)
     if _code_used(kind, code):
         raise ValidationFailed({"code": f"{code} is already used."})
-    draft = copy_version(source, code, name or source.name)
+    draft = copy_version(source, code, name or default_name(kind, code, source))
     draft.notes = notes
     draft.created_by = actor
     db.session.add(draft)
@@ -223,6 +241,7 @@ def copy_version(source: RaFormulaVersion, code: str, name: str) -> RaFormulaVer
         status="draft",
         is_active=False,
         based_on=source,
+        renewal_months=source.renewal_months,
         signoff_steps=[dict(row) for row in source.signoff_steps] if source.signoff_steps else None,
         **{field: getattr(source, field) for field in texts.TEXT_FIELDS},
     )
@@ -274,10 +293,8 @@ def update_meta(version: RaFormulaVersion, data: VersionUpdate, actor: User | No
     changes = {}
     for field in data.model_fields_set:
         value = getattr(data, field)
-        if field in ("name", "code") and value is None:
+        if field in {"name", "renewal_months"} and value is None:
             continue
-        if field == "code" and _code_used(version.kind, value, exclude_id=version.id):
-            raise ValidationFailed({"code": f"{value} is already used."})
         if getattr(version, field) != value:
             changes[field] = {"from": getattr(version, field), "to": value}
             setattr(version, field, value)
@@ -521,7 +538,10 @@ def problems(version: RaFormulaVersion) -> list[str]:
 
 def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None]:
     """Every editable value as (part, item, field) -> value."""
-    values: dict[tuple[str, str, str], str | None] = {("Version", "", "Name"): version.name}
+    values: dict[tuple[str, str, str], str | None] = {
+        ("Version", "", "Name"): version.name,
+        ("Version", "", "Renewal months"): str(version.renewal_months),
+    }
     for field, value in texts.texts(version).items():
         values[("Statements and notes", field, "Text")] = value
     for index, row in enumerate(texts.steps(version), start=1):
@@ -530,7 +550,7 @@ def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None
         values[("Sign-off steps", item, "Title")] = row.label
         values[("Sign-off steps", item, "Short name")] = row.title
         values[("Sign-off steps", item, "Required")] = "Yes" if row.mandatory else "No"
-        values[("Sign-off steps", item, "Signer")] = SIGNER_MODE_NAMES[row.signer_mode]
+        values[("Sign-off steps", item, "Signer")] = _signer_mode_name(version, row.signer_mode)
         values[("Sign-off steps", item, "Who may sign")] = ", ".join(row.signer_roles) or None
         values[("Sign-off steps", item, "Report box")] = (
             str(row.report_box) if row.report_box else None

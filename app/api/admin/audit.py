@@ -30,7 +30,7 @@ from .common import _iso, _page
 RA_GROUPS = {
     "buildings": ("ra.building_%", "ra.workbook_imported"),
     "assessments": ("ra.assessment_created", "ra.assessment_updated", "ra.assessment_deleted",
-                    "ra.ratings_saved"),
+                    "ra.ratings_saved", "ra.draft_replaced_from_workbook"),
     "signoff": ("ra.assessment_submitted", "ra.step_approved", "ra.assessment_returned",
                 "ra.revision_accepted", "ra.signer_changed", "ra.approved_on_behalf"),
     "incidents": ("ra.incident_%",),
@@ -38,7 +38,9 @@ RA_GROUPS = {
     "configuration": ("ra.config_%", "ra.division_%", "ra.settings_updated",
                       "ra.signer_default_changed", "ra.guidebook_updated",
                       "ra.hazard_types_updated", "ra.dibi_%", "ra.outbreak_%",
-                      "ra.air_quality_%", "ra.weather_%", "ra.bmkg_%", "ra.waqi_%"),
+                      "ra.air_quality_%", "ra.weather_%", "ra.bmkg_%", "ra.waqi_%",
+                      "ra.gdelt_%", "ra.firms_%", "ra.gdacs_%",
+                      "ra.mediacloud_%"),
 }  # fmt: skip
 
 

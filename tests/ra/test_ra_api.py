@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from app.extensions import db
-from app.models import RaAssessment, RaLocation, RaRating
+from app.models import RaAssessment, RaFormulaVersion, RaLocation, RaRating
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import (
     ADDRESS,
@@ -196,6 +196,36 @@ def test_create_assessment_defaults(ra):
     assert len(assessment["summary"]["heat_maps"]["gross"]) == 25
     assert assessment["is_complete"] is False
     assert assessment["can_delete"] is True
+
+
+def test_renewal_period_comes_from_the_assessment_configuration(ra):
+    version = db.session.scalar(
+        db.select(RaFormulaVersion).filter_by(kind="head_office", is_active=True)
+    )
+    version.renewal_months = 18
+    db.session.commit()
+
+    standard = create(ra, assessment_date="2025-03-10")
+    assert standard["due_date"] == "2026-09-10"
+
+    location = create_location(ra, name="Renewal config boundary location")
+    final_ra(ra, location["id"], period_year=2024, due="2027-01-01")
+    body = {
+        "location_id": location["id"],
+        "period_year": 2025,
+        "assessment_date": "2025-03-10",
+        "reason": "structural_change",
+        "due_date": "2026-09-11",
+        **team(),
+    }
+    late = ra.post(ASSESSMENTS, json=body)
+    assert late.json["details"] == {
+        "due_date": "Cannot be later than 18 months after the assessment date."
+    }
+    body["due_date"] = "2026-09-10"
+    custom = ra.post(ASSESSMENTS, json=body)
+    assert custom.status_code == 201, custom.json
+    assert custom.json["due_date"] == "2026-09-10"
 
 
 def test_create_validation(ra):

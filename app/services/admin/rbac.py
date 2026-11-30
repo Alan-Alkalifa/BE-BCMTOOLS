@@ -453,7 +453,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "locations.map",
         "Building map",
         "i-lucide-map",
-        "/locations/map",
+        "/sites/map",
         "locations",
         20,
         "sites.access",
@@ -782,7 +782,7 @@ SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
         "masterdata.mtd.view": ("masterdata.mtd.manage",),
         "scca.application.view": ("scca.application.manage",),
     },
-    "tasks": {"scca.access": ("ra.access", "ra_branch.access")},
+    "tasks": {"scca.access": ("ra.access", "ra_branch.access", "bianca.access")},
 }
 
 

@@ -32,8 +32,8 @@ from pydantic import ValidationError
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaDivision, RaLocation, User
-from ...models.ra import KIND_INPUTS, LEVELS, RATING_TEXT_FIELDS
+from ...models import RaAssessment, RaDivision, RaLocation, User
+from ...models.ra import KIND_INPUTS, LEVELS, RATING_TEXT_FIELDS, REASONS
 from ...schemas.ra import (
     AssessmentCreate,
     CallTreeEntryIn,
@@ -55,6 +55,7 @@ from .reports.excel import CONTACT_SLOTS, LAYOUTS
 
 MAX_BYTES = 10 * 1024 * 1024
 FRONT, RATING = "LRP (front)", "LRP(rating)"
+DETAILS = "Data BCM Tools"
 OCCUPANTS, STRATEGY = "LCP-Profil Pengguna Gedung", "Strategi Keberlanjutan Bisnis"
 TEAM, CALL_TREE = "LCP-Recovery Team Structure", "LCP-Call Tree"
 TEMPLATES = {
@@ -62,6 +63,7 @@ TEMPLATES = {
     "branch": "Risk Assessment Location – Version 2025-2026 – Cabang rev4",
 }
 KIND_LABELS = {"head_office": "Head office building", "branch": "Branch"}
+WORKBOOK_NAMES = {"head_office": "HO", "branch": "Cabang"}
 
 # Words the workbook uses for "nothing here", and the template's own prompts.
 EMPTY_WORDS = {"", "-", "–", "n/a", "na", "tba", "none", "nil"}
@@ -83,9 +85,14 @@ NO = {"tidak", "no", "t", "n"}
 
 @dataclass
 class Warning:
+    """A note on the workbook. `error`: a required input is missing or can't be read, as SCCA's
+    import says, and the workbook can't be imported until it is fixed. `warning`: imported, or
+    left for the form (e.g. a hazard not rated yet)."""
+
     sheet: str
     cell: str | None
     message: str
+    level: str = "warning"
 
 
 @dataclass
@@ -123,6 +130,11 @@ class Workbook:
     ratings: dict[int, dict] = field(default_factory=dict)
     risk_summary: str | None = None
     warnings: list[Warning] = field(default_factory=list)
+    # From the Data BCM Tools sheet of a BCM Tools workbook, when filled in.
+    reason: str | None = None
+    building_code: str | None = None
+    due_date: date | None = None
+    details_date: date | None = None
 
     @property
     def has_lcp(self) -> bool:
@@ -131,8 +143,17 @@ class Workbook:
     def warn(self, sheet: str, cell: str | None, message: str) -> None:
         self.warnings.append(Warning(sheet, cell, message))
 
+    def error(self, sheet: str, cell: str | None, message: str) -> None:
+        self.warnings.append(Warning(sheet, cell, message, "error"))
+
+    @property
+    def errors(self) -> list[Warning]:
+        return [note for note in self.warnings if note.level == "error"]
+
     @property
     def assessment_date(self) -> date | None:
+        if self.details_date:
+            return self.details_date
         dates = [signer.signed_on for signer in self.signers if signer.signed_on]
         return min(dates) if dates else None
 
@@ -199,7 +220,11 @@ def _date(text: str | None) -> date | None:
             return datetime.strptime(text.strip(), pattern).date()
         except ValueError:
             continue
-    return None
+    # A cell Excel turned into a date reads as "2026-11-27 00:00:00".
+    try:
+        return datetime.strptime(text.strip()[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
 
 
 def _rating(text: str | None):
@@ -268,6 +293,8 @@ def read_workbook(data: bytes) -> Workbook:
     layout = LAYOUTS[result.kind]
     _read_front(_Sheet(book[FRONT]), result, layout)
     _read_ratings(_Sheet(book[RATING]), result, layout)
+    if DETAILS in book.sheetnames:
+        _read_details(_Sheet(book[DETAILS]), result)
     if result.has_lcp:
         if OCCUPANTS in book.sheetnames:
             _read_occupants(book, result)
@@ -278,6 +305,42 @@ def read_workbook(data: bytes) -> Workbook:
     return result
 
 
+def _read_details(sheet: _Sheet, result: Workbook) -> None:
+    """The Data BCM Tools sheet: label (column A) -> value (column B), as BCM Tools exports it.
+    Reason, assessment date, renewal date and the building ID are read; the rest is worked out
+    again."""
+    values = {}
+    for number in range(1, sheet.max_row + 1):
+        label = sheet(f"A{number}")
+        if label and label.lower() not in values:
+            values[label.lower()] = (number, sheet(f"B{number}"))
+
+    def get(*labels: str):
+        for label in labels:
+            if label.lower() in values:
+                return values[label.lower()]
+        return None, None
+
+    row, reason = get("Reason for assessment")
+    if _value(reason):
+        match = next((key for key, label in REASONS.items() if label.lower() == reason.lower()), None)
+        if match:
+            result.reason = match
+        else:
+            result.warn(DETAILS, f"B{row}", f'Reason "{_short(reason)}" is not one of the reasons: choose it in the form.')
+    for key, labels in (("details_date", ("Assessment date",)), ("due_date", ("Renewal (due) date",))):
+        row, text = get(*labels)
+        if not _value(text):
+            continue
+        parsed = _date(text)
+        if parsed is None:
+            result.warn(DETAILS, f"B{row}", f'{labels[0]}: "{_short(text)}" is not a date. Use e.g. 16-Sep-2026.')
+        else:
+            setattr(result, key, parsed)
+    _, code = get("Building ID", "Branch ID")
+    result.building_code = _value(code)
+
+
 def _read_front(sheet: _Sheet, result: Workbook, layout: dict) -> None:
     result.name = sheet(layout["name"])
     result.address = sheet(layout["address"])
@@ -285,6 +348,18 @@ def _read_front(sheet: _Sheet, result: Workbook, layout: dict) -> None:
         result.region = sheet(layout["region"])
     result.lic = _person(sheet(layout["lic"]))
     result.licom = _person(sheet(layout["licom"]))
+    # Required on the front page, as SCCA's header: the import stops until they are filled in.
+    required = [
+        ("name", result.name, "Building name"),
+        ("address", result.address, "Address"),
+        ("region", result.region, "Region"),
+        ("lic", result.lic and result.lic.name, "LIC name"),
+        ("licom", result.licom and result.licom.name, "LICOM name"),
+        ("licom", result.licom and result.licom.phone, "LICOM phone"),
+    ]
+    for key, value, label in required:
+        if layout[key] and not _value(value):
+            result.error(FRONT, layout[key], f"{label}: required.")
     for box, ref in enumerate(layout["boxes"], start=1):
         text = sheet(ref)
         if not text:
@@ -296,6 +371,13 @@ def _read_front(sheet: _Sheet, result: Workbook, layout: dict) -> None:
             key, _, value = line.partition(":")
             if key.strip().lower() in ("name", "designation", "date") and _:
                 found[key.strip().lower()] = _value(_text(value)) or None
+        if found.get("date") and _date(found["date"]) is None:
+            result.error(
+                FRONT,
+                ref,
+                f'Sign-off box {box}: "{_short(found["date"])}" is not a date. '
+                "Use e.g. 16-Sep-2026.",
+            )
         result.signers.append(
             Signer(
                 box=box,
@@ -400,11 +482,11 @@ def _add_contact(result: Workbook, contact: dict, cell: str, label: str) -> None
     if missing:
         words = {"name": "name", "phone": "phone", "group_name": "group", "floor": "floor"}
         missing_text = _either([words.get(key, key) for key in missing])
-        result.warn(
+        result.error(
             FRONT,
             cell,
             f"{label}{' (' + contact['name'] + ')' if contact.get('name') else ''} has no "
-            f"{missing_text}: left out.",
+            f"{missing_text}: required.",
         )
         return
     result.contacts.append({key: value for key, value in contact.items() if value is not None})
@@ -423,10 +505,10 @@ def _read_ratings(sheet: _Sheet, result: Workbook, layout: dict) -> None:
                 text = sheet(f"P{number}")  # typed over the =Q formula
             rating = _rating(text)
             if rating is False:
-                result.warn(
+                result.error(
                     RATING,
                     f"{column}{number}",
-                    f'Hazard {no}: "{text}" isn\'t N/A or a rating of 1 to 5. Left empty.',
+                    f'Hazard {no}: "{_short(text)}" is not a rating. Use N/A or 1 to 5.',
                 )
                 rating = None
             values[name] = rating
@@ -461,10 +543,10 @@ def _read_occupants(book, result: Workbook) -> None:
             ("G", "pregnant_count"),
         ):
             if _value(row[column]) and unit[key] is None:
-                result.warn(
+                result.error(
                     OCCUPANTS,
                     f"{column}{number}",
-                    f'{row["D"]}: "{row[column]}" isn\'t a number. Left empty.',
+                    f'{row["D"]}: "{_short(row[column])}" is not a number.',
                 )
         for key in ("disabled_count", "pregnant_count"):
             if (
@@ -472,10 +554,10 @@ def _read_occupants(book, result: Workbook) -> None:
                 and unit["employee_count"] is not None
                 and unit[key] > unit["employee_count"]
             ):
-                result.warn(
+                result.error(
                     OCCUPANTS,
                     f"D{number}",
-                    f"{row['D']}: more {key.split('_')[0]} employees than employees. Left empty.",
+                    f"{row['D']}: more {key.split('_')[0]} employees than employees.",
                 )
                 unit[key] = None
         units.append(unit)
@@ -585,7 +667,8 @@ def _read_team(sheet: _Sheet, result: Workbook) -> None:
             "mobile": mobile or "-",
             "home_phone": _value(row["J"]),
         }
-        # Text counts ("Sesuai dokumen BCP masing-masing"); a blank role, name or mobile is "-".
+        # Text counts ("Sesuai dokumen BCP masing-masing"); a blank role, name or mobile is "-"
+        # (the workbook often points elsewhere, e.g. "Sesuai Tab LRP (front)" for the wardens).
         missing = [w for w, v in (("role", this_role), ("name", name), ("mobile", mobile)) if not v]
         if missing:
             result.warn(
@@ -815,8 +898,33 @@ def _missing(result: Workbook) -> list[dict]:
     return items
 
 
-def preview(data: bytes, filename: str | None, user: User | None) -> dict:
+def _check_draft(result: Workbook, draft: RaAssessment) -> None:
+    """The workbook goes into a draft of its own kind. A workbook naming another building is
+    still taken, with a warning (the draft keeps its building)."""
+    kind = draft.formula_version.kind
+    if result.kind != kind:
+        raise ValidationFailed(
+            {
+                "file": f"This is the {WORKBOOK_NAMES[result.kind]} workbook. "
+                f"This RA takes the {WORKBOOK_NAMES[kind]} one."
+            }
+        )
+    building = draft.location.name if draft.location else None
+    if result.name and building and not _same(result.name, building):
+        result.warn(
+            FRONT,
+            LAYOUTS[result.kind]["name"],
+            f"The workbook names {_short(result.name)}. Its values go into this RA of {building}.",
+        )
+
+
+def preview(
+    data: bytes, filename: str | None, user: User | None, draft: RaAssessment | None = None
+) -> dict:
+    """What the workbook holds, lacks and must fix. With `draft`: for replacing that draft."""
     result = read_workbook(data)
+    if draft is not None:
+        _check_draft(result, draft)
     hazards = _hazard_codes(result.kind)
     matrix = load_config(active_version(result.kind)).matrix
     inputs = KIND_INPUTS[result.kind]
@@ -910,6 +1018,10 @@ def preview(data: bytes, filename: str | None, user: User | None) -> dict:
         ],
         "assessment_date": result.assessment_date.isoformat() if result.assessment_date else None,
         "period_year": year,
+        # From the Data BCM Tools sheet (null on the official workbook).
+        "reason": result.reason,
+        "due_date": result.due_date.isoformat() if result.due_date else None,
+        "building_code": result.building_code,
         "contacts": result.contacts,
         "occupants": [_public(unit) for unit in result.occupants],
         "recovery_team": result.recovery_team,
@@ -924,6 +1036,9 @@ def preview(data: bytes, filename: str | None, user: User | None) -> dict:
         "risk_summary": result.risk_summary,
         "missing": _missing(result),
         "warnings": [asdict(item) for item in result.warnings],
+        "errors": len(result.errors),
+        "can_import": not result.errors,
+        "draft": {"id": draft.id, "ref_no": draft.ref_no} if draft is not None else None,
     }
 
 
@@ -981,6 +1096,91 @@ def _existing_view(location: RaLocation | None, year: int) -> dict | None:
 # --- import ----------------------------------------------------------------------------------
 
 
+def _refuse_errors(result: Workbook) -> None:
+    """As SCCA's import: a workbook with a missing required input is not imported."""
+    if result.errors:
+        raise ValidationFailed(
+            {
+                "file": "Fix the workbook and upload it again: "
+                + " ".join(
+                    f"[{note.sheet}{' ' + note.cell if note.cell else ''}] {note.message}"
+                    for note in result.errors[:8]
+                )
+            }
+        )
+
+
+def apply_to_draft(
+    assessment: RaAssessment,
+    data: bytes,
+    filename: str | None,
+    replace_profile: bool,
+    user: User | None,
+) -> RaAssessment:
+    """Replace an open draft's hazard ratings, existing mitigation and action plans with the
+    workbook's, as SCCA's Upload Excel does. A hazard without a row in the workbook is emptied.
+    The building, reason, dates, LIC, LICOM, signers and review years stay. With
+    `replace_profile`, the building's contacts (and LCP sheets, HO) are replaced too."""
+    signoff.ensure_draft(assessment)
+    result = read_workbook(data)
+    _check_draft(result, assessment)
+    _refuse_errors(result)
+    try:
+        profile = _profile_items(result)
+        ratings = rating_items(result)
+    except ValidationError as error:
+        raise ValidationFailed(
+            {"file": f"A row of the workbook can't be stored: {error.errors()[0]['msg']}"}
+        ) from error
+    kind = result.kind
+    present = {item.code for item in ratings}
+    empty = {name: None for name in KIND_INPUTS[kind]}
+    for hazard in assessment.formula_version.hazards:
+        if hazard.code not in present:
+            ratings.append(RatingIn(code=hazard.code, **empty, mitigation=None, action_plan=None))
+    known = {hazard.code for hazard in assessment.formula_version.hazards}
+    unknown = sorted(present - known)
+    if unknown:
+        raise ValidationFailed(
+            {
+                "file": f"This RA is on {assessment.formula_version.code}, which has no hazard "
+                f"{', '.join(unknown)}. Move it to the active version first."
+            }
+        )
+
+    saved = {}
+    location = assessment.location
+    if replace_profile and location is not None:
+        parts = (
+            ("contacts", "occupants", "recovery_team", "call_tree")
+            if result.has_lcp
+            else ("contacts",)
+        )
+        setters = {
+            "contacts": locations.set_contacts,
+            "occupants": locations.set_occupants,
+            "recovery_team": locations.set_recovery_team,
+            "call_tree": locations.set_call_tree,
+        }
+        for part in parts:
+            if profile[part]:
+                setters[part](location, profile[part], user)
+                saved[part] = len(profile[part])
+
+    assessment = assessments.set_ratings(assessment, ratings, user)
+    activity.record(
+        "draft_replaced_from_workbook",
+        user,
+        assessment,
+        filename=clean_filename(filename),
+        ratings=len(present),
+        parts=saved,
+        warnings=len(result.warnings),
+    )
+    db.session.commit()
+    return assessment
+
+
 def parse_options(raw: str | None) -> ImportOptions:
     try:
         return ImportOptions.model_validate_json(raw or "{}")
@@ -1034,6 +1234,7 @@ def run_import(
         raise ValidationFailed(
             {"file": "The workbook changed between the review and the import. Upload it again."}
         )
+    _refuse_errors(result)
     try:
         profile = _profile_items(result)
         ratings = rating_items(result)

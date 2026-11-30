@@ -2407,6 +2407,10 @@ def generate_renewals(
         if src.alternate_user is not None and src.alternate_user.is_active:
             draft.bcm_alternate_id = src.alternate_user.id
             assessments.copy_person(draft, "bcm_alternate", src.alternate_user)
+        # Every Alternate of the BIA renewed, as the directory has them now (a user no longer
+        # active is left out).
+        draft.alternates = assessments.copied_alternates(src)
+        assessments.sync_alternate_columns(draft)
         db.session.add(draft)
         db.session.flush()
 

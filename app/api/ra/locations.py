@@ -21,7 +21,11 @@ from ...schemas.ra import (
 from ...services.ra import (
     air_quality,
     dibi,
+    firms,
+    gdacs,
+    gdelt,
     locations,
+    mediacloud,
     outbreaks,
     regions,
     scope,
@@ -148,7 +152,15 @@ def ra_location_scope():
 def ra_regions():
     """The region directory for a branch's Region and Area: each region (Sub Directorate) with
     its head and its areas (Groups). Empty until it is imported or LDAP is connected."""
-    return jsonify(items=regions.tree())
+    items = [
+        {
+            "region": item["region"],
+            "directorate": item["directorate"],
+            "areas": [{"area": area["area"]} for area in item["areas"]],
+        }
+        for item in regions.tree()
+    ]
+    return jsonify(items=items)
 
 
 @api_bp.get("/ra/locations/provinces")
@@ -182,8 +194,12 @@ def ra_get_location(location_id: int):
 def ra_location_past_disasters(location_id: int):
     """The disasters BNPB's DIBI recorded in the building's regency over the window, per RA
     hazard, with the suggested Historical of occurrence rating (services/ra/dibi.py), and the
-    same from WHO's outbreak news (outbreaks), OpenAQ's air quality (air) and BMKG's weather
-    warnings (weather). `?from=&to=` are
+    same from WHO's outbreak news (outbreaks), OpenAQ's air quality (air), BMKG's weather
+    warnings (weather), GDELT's Indonesian news in the building's city (gdelt, per hazard), NASA
+    FIRMS's fire hotspots near the building (firms), GDACS's alerts near it (gdacs, per
+    hazard) and Media Cloud's stories naming an incident hazard and the city in their headline
+    (mediacloud, per incident hazard, since 2016).
+    `?from=&to=` are
     the review years (the last dibi_years years without them)."""
     location = get_location(location_id, "location")
     start, end = year_args()
@@ -193,6 +209,10 @@ def ra_location_past_disasters(location_id: int):
             "outbreaks": outbreaks.view(from_year=start, to_year=end),
             "air": air_quality.view(location, from_year=start, to_year=end),
             "weather": weather.view(location, from_year=start, to_year=end),
+            "gdelt": gdelt.view(location, from_year=start, to_year=end),
+            "firms": firms.view(location, from_year=start, to_year=end),
+            "gdacs": gdacs.view(location, from_year=start, to_year=end),
+            "mediacloud": mediacloud.view(location, from_year=start, to_year=end),
         }
     )
 
