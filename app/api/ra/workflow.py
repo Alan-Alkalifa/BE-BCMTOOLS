@@ -587,11 +587,12 @@ def ra_approvals_export(view: str):
         detail={"view": f"approvals_{view}", "rows": count},
     )
     db.session.commit()
+    prefix = monitoring.MODULE_TITLES.get(kind, "RA").replace(" ", "-")
     return send_file(
         BytesIO(content),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         as_attachment=True,
-        download_name=f"{monitoring.MODULE_TITLES.get(kind, 'RA').replace(' ', '-')}-approval-{view}-{local_today():%Y%m%d}.xlsx",
+        download_name=f"{prefix}-approval-{view}-{local_today():%Y%m%d}.xlsx",
         max_age=0,
     )
 

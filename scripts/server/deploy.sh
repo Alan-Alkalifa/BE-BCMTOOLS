@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploys (or rolls back) the backend on this server. Run by the self-hosted runner from
 # .github/workflows/deploy-server.yml; by hand only to recover:
-#   scripts/server/deploy.sh deploy <tag>     pull, back up, migrate, restart, check, keep or undo
+#   scripts/server/deploy.sh deploy <tag>     pull, back up, migrate, restart, check, watch, keep or undo
 #   scripts/server/deploy.sh rollback [tag]   start <tag> (default: the previous one), no migration
 # Needs: BACKEND_IMAGE (ghcr.io/<owner>/bcm-backend), BCM_DIR (default /opt/bcm) holding .env;
 # docker with the compose plugin 2.20+, logged in to the registry (docker login ghcr.io).
@@ -12,6 +12,10 @@ TAG="${2:-}"
 BCM_DIR="${BCM_DIR:-/opt/bcm}"
 REPO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 HEALTH_WAIT_SECONDS="${HEALTH_WAIT_SECONDS:-300}"
+# After a deploy is healthy it is watched this long (0 = not at all); three failed checks in a
+# row, or the backend container restarting, roll it back to the tag that ran before.
+MONITOR_SECONDS="${MONITOR_SECONDS:-900}"
+MONITOR_INTERVAL="${MONITOR_INTERVAL:-30}"
 BACKUP_KEEP_DAYS="${BACKUP_KEEP_DAYS:-14}"
 : "${BACKEND_IMAGE:?BACKEND_IMAGE is required}"
 
@@ -60,8 +64,37 @@ smoke() {
     curl -fsS --max-time 10 "${BASE}/api/auth/seal-key" >/dev/null
 }
 
+restarts() { docker inspect --format '{{.RestartCount}}' "$(compose ps -q backend)" 2>/dev/null || echo 0; }
+
+# Watches the release that just went live. Returns 1 when it should be rolled back.
+monitor() {
+  local want="$1" deadline=$((SECONDS + MONITOR_SECONDS)) failures=0 version start_restarts
+  [ "${MONITOR_SECONDS}" -gt 0 ] || return 0
+  start_restarts="$(restarts)"
+  log "watching ${want} for ${MONITOR_SECONDS}s"
+  while [ "${SECONDS}" -lt "${deadline}" ]; do
+    sleep "${MONITOR_INTERVAL}"
+    version="$(curl -fsS --max-time 5 "${BASE}/api/health" 2>/dev/null | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' || true)"
+    if [ "${version}" = "${want}" ] && curl -fsS --max-time 5 "${BASE}/api/health/ready" >/dev/null 2>&1; then
+      failures=0
+    else
+      failures=$((failures + 1))
+      log "check failed (${failures} in a row; version seen: ${version:-none})"
+      [ "${failures}" -lt 3 ] || return 1
+    fi
+    if [ "$(restarts)" != "${start_restarts}" ]; then
+      log "the backend container restarted"
+      return 1
+    fi
+  done
+  log "${want} stayed healthy"
+}
+
+# CI sets SKIP_PULL=1: it tests this script with an image it built, which is in no registry.
+pull() { [ "${SKIP_PULL:-}" = 1 ] || compose pull --quiet "$@"; }
+
 start() {
-  compose pull --quiet backend scheduler
+  pull backend scheduler
   compose up -d --remove-orphans
 }
 
@@ -85,7 +118,7 @@ case "${ACTION}" in
   deploy)
     [ -n "${TAG}" ] || fail "deploy needs the image tag."
     log "deploying ${BACKEND_IMAGE}:${TAG} (running now: ${current:-none})"
-    TAG="${TAG}" compose pull --quiet backend
+    pull backend
     if [ -n "${current}" ]; then
       backup
     else
@@ -98,7 +131,7 @@ case "${ACTION}" in
     compose up -d --wait ${services}
     compose run --rm -T --no-deps backend python -m app.migrate
     start
-    if wait_healthy "${TAG}" && smoke; then
+    if wait_healthy "${TAG}" && smoke && monitor "${TAG}"; then
       [ -n "${current}" ] && [ "${current}" != "${TAG}" ] && echo "${current}" > "${BCM_DIR}/previous.tag"
       echo "${TAG}" > "${BCM_DIR}/current.tag"
       log "deployed ${TAG}"
@@ -111,7 +144,7 @@ case "${ACTION}" in
         start
         wait_healthy "${current}" || log "the previous tag ${current} is not healthy either"
       fi
-      fail "${failed} failed its health check; ${current:-nothing} is running again."
+      fail "${failed} failed its health checks; ${current:-nothing} is running again."
     fi
     ;;
   rollback)

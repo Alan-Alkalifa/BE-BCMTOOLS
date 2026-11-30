@@ -5,6 +5,13 @@ __pycache__/
 .ruff_cache/
 .env.*
 !.env.example.*
+graphify-out
 # PROD on one PC: local production override and the ngrok policy with the edge key
 compose.override.yaml
 policy.yaml
+# Test and coverage output (scripts/ci/run-tests.sh)
+test-results/
+.coverage
+.coverage.*
+coverage.xml
+.mypy_cache/

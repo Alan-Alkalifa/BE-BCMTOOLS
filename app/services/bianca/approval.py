@@ -246,7 +246,7 @@ def _notify_owner(bia, subject, lines, cfg, link: str | None = None) -> bool:
     owner = bia.created_by
     if owner and owner.email:
         recipients.append(owner.email)
-    if (assigned := organization.assigned_owner_email(bia)):
+    if assigned := organization.assigned_owner_email(bia):
         recipients.append(assigned)
     return _send(
         recipients,
@@ -585,7 +585,8 @@ def reassign(
             target.email,
             f"BIA {bia.ref_no or ''} step reassigned to you".replace("  ", " "),
             [
-                f"BCM reassigned <b>{escape(title)}</b> for {escape(bia.org_group or 'a Group')} to you.",
+                f"BCM reassigned <b>{escape(title)}</b> for "
+                f"{escape(bia.org_group or 'a Group')} to you.",
                 f"<i>Reason: {escape(clean_reason)}</i>",
             ],
             bia,
@@ -650,7 +651,9 @@ def approve_on_behalf(
         bia.status = "final"
         bia.pending_role = None
         bia.finalised_at = now
-        bia.events.append(BiancaApprovalEvent(action="finalised", role=step.role, actor_id=actor.id))
+        bia.events.append(
+            BiancaApprovalEvent(action="finalised", role=step.role, actor_id=actor.id)
+        )
     bia.updated_by_id = actor.id
     db.session.flush()
     title = _step_title(bia, step.role, cfg) or step.role

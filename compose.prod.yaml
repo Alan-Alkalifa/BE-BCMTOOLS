@@ -4,7 +4,7 @@
 #   - backend and scheduler from the Dockerfile's `prod` target (gunicorn), no source mount
 #   - APP_ENV=prod, secrets and the database login from .env instead of the developer defaults
 #   - ports only on 127.0.0.1 (DBeaver and health checks from this PC still work)
-#   - restart: unless-stopped everywhere
+#   - restart: unless-stopped everywhere; the app containers without Linux capabilities
 #   - ngrok with its own inspector port and the edge-key traffic policy (policy.yaml)
 # Needs in .env: SECRET_KEY, SETTINGS_ENCRYPTION_KEY, PUBLIC_BASE_URL, DB_USER, DB_PASSWORD,
 # MYSQL_ROOT_PASSWORD, NGROK_AUTHTOKEN, NGROK_URL (see the PROD .env template).
@@ -47,6 +47,8 @@ services:
     environment: *prod-env
     ports: !override
       - "127.0.0.1:${BACKEND_HOST_PORT:-8002}:8000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
   scheduler:
@@ -54,6 +56,8 @@ services:
       target: prod
     volumes: !reset []
     environment: *prod-env
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
   ngrok:

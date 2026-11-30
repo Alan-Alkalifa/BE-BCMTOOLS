@@ -1,0 +1,14 @@
+# Python 3.12 with requirements-dev.txt installed exactly as locked (hashes checked, nothing
+# resolved), the same versions on every runner and every day.
+name: Python with the locked dependencies
+description: setup-python 3.12, pip cache, pip install --require-hashes -r requirements-dev.txt
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.12"
+        cache: pip
+        cache-dependency-path: requirements-dev.txt
+    - shell: bash
+      run: python -m pip install --require-hashes --no-deps -r requirements-dev.txt

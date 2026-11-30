@@ -242,9 +242,7 @@ def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
     steps = client.get("/api/bianca/monitoring/step-averages").json
     assert len(steps["items"]) == 3
 
-    detail = client.get(
-        f"/api/bianca/monitoring/assessments/{monitoring_setup['final_id']}"
-    ).json
+    detail = client.get(f"/api/bianca/monitoring/assessments/{monitoring_setup['final_id']}").json
     assert detail["ref_no"] == "BIA-2025-0001"
     assert detail["created_by"] == ALAN["name"]
     assert detail["group_users"][0]["name"] == ALAN["name"]
@@ -478,9 +476,7 @@ def test_seed_demo_all_groups_gives_every_group_a_bia(app, client, monitoring_se
     res = app.test_cli_runner().invoke(args=["bianca", "seed-demo", "--all-groups"])
     assert res.exit_code == 0, res.output
     reg = client.get("/api/bianca/monitoring/register").json
-    er_row = next(
-        r for r in reg["items"] if r["group"]["name"] == "Enterprise Risk Management"
-    )
+    er_row = next(r for r in reg["items"] if r["group"]["name"] == "Enterprise Risk Management")
     assert er_row["assessment_count"] == 1
     assert er_row["group_status"] != "not_started"
     # Second run is idempotent.
@@ -783,6 +779,3 @@ def test_overview_period_filter_limits_monthly_approvals(client, monitoring_setu
         "2026-03",
     ]
     assert sum(row["assessments"] for row in ranged.json["approved_per_month"]) == 0
-
-
-

@@ -213,8 +213,7 @@ def bianca_monitoring_assessment_detail(bia_id: int):
     bia = db.session.get(BiancaAssessment, bia_id)
     perms = current_permissions()
     can_see = bia is not None and (
-        "bianca.monitor" in perms
-        or assessments.can_view(bia, current_user(), perms)
+        "bianca.monitor" in perms or assessments.can_view(bia, current_user(), perms)
     )
     if not can_see:
         abort(404)
@@ -234,17 +233,11 @@ def bianca_monitoring_export_xlsx():
             download_name="bianca-monitoring-approval.xlsx",
         )
     raw_ids = request.args.get("group_ids", "").strip()
-    group_ids = (
-        {int(x) for x in raw_ids.split(",") if x.strip().isdigit()}
-        if raw_ids
-        else None
-    )
+    group_ids = {int(x) for x in raw_ids.split(",") if x.strip().isdigit()} if raw_ids else None
     if tab == "assessments":
         raw_bia_ids = request.args.get("bia_ids", "").strip()
         bia_ids = (
-            {int(x) for x in raw_bia_ids.split(",") if x.strip().isdigit()}
-            if raw_bia_ids
-            else None
+            {int(x) for x in raw_bia_ids.split(",") if x.strip().isdigit()} if raw_bia_ids else None
         )
         content = monitoring.export_assessments_xlsx(_filters(), bia_ids=bia_ids)
         return send_file(

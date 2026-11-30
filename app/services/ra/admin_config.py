@@ -64,6 +64,7 @@ SIGNER_MODE_NAMES = {
     "licom": "The LICOM",
 }
 
+
 def _signer_mode_name(version: RaFormulaVersion, mode: str) -> str:
     if mode == "lic":
         return f"The {texts.team_name(version.kind, 'lic')}"

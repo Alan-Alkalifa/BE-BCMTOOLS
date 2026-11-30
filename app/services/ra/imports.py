@@ -51,11 +51,18 @@ from . import activity, assessments, divisions, locations, regions, signoff
 from .access import signer_problem
 from .calculator import hazard_issues, rate_hazard
 from .formula import active_version, load_config
-from .reports.excel import CONTACT_SLOTS, LAYOUTS
+from .reports.excel import (
+    CONTACT_SLOTS,
+    DATE_CELL,
+    DETAILS,
+    DUE_CELL,
+    ID_CELL,
+    LAYOUTS,
+    REASON_CELL,
+)
 
 MAX_BYTES = 10 * 1024 * 1024
 FRONT, RATING = "LRP (front)", "LRP(rating)"
-DETAILS = "Data BCM Tools"
 OCCUPANTS, STRATEGY = "LCP-Profil Pengguna Gedung", "Strategi Keberlanjutan Bisnis"
 TEAM, CALL_TREE = "LCP-Recovery Team Structure", "LCP-Call Tree"
 TEMPLATES = {
@@ -130,7 +137,7 @@ class Workbook:
     ratings: dict[int, dict] = field(default_factory=dict)
     risk_summary: str | None = None
     warnings: list[Warning] = field(default_factory=list)
-    # From the Data BCM Tools sheet of a BCM Tools workbook, when filled in.
+    # From the RA HO / RA Branch Details sheet, when the workbook has it and it is filled in.
     reason: str | None = None
     building_code: str | None = None
     due_date: date | None = None
@@ -293,8 +300,8 @@ def read_workbook(data: bytes) -> Workbook:
     layout = LAYOUTS[result.kind]
     _read_front(_Sheet(book[FRONT]), result, layout)
     _read_ratings(_Sheet(book[RATING]), result, layout)
-    if DETAILS in book.sheetnames:
-        _read_details(_Sheet(book[DETAILS]), result)
+    if DETAILS[result.kind] in book.sheetnames:
+        _read_details(_Sheet(book[DETAILS[result.kind]]), result)
     if result.has_lcp:
         if OCCUPANTS in book.sheetnames:
             _read_occupants(book, result)
@@ -306,39 +313,39 @@ def read_workbook(data: bytes) -> Workbook:
 
 
 def _read_details(sheet: _Sheet, result: Workbook) -> None:
-    """The Data BCM Tools sheet: label (column A) -> value (column B), as BCM Tools exports it.
-    Reason, assessment date, renewal date and the building ID are read; the rest is worked out
-    again."""
-    values = {}
-    for number in range(1, sheet.max_row + 1):
-        label = sheet(f"A{number}")
-        if label and label.lower() not in values:
-            values[label.lower()] = (number, sheet(f"B{number}"))
-
-    def get(*labels: str):
-        for label in labels:
-            if label.lower() in values:
-                return values[label.lower()]
-        return None, None
-
-    row, reason = get("Reason for assessment")
-    if _value(reason):
-        match = next((key for key, label in REASONS.items() if label.lower() == reason.lower()), None)
+    """RA HO / RA Branch Details: each value in a fixed cell of column C. The reason, the
+    assessment and renewal dates and the building ID are read; the rest is entered in BCM Tools."""
+    name = DETAILS[result.kind]
+    reason = _value(sheet(REASON_CELL))
+    if reason:
+        match = next(
+            (key for key, label in REASONS.items() if label.lower() == reason.lower()), None
+        )
         if match:
             result.reason = match
         else:
-            result.warn(DETAILS, f"B{row}", f'Reason "{_short(reason)}" is not one of the reasons: choose it in the form.')
-    for key, labels in (("details_date", ("Assessment date",)), ("due_date", ("Renewal (due) date",))):
-        row, text = get(*labels)
-        if not _value(text):
+            result.warn(
+                name,
+                REASON_CELL,
+                f'Reason "{_short(reason)}" is not one of the reasons: choose it in the form.',
+            )
+    for key, cell, label in (
+        ("details_date", DATE_CELL, "Assessment date"),
+        ("due_date", DUE_CELL, "Renewal date"),
+    ):
+        text = _value(sheet(cell))
+        if not text:
             continue
         parsed = _date(text)
         if parsed is None:
-            result.warn(DETAILS, f"B{row}", f'{labels[0]}: "{_short(text)}" is not a date. Use e.g. 16-Sep-2026.')
+            result.warn(
+                name,
+                cell,
+                f'{label}: "{_short(text)}" is not a date. Use dd/mm/yyyy, e.g. 16/09/2026.',
+            )
         else:
             setattr(result, key, parsed)
-    _, code = get("Building ID", "Branch ID")
-    result.building_code = _value(code)
+    result.building_code = _value(sheet(ID_CELL))
 
 
 def _read_front(sheet: _Sheet, result: Workbook, layout: dict) -> None:
@@ -1018,7 +1025,7 @@ def preview(
         ],
         "assessment_date": result.assessment_date.isoformat() if result.assessment_date else None,
         "period_year": year,
-        # From the Data BCM Tools sheet (null on the official workbook).
+        # From RA HO / RA Branch Details (null on the official workbook).
         "reason": result.reason,
         "due_date": result.due_date.isoformat() if result.due_date else None,
         "building_code": result.building_code,

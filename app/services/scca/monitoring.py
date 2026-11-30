@@ -373,13 +373,9 @@ def register(filters: Filters, rows: list[Sca] | None = None) -> list[dict]:
             app.open is None or app.open.status != filters.status
         ):
             continue
-        if filters.status == "in_revision" and (
-            app.open is None or not app.open.in_revision
-        ):
+        if filters.status == "in_revision" and (app.open is None or not app.open.in_revision):
             continue
-        if filters.status == "need_revision" and (
-            app.open is None or not app.open.need_revision
-        ):
+        if filters.status == "need_revision" and (app.open is None or not app.open.need_revision):
             continue
         items.append(
             {
@@ -643,6 +639,7 @@ def application_sccas(filters: Filters, key: str) -> list[dict]:
 
 
 # --- Excel ----------------------------------------------------------------------------------
+
 
 def _mark_label(mark: str | None) -> str | None:
     if mark == "current":
