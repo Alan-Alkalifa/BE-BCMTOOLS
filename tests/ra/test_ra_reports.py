@@ -151,15 +151,15 @@ def test_head_office_workbook(griya):
     assert book.active.title == "RA HO Details"
     details = book["RA HO Details"]
     cells = {ref: details[ref].value for ref in ("B4", "C4", "C5", "C6", "C7", "B16", "C17")}
-    assert cells["B4"] == "ID Gedung" and cells["C4"].startswith("HO-")
+    assert cells["B4"] == "Building ID" and cells["C4"].startswith("HO-")
     assert (cells["C5"], cells["C6"], cells["C7"]) == ("DKI Jakarta", "Jakarta Selatan", "Setiabudi")
-    assert (cells["B16"], cells["C17"]) == ("Alasan Assessment", "10/03/2025")
+    assert (cells["B16"], cells["C17"]) == ("Reason for assessment", "10/03/2025")
     emails = [details[f"C{row}"].value for row in range(19, 25)]
     assert emails == [ALAN["email"], BUDI["email"], ALAN["email"], RINA["email"], BUDI["email"], DEWI["email"]]
     # The wardens after the fifth, from row 28 (No. 6).
-    assert [details[f"{col}27"].value for col in "BCDEF"] == ["No.", "Nama", "No. HP", "Nama Group", "Lantai"]
+    assert [details[f"{col}27"].value for col in "BCDEF"] == ["No.", "Name", "Phone", "Group name", "Floor"]
     assert (details["B28"].value, details["C28"].value, details["C29"].value) == ("6", "Warden 6", "Warden 7")
-    assert details["B77"].value == "55" and details["C30"].value is None
+    assert details["B32"].value == "10" and details["C30"].value is None
 
     front = book["LRP (front)"]
     assert front["F10"].value == SAMPLE["location"]["name"]
@@ -300,7 +300,7 @@ def test_branch_workbook(ra):
     assert book.sheetnames[:3] == ["RA Branch Details", "LRP (front)", "LRP(rating)"]
     assert book.active.title == "RA Branch Details"
     details = book["RA Branch Details"]
-    assert (details["B4"].value, details["C4"].value) == ("ID Cabang", branch["code"])
+    assert (details["B4"].value, details["C4"].value) == ("Branch ID", branch["code"])
     assert (details["B10"].value, details["B11"].value, details["B22"].value) == ("Region", "Area", "Email Approved by")
     assert details["B24"].value is None  # three steps on the Cabang form
     front = book["LRP (front)"]

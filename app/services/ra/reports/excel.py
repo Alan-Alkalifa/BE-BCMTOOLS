@@ -177,9 +177,9 @@ DETAILS = {"head_office": "RA HO Details", "branch": "RA Branch Details"}
 DETAILS_WIDTHS = [3.0, 44.0, 36.0, 52.0, 24.0, 12.0]
 REASON_LIST = list(REASONS.values())
 REASON_CELL, DATE_CELL, DUE_CELL, ID_CELL = "C16", "C17", "C18", "C4"
-# The floor wardens after the fifth (Section B has five slots): headings in row 27, one warden a
-# row from 28 to 77.
-WARDEN_HEAD, WARDEN_FIRST, WARDEN_LAST = 27, 28, 77
+# The floor wardens after the fifth (Section B has five slots): headings in row 27, five more
+# slots in rows 28 to 32.
+WARDEN_HEAD, WARDEN_FIRST, WARDEN_LAST = 27, 28, 32
 
 
 def _date_text(value) -> str:
@@ -198,19 +198,19 @@ def _details_cells(data: ReportData) -> dict[int, tuple[str, object, str, str]]:
     org = "As in the organisation list"
     rows: dict[int, tuple[str, object, str, str]] = {
         4: (
-            "ID Cabang" if branch else "ID Gedung",
+            "Branch ID" if branch else "Building ID",
             data.location_code or "",
             "set_by",
             f"{'BR-0001' if branch else 'HO-0001'}; blank for a new {'branch' if branch else 'building'}."
             " Filled in by the BCM Tools export",
         ),
-        5: ("Provinsi", data.province or "", "fill_in", "DKI Jakarta"),
-        6: ("Kota / Kabupaten", data.city or "", "fill_in", "Jakarta Selatan"),
-        7: ("Kecamatan", data.district or "", "fill_in", "Setiabudi"),
-        8: ("Kode Pos", data.zip_code or "", "fill_in", "12920, formatted as text (5 digits)"),
-        9: ("Direktorat", data.directorate or "", "fill_in", org),
+        5: ("Province", data.province or "", "fill_in", "DKI Jakarta"),
+        6: ("City / Regency", data.city or "", "fill_in", "Jakarta Selatan"),
+        7: ("District", data.district or "", "fill_in", "Setiabudi"),
+        8: ("Postal code", data.zip_code or "", "fill_in", "12920, formatted as text (5 digits)"),
+        9: ("Directorate", data.directorate or "", "fill_in", org),
         10: (
-            "Region" if branch else "Sub Direktorat",
+            "Region" if branch else "Sub Directorate",
             data.sub_directorate or "",
             "fill_in",
             "As in the region directory" if branch else org,
@@ -224,15 +224,15 @@ def _details_cells(data: ReportData) -> dict[int, tuple[str, object, str, str]]:
         12: ("Organization Level", data.org_level or "", "fill_in", org + ", e.g. D-2"),
         13: ("Latitude", _decimal_text(data.latitude), "fill_in", "-6.208800 (decimal degrees, WGS84)"),
         14: ("Longitude", _decimal_text(data.longitude), "fill_in", "106.845600 (decimal degrees, WGS84)"),
-        16: ("Alasan Assessment", data.reason or "", "fill_in", "Drop-down: " + ", ".join(REASON_LIST)),
+        16: ("Reason for assessment", data.reason or "", "fill_in", "Drop-down: " + ", ".join(REASON_LIST)),
         17: (
-            "Tanggal Assessment",
+            "Assessment date",
             _date_text(data.assessment_date),
             "fill_in",
             "Date, dd/mm/yyyy. The RA period is its year",
         ),
         18: (
-            "Tanggal Renewal",
+            "Renewal date",
             _date_text(data.due_date),
             "fill_in",
             "Date, dd/mm/yyyy; only for a Structural change, at most a year after C17",
@@ -284,7 +284,7 @@ def details_sheet(data: ReportData) -> StyledSheet:
     band(WARDEN_HEAD - 1, f"Floor wardens after the fifth (the {noun}'s first five are in Section B)", "F")
     lines[WARDEN_HEAD] = [
         None,
-        *[Cell(text, "head") for text in ("No.", "Nama", "No. HP", "Nama Group", "Lantai")],
+        *[Cell(text, "head") for text in ("No.", "Name", "Phone", "Group name", "Floor")],
     ]
     heights[WARDEN_HEAD] = 22
     extra = data.contacts_of("floor_warden")[5:]
