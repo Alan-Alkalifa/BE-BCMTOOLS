@@ -96,6 +96,28 @@ def test_overview(ra, portfolio):
     assert ra.get(f"{MONITORING}/overview?kind=branch").json["cards"]["locations"] == 0
 
 
+def test_org_values_loads_assessments_in_one_query(ra, portfolio):
+    """The RAs of every location come in one query, not one per location (N+1)."""
+    from sqlalchemy import event
+
+    statements = []
+
+    def record(conn, cursor, statement, *args):
+        statements.append(statement)
+
+    engine = db.engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        response = watching(ra).get(f"{MONITORING}/org-values")
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    assert response.status_code == 200
+    reads = [
+        s for s in statements if s.lstrip().upper().startswith("SELECT ra_assessments.".upper())
+    ]
+    assert len(reads) == 1
+
+
 def test_renewals(ra, portfolio):
     data = ra.get(f"{MONITORING}/renewals").json
     assert data["counts"] == {"overdue": 0, "due_30": 1, "due_90": 0}
