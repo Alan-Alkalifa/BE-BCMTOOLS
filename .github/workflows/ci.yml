@@ -70,7 +70,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/python
       - run: bash scripts/ci/run-tests.sh "${{ matrix.shard }}"
-      - if: always()
+      # Results and coverage for the summary. Best effort: pass or fail is pytest's (the step
+      # above); a storage hiccup (ECONNRESET) must not turn a green shard red. The `test` job
+      # warns when a shard's results are missing.
+      - name: Upload results
+        if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-${{ matrix.shard }}
@@ -104,8 +109,12 @@ jobs:
             python -m coverage xml -o coverage.xml
           fi
       - name: Summary
+        env:
+          SHARDS: core bianca ra scca
         run: python scripts/ci/test_summary.py
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload coverage
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
           path: coverage.xml
