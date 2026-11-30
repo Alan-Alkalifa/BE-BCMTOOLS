@@ -16,6 +16,9 @@ from .admin import (  # noqa: E402, F401
 )
 from .auth import health  # noqa: E402, F401
 from .auth import users as auth_users  # noqa: E402, F401
+from .bcp import config as bcp_config  # noqa: E402, F401
+from .bcp import plans as bcp_plans  # noqa: E402, F401
+from .bcp import scenario_master as bcp_scenario_master  # noqa: E402, F401
 from .bianca import assessments as bianca_assessments  # noqa: E402, F401
 from .bianca import bcm_roles as bianca_bcm_roles  # noqa: E402, F401
 from .bianca import config as bianca_config  # noqa: E402, F401

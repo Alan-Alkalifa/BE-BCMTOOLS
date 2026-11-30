@@ -26,6 +26,8 @@ tags:
   - name: Users
   - name: BIANCA
     description: Business impact analysis (BIA) from the BIA workbook.
+  - name: BCP
+    description: Business continuity plan (BCP) of a Group, from Template BCP Unit Kerja ver.23.
   - name: SCCA
     description: |
       Every SCCA endpoint needs `scca.access`; creating and the application search need
@@ -258,6 +260,214 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/masterdata/organization/changes:
+    get:
+      tags: [BIANCA]
+      summary: List the organization change history
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`. Latest effective date
+        first. With `unit_directorate` (and the levels under it), returns one unit's history:
+        its own changes, those of the units above it, and of the names it had before.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, description: Unit name or reference., schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [rename, move, new, closed] } }
+        - name: level
+          in: query
+          description: The level of the unit that changed (a directorate rename stays at directorate level).
+          schema: { type: string, enum: [directorate, sub_directorate, org_group] }
+        - { name: source, in: query, schema: { type: string, enum: [manual, hr_import] } }
+        - { name: directorate, in: query, description: Previous or current directorate., schema: { type: string } }
+        - { name: from, in: query, description: Earliest effective date., schema: { type: string, format: date } }
+        - { name: to, in: query, description: Latest effective date., schema: { type: string, format: date } }
+        - { name: unit_directorate, in: query, schema: { type: string } }
+        - { name: unit_sub_directorate, in: query, schema: { type: string } }
+        - { name: unit_org_group, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        "200":
+          description: One page of recorded changes.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/OrganizationChange" }
+                  total: { type: integer }
+                  page: { type: integer }
+                  per_page: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [BIANCA]
+      summary: Record an organization change
+      description: |
+        Needs `masterdata.organization.manage`. The kind is derived from the two paths: only a
+        current path is `new`, only a previous one `closed`, the same parent `rename`, another
+        parent `move`. A rename, move or closing carries the unit's details (code, assigned
+        user, description) and those of the units under it to the new path, and passes the
+        running BIAs of those units to the BIA module's hook (`org_impact.structure_changed`).
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrganizationChangeInput" }
+      responses:
+        "201":
+          description: The recorded change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationChange" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/organization/changes/export.xlsx:
+    get:
+      tags: [BIANCA]
+      summary: Download the organization change history
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`. Takes the same filters as
+        the history list. Previous and current Directorate, Sub Directorate and Group are
+        separate columns; the levels a change touches are highlighted.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [rename, move, new, closed] } }
+        - { name: level, in: query, schema: { type: string, enum: [directorate, sub_directorate, org_group] } }
+        - { name: source, in: query, schema: { type: string, enum: [manual, hr_import] } }
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Excel workbook with the change history.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/masterdata/organization/detected:
+    get:
+      tags: [BIANCA]
+      summary: List the changes an HR import found
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`. HR data can be late or
+        wrong, so a detected change is only a proposal until it is confirmed.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, confirmed, dismissed], default: pending }
+      responses:
+        "200":
+          description: Detected changes, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/OrganizationDetected" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/masterdata/organization/detected/{detected_id}/confirm:
+    post:
+      tags: [BIANCA]
+      summary: Confirm a detected change into the history
+      description: |
+        Needs `masterdata.organization.manage`. Without a body, records the change as detected;
+        a body with previous and current paths records a corrected change instead. Recorded
+        with source `hr_import`.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { name: detected_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrganizationChangeInput" }
+      responses:
+        "201":
+          description: The recorded change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationChange" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/organization/detected/{detected_id}/dismiss:
+    post:
+      tags: [BIANCA]
+      summary: Dismiss a detected change
+      description: |
+        Needs `masterdata.organization.manage`. The change is not added to the history; the same
+        change found by a later import stays dismissed.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { name: detected_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The dismissed change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationDetected" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/masterdata/organization/impact:
+    get:
+      tags: [BIANCA]
+      summary: Running BIAs a change would reach
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`. The Draft and In approval
+        BIAs of this unit and of every unit under it, for the warning before a rename, move or
+        closing is recorded or confirmed. Lists at most 50; `total` counts them all.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: directorate, in: query, required: true, schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: org_group, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The running BIAs.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        ref_no: { type: string, nullable: true }
+                        status: { type: string, enum: [draft, in_approval] }
+                        directorate: { type: string, nullable: true }
+                        sub_directorate: { type: string, nullable: true }
+                        org_group: { type: string, nullable: true }
+                        created_by: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/masterdata/mtd:
     get:
       tags: [BIANCA]
@@ -318,6 +528,647 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/bcp/plans:
+    get:
+      tags: [BCP]
+      summary: List my draft BCPs (Manage)
+      description: Needs bcp.access. The drafts of the Groups the user coordinates (BCM coordinator or alternate). Each item has needs_sync. Filters q (ref no, group, name), directorate, sub_directorate, sync=needed (only the BCPs behind their BIA); sort ref_no, name, org_group, directorate, bia_ref_no, updated_at with dir asc|desc.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: sync, in: query, schema: { type: string, enum: [needed] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: sort, in: query, schema: { type: string } }
+        - { name: dir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        "200":
+          description: A page of draft BCPs.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+                  total: { type: integer }
+                  page: { type: integer }
+                  per_page: { type: integer }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [BCP]
+      summary: Create the BCP of a Group from its latest final BIA
+      description: Needs bcp.create, and the user must be the BIA's BCM coordinator or alternate. The BIA must be the Group's latest final BIA with a business critical function, and the Group must not have a running BCP (409 otherwise). Copies the BIA's summary and the scenario procedures of the active BCP configuration.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bia_id]
+              additionalProperties: false
+              properties:
+                bia_id: { type: integer, minimum: 1 }
+      responses:
+        "201":
+          description: The new draft BCP.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BcpPlan" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/bcp/plans/export.xlsx:
+    get:
+      tags: [BCP]
+      summary: Export the Manage list to Excel
+      description: Needs bcp.access. The same BCPs and filters as GET /api/bcp/plans (q, directorate, sub_directorate, sync=needed, sort, dir), all rows, with the columns of the production Inquiry BCP (BIA version, BCP version, Submitted by/at). Audited as bcp.exported.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: sync, in: query, schema: { type: string, enum: [needed] } }
+        - { name: sort, in: query, schema: { type: string } }
+        - { name: dir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        "200":
+          description: The workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/bcp/bcm-roles/{role}/candidates:
+    get:
+      tags: [BCP]
+      summary: Users who can sign a step limited to a BCM role
+      description: Needs bcp.access or bcp.config.view. Active users with an active assignment of the role (Master data › Mapping BCM Roles), for the approval template's fixed steps and the BCP's chosen steps. Unlike BIA's list, BIANCA access is not required. q searches name, email and employee id; 20 at most.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: role, in: path, required: true, schema: { type: string, enum: [bcm_head, bcm_admin, bcm_coordinator] } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The candidates.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/bcp/eligible:
+    get:
+      tags: [BCP]
+      summary: Groups waiting to start their BCP
+      description: Needs bcp.access. The Groups the user coordinates whose latest final BIA has a business critical function and no running BCP.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Groups waiting to start.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/bcp/plans/{plan_id}:
+    parameters:
+      - &bcpPlanId
+        name: plan_id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [BCP]
+      summary: Read a BCP
+      description: Needs bcp.access, and the user must be the Group's BCM coordinator or alternate, or hold bcp.view_all (read-only).
+      security: [{ sessionCookie: [] }]
+      responses: &bcpPlanResponses
+        "200":
+          description: The BCP.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BcpPlan" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/bcp/plans/{plan_id}/summary:
+    put:
+      tags: [BCP]
+      summary: Save the Summary BIA tab (the BCP name and the signers)
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. Requires the latest revision (409 otherwise). signoff_users picks the signer of each Ketua RTF/IMT and chosen sign-off step (422 for a fixed or unknown step); left out, the picks stay as they are.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, name]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+                name: { type: string, minLength: 1, maxLength: 255 }
+                signoff_users:
+                  type: object
+                  additionalProperties: { type: [integer, "null"] }
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/attachment:
+    parameters: [*bcpPlanId]
+    post:
+      tags: [BCP]
+      summary: Upload the BCP appendix (Word or PDF, 10 MB at most)
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. Replaces the appendix the BCP had. The type is checked from the content (422 otherwise, also for a file over 10 MB); a request body over 11 MB is refused unread (413). Does not change the revision.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses: *bcpPlanResponses
+    get:
+      tags: [BCP]
+      summary: Download the BCP appendix
+      description: Needs bcp.access and access to the BCP. 404 when it has none.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [BCP]
+      summary: Remove the BCP appendix
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/submit:
+    post:
+      tags: [BCP]
+      summary: Submit a BCP for approval
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a complete draft (422 lists what is missing). The BCP becomes in_approval and read-only; its sign-off steps are snapshot with the picked signers. Requires the latest revision (409 otherwise).
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/sections/{section}:
+    put:
+      tags: [BCP]
+      summary: Save one template ver.23 tab
+      description: "Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft (Rencana 5). section is locations (Bab 3), recovery (Bab 5.1), teams (Lampiran 1, 2, 5), staff (Lampiran 3, 4, 14), contacts (Lampiran 6, 7, 13), readiness (Lampiran 11, 12) or document (Histori dokumen, Proposal for Approval). Lists are replaced in the order sent. A crisis role must be one of the team's roles in BCP configuration > Crisis teams (422). Requires the latest revision (409); 404 for an unknown section."
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - *bcpPlanId
+        - { name: section, in: path, required: true, schema: { type: string, enum: [locations, recovery, teams, staff, contacts, readiness, document] } }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: true
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/fill-template:
+    post:
+      tags: [BCP]
+      summary: Fill the template tabs of an older BCP from its BIA and the configuration
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft (D77). Fills only the sections that are still empty (locations, recovery order, RTF lead and alternate, minimum staff, contacts, needs and checklist, first history row). Requires the latest revision (409).
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/images/{purpose}:
+    parameters:
+      - *bcpPlanId
+      - { name: purpose, in: path, required: true, schema: { type: string, enum: [alt_site_map, alt_layout, assembly_main, assembly_alt, workaround_flow] } }
+    post:
+      tags: [BCP]
+      summary: Upload a lampiran image (PNG or JPEG, 5 MB at most)
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. Lampiran 8 (alt_site_map), 9 (alt_layout), 10 (assembly_main, assembly_alt) and 15 (workaround_flow); the first three are required before Submit. The type is checked from the content (422); a body over 6 MB is refused unread (413). Replaces the image of that purpose; does not change the revision.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses: *bcpPlanResponses
+    get:
+      tags: [BCP]
+      summary: Show a lampiran image
+      description: Needs bcp.access and access to the BCP. 404 when there is none.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: The image.
+          content:
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [BCP]
+      summary: Remove a lampiran image
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/sync-preview:
+    get:
+      tags: [BCP]
+      summary: Preview a sync from the BIA
+      description: Needs bcp.access and access to the BCP (read-only). Lists what a sync would change when the Group has a newer final BIA with a business critical function, or an application RTO changed in the master (reasons newer_bia, rto_changed); to_bia.id is the bia_id to send to the sync. 409 when the BCP is up to date.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId]
+      responses:
+        "200":
+          description: The differences, what is kept, and whether the user can still edit after the sync.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/bcp/plans/{plan_id}/sync:
+    post:
+      tags: [BCP]
+      summary: Sync a draft BCP from the BIA
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. Copies the BIA again (functions matched by name, then by number) and keeps what the unit filled in; functions no longer in the BIA stay marked; procedure rows drop functions that are no longer business critical. 409 for an old revision, when a newer BIA was finalised after the preview (bia_id differs), or when the BCP is up to date.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+                bia_id: { type: [integer, "null"], minimum: 1, description: "Null only for an RTO-only sync of a BCP whose BIA row is gone." }
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/functions/{function_id}:
+    delete:
+      tags: [BCP]
+      summary: Remove a function that is no longer in the BIA
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. Removes the function with its condition fields; procedure rows drop it. 409 for a function still in the BIA or an old revision.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - *bcpPlanId
+        - { name: function_id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/move-version-preview:
+    get:
+      tags: [BCP]
+      summary: Preview moving a draft to the active BCP configuration version
+      description: Needs bcp.access and access to the BCP. Lists the conditions added and hidden, new columns, new standard procedures (counted, not added), signer picks dropped and procedure rows affected; to_id is the version_id to send. 409 when the BCP already uses the active version.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId]
+      responses:
+        "200":
+          description: What the move changes.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/bcp/plans/{plan_id}/move-version:
+    post:
+      tags: [BCP]
+      summary: Move a draft BCP to the active BCP configuration version
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. 409 for an old revision, when the BCP already uses the active version, or when another version became active after the preview.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, version_id]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+                version_id: { type: integer, minimum: 1 }
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/conditions/{code}:
+    put:
+      tags: [BCP]
+      summary: Save one workaround condition tab
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. Replaces the condition's procedure rows (in the order sent) and sets the condition's extra fields per business function. Rows cover all business critical functions or the ids of some of them; field keys must be active columns of the condition. 404 for a condition the BCP's configuration version doesn't have active.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - *bcpPlanId
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+                rows:
+                  type: array
+                  maxItems: 60
+                  items:
+                    type: object
+                    required: [scenario_name, procedure, pic]
+                    properties:
+                      id: { type: integer, nullable: true }
+                      scenario_code: { type: string, nullable: true }
+                      scenario_name: { type: string, maxLength: 255 }
+                      procedure: { type: string }
+                      form: { type: string }
+                      pic: { type: string, maxLength: 255 }
+                      functions:
+                        oneOf:
+                          - { type: string, enum: [all] }
+                          - { type: array, items: { type: integer } }
+                fields:
+                  type: array
+                  items:
+                    type: object
+                    required: [function_id, values]
+                    properties:
+                      function_id: { type: integer }
+                      values: { type: object, additionalProperties: { type: string } }
+                priority_unit:
+                  type: boolean
+                  description: The condition's priority-unit choice (e.g. Kondisi 5, the 4 priority transactions); only for a condition with a priority option (422 otherwise). Left out, it stays as it is.
+      responses: *bcpPlanResponses
+
+  /api/masterdata/bcp-scenarios:
+    get:
+      tags: [BCP]
+      summary: Read Master data > BCP scenario and procedure
+      description: Needs masterdata.bcp_scenario.view or .manage. Filled from the active BCP configuration on the first read. Also returns the workaround conditions of the draft (else active) BCP configuration.
+      security: [{ sessionCookie: [] }]
+      responses: &bcpScenarioResponses
+        "200":
+          description: Scenarios with their procedures, the conditions and the version they follow.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  scenarios: { type: array, items: { $ref: "#/components/schemas/BcpScenario" } }
+                  conditions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string }
+                        title: { type: string }
+                        active: { type: boolean }
+                  version: { type: string, nullable: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    put:
+      tags: [BCP]
+      summary: Replace the BCP scenarios and procedures
+      description: Needs masterdata.bcp_scenario.manage. A scenario's condition must be a workaround condition of the draft (else active) BCP configuration; a scenario code a published version used can be made inactive, not removed. The open draft BCP configuration takes the new scenarios at once.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scenarios]
+              additionalProperties: false
+              properties:
+                scenarios: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/BcpScenario" } }
+      responses: *bcpScenarioResponses
+
+  /api/admin/bcp-config/versions:
+    get:
+      tags: [BCP]
+      summary: List BCP configuration versions
+      description: Needs bcp.config.view. Newest first, with publication metadata.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Versions, and whether the user can start a draft.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/BcpConfigVersionMeta" } }
+                  can_start_draft: { type: boolean }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [BCP]
+      summary: Copy the active BCP configuration to a draft
+      description: Needs bcp.config.manage. At most one draft is allowed.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      responses:
+        "201":
+          description: Draft created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BcpConfigVersion" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/admin/bcp-config/versions/{code}:
+    parameters:
+      - &bcpVersionCode
+        name: code
+        in: path
+        required: true
+        schema: { type: string, example: V2 }
+    get:
+      tags: [BCP]
+      summary: Read a BCP configuration version
+      description: Needs bcp.config.view. Includes the payload, the problems that block publishing, what the user can do and the changes against the version it was copied from.
+      security: [{ sessionCookie: [] }]
+      responses: &bcpConfigResponses
+        "200":
+          description: Configuration version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BcpConfigVersion" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    patch:
+      tags: [BCP]
+      summary: Rename the draft or change its notes
+      description: Needs bcp.config.manage. Requires the latest revision; withdraws a publication request.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, name]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+                name: { type: string, minLength: 1, maxLength: 255 }
+                notes: { type: string, nullable: true, maxLength: 20000 }
+      responses: *bcpConfigResponses
+    delete:
+      tags: [BCP]
+      summary: Discard an unrequested draft
+      description: Needs bcp.config.manage. Withdraw a pending request first.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody: &bcpRevisionBody
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses:
+        "204": { description: Draft discarded. }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/admin/bcp-config/versions/{code}/parts/{part}:
+    put:
+      tags: [BCP]
+      summary: Save one part of the draft (one tab)
+      description: Needs bcp.config.manage. Requires the latest revision; withdraws a publication request. The value is checked against the part's schema (422 with field messages).
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - *bcpVersionCode
+        - name: part
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [scope, standard_text, glossary, crisis_teams, lod, workaround, contacts, approval_steps, document]
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, value]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+                value: { description: The part, as in BcpConfigVersion.payload. }
+      responses: *bcpConfigResponses
+
+  /api/admin/bcp-config/versions/{code}/request-publish:
+    post:
+      tags: [BCP]
+      summary: Request BCP configuration publication
+      description: Needs bcp.config.manage. Refused (422) while the version has problems.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpVersionCode, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody: *bcpRevisionBody
+      responses: *bcpConfigResponses
+
+  /api/admin/bcp-config/versions/{code}/withdraw-request:
+    post:
+      tags: [BCP]
+      summary: Withdraw a BCP configuration publication request
+      description: Needs bcp.config.manage.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpVersionCode, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody: *bcpRevisionBody
+      responses: *bcpConfigResponses
+
+  /api/admin/bcp-config/versions/{code}/publish:
+    post:
+      tags: [BCP]
+      summary: Publish a requested BCP configuration
+      description: Needs bcp.config.publish, and someone other than the requester. The active version retires.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpVersionCode, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody: *bcpRevisionBody
+      responses: *bcpConfigResponses
 
   /api/admin/bianca-config/versions:
     get:
@@ -10464,6 +11315,63 @@ components:
             description: { type: string, maxLength: 2000, nullable: true }
             owner_id: { type: integer, minimum: 1, nullable: true }
             is_active: { type: boolean, default: true }
+    OrganizationChangePath:
+      type: object
+      description: A unit's path in a change. Empty on the side of a new or closed unit.
+      properties:
+        directorate: { type: string, maxLength: 255 }
+        sub_directorate: { type: string, maxLength: 255 }
+        org_group: { type: string, maxLength: 255 }
+    OrganizationChangeInput:
+      type: object
+      description: Give the previous path, the current one, or both, at the same level.
+      properties:
+        previous:
+          allOf: [{ $ref: "#/components/schemas/OrganizationChangePath" }]
+          nullable: true
+        current:
+          allOf: [{ $ref: "#/components/schemas/OrganizationChangePath" }]
+          nullable: true
+        effective_date: { type: string, format: date, nullable: true, description: Today when left out. }
+        reference: { type: string, maxLength: 255, nullable: true, description: Decree or memo number. }
+        note: { type: string, maxLength: 2000, nullable: true }
+    OrganizationChange:
+      type: object
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [rename, move, new, closed] }
+        level: { type: string, enum: [directorate, sub_directorate, org_group] }
+        previous: { $ref: "#/components/schemas/OrganizationChangePath" }
+        current: { $ref: "#/components/schemas/OrganizationChangePath" }
+        effective_date: { type: string, format: date, nullable: true }
+        reference: { type: string, nullable: true }
+        note: { type: string, nullable: true }
+        source: { type: string, enum: [manual, hr_import] }
+        recorded_by:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer }
+            name: { type: string }
+        recorded_at: { type: string, format: date-time, nullable: true }
+    OrganizationDetected:
+      type: object
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [rename, move, new, closed] }
+        level: { type: string, enum: [directorate, sub_directorate, org_group] }
+        previous: { $ref: "#/components/schemas/OrganizationChangePath" }
+        current: { $ref: "#/components/schemas/OrganizationChangePath" }
+        people_moved: { type: integer, description: People of the previous unit found in the current one. }
+        people_total: { type: integer }
+        bia_impact:
+          type: integer
+          nullable: true
+          description: Running BIAs a confirmation would reach; null for a new unit.
+        import_file: { type: string, nullable: true }
+        detected_at: { type: string, format: date-time, nullable: true }
+        status: { type: string, enum: [pending, confirmed, dismissed] }
+        change_id: { type: integer, nullable: true }
     OrganizationRegisterUnit:
       allOf:
         - { $ref: "#/components/schemas/OrganizationPath" }
@@ -10502,6 +11410,97 @@ components:
             label: { type: string }
             text: { type: string, nullable: true }
             active: { type: boolean }
+    BcpPlan:
+      type: object
+      description: One BCP as BCP > Manage shows it (the Summary BIA, then one tab per active workaround condition).
+      properties:
+        id: { type: integer }
+        ref_no: { type: string, example: BCP-2026-0001 }
+        name: { type: string }
+        status: { type: string, enum: [draft, in_approval, final, invalid, cancelled, superseded] }
+        doc_version: { type: integer }
+        revision: { type: integer }
+        group: { type: object, additionalProperties: true }
+        bia: { type: object, additionalProperties: true }
+        config: { type: object, additionalProperties: true }
+        coordinator: { type: object, nullable: true, additionalProperties: true }
+        alternate: { type: object, nullable: true, additionalProperties: true }
+        functions: { type: array, items: { type: object, additionalProperties: true } }
+        conditions: { type: array, items: { type: object, additionalProperties: true } }
+        pandemic_levels: { type: array, items: { type: object, additionalProperties: true } }
+        permissions:
+          type: object
+          properties:
+            can_edit: { type: boolean }
+            can_view: { type: boolean }
+    BcpScenario:
+      type: object
+      required: [code, name, condition_code, procedures]
+      properties:
+        code: { type: string, pattern: "^[a-z][a-z0-9_]{0,39}$" }
+        name: { type: string, maxLength: 255 }
+        condition_code: { type: string }
+        description: { type: string }
+        active: { type: boolean }
+        procedures:
+          type: array
+          minItems: 1
+          maxItems: 30
+          items:
+            type: object
+            required: [code, name, procedure, pic]
+            properties:
+              code: { type: string }
+              name: { type: string, maxLength: 255 }
+              procedure: { type: string }
+              form: { type: string }
+              pic: { type: string, maxLength: 255 }
+              notes: { type: string }
+              active: { type: boolean }
+    BcpConfigVersionMeta:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        name: { type: string }
+        notes: { type: string, nullable: true }
+        status: { type: string, enum: [draft, active, retired] }
+        revision: { type: integer }
+        based_on: { type: string, nullable: true }
+        created_by: { type: string, nullable: true }
+        created_at: { type: string, format: date-time, nullable: true }
+        requested_by: { type: string, nullable: true }
+        requested_by_id: { type: integer, nullable: true }
+        requested_at: { type: string, format: date-time, nullable: true }
+        published_by: { type: string, nullable: true }
+        published_at: { type: string, format: date-time, nullable: true }
+        used_by: { type: integer }
+    BcpConfigVersion:
+      allOf:
+        - $ref: "#/components/schemas/BcpConfigVersionMeta"
+        - type: object
+          properties:
+            payload:
+              type: object
+              description: One key per part (scope, standard_text, glossary, crisis_teams, lod, workaround, contacts, approval_steps, document).
+              additionalProperties: true
+            problems: { type: array, items: { type: string } }
+            locked:
+              type: object
+              description: Codes a published version used. They can be made inactive, not removed or renamed.
+              properties:
+                levels: { type: array, items: { type: string } }
+                conditions: { type: array, items: { type: string } }
+                columns: { type: object, additionalProperties: { type: array, items: { type: string } } }
+            can:
+              type: object
+              properties:
+                edit: { type: boolean }
+                request_publish: { type: boolean }
+                withdraw_request: { type: boolean }
+                publish: { type: boolean }
+                discard: { type: boolean }
+            changes: { type: array, items: { type: object, additionalProperties: true } }
     BiancaConfigVersion:
       type: object
       properties:

@@ -85,6 +85,11 @@ class FinancialBand(Schema):
     code: Code
     label: Name
     description: text(2000)
+    # Optional numeric bounds (as BIANCA's Risk Matrix Potential Cumulative): a loss belongs to
+    # the band between `min_idr` and `max_idr`. Very High has no maximum (every loss above it) and
+    # its minimum is the financial loss alert.
+    min_idr: float | None = Field(default=None, ge=0, le=1e15, allow_inf_nan=False)
+    max_idr: float | None = Field(default=None, ge=0, le=1e15, allow_inf_nan=False)
 
 
 class ImpactScore(Schema):
@@ -240,6 +245,24 @@ class ConfigPayload(Schema):
             "very_low",
         }:
             raise ValueError("Keep the five financial risk band codes.")
+        bands = {band.code: band for band in self.financial_bands}
+        if bands["very_high"].max_idr is not None:
+            raise ValueError("Very High has no maximum: it is every loss above its minimum.")
+        for band in self.financial_bands:
+            if None not in (band.min_idr, band.max_idr) and band.min_idr >= band.max_idr:
+                raise ValueError(f"{band.label}: the minimum must be below the maximum.")
+        order = ("very_high", "high", "medium", "low", "very_low")
+        for upper, lower in zip(order, order[1:], strict=False):
+            top, bottom = bands[upper].min_idr, bands[lower].max_idr
+            if None not in (top, bottom) and bottom > top:
+                raise ValueError(
+                    f"{bands[lower].label} must end at or below where {bands[upper].label} starts."
+                )
+        very_high = bands["very_high"].min_idr
+        if very_high is not None and very_high != self.loss_alert_idr:
+            raise ValueError(
+                "The financial loss alert is the minimum of the Very High band: keep them equal."
+            )
         if {x.score for x in self.impact_matrix} != {1, 2, 3}:
             raise ValueError("Define regulatory and customer guidance for scores 1, 2 and 3.")
         grades = self.staff_grades
