@@ -170,146 +170,147 @@ def render_excel(data: ReportData) -> bytes:
     return XlsxTemplate(package.to_bytes()).fill({}, styled_sheets=[details_sheet(data)])
 
 
-DETAILS = "Data BCM Tools"
-DETAILS_TITLE = "RA data (BCM Tools)"
-DETAILS_WIDTHS = [36.0, 46.0, 64.0]
+# The details sheet (PRD, "Cells to add to the workbook"): the values the official form has no
+# cell for, each in column C of a fixed row (label in B, format and example in D), so an upload
+# reads them by cell. First in the workbook and the one that opens, as SCCA's details sheet.
+DETAILS = {"head_office": "RA HO Details", "branch": "RA Branch Details"}
+DETAILS_WIDTHS = [3.0, 44.0, 36.0, 52.0, 24.0, 12.0]
 REASON_LIST = list(REASONS.values())
+REASON_CELL, DATE_CELL, DUE_CELL, ID_CELL = "C16", "C17", "C18", "C4"
+# The floor wardens after the fifth (Section B has five slots): headings in row 27, one warden a
+# row from 28 to 77.
+WARDEN_HEAD, WARDEN_FIRST, WARDEN_LAST = 27, 28, 77
 
 
-def _details_rows(data: ReportData) -> list[tuple[str, object, str, str]]:
-    """(label, value, style, how BCM Tools uses it): what Manage holds that the workbook has no
-    cell for. Column A is the label and column B the value, which an upload reads back."""
-    noun = "Branch" if data.kind == "branch" else "Building"
-    highest = next((l for l in reversed(LEVELS) if data.counts.get("residual", {}).get(l)), "")
-    return [
-        ("RA ref. no.", data.ref_no if not data.template else "", "set_by", "Given by BCM Tools. Leave as it is."),
-        (
-            "Configuration version",
-            data.formula_code,
-            "set_by",
-            "The version of the form. An upload warns when it differs. Do not change.",
-        ),
-        ("Status", "" if data.template else data.status_label, "set_by", "At the time of download."),
-        (
-            f"{noun} ID",
+def _date_text(value) -> str:
+    return f"{value:%d/%m/%Y}" if value else ""
+
+
+def _decimal_text(value) -> str:
+    return f"{value:.6f}" if value is not None else ""
+
+
+def _details_cells(data: ReportData) -> dict[int, tuple[str, object, str, str]]:
+    """Row -> (label, value, style, format and example), as in the PRD's table."""
+    branch = data.kind == "branch"
+    signers = {signoff.box: signoff.email or "" for signoff in data.signoffs if signoff.box}
+    email = "name@cimbniaga.co.id"
+    org = "As in the organisation list"
+    rows: dict[int, tuple[str, object, str, str]] = {
+        4: (
+            "ID Cabang" if branch else "ID Gedung",
             data.location_code or "",
-            "fill_in",
-            "Finds the registered building. Given by BCM Tools, leave blank for a new one.",
-        ),
-        (
-            f"{noun} name",
-            data.location_name,
             "set_by",
-            "Read from LRP (front) on upload.",
+            f"{'BR-0001' if branch else 'HO-0001'}; blank for a new {'branch' if branch else 'building'}."
+            " Filled in by the BCM Tools export",
         ),
-        (
-            "Reason for assessment",
-            data.reason or "",
+        5: ("Provinsi", data.province or "", "fill_in", "DKI Jakarta"),
+        6: ("Kota / Kabupaten", data.city or "", "fill_in", "Jakarta Selatan"),
+        7: ("Kecamatan", data.district or "", "fill_in", "Setiabudi"),
+        8: ("Kode Pos", data.zip_code or "", "fill_in", "12920, formatted as text (5 digits)"),
+        9: ("Direktorat", data.directorate or "", "fill_in", org),
+        10: (
+            "Region" if branch else "Sub Direktorat",
+            data.sub_directorate or "",
             "fill_in",
-            "One of: " + ", ".join(REASON_LIST) + ".",
+            "As in the region directory" if branch else org,
         ),
-        ("Period", "" if data.template else data.period_year, "set_by", "The year of the assessment date."),
-        (
-            "Assessment date",
-            day_text(data.assessment_date),
+        11: (
+            "Area" if branch else "Group",
+            data.org_group or "",
             "fill_in",
-            "dd-Mmm-yyyy. The sign-off box dates are used when empty.",
+            "As in the region directory" if branch else org,
         ),
-        (
-            "Renewal (due) date",
-            day_text(data.due_date),
+        12: ("Organization Level", data.org_level or "", "fill_in", org + ", e.g. D-2"),
+        13: ("Latitude", _decimal_text(data.latitude), "fill_in", "-6.208800 (decimal degrees, WGS84)"),
+        14: ("Longitude", _decimal_text(data.longitude), "fill_in", "106.845600 (decimal degrees, WGS84)"),
+        16: ("Alasan Assessment", data.reason or "", "fill_in", "Drop-down: " + ", ".join(REASON_LIST)),
+        17: (
+            "Tanggal Assessment",
+            _date_text(data.assessment_date),
             "fill_in",
-            "Optional, dd-Mmm-yyyy. BCM Tools checks it against the renewal rules.",
+            "Date, dd/mm/yyyy. The RA period is its year",
         ),
-        ("LIC (assessor)", data.lic_name or "", "set_by", "Read from LRP (front)."),
-        ("LICOM", data.licom_name or "", "set_by", "Read from LRP (front)."),
-        ("Highest residual", highest, "set_by", "Worked out on LRP(rating). Not read on upload."),
-        (
-            "Rated hazards",
-            "" if data.template else f"{data.rated} of {data.total}",
-            "set_by",
-            "Not read on upload.",
+        18: (
+            "Tanggal Renewal",
+            _date_text(data.due_date),
+            "fill_in",
+            "Date, dd/mm/yyyy; only for a Structural change, at most a year after C17",
         ),
-    ]
+        19: ("Email LIC", data.lic_email or "", "fill_in", email),
+        20: ("Email LICOM", data.licom_email or "", "fill_in", email),
+        21: ("Email Prepared by", signers.get(1, ""), "fill_in", email),
+        22: ("Email Approved by" if branch else "Email Acknowledged by", signers.get(2, ""), "fill_in", email),
+        23: ("Email Reviewed by", signers.get(3, ""), "fill_in", email),
+    }
+    if not branch:
+        rows[24] = ("Email Acknowledged by, BCM", signers.get(4, ""), "fill_in", email)
+    return rows
 
 
 def details_sheet(data: ReportData) -> StyledSheet:
-    """The Data BCM Tools sheet, first in the workbook and the one that opens (as SCCA's details
-    sheet): the data the official workbook has no cell for, and the sign-off steps with their
-    approvals (BCM Tools' steps, also those without a box on the form)."""
-    a, b, c = DETAILS_WIDTHS
-    rows: list[list[Cell | None]] = []
+    """RA HO Details / RA Branch Details, laid out as the PRD's "Cells to add to the workbook"."""
+    _, b, c, d, *_ = DETAILS_WIDTHS
+    noun = "branch" if data.kind == "branch" else "building"
+    lines: dict[int, list[Cell | None]] = {}
     merges: list[str] = []
     heights: dict[int, float] = {}
 
-    def add(*cells: Cell | None, merge: str | None = None, height: float | None = None) -> int:
-        rows.append(list(cells))
-        number = len(rows)
-        if merge:
-            first, last = merge.split(":")
-            merges.append(f"{first}{number}:{last}{number}")
-        if height:
-            heights[number] = height
-        return number
+    def band(row: int, text: str, last: str = "D") -> None:
+        width = "BCDEF".index(last) + 1
+        lines[row] = [None, Cell(text, "band"), *[Cell(None, "band") for _ in range(width - 1)]]
+        merges.append(f"B{row}:{last}{row}")
+        heights[row] = 24
 
-    def band(text: str) -> None:
-        add(Cell(text, "band"), Cell(None, "band"), Cell(None, "band"), merge="A:C", height=24)
-
-    add(Cell(DETAILS_TITLE, "title"), Cell(None, "title"), Cell(None, "title"), merge="A:C", height=34)
-    add(
-        Cell("Values the workbook has no cell for. Review notes are not included.", "subtitle"),
+    lines[1] = [None, Cell(DETAILS[data.kind], "title"), Cell(None, "title"), Cell(None, "title")]
+    merges.append("B1:D1")
+    heights[1] = 34
+    lines[2] = [
+        None,
+        Cell("Values the form has no cell for. Fill in column C; a blank cell is asked for on upload.", "subtitle"),
         Cell(None, "subtitle"),
         Cell(None, "subtitle"),
-        merge="A:C",
-        height=22,
-    )
-    add(
-        Cell("Yellow: fill in or check", "legend_fill_in"),
-        Cell("Grey: set by BCM Tools", "legend_set_by"),
-        height=22,
-    )
-    add()
-    band("Assessment")
-    add(Cell("Field", "head"), Cell("Value", "head"), Cell("How BCM Tools uses it", "head"), height=22)
-    for label, value, style, use in _details_rows(data):
-        add(
-            Cell(label, "label"),
-            Cell(value, style),
-            Cell(use, "note"),
-            height=max(
-                estimate_height(label, a * 0.85),
-                estimate_height(value, b),
-                estimate_height(use, c, 10),
-            ),
-        )
-    lists = [
-        (f"B{index + 1}", REASON_LIST)
-        for index, row in enumerate(rows)
-        if row and row[0] and row[0].value == "Reason for assessment"
     ]
-    add()
-    band("Sign-off steps")
-    add(Cell("Step", "head"), Cell("Signed by", "head"), Cell(None, "head"), merge="B:C", height=22)
-    for signoff in data.signoffs:
-        who = " · ".join(part for part in (signoff.name, signoff.designation) if part)
-        if signoff.skipped:
-            who = "Not required"
-        text = f"{who or 'Not assigned'}  {signoff.stamp}".strip()
-        add(
-            Cell(signoff.role_title, "label"),
-            Cell(text, "text"),
-            Cell(None, "text"),
-            merge="B:C",
-            height=max(estimate_height(signoff.role_title, a), estimate_height(text, b + c)),
+    merges.append("B2:D2")
+    heights[2] = 22
+    lines[3] = [None, Cell("Field", "head"), Cell("Value", "head"), Cell("Format and example", "head")]
+    heights[3] = 22
+    band(15, "Assessment and sign-off")
+    for row, (label, value, style, example) in _details_cells(data).items():
+        lines[row] = [None, Cell(label, "label"), Cell(value, style), Cell(example, "note")]
+        heights[row] = max(
+            estimate_height(label, b * 0.85), estimate_height(value, c), estimate_height(example, d, 10)
         )
+    band(WARDEN_HEAD - 1, f"Floor wardens after the fifth (the {noun}'s first five are in Section B)", "F")
+    lines[WARDEN_HEAD] = [
+        None,
+        *[Cell(text, "head") for text in ("No.", "Nama", "No. HP", "Nama Group", "Lantai")],
+    ]
+    heights[WARDEN_HEAD] = 22
+    extra = data.contacts_of("floor_warden")[5:]
+    for offset, row in enumerate(range(WARDEN_FIRST, WARDEN_LAST + 1)):
+        warden = extra[offset] if offset < len(extra) else None
+        lines[row] = [
+            None,
+            Cell(offset + 6, "set_by"),
+            *[
+                Cell(value or "", "fill_in")
+                for value in (
+                    (warden.name, warden.phone, warden.group_name, warden.floor)
+                    if warden
+                    else (None, None, None, None)
+                )
+            ],
+        ]
+    rows = [lines.get(number, []) for number in range(1, max(lines) + 1)]
     return StyledSheet(
-        name=DETAILS,
+        name=DETAILS[data.kind],
         rows=rows,
         widths=DETAILS_WIDTHS,
         before=FRONT,
         merges=merges,
         heights=heights,
-        lists=lists,
+        lists=[(REASON_CELL, REASON_LIST)],
     )
 
 

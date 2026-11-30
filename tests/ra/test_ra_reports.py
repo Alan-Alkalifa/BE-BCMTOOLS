@@ -146,6 +146,21 @@ def test_head_office_workbook(griya):
     assert response.filename == "RA_RA-2025-0001_Griya-CIMB-Niaga-2.xlsx"
     book = load(response.data)
 
+    # RA HO Details opens first, each value in its PRD cell (label in B, value in C).
+    assert book.sheetnames[:2] == ["RA HO Details", "LRP (front)"]
+    assert book.active.title == "RA HO Details"
+    details = book["RA HO Details"]
+    cells = {ref: details[ref].value for ref in ("B4", "C4", "C5", "C6", "C7", "B16", "C17")}
+    assert cells["B4"] == "ID Gedung" and cells["C4"].startswith("HO-")
+    assert (cells["C5"], cells["C6"], cells["C7"]) == ("DKI Jakarta", "Jakarta Selatan", "Setiabudi")
+    assert (cells["B16"], cells["C17"]) == ("Alasan Assessment", "10/03/2025")
+    emails = [details[f"C{row}"].value for row in range(19, 25)]
+    assert emails == [ALAN["email"], BUDI["email"], ALAN["email"], RINA["email"], BUDI["email"], DEWI["email"]]
+    # The wardens after the fifth, from row 28 (No. 6).
+    assert [details[f"{col}27"].value for col in "BCDEF"] == ["No.", "Nama", "No. HP", "Nama Group", "Lantai"]
+    assert (details["B28"].value, details["C28"].value, details["C29"].value) == ("6", "Warden 6", "Warden 7")
+    assert details["B77"].value == "55" and details["C30"].value is None
+
     front = book["LRP (front)"]
     assert front["F10"].value == SAMPLE["location"]["name"]
     # The LIC and LICOM signed as Prepared by and Reviewed by (Alan and Budi).
@@ -281,12 +296,13 @@ def test_branch_workbook(ra):
     response = render(assessment["id"], "xlsx")
     assert response.filename == "RAB_RAB-2025-0001_KCP-Bogor-Pajajaran.xlsx"
     book = load(response.data)
-    # Data BCM Tools is the first sheet and the one that opens (as SCCA's details sheet).
-    assert book.sheetnames[:3] == ["Data BCM Tools", "LRP (front)", "LRP(rating)"]
-    assert book.active.title == "Data BCM Tools"
-    details = {row[0].value: row[1].value for row in book["Data BCM Tools"].iter_rows(min_row=6)}
-    assert details["RA ref. no."] == "RAB-2025-0001"
-    assert details["Branch name"] == "KCP Bogor Pajajaran"
+    # RA Branch Details is the first sheet and the one that opens (as SCCA's details sheet).
+    assert book.sheetnames[:3] == ["RA Branch Details", "LRP (front)", "LRP(rating)"]
+    assert book.active.title == "RA Branch Details"
+    details = book["RA Branch Details"]
+    assert (details["B4"].value, details["C4"].value) == ("ID Cabang", branch["code"])
+    assert (details["B10"].value, details["B11"].value, details["B22"].value) == ("Region", "Area", "Email Approved by")
+    assert details["B24"].value is None  # three steps on the Cabang form
     front = book["LRP (front)"]
     assert (front["F10"].value, front["F11"].value) == ("KCP Bogor Pajajaran", "Region Jabar")
     assert front["F16"].value.splitlines()[1] == "Prepared by BOSM,"
