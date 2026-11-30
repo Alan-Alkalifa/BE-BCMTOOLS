@@ -927,6 +927,37 @@ def bcp_seed_demo(owner, reset):
     click.echo("Open BCP > Manage with that account.")
 
 
+@bcp_group.command(
+    "seed-monitoring-demo",
+    help="Create dummy BCPs for BCP > Monitoring: one Group per status (draft, need/in revision,"
+    " in approval, escalated, full approved, expired, cancelled, invalid, due in 90/60/30 days,"
+    " overdue), coordinated by OWNER. Not in production.",
+)
+@click.option("--owner", required=True, help="Email (or username) of the account you demo with.")
+@click.option("--reset", is_flag=True, help="Delete this dummy data first.")
+def bcp_seed_monitoring_demo(owner, reset):
+    from .models import User
+    from .services.auth import users
+    from .services.bcp import demo_monitoring
+
+    _refuse_in_production("The BCP dummy data is not allowed in production.")
+    user = users.get_by_username(owner) or db.session.scalar(
+        db.select(User).where(db.func.lower(User.email) == owner.strip().lower())
+    )
+    if user is None:
+        raise click.ClickException(f"No user {owner}. Sign in once with that account first.")
+    if reset:
+        click.echo(f"Removed {demo_monitoring.reset()} dummy BCPs and their dummy BIAs.")
+    try:
+        lines = demo_monitoring.seed(user)
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"Dummy BCPs for {user.display_name or user.email}:")
+    for line in lines:
+        click.echo(f"- {line}")
+    click.echo("Open BCP > Monitoring with an account that has bcp.monitor.")
+
+
 @click.group(
     "bianca",
     help="BIANCA config, reminders, escalation, renewal notices, and local demo data.",

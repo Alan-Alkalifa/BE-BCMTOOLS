@@ -140,7 +140,7 @@ def can_view(plan: BcpPlan, user: User) -> bool:
         plan.coordinator_id,
         plan.alternate_id,
         plan.created_by_id,
-    ) or "bcp.view_all" in rbac.permission_codes(user)
+    ) or bool({"bcp.view_all", "bcp.monitor"} & set(rbac.permission_codes(user)))
 
 
 def can_edit(plan: BcpPlan, user: User) -> bool:

@@ -68,6 +68,14 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "bcp.access": ("bcp", "See the BCP menu and open the BCPs of the Groups you coordinate"),
     "bcp.create": ("bcp", "Create the BCP of a Group you coordinate from its final BIA"),
     "bcp.view_all": ("bcp", "Open every BCP, read-only"),
+    "bcp.monitor": (
+        "bcp",
+        "See BCP Monitoring: KPIs, the list of BCPs, renewals, approval waits and exports",
+    ),
+    "bcp.remind": (
+        "bcp",
+        "Send BCP reminders from Monitoring: to the signer waiting, and renewals due",
+    ),
     "bcp.report.download": ("bcp", "Download the Word and PDF of a BCP"),
     "bcp.config.view": ("bcp", "Read BCP configuration versions"),
     "bcp.config.manage": ("bcp", "Edit draft BCP configurations and request publication"),
@@ -287,8 +295,14 @@ BIANCA_GRANTS: dict[str, tuple[str, ...]] = {
 # and management read every BCP but don't write one: the Group's BCM coordinator does (D39).
 # The migration that adds BCP Manage grants the same to existing databases.
 BCP_GRANTS: dict[str, tuple[str, ...]] = {
-    "bcm_admin": ("bcp.access", "bcp.view_all", "bcp.report.download"),
-    "bcm_management": ("bcp.access", "bcp.view_all", "bcp.report.download"),
+    "bcm_admin": (
+        "bcp.access",
+        "bcp.view_all",
+        "bcp.report.download",
+        "bcp.monitor",
+        "bcp.remind",
+    ),
+    "bcm_management": ("bcp.access", "bcp.view_all", "bcp.report.download", "bcp.monitor"),
     "bcm_user": ("bcp.access", "bcp.create", "bcp.report.download"),
     "viewer": ("bcp.access",),
 }
@@ -408,6 +422,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     ("bianca", "BIANCA", "i-lucide-file-spreadsheet", None, None, 25, None),
     # BCP: the Group's business continuity plan, made from its final BIA.
     ("bcp", "BCP", "i-lucide-life-buoy", None, None, 27, None),
+    (
+        "bcp.monitoring",
+        "Monitoring",
+        "i-lucide-chart-column",
+        "/bcp/monitoring",
+        "bcp",
+        10,
+        "bcp.monitor",
+    ),
     ("bcp.manage", "Manage", "i-lucide-list-checks", "/bcp/manage", "bcp", 20, "bcp.access"),
     (
         "bianca.monitoring",
