@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
-from flask import jsonify, request
+from datetime import date
+from io import BytesIO
+
+from flask import jsonify, request, send_file
 from sqlalchemy import and_, or_
 from werkzeug.exceptions import Conflict
 
-from ...auth import require_permission
+from ...auth import current_user, require_permission
+from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import (
     AuditEvent,
+    BiancaAssessment,
     EmailOutbox,
     SccaAssessment,
     User,
 )
 from ...services.admin import mail
+from ...services.bianca import audit_report as bianca_audit
 from .. import api_bp
 from .common import _iso, _page
 
@@ -69,6 +75,27 @@ def _ra_activity(query, term: str):
     return query
 
 
+def _parse_date(name: str) -> date | None:
+    value = request.args.get(name, "").strip()
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as error:
+        raise ValidationFailed({name: "Use a date like 2026-10-20."}) from error
+
+
+def _bianca_filters() -> bianca_audit.BiancaAuditFilters:
+    return bianca_audit.BiancaAuditFilters(
+        assessment_id=request.args.get("assessment_id", type=int),
+        group=request.args.get("group", "").strip() or None,
+        event=request.args.get("event", "").strip() or None,
+        date_from=_parse_date("from"),
+        date_to=_parse_date("to"),
+        q=request.args.get("q", "").strip() or None,
+    )
+
+
 @api_bp.get("/admin/audit/events")
 @require_permission("admin.audit.view")
 def admin_audit_events():
@@ -101,9 +128,15 @@ def admin_audit_events():
             )
     elif kind == "ra":
         query = _ra_activity(query, term)
+    elif kind == "bianca":
+        query = bianca_audit.bianca_query(_bianca_filters())
     else:
-        # Sign-in and admin activity; SCCA and RA activity have their own views.
-        query = query.where(AuditEvent.event.not_like("scca.%"), AuditEvent.event.not_like("ra.%"))
+        # Sign-in and admin activity; SCCA, RA and BIANCA activity have their own views.
+        query = query.where(
+            AuditEvent.event.not_like("scca.%"),
+            AuditEvent.event.not_like("ra.%"),
+            AuditEvent.event.not_like("bianca.%"),
+        )
         if kind in {"auth", "admin"}:
             query = query.where(AuditEvent.event.like(f"{kind}.%"))
         if term:
@@ -125,6 +158,48 @@ def admin_audit_events():
             for row in page.items
         ],
         **meta,
+    )
+
+
+@api_bp.get("/admin/audit/events.xlsx")
+@require_permission("admin.audit.view")
+def admin_audit_events_xlsx():
+    """Export BIANCA audit trail events matching active filters as an Excel workbook."""
+    filters = _bianca_filters()
+    rows = db.session.scalars(bianca_audit.bianca_query(filters)).all()
+    bia = (
+        db.session.get(BiancaAssessment, filters.assessment_id)
+        if filters.assessment_id is not None
+        else None
+    )
+    content = bianca_audit.build_xlsx(rows, filters, printed_by=current_user(), bia=bia)
+    return send_file(
+        BytesIO(content),
+        mimetype=bianca_audit.XLSX_MIME_TYPE,
+        as_attachment=True,
+        download_name=bianca_audit.report_filename("xlsx", filters, bia),
+        max_age=0,
+    )
+
+
+@api_bp.get("/admin/audit/events.pdf")
+@require_permission("admin.audit.view")
+def admin_audit_events_pdf():
+    """Export BIANCA audit trail events matching active filters as a formal PDF report."""
+    filters = _bianca_filters()
+    rows = db.session.scalars(bianca_audit.bianca_query(filters)).all()
+    bia = (
+        db.session.get(BiancaAssessment, filters.assessment_id)
+        if filters.assessment_id is not None
+        else None
+    )
+    content = bianca_audit.build_pdf(rows, filters, printed_by=current_user(), bia=bia)
+    return send_file(
+        BytesIO(content),
+        mimetype=bianca_audit.PDF_MIME_TYPE,
+        as_attachment=True,
+        download_name=bianca_audit.report_filename("pdf", filters, bia),
+        max_age=0,
     )
 
 

@@ -312,6 +312,7 @@ class BiancaSignoff(db.Model):
     last_reminded_at: Mapped[datetime | None] = mapped_column(DateTime)
     escalated_at: Mapped[datetime | None] = mapped_column(DateTime)
     on_behalf_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    action_token_jti: Mapped[str | None] = mapped_column(String(64))
 
     user = relationship("User", foreign_keys=[user_id])
     on_behalf_by = relationship("User", foreign_keys=[on_behalf_by_id])

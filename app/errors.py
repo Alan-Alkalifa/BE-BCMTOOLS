@@ -25,6 +25,10 @@ def _seal_error(error):
     return jsonify(error="sealed_invalid", message=error.message), 400
 
 
+def _email_action_error(error):
+    return jsonify(error=error.code, message=error.message), error.status_code
+
+
 def _validation_failed(error: ValidationFailed):
     return jsonify(error="validation_failed", details=error.details), 422
 
@@ -41,9 +45,11 @@ def _unhandled_error(error: Exception):
 
 def register_error_handlers(app: Flask) -> None:
     from .services.auth.sealing import SealError
+    from .services.bianca.approval import EmailActionError
 
     app.register_error_handler(HTTPException, _http_error)
     app.register_error_handler(SealError, _seal_error)
+    app.register_error_handler(EmailActionError, _email_action_error)
     app.register_error_handler(ValidationFailed, _validation_failed)
     app.register_error_handler(ValidationError, _pydantic_error)
     app.register_error_handler(Exception, _unhandled_error)

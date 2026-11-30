@@ -360,6 +360,42 @@ def test_email_without_settings_fails_softly(app):
     assert row.status == "failed" and "Email settings" in row.last_error
 
 
+def test_dummy_recipients_are_filtered_and_real_recipients_still_send(app, admin, monkeypatch):
+    monkeypatch.setattr(mail, "transport", lambda settings, message: None)
+    row = mail.save_provider(
+        None,
+        {
+            "name": "Test SMTP",
+            "kind": "resend",
+            "host": "smtp.test.local",
+            "port": 587,
+            "security": "starttls",
+            "username": "u",
+            "from_address": "noreply@cimbniaga.co.id",
+            "from_name": "BCM Tools",
+        },
+        None,
+        "pw",
+    )
+    mail.activate(row, None)
+    db.session.commit()
+
+    # Mixed list drops dummy addresses and delivers only to real ones.
+    assert mail.send(
+        ["real@cimbniaga.co.id", "demo.alan@example.com", "a@b.test"], "Hi", "<p>x</p>"
+    )
+    latest = db.session.scalars(db.select(EmailOutbox).order_by(EmailOutbox.id.desc())).first()
+    assert latest.status == "sent"
+    assert latest.to == ["real@cimbniaga.co.id"]
+
+    # When TESTING is off and all recipients are dummy, sending is skipped cleanly.
+    app.config["TESTING"] = False
+    try:
+        assert mail.send(["demo.alan@example.com", "r@example.co.id"], "Hi", "<p>x</p>") is False
+    finally:
+        app.config["TESTING"] = True
+
+
 def test_audit_log_lists_sign_ins(admin, app):
     make_user(RINA, password=PASSWORD)
     other = app.test_client()
@@ -490,6 +526,7 @@ def test_master_data_holds_only_its_own_masters(admin):
         "masterdata.bcm_roles",
         "masterdata.building",
         "masterdata.mtd",
+        "masterdata.bcp_scenario",
     ]
     # The BIA configuration and Applications keep their own Administration menus.
     codes = {child["code"] for child in administration["children"]}

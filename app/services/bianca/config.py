@@ -334,6 +334,11 @@ def start(actor: User) -> BiancaConfigVersion:
 def update(version_id: int, data, actor: User) -> BiancaConfigVersion:
     row = editable(version_id, data.revision)
     payload = data.payload.model_dump()
+    # Bounds are optional: an empty one is left out, so Changes doesn't list it as added.
+    payload["financial_bands"] = [
+        {k: v for k, v in band.items() if v is not None or k not in ("min_idr", "max_idr")}
+        for band in payload["financial_bands"]
+    ]
     changes = data.model_dump(include={"list_items"})["list_items"]
     if payload.get("mtd_options") is not None:
         changes.pop("dependency_mtd", None)

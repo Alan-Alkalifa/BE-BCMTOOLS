@@ -29,6 +29,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import User
 from ..admin import audit
+from ..bianca import org_changes
 from . import users
 
 MAX_ROWS = 20_000
@@ -135,6 +136,8 @@ def _remark(values: dict) -> str:
 
 def run(filename: str, data: bytes, actor: User | None, dry_run: bool) -> dict:
     records = _records(_table(filename, data))
+    # The structure before the import, to find the organization changes it makes.
+    before = None if dry_run else org_changes.hr_paths()
     rows: list[Row] = []
     seen_nips: set[str] = set()
     seen_emails: set[str] = set()
@@ -209,7 +212,16 @@ def run(filename: str, data: bytes, actor: User | None, dry_run: bool) -> dict:
         action: sum(1 for row in rows if row.action == action)
         for action in ("create", "update", "unchanged", "skip", "error")
     }
-    if not dry_run:
-        audit.record("admin.users_imported", actor, detail={"file": filename, **counts})
+    detected = 0
+    if not dry_run and before is not None:
+        detected = org_changes.detect(before, org_changes.hr_paths(), filename)
+        audit.record(
+            "admin.users_imported", actor, detail={"file": filename, **counts, "detected": detected}
+        )
         db.session.commit()
-    return {"dry_run": dry_run, "counts": counts, "rows": [asdict(row) for row in rows]}
+    return {
+        "dry_run": dry_run,
+        "counts": counts,
+        "detected": detected,
+        "rows": [asdict(row) for row in rows],
+    }

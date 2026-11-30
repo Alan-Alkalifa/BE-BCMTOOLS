@@ -18,9 +18,11 @@ step) and my history (what I submitted, approved or returned).
 from __future__ import annotations
 
 import logging
+import secrets
 from html import escape
 
 from flask import current_app
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.exceptions import Conflict, Forbidden
 
 from ...errors import ValidationFailed
@@ -28,13 +30,25 @@ from ...extensions import db
 from ...models import BiancaApprovalEvent, BiancaAssessment, BiancaSignoff, User
 from ..admin import mail, rbac
 from ..scca.workdays import local, now_utc, working_days_between
-from . import attachments, config
+from . import activity, attachments, config
 from . import calculator as calc
 from . import settings as bianca_settings
 
 logger = logging.getLogger(__name__)
 
 HISTORY_ACTIONS = ("submitted", "approved", "rejected")
+EMAIL_ACTION_TTL_SECONDS = 7 * 24 * 60 * 60
+EMAIL_ACTION_SALT = "bianca-email-action"
+
+
+class EmailActionError(Exception):
+    """Typed failure for email approval token verification and execution."""
+
+    def __init__(self, status_code: int, code: str, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
 
 
 # --- where a BIA stands ---------------------------------------------------------------------
@@ -112,7 +126,9 @@ def _next_step(bia: BiancaAssessment, after: str, cfg) -> BiancaSignoff | None:
     return None
 
 
-def approve(bia: BiancaAssessment, user: User, note: str | None = None) -> BiancaAssessment:
+def approve(
+    bia: BiancaAssessment, user: User, note: str | None = None, *, via: str | None = None
+) -> BiancaAssessment:
     """Approve the current step; the BIA moves to the next signer, or becomes final."""
     step = _check(bia, user)
     cfg = config.load(bia)
@@ -120,6 +136,7 @@ def approve(bia: BiancaAssessment, user: User, note: str | None = None) -> Bianc
     step.status = "approved"
     step.decided_at = now
     step.decision_note = (note or "").strip() or None
+    step.action_token_jti = None
     bia.events.append(
         BiancaApprovalEvent(
             action="approved", role=step.role, actor_id=user.id, note=step.decision_note
@@ -135,6 +152,16 @@ def approve(bia: BiancaAssessment, user: User, note: str | None = None) -> Bianc
         bia.finalised_at = now
         bia.events.append(BiancaApprovalEvent(action="finalised", role=step.role, actor_id=user.id))
     bia.updated_by_id = user.id
+    activity.record(
+        "email_approved" if via == "email" else "approved",
+        bia,
+        user,
+        role=step.role,
+        note=activity.short(step.decision_note),
+        via=via,
+    )
+    if bia.status == "final":
+        activity.record("finalised", bia, user, role=step.role)
     db.session.flush()
     if following is not None:
         notify_turn(bia, following, cfg)
@@ -148,7 +175,9 @@ def approve(bia: BiancaAssessment, user: User, note: str | None = None) -> Bianc
     return bia
 
 
-def reject(bia: BiancaAssessment, user: User, note: str | None) -> BiancaAssessment:
+def reject(
+    bia: BiancaAssessment, user: User, note: str | None, *, via: str | None = None
+) -> BiancaAssessment:
     """Return the BIA to its BCM Coordinator for changes (a reason is required)."""
     reason = (note or "").strip()
     if not reason:
@@ -159,17 +188,28 @@ def reject(bia: BiancaAssessment, user: User, note: str | None) -> BiancaAssessm
     step.status = "rejected"
     step.decided_at = now
     step.decision_note = reason
+    step.action_token_jti = None
     # The later steps never got their turn; the sign-off starts over on the next submit.
     for other in bia.signoffs:
-        if other is not step and other.status == "pending":
-            other.status = None
-            other.pending_since = None
+        if other is not step:
+            other.action_token_jti = None
+            if other.status == "pending":
+                other.status = None
+                other.pending_since = None
     bia.events.append(
         BiancaApprovalEvent(action="rejected", role=step.role, actor_id=user.id, note=reason)
     )
     bia.status = "draft"
     bia.pending_role = None
     bia.updated_by_id = user.id
+    activity.record(
+        "email_rejected" if via == "email" else "rejected",
+        bia,
+        user,
+        role=step.role,
+        note=activity.short(reason),
+        via=via,
+    )
     db.session.flush()
     _notify_owner(
         bia,
@@ -193,6 +233,40 @@ def _url(path: str) -> str:
     return current_app.config.get("PUBLIC_BASE_URL", "http://localhost:3000").rstrip("/") + path
 
 
+def _email_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt=EMAIL_ACTION_SALT)
+
+
+def _ensure_action_jti(step: BiancaSignoff, *, rotate: bool = False) -> str:
+    if rotate or not step.action_token_jti:
+        step.action_token_jti = secrets.token_urlsafe(24)
+        db.session.flush()
+    return step.action_token_jti
+
+
+def email_action_buttons(
+    bia: BiancaAssessment, step: BiancaSignoff, *, rotate: bool = False
+) -> list[tuple[str, str, str]]:
+    """Build single-use confirmation URLs (Approve & Return) plus Excel download for the signer."""
+    if not step.user_id:
+        return []
+    jti = _ensure_action_jti(step, rotate=rotate)
+    serializer = _email_serializer()
+    base_payload = {"jti": jti, "bia_id": bia.id, "role": step.role, "user_id": step.user_id}
+    approve_token = serializer.dumps({**base_payload, "intent": "approve"})
+    reject_token = serializer.dumps({**base_payload, "intent": "reject"})
+    export_token = serializer.dumps({**base_payload, "intent": "export"})
+    return [
+        (_url(f"/bianca/email-action?token={approve_token}"), "Approve BIA", "approve"),
+        (_url(f"/bianca/email-action?token={reject_token}"), "Return for changes", "reject"),
+        (
+            _url(f"/api/bianca/approvals/email-action/export?token={export_token}"),
+            "Download Excel",
+            "neutral",
+        ),
+    ]
+
+
 def _send(
     to: str | list[str] | None,
     subject: str,
@@ -201,42 +275,62 @@ def _send(
     cfg,
     link: str,
     label: str,
+    *,
+    actions: list[tuple[str, str, str]] | None = None,
 ):
     raw = [to] if isinstance(to, str) else list(to or [])
     recipients = sorted({e.strip().lower() for e in raw if e and "@" in e})
     if not recipients:
         return False
     cat = calc.highest_category([fn.category for fn in bia.functions], cfg) or "Not rated"
+    mtd = calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], cfg) or "—"
+    submitted_by = bia.created_by.display_name or bia.created_by.username if bia.created_by else "—"
     body = "".join(f"<p>{line}</p>" for line in lines) + (
         f"<p><b>Group:</b> {escape(bia.org_group or '—')}<br>"
         f"<b>Directorate:</b> {escape(bia.directorate or '—')}<br>"
         f"<b>Ref. no.:</b> {escape(bia.ref_no or '—')}<br>"
-        f"<b>Highest criticality:</b> {escape(cat)}</p>"
+        f"<b>Highest criticality:</b> {escape(cat)}<br>"
+        f"<b>Shortest MTD:</b> {escape(mtd)}<br>"
+        f"<b>Business functions:</b> {len(bia.functions)}<br>"
+        f"<b>Submitted by:</b> {escape(submitted_by)}</p>"
     )
     try:
-        return bool(mail.send(recipients, subject, mail.layout(subject, body, _url(link), label)))
+        return bool(
+            mail.send(
+                recipients,
+                subject,
+                mail.layout(subject, body, _url(link), label, actions=actions),
+            )
+        )
     except Exception as error:  # noqa: BLE001 - an email never blocks a decision
         logger.warning("Could not send the BIANCA approval email to %s: %s", recipients, error)
         return False
 
 
-def notify_turn(bia: BiancaAssessment, step: BiancaSignoff, cfg=None) -> bool:
-    """Tell the signer of `step` that the BIA waits on them."""
+def notify_turn(
+    bia: BiancaAssessment, step: BiancaSignoff, cfg=None, *, rotate: bool = True
+) -> bool:
+    """Tell the signer of `step` that the BIA waits on them, with direct confirmation links."""
     cfg = cfg or config.load(bia)
     signer = db.session.get(User, step.user_id) if step.user_id else None
     if signer is None:
         return False
     title = _step_title(bia, step.role, cfg) or step.role
+    actions = email_action_buttons(bia, step, rotate=rotate)
     return _send(
         signer.email,
         f"BIA {bia.ref_no or ''} waits for your sign-off".replace("  ", " "),
-        [f"The BIA of {escape(bia.org_group or 'a Group')} waits for your sign-off as "
-         f"<b>{escape(title)}</b>. Review it, then approve it or return it for changes."],
+        [
+            f"The BIA of {escape(bia.org_group or 'a Group')} waits for your sign-off as "
+            f"<b>{escape(title)}</b>. Choose an action below (valid for 7 days), or open the full "
+            "BIA in BCM Tools."
+        ],
         bia,
         cfg,
         f"/bianca/approval/{bia.id}",
-        "Open the BIA",
-    )  # fmt: skip
+        "Review full BIA in BCM Tools",
+        actions=actions,
+    )
 
 
 def _notify_owner(bia, subject, lines, cfg, link: str | None = None) -> bool:
@@ -376,6 +470,11 @@ def history(user: User, action: str | None = None, q: str | None = None) -> list
 WAIT_LEVELS = ("ok", "reminder", "escalated")
 
 
+def is_admin(user: User | None) -> bool:
+    """True when `user` holds the `administrator` system role."""
+    return user is not None and any(r.code == rbac.ADMINISTRATOR for r in user.roles)
+
+
 def _is_participant(bia: BiancaAssessment, user: User | None) -> bool:
     """True when `user` created, coordinates or alternates this BIA (cannot act on its board)."""
     if user is None:
@@ -391,7 +490,7 @@ def _is_participant(bia: BiancaAssessment, user: User | None) -> bool:
 def _bcm_step(bia: BiancaAssessment, actor: User | None) -> BiancaSignoff:
     if bia.status != "in_approval":
         raise Conflict("This BIA isn't waiting for approval.")
-    if _is_participant(bia, actor):
+    if not is_admin(actor) and _is_participant(bia, actor):
         raise Forbidden(
             "You created or coordinate this BIA, so you cannot intervene in its approval."
         )
@@ -409,6 +508,7 @@ def board(
     level: str | None = None,
     category: str | None = None,
     q: str | None = None,
+    include_steps: bool = False,
 ) -> list[dict]:
     """Every BIA in approval, for BCM, with what this BCM user may do on each."""
     now = now_utc()
@@ -469,27 +569,28 @@ def board(
         ):
             continue
 
-        items.append(
-            {
-                "id": bia.id,
-                "ref_no": bia.ref_no,
-                "org_group": bia.org_group,
-                "sub_directorate": bia.sub_directorate,
-                "directorate": bia.directorate,
-                "functions": len(bia.functions),
-                "highest_category": highest,
-                "step": pending_role,
-                "step_title": step_title,
-                "approver": approver_name,
-                "approver_id": approver_uid,
-                "waiting_since": wait_since_dt.date().isoformat(),
-                "working_days_waiting": wait_days,
-                "reminders_sent": reminders,
-                "escalated_at": escalated_at,
-                "level": row_level,
-                "can_act": not _is_participant(bia, actor),
-            }
-        )
+        item = {
+            "id": bia.id,
+            "ref_no": bia.ref_no,
+            "org_group": bia.org_group,
+            "sub_directorate": bia.sub_directorate,
+            "directorate": bia.directorate,
+            "functions": len(bia.functions),
+            "highest_category": highest,
+            "step": pending_role,
+            "step_title": step_title,
+            "approver": approver_name,
+            "approver_id": approver_uid,
+            "waiting_since": wait_since_dt.date().isoformat(),
+            "working_days_waiting": wait_days,
+            "reminders_sent": reminders,
+            "escalated_at": escalated_at,
+            "level": row_level,
+            "can_act": is_admin(actor) or not _is_participant(bia, actor),
+        }
+        if include_steps:
+            item["steps"] = signoff_rows(bia)
+        items.append(item)
     items.sort(key=lambda x: (-x["working_days_waiting"], x["id"]))
     return items
 
@@ -517,9 +618,17 @@ def nudge(bia: BiancaAssessment, actor: User) -> tuple[BiancaAssessment, bool]:
     db.session.flush()
     cfg = config.load(bia)
     signer = db.session.get(User, step.user_id) if step.user_id else None
+    activity.record(
+        "nudged",
+        bia,
+        actor,
+        role=step.role,
+        to_name=signer.display_name if signer else None,
+    )
     sent = False
     if signer and signer.email:
         title = _step_title(bia, step.role, cfg) or step.role
+        actions = email_action_buttons(bia, step, rotate=False)
         sent = _send(
             signer.email,
             f"Reminder from BCM: BIA {bia.ref_no or ''} waits for your sign-off".replace("  ", " "),
@@ -530,16 +639,40 @@ def nudge(bia: BiancaAssessment, actor: User) -> tuple[BiancaAssessment, bool]:
             bia,
             cfg,
             f"/bianca/approval/{bia.id}",
-            "Open the BIA",
+            "Review full BIA in BCM Tools",
+            actions=actions,
         )
     return bia, sent
 
 
 def reassign(
-    bia: BiancaAssessment, actor: User, user_id: int, reason: str | None
+    bia: BiancaAssessment,
+    actor: User,
+    user_id: int,
+    reason: str | None,
+    role: str | None = None,
 ) -> tuple[BiancaAssessment, bool]:
-    """Hand the current step to another user (e.g. the approver is on leave)."""
-    step = _bcm_step(bia, actor)
+    """Assign/reassign a pending approval step (current or admin-picked) to another user."""
+    admin = is_admin(actor)
+    if bia.status != "in_approval":
+        raise Conflict("This BIA isn't waiting for approval.")
+    if not admin and _is_participant(bia, actor):
+        raise Forbidden(
+            "You created or coordinate this BIA, so you cannot intervene in its approval."
+        )
+    if role and role != bia.pending_role:
+        if not admin:
+            raise Forbidden("Only an Administrator can assign another approval step.")
+        step = next((s for s in bia.signoffs if s.role == role), None)
+        if step is None:
+            raise ValidationFailed({"role": "Choose a valid sign-off step."})
+        if step.status == "approved":
+            raise Conflict("This step has already been approved.")
+    else:
+        step = current_step(bia)
+        if step is None or step.status != "pending":
+            raise Conflict("This BIA has no sign-off step waiting.")
+
     clean_reason = (reason or "").strip()
     if not clean_reason:
         raise ValidationFailed({"reason": "Say why the step moves to someone else."})
@@ -550,21 +683,24 @@ def reassign(
         raise ValidationFailed({"user_id": "This user already holds the step."})
     if "bianca.access" not in rbac.permission_codes(target):
         raise ValidationFailed({"user_id": "This user does not have BIANCA access."})
-    if _is_participant(bia, target):
+    if not admin and _is_participant(bia, target):
         raise ValidationFailed(
             {"user_id": "The BIA owner, coordinator or alternate cannot approve their own BIA."}
         )
     previous_id = step.user_id
     previous = db.session.get(User, previous_id) if previous_id else None
     now = now_utc()
+    is_current = step.role == bia.pending_role
     step.user_id = target.id
     step.name = target.display_name or target.username
     step.designation = target.job_title
     step.status = "pending"
-    step.pending_since = now
-    step.reminders_sent = 0
-    step.last_reminded_at = None
-    step.escalated_at = None
+    step.action_token_jti = None
+    if is_current:
+        step.pending_since = now
+        step.reminders_sent = 0
+        step.last_reminded_at = None
+        step.escalated_at = None
     bia.events.append(
         BiancaApprovalEvent(
             action="reassigned",
@@ -576,23 +712,37 @@ def reassign(
         )
     )
     bia.updated_by_id = actor.id
+    activity.record(
+        "reassigned",
+        bia,
+        actor,
+        role=step.role,
+        from_name=previous.display_name if previous else None,
+        to_name=target.display_name or target.username,
+        note=activity.short(clean_reason),
+    )
     db.session.flush()
     cfg = config.load(bia)
     title = _step_title(bia, step.role, cfg) or step.role
     sent = False
     if target.email:
+        grp_name = escape(bia.org_group or "a Group")
+        step_lbl = escape(title)
+        msg = (
+            f"BCM reassigned <b>{step_lbl}</b> for {grp_name} to you."
+            if is_current
+            else f"Administrator assigned you as signer for <b>{step_lbl}</b> on {grp_name}."
+        )
+        actions = email_action_buttons(bia, step, rotate=True) if is_current else None
         sent = _send(
             target.email,
             f"BIA {bia.ref_no or ''} step reassigned to you".replace("  ", " "),
-            [
-                f"BCM reassigned <b>{escape(title)}</b> for "
-                f"{escape(bia.org_group or 'a Group')} to you.",
-                f"<i>Reason: {escape(clean_reason)}</i>",
-            ],
+            [msg, f"<i>Reason: {escape(clean_reason)}</i>"],
             bia,
             cfg,
             f"/bianca/approval/{bia.id}",
-            "Open the BIA",
+            "Review full BIA in BCM Tools" if actions else "Open the BIA",
+            actions=actions,
         )
     if previous and previous.email and previous.id != target.id:
         _send(
@@ -634,6 +784,7 @@ def approve_on_behalf(
     step.decided_at = now
     step.decision_note = clean_reason
     step.on_behalf_by_id = actor.id
+    step.action_token_jti = None
     bia.events.append(
         BiancaApprovalEvent(
             action="approved_on_behalf",
@@ -655,6 +806,17 @@ def approve_on_behalf(
             BiancaApprovalEvent(action="finalised", role=step.role, actor_id=actor.id)
         )
     bia.updated_by_id = actor.id
+    activity.record(
+        "approved_on_behalf",
+        bia,
+        actor,
+        role=step.role,
+        approver=approver.display_name if approver else None,
+        attachment_name=attachment.filename,
+        note=activity.short(clean_reason),
+    )
+    if bia.status == "final":
+        activity.record("finalised", bia, actor, role=step.role)
     db.session.flush()
     title = _step_title(bia, step.role, cfg) or step.role
     if approver and approver.email:
@@ -680,3 +842,180 @@ def approve_on_behalf(
             cfg,
         )
     return bia, sent
+
+
+# --- email link approval / return (passwordless single-use confirmation) ---------------------
+
+
+def _resolve_email_action(
+    token: str,
+    *,
+    lock: bool = False,
+    allowed_intents: tuple[str, ...] = ("approve", "reject"),
+) -> tuple[BiancaAssessment, BiancaSignoff, User, str]:
+    """Verify signed token, TTL, single-use JTI, active BIA state and current signer."""
+    if not token:
+        raise EmailActionError(400, "invalid", "Approval token is missing.")
+    try:
+        payload = _email_serializer().loads(token, max_age=EMAIL_ACTION_TTL_SECONDS)
+    except SignatureExpired as exc:
+        raise EmailActionError(
+            410,
+            "expired",
+            "This approval link has expired (valid for 7 days). "
+            "Sign in to BCM Tools to review and decide.",
+        ) from exc
+    except BadSignature as exc:
+        raise EmailActionError(400, "invalid", "This approval link is invalid.") from exc
+
+    if not isinstance(payload, dict):
+        raise EmailActionError(400, "invalid", "This approval link is invalid.")
+    jti = payload.get("jti")
+    bia_id = payload.get("bia_id")
+    role = payload.get("role")
+    user_id = payload.get("user_id")
+    intent = payload.get("intent")
+    if (
+        not isinstance(jti, str)
+        or not jti
+        or not isinstance(bia_id, int)
+        or not isinstance(role, str)
+        or not isinstance(user_id, int)
+        or intent not in allowed_intents
+    ):
+        raise EmailActionError(400, "invalid", "This approval link is invalid.")
+
+    stmt = db.select(BiancaAssessment).where(BiancaAssessment.id == bia_id)
+    if lock:
+        stmt = stmt.with_for_update()
+    bia = db.session.scalar(stmt)
+    if bia is None:
+        raise EmailActionError(404, "not_found", "This BIA could not be found.")
+    if bia.status != "in_approval":
+        raise EmailActionError(
+            409, "already_decided", "This BIA is no longer waiting for approval."
+        )
+
+    step = current_step(bia)
+    if (
+        step is None
+        or bia.pending_role != role
+        or step.role != role
+        or step.status != "pending"
+        or step.user_id != user_id
+    ):
+        raise EmailActionError(
+            409,
+            "step_changed",
+            "This approval step has already been decided or reassigned to someone else.",
+        )
+    if not step.action_token_jti or not secrets.compare_digest(step.action_token_jti, jti):
+        raise EmailActionError(
+            409,
+            "token_used",
+            "This approval link has already been used or replaced by a newer link.",
+        )
+
+    signer = db.session.get(User, user_id)
+    if (
+        signer is None
+        or not signer.is_active
+        or "bianca.access" not in rbac.permission_codes(signer)
+    ):
+        raise EmailActionError(
+            403,
+            "signer_inactive",
+            "Your account is no longer active or authorized for BIANCA approval.",
+        )
+    return bia, step, signer, intent
+
+
+def export_from_email_action(token: str) -> tuple[BiancaAssessment, User]:
+    """Verify an email-action/export token without consuming it so the signer can read Excel."""
+    bia, _step, signer, _intent = _resolve_email_action(
+        token, lock=False, allowed_intents=("approve", "reject", "export")
+    )
+    return bia, signer
+
+
+def inspect_email_action(token: str) -> dict:
+    """Validate an email action token and return the read-only BIA summary for confirmation."""
+    bia, step, signer, intent = _resolve_email_action(token, lock=False)
+    cfg = config.load(bia)
+    is_last = _next_step(bia, step.role, cfg) is None
+    raw_shortest = calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], cfg)
+    return {
+        "intent": intent,
+        "signer": {
+            "id": signer.id,
+            "name": signer.display_name or signer.username,
+            "email": signer.email,
+            "role": step.role,
+            "role_title": _step_title(bia, step.role, cfg) or step.role,
+        },
+        "is_last_step": is_last,
+        "assessment": {
+            "id": bia.id,
+            "ref_no": bia.ref_no or f"BIA-{bia.id}",
+            "directorate": bia.directorate,
+            "sub_directorate": bia.sub_directorate,
+            "org_group": bia.org_group,
+            "group_description": bia.group_description,
+            "highest_category": calc.highest_category([fn.category for fn in bia.functions], cfg),
+            "shortest_mtd": raw_shortest,
+            "function_count": len(bia.functions),
+            "functions": [
+                {
+                    "name": fn.name,
+                    "category": fn.category,
+                    "expected_mtd": fn.expected_mtd,
+                    "suggested_mtd": fn.suggested_mtd,
+                }
+                for fn in bia.functions
+            ],
+            "submitted_by": (
+                bia.created_by.display_name or bia.created_by.username if bia.created_by else None
+            ),
+            "submitted_at": bia.submitted_at.isoformat() + "Z" if bia.submitted_at else None,
+            "pending_since": step.pending_since.isoformat() + "Z" if step.pending_since else None,
+            "portal_url": f"/bianca/approval/{bia.id}",
+        },
+    }
+
+
+def execute_email_action(token: str, *, action: str | None = None, note: str | None = None) -> dict:
+    """Execute Approve or Return for changes from a verified email token (single-use)."""
+    bia, step, signer, intent = _resolve_email_action(token, lock=True)
+    chosen = action or intent
+    if chosen not in ("approve", "reject"):
+        raise ValidationFailed({"action": "Choose approve or reject."})
+    clean_note = (note or "").strip() or None
+    if chosen == "reject" and not clean_note:
+        raise ValidationFailed({"note": "Say what has to change."})
+
+    if chosen == "approve":
+        approve(bia, signer, clean_note, via="email")
+    else:
+        reject(bia, signer, clean_note, via="email")
+
+    # Annotate event log with [via email] without altering formal sign-off report decision_note.
+    event_action = "approved" if chosen == "approve" else "rejected"
+    event = next((ev for ev in reversed(bia.events) if ev.action == event_action), None)
+    if event is not None:
+        fallback_label = "Approved via email" if chosen == "approve" else "Returned via email"
+        event.note = f"{clean_note} [via email]" if clean_note else fallback_label
+
+    db.session.flush()
+    cfg = config.load(bia)
+    next_step_obj = current_step(bia)
+    return {
+        "action": chosen,
+        "assessment_id": bia.id,
+        "ref_no": bia.ref_no or f"BIA-{bia.id}",
+        "org_group": bia.org_group,
+        "status": bia.status,
+        "pending_role": bia.pending_role,
+        "next_step_title": _step_title(bia, bia.pending_role, cfg) if bia.pending_role else None,
+        "next_signer_name": next_step_obj.name if next_step_obj else None,
+        "portal_url": f"/bianca/approval/{bia.id}",
+    }
