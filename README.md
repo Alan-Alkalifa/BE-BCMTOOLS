@@ -126,6 +126,7 @@ backend/
 │   └── scca/              # scca_seed.py (V4.2 seed loader, the workbook's sample), test_scca_<area>.py
 ├── .github/workflows/     # ci.yml, deploy-dev.yml, deploy-prod.yml, deploy-server.yml, rollback.yml, codeql.yml
 ├── .github/actions/python/ # CI: Python 3.12 + the locked dev dependencies
+├── .agents/               # Rules, workflows (/verify, /add-endpoint, ...) and skills for coding agents
 ├── compose.yaml           # Local dev stack: MySQL, Redis, backend (hot reload), ngrok profile
 ├── compose.ci.yaml        # Override: run the prod image instead of dev (CI)
 ├── compose.prod.yaml      # PROD on one PC: copy to compose.override.yaml (Environments)

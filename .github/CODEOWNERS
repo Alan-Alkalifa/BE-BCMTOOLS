@@ -9,3 +9,5 @@
 /docker-entrypoint.sh @Alan-Alkalifa
 /requirements*        @Alan-Alkalifa
 /.trivyignore         @Alan-Alkalifa
+/.agents/             @Alan-Alkalifa
+/skills-lock.json     @Alan-Alkalifa
