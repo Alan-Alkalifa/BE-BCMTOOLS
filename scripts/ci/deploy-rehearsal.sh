@@ -7,6 +7,9 @@
 #   3. rollback to ci-a, without migrating
 # and then checks the containers' hardening (non-root, read-only code, no capabilities).
 # Needs: docker with the compose plugin, BCM_DIR (an empty folder), the two images.
+#   scripts/ci/deploy-rehearsal.sh          the rehearsal
+#   scripts/ci/deploy-rehearsal.sh logs     the containers' logs (after a failure)
+#   scripts/ci/deploy-rehearsal.sh down     remove the containers and volumes
 set -euo pipefail
 : "${BCM_DIR:?BCM_DIR is required}"
 export BACKEND_IMAGE="${BACKEND_IMAGE:-bcm-backend}" BCM_DIR SKIP_PULL=1
@@ -21,8 +24,19 @@ dc() {
   TAG="$(running_tag)" docker compose --project-name bcm --project-directory "${BCM_DIR}" \
     --env-file "${BCM_DIR}/.env" -f "${BCM_DIR}/compose.server.yaml" "$@"
 }
-running_tag() { cat "${BCM_DIR}/current.tag"; }
+running_tag() { cat "${BCM_DIR}/current.tag" 2>/dev/null || echo ci-a; }
 secret() { openssl rand -hex 24; }
+
+case "${1:-}" in
+  logs)
+    if [ -f "${BCM_DIR}/compose.server.yaml" ]; then dc logs --no-color --tail=300 || true; fi
+    exit 0 ;;
+  down)
+    if [ -f "${BCM_DIR}/compose.server.yaml" ]; then dc --profile db --profile tools down -v || true; fi
+    exit 0 ;;
+  "") ;;
+  *) fail "Unknown command $1 (logs, down or nothing)" ;;
+esac
 
 mkdir -p "${BCM_DIR}"
 umask 077
@@ -63,10 +77,12 @@ bash "${DEPLOY}" rollback
 echo "::endgroup::"
 
 echo "::group::Hardening"
-[ "$(dc exec -T backend id -u)" = 10001 ] || fail "The backend does not run as uid 10001"
-if dc exec -T backend sh -c 'touch /app/wsgi.py' 2>/dev/null; then
-  fail "The app user can change the code in /app"
-fi
+# Each check needs the expected word back: a compose error prints nothing, so it fails the check
+# instead of passing it.
+uid="$(dc exec -T backend id -u)"
+[ "${uid}" = 10001 ] || fail "The backend runs as uid '${uid}', not 10001"
+code="$(dc exec -T backend sh -c 'if touch /app/wsgi.py 2>/dev/null; then echo writable; else echo read-only; fi')"
+[ "${code}" = read-only ] || fail "The code in /app is '${code}' for the app user"
 bounding="$(dc exec -T backend sh -c "sed -n 's/^CapBnd:[[:space:]]*//p' /proc/1/status")"
 [ "${bounding}" = 0000000000000000 ] || fail "The backend keeps Linux capabilities (CapBnd ${bounding})"
 scheduler="$(dc ps -q scheduler)"

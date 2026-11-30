@@ -21,6 +21,8 @@ PHOTO_TYPES = {"image/png", "image/jpeg", "image/webp"}
 PHOTO_MAX_BYTES = 2 * 1024 * 1024
 LOGIN_LIMIT_PER_MINUTE = 10
 SEAL_LIMIT_PER_MINUTE = 60
+FORGOT_PER_ID_PER_HOUR = 3
+CHANGE_PASSWORD_PER_15_MIN = 5
 
 
 def _body(schema, sealed: str | None = None):
@@ -76,7 +78,7 @@ def auth_login():
         user = users.authenticate(data.username, data.password)
     except users.LoginError as error:
         return jsonify(error=error.code, message=error.message), 401
-    start_session(user, current_app.session_interface.regenerate)
+    start_session(user)
     return jsonify(me_payload(user))
 
 
@@ -94,16 +96,39 @@ def auth_logout():
 def auth_change_password():
     data = _body(ChangePasswordIn, sealed="change_password")
     user = current_user()
+    # The current password is checked here too: without a limit, a stolen session could guess
+    # it at full speed.
+    if not ratelimit.hit(f"change-password:{user.id}", CHANGE_PASSWORD_PER_15_MIN, 900):
+        return _too_many()
     users.change_password(user, data.current_password, data.password)
+    # The new password signs out the user's other sessions (auth.session_stamp); this one gets a
+    # new ID and CSRF token and stays signed in.
+    start_session(user)
     return jsonify(me_payload(user))
 
 
 @api_bp.post("/auth/forgot")
 def auth_forgot():
     data = _body(ForgotIn)
-    if ratelimit.hit(ratelimit.client_key("forgot-ip"), 5):
-        users.request_reset(data.username)
-    return jsonify(message="If the ID belongs to an account, a reset link is on its way."), 202
+    response = jsonify(message="If the ID belongs to an account, a reset link is on its way.")
+    if ratelimit.hit(ratelimit.client_key("forgot-ip"), 5) and ratelimit.hit(
+        f"forgot-id:{users.normalize(data.username)}", FORGOT_PER_ID_PER_HOUR, 3600
+    ):
+        # Looked up and emailed after the answer is sent: the response time is the same whether
+        # or not the ID has an account (sending over SMTP takes long).
+        app = current_app._get_current_object()
+        username = data.username
+        response.call_on_close(lambda: _send_reset(app, username))
+    return response, 202
+
+
+def _send_reset(app, username: str) -> None:
+    with app.app_context():
+        try:
+            users.request_reset(username)
+        except Exception:  # noqa: BLE001 - the answer is already sent; log, don't raise
+            app.logger.exception("Couldn't send the password reset email")
+            db.session.rollback()
 
 
 @api_bp.post("/auth/reset")

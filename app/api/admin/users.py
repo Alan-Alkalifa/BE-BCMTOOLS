@@ -5,7 +5,7 @@ from __future__ import annotations
 from flask import jsonify, request
 from werkzeug.exceptions import Conflict
 
-from ...auth import current_user, require_permission
+from ...auth import current_user, keep_signed_in, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import (
@@ -152,7 +152,9 @@ def admin_update_user(user_id: int):
     fields = data.model_dump(exclude_unset=True, exclude={"role_ids"})
     if fields.get("is_active") is None:
         fields.pop("is_active", None)
-    return jsonify(_user(users.update(user, fields, data.role_ids, current_user())))
+    users.update(user, fields, data.role_ids, current_user())
+    keep_signed_in(user)
+    return jsonify(_user(user))
 
 
 @api_bp.post("/admin/users/<int:user_id>/unlock")
@@ -171,4 +173,5 @@ def admin_reset_password(user_id: int):
         raise Conflict("This user signs in through LDAP; their password is managed there.")
     data = _body(PasswordResetIn, sealed="user_password")
     sent = users.admin_reset(user, current_user(), data.password)
+    keep_signed_in(user)
     return jsonify(user=_user(user), email_sent=sent)

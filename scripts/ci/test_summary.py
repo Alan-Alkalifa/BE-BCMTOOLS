@@ -37,6 +37,15 @@ def main() -> int:
         "|---|---|---|---|---|",
         *rows,
     ]
+    # SHARDS (CI): every shard that ran; one without results is named, not silently left out.
+    found = {p.stem.removeprefix("junit-") for p in Path("test-results").glob("junit-*.xml")}
+    missing = [shard for shard in os.environ.get("SHARDS", "").split() if shard not in found]
+    for shard in missing:
+        print(
+            f"::warning::No test results from shard {shard} (its upload failed or it did not run)."
+        )
+    if missing:
+        out += ["", f"**No results from: {', '.join(missing)}** (pass or fail is still that job's)"]
     if not rows:
         out.append("| (no results: a shard did not run) | | | | |")
     if failures:

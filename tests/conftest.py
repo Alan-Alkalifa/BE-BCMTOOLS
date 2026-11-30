@@ -1,4 +1,5 @@
 import os
+import time
 from datetime import date
 
 import pytest
@@ -15,6 +16,7 @@ os.environ.update(
 )
 
 from app import create_app  # noqa: E402
+from app.auth import session_stamp  # noqa: E402
 from app.extensions import db  # noqa: E402
 from app.models import Role, User  # noqa: E402
 from app.services.admin import mail, rbac  # noqa: E402
@@ -62,6 +64,8 @@ def sign_in(client, person: dict, roles=("bcm_user",)) -> User:
         session["csrf"] = CSRF
         session["permissions"] = rbac.permission_codes(user)
         session["pv"] = user.permissions_version
+        session["auth"] = session_stamp(user)
+        session["login_at"] = int(time.time())
     client.environ_base["HTTP_X_CSRF_TOKEN"] = CSRF
     return user
 
