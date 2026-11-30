@@ -362,6 +362,8 @@ All configuration comes from environment variables, read once in `app/config.py`
 | `WEB_CONCURRENCY` | No | `3` | Number of gunicorn workers. Default `3`. |
 | `API_DOCS_ENABLED` | No | `true` | Serve Swagger UI at `/api/docs/`. Default `true`, except `false` when `APP_ENV=prod`. |
 | `SEAL_SECRETS` | No | `required` | `required` or `optional`: whether passwords must arrive sealed (see [Authentication](#authentication)). Default `required` in `dev`/`test`/`prod`, `optional` in `local`. |
+| `SESSION_MAX_HOURS` | No | `12` | A session ends this many hours after sign-in, however active it is (idle limit: 1 hour). |
+| `TRUSTED_PROXY_HOPS` | No | `1` | Proxies in front of gunicorn that append to `X-Forwarded-For`. `1` = nginx alone; **`2` = Vercel → ngrok**. Sets the client IP used by rate limits and the audit log; too low makes every user share the proxy's IP, too high lets clients forge theirs. |
 | `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Applies to the app and gunicorn. Default `INFO`. |
 | `APP_VERSION` | No | | Set at image build time to the git commit; returned by `/api/health`. |
 | `BMKG_BASE_URL` | No | `https://data.bmkg.go.id/DataMKG/TEWS` | Where `flask ra poll-bmkg` reads BMKG's earthquake feeds (https only). The server must be allowed to reach it. |
@@ -477,6 +479,12 @@ sequenceDiagram
 | `smtp_password` | `POST`/`PUT /api/admin/settings/mail/providers` | `password` (app password or API key) |
 
 `SEAL_SECRETS=required` (default when `APP_ENV` is `dev`, `test` or `prod`) refuses a password sent in plain JSON with `400 sealed_invalid`. `optional` (the `local` default) also accepts plain ones, so the API tests and `curl` keep working on a developer machine. Web Crypto only runs on HTTPS pages or `localhost`, which the deployed site is anyway.
+
+**Sessions.** Each session holds a stamp of the user's ID and password hash: a new password (own change, reset link or admin) or a new ID signs out the user's other sessions, and voids their unused reset and invitation links. The session that changed its own password gets a new ID and CSRF token. Sessions end after 1 hour idle and `SESSION_MAX_HOURS` after sign-in.
+
+**Account enumeration.** An unknown ID costs the same Argon2 check as a wrong password and is reported `locked` after 5 failures like a real account; `/api/auth/forgot` sends its email after answering, and allows 3 per ID per hour. Sent reset emails are stored with `token=[redacted]`.
+
+**Managing users.** Without `admin.roles.manage`, `admin.users.manage` only gives or removes roles whose permissions the actor holds, and can't change the ID, password or status of a user holding permissions the actor lacks (the HR import skips such email changes).
 
 **Temporary passwords.** A password set by an administrator (or printed by the bootstrap) sets `must_change_password`. Until the user chooses their own, every endpoint except `/api/me`, `/api/me/menu`, `/api/auth/password` and `/api/auth/logout` answers `403 password_change_required`.
 

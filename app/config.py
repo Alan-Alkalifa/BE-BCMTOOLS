@@ -84,6 +84,12 @@ def load_config() -> dict:
         "SESSION_COOKIE_HTTPONLY": True,
         "SESSION_COOKIE_SAMESITE": "Lax",
         "SESSION_COOKIE_SECURE": deployed,
+        # A session ends this many hours after sign-in, however active it is (app/auth.py).
+        "SESSION_MAX_HOURS": int(os.getenv("SESSION_MAX_HOURS", "12")),
+        # Proxies in front of gunicorn that each append to X-Forwarded-For: nginx alone = 1,
+        # Vercel → ngrok = 2. The client IP (rate limits, audit log) is read that many entries
+        # from the right; a wrong number makes every user share one IP or lets clients forge it.
+        "TRUSTED_PROXY_HOPS": int(os.getenv("TRUSTED_PROXY_HOPS", "1")),
         # RA location maps: a raster tile server ({z}/{x}/{y} URL) and its required attribution.
         # OpenStreetMap's own tiles suit light internal use; production can point at a
         # company-approved provider without rebuilding the frontend.
