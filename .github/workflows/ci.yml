@@ -196,9 +196,11 @@ jobs:
             APP_VERSION=ci-b
             VCS_REF=${{ github.sha }}
           cache-from: type=gha
+      # A tool installed in one step is on PATH from the next step (GITHUB_PATH).
+      - name: Install Trivy
+        run: bash scripts/ci/install-tool.sh trivy
       - name: Known vulnerabilities in the image (Trivy; accepted ones in .trivyignore)
         run: |
-          bash scripts/ci/install-tool.sh trivy
           trivy image --no-progress --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
             --exit-code 1 bcm-backend:ci-a
       - name: Rehearse a server deploy, redeploy and rollback
@@ -238,9 +240,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # A tool installed in one step is on PATH from the next step (GITHUB_PATH).
+      - name: Install gitleaks
+        run: bash scripts/ci/install-tool.sh gitleaks
       - name: gitleaks
         env:
           RANGE: ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || format('{0}~1..{0}', github.sha) }}
-        run: |
-          bash scripts/ci/install-tool.sh gitleaks
-          gitleaks git --redact --verbose --log-opts="$RANGE" .
+        run: gitleaks git --redact --verbose --log-opts="$RANGE" .

@@ -4,6 +4,8 @@
 # checksum together (each project publishes the checksums with its release; hadolint does not,
 # so its checksum was taken from the download itself).
 #   scripts/ci/install-tool.sh gitleaks|trivy|hadolint|actionlint
+# The tool is on PATH from the workflow's NEXT step (GITHUB_PATH), so install it in a step of
+# its own; within the same step call "$RUNNER_TEMP/bin/<tool>".
 set -euo pipefail
 
 tool="${1:?gitleaks, trivy, hadolint or actionlint}"

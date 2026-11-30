@@ -15,7 +15,8 @@ Use the `ci-cd-and-automation` skill for any change here. Guide: `docs/ci-cd.md`
 - Third-party actions are pinned to a full commit SHA with the version in a comment
   (`uses: actions/checkout@<sha> # v7.0.1`); never `@v4` or `@main`. Find the SHA with
   `git ls-remote --tags https://github.com/<owner>/<repo>` (the `^{}` line for annotated tags).
-- Tools are downloaded only by `scripts/ci/install-tool.sh`, with version and SHA-256 together.
+- Tools are downloaded only by `scripts/ci/install-tool.sh`, with version and SHA-256 together,
+  in a step of their own: a tool is on PATH only from the next step (`GITHUB_PATH`).
 - `permissions: contents: read` at the top; grant more per job, only what it needs. Every job
   has `timeout-minutes`.
 - **Never put `${{ inputs.* }}`, `${{ github.event.* }}` or any user-controlled value inside a
