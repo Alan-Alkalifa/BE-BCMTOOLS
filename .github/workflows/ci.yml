@@ -216,17 +216,12 @@ jobs:
         if: failure()
         env:
           BCM_DIR: ${{ runner.temp }}/bcm
-        run: |
-          docker compose --project-name bcm --project-directory "$BCM_DIR" --env-file "$BCM_DIR/.env" \
-            -f "$BCM_DIR/compose.server.yaml" logs --no-color --tail=300 || true
+        run: bash scripts/ci/deploy-rehearsal.sh logs
       - name: Clean up
         if: always()
         env:
           BCM_DIR: ${{ runner.temp }}/bcm
-        run: |
-          [ -f "$BCM_DIR/compose.server.yaml" ] || exit 0
-          docker compose --project-name bcm --project-directory "$BCM_DIR" --env-file "$BCM_DIR/.env" \
-            -f "$BCM_DIR/compose.server.yaml" --profile db down -v || true
+        run: bash scripts/ci/deploy-rehearsal.sh down
 
   # Known vulnerabilities in the locked runtime dependencies.
   security:
