@@ -70,14 +70,11 @@ def can_decide(plan: BcpPlan, user: User | None) -> bool:
 def signoff_rows(plan: BcpPlan) -> list[dict]:
     """Ordered sign-off steps of `plan` for the Summary BIA & Approval decision panels."""
     cfg = config.load(plan.config_version_id)
-    bcm_roles = {
-        s["code"]: s.get("bcm_role") for s in cfg.payload.get("approval_steps", [])
-    }
+    bcm_roles = {s["code"]: s.get("bcm_role") for s in cfg.payload.get("approval_steps", [])}
     rows = []
     for row in sorted(plan.signoffs, key=lambda s: s.seq):
-        behalf_user = (
-            row.on_behalf_by
-            or (db.session.get(User, row.on_behalf_by_id) if row.on_behalf_by_id else None)
+        behalf_user = row.on_behalf_by or (
+            db.session.get(User, row.on_behalf_by_id) if row.on_behalf_by_id else None
         )
         evidence = row.evidence_attachment
         rows.append(
@@ -464,13 +461,10 @@ def history(
         events_list = found.items
     else:
         found = None
-        events_list = db.session.scalars(query).all()
+        events_list = list(db.session.scalars(query).all())
     plan_ids = {event.plan_id for event in events_list}
     plans_by_id = (
-        {
-            p.id: p
-            for p in db.session.scalars(db.select(BcpPlan).where(BcpPlan.id.in_(plan_ids)))
-        }
+        {p.id: p for p in db.session.scalars(db.select(BcpPlan).where(BcpPlan.id.in_(plan_ids)))}
         if plan_ids
         else {}
     )
@@ -496,7 +490,7 @@ def history(
                 "pending_step": plan.pending_step,
             }
         )
-    if not paginate:
+    if found is None:  # not paginated
         return items
     return {"items": items, "total": found.total, "page": found.page, "per_page": found.per_page}
 
@@ -870,10 +864,7 @@ def export_xlsx(
     for index, (name, _) in enumerate(columns, start=1):
         width = max(
             [len(name)]
-            + [
-                len(str(sheet.cell(r, index).value or ""))
-                for r in range(header, sheet.max_row + 1)
-            ]
+            + [len(str(sheet.cell(r, index).value or "")) for r in range(header, sheet.max_row + 1)]
         )
         sheet.column_dimensions[sheet.cell(header, index).column_letter].width = min(width + 2, 48)
     buffer = BytesIO()

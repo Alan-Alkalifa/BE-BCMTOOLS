@@ -8,11 +8,18 @@ from werkzeug.exceptions import Forbidden, NotFound
 
 from ...auth import current_user, require_permission
 from ...extensions import db
-from ...models import BcpPlan
+from ...models import BcpPlan, User
 from ...schemas.bcp.plan import ConditionIn, CreateIn, MoveVersionIn, SubmitIn, SummaryIn, SyncIn
 from ...services.bcp import attachments, move_version, plans, sections, submit, sync, template
 from .. import api_bp
 from ..admin.common import _body
+
+
+def _actor() -> User:
+    user = current_user()
+    assert user is not None  # require_permission has signed the user in
+    return user
+
 
 BASE = "/bcp/plans"
 
@@ -25,7 +32,7 @@ def _plan(plan_id: int, *, lock: bool = False) -> BcpPlan:
     plan = db.session.scalar(query)
     if plan is None:
         raise NotFound()
-    if not plans.can_view(plan, current_user()):
+    if not plans.can_view(plan, _actor()):
         raise Forbidden("Only the Group's BCM coordinator and BCM can open this BCP.")
     return plan
 
@@ -125,7 +132,7 @@ def bcp_plans_save_condition(plan_id, code):
 
 def _editable(plan_id: int) -> BcpPlan:
     plan = _plan(plan_id, lock=True)
-    if refusal := plans.edit_refusal(plan, current_user()):
+    if refusal := plans.edit_refusal(plan, _actor()):
         raise Forbidden(refusal)
     return plan
 

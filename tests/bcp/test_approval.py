@@ -84,9 +84,7 @@ def test_sequential_approval_queues_and_finalisation(client):
     assert client.get(f"{APPROVAL_BASE}/inbox").json["total"] == 0
     upcoming_items = client.get(f"{APPROVAL_BASE}/upcoming").json["items"]
     assert any(row["id"] == plan_id for row in upcoming_items)
-    assert (
-        client.post(f"{BASE}/{plan_id}/approve", json={"note": "early"}).status_code == 403
-    )
+    assert client.post(f"{BASE}/{plan_id}/approve", json={"note": "early"}).status_code == 403
 
     # Approve each signer step in turn. Remaining fixed step without user_id waits for board.
     ordered_pending = [s for s in plan["signoffs"] if s["status"] == "pending"]

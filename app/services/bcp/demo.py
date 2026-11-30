@@ -93,7 +93,10 @@ FUNCTIONS = {
     ],
 }
 # The Loan Operations renewal: no business critical function any more.
-LOAN_RENEWAL = [("Pencairan kredit", "1 day", []), ("Administrasi agunan", "1 week", [])]
+LOAN_RENEWAL: list[tuple[str, str, list]] = [
+    ("Pencairan kredit", "1 day", []),
+    ("Administrasi agunan", "1 week", []),
+]
 # The FX Operations renewal: settlement goes to 1 hour, the daily report is gone, and the FX
 # reconciliation is new. It takes the report's seq, but with another category and MTD it is not
 # taken for a rename (copy.match_functions).

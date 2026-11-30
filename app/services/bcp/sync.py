@@ -108,6 +108,7 @@ def _changes(plan: BcpPlan, found: dict) -> dict:
     newer = "newer_bia" in found["reasons"]
     target = db.session.get(BiancaAssessment, found["bia"]["id"]) if found["bia"]["id"] else None
     if newer:
+        assert target is not None  # newer_bia is only found for a BIA
         cfg = bianca_config.load(target)
         pairs, added, removed = copy.match_functions(plan.functions, target.functions)
         updates = [(fn, copy.function_values(other, cfg)) for fn, other in pairs]

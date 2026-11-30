@@ -23,7 +23,8 @@ PATH = ("directorate", "sub_directorate", "org_group")
 
 
 def path_of(row) -> tuple[str, str, str]:
-    return tuple((getattr(row, field) or "").strip() for field in PATH)
+    directorate, sub_directorate, org_group = ((getattr(row, f) or "").strip() for f in PATH)
+    return directorate, sub_directorate, org_group
 
 
 def _normalised(column):
@@ -136,9 +137,7 @@ def create(bia_id: int, actor: User) -> BcpPlan:
 
 
 def can_view(plan: BcpPlan, user: User) -> bool:
-    is_signer = any(
-        s.user_id == user.id or s.on_behalf_by_id == user.id for s in plan.signoffs
-    )
+    is_signer = any(s.user_id == user.id or s.on_behalf_by_id == user.id for s in plan.signoffs)
     return (
         user.id in (plan.coordinator_id, plan.alternate_id, plan.created_by_id)
         or is_signer

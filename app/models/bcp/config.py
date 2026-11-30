@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ...extensions import db
 
 
-class BcpConfigVersion(db.Model):
+class BcpConfigVersion(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     __tablename__ = "bcp_config_versions"
 
     id: Mapped[int] = mapped_column(primary_key=True)

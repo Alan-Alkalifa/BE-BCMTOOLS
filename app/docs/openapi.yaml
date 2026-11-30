@@ -10954,6 +10954,438 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bcp/approvals/inbox:
+    get:
+      tags: [BCP]
+      summary: BCPs waiting for my sign-off
+      description: |
+        BCPs in approval whose current step is the signed-in user's. Needs `bcp.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: sort, in: query, schema: { type: string } }
+        - { name: direction, in: query, schema: { type: string, enum: [asc, desc] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: One page of rows (`items`, `total`, `page`, `per_page`).
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bcp/approvals/upcoming:
+    get:
+      tags: [BCP]
+      summary: BCPs coming to me later
+      description: |
+        BCPs in approval where the signed-in user signs a later step. Needs `bcp.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: One page of rows.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bcp/approvals/history:
+    get:
+      tags: [BCP]
+      summary: My BCP approval history
+      description: |
+        What the signed-in user submitted, approved or returned, the newest first. Needs
+        `bcp.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: action, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: One page of rows (`items`, `total`, `page`, `per_page`).
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bcp/approvals/board:
+    get:
+      tags: [BCP]
+      summary: BCP BCM approval board
+      description: Needs `bcp.approval.manage`. Every BCP in approval, with its signing steps.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: step_group, in: query, schema: { type: string } }
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: approver_id, in: query, schema: { type: integer } }
+        - { name: level, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: sort, in: query, schema: { type: string } }
+        - { name: direction, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        "200":
+          description: The board rows.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bcp/approvals/board/export.xlsx:
+    get:
+      tags: [BCP]
+      summary: Export the BCP BCM approval board
+      description: Needs `bcp.approval.manage`. The board under its filters as an Excel workbook.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The workbook
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bcp/approvals/nudge:
+    post:
+      tags: [BCP]
+      summary: BCP BCM board bulk reminder
+      description: Needs `bcp.approval.manage`. Reminds the current signer of each BCP.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_ids]
+              properties:
+                plan_ids: { type: array, items: { type: integer }, minItems: 1, maxItems: 200 }
+      responses:
+        "200":
+          description: Sent, skipped and failed lists.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bcp/approvals/{view}.xlsx:
+    get:
+      tags: [BCP]
+      summary: Export the BCP approval lists
+      description: |
+        The approval inbox, history or BCM board (`view`) as an Excel workbook, under the list's
+        filters. Needs `bcp.access` (the board also `bcp.approval.manage`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: view
+          in: path
+          required: true
+          schema: { type: string, enum: [inbox, history, board] }
+      responses:
+        "200":
+          description: The workbook
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bcp/plans/{plan_id}/approve:
+    post:
+      tags: [BCP]
+      summary: Approve the current BCP sign-off step
+      description: Needs `bcp.access`; only the signer of the current step.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, nullable: true }
+      responses:
+        "200":
+          description: The BCP.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BcpPlan" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bcp/plans/{plan_id}/reject:
+    post:
+      tags: [BCP]
+      summary: Return a BCP for changes
+      description: Needs `bcp.access`; only the signer of the current step. The note is required.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              additionalProperties: false
+              properties:
+                note: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: The BCP.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BcpPlan" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bcp/plans/{plan_id}/reassign:
+    post:
+      tags: [BCP]
+      summary: Reassign a BCP sign-off step
+      description: Needs `bcp.approval.manage`. Gives a pending step to another user, with a reason.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, reason]
+              additionalProperties: false
+              properties:
+                user_id: { type: integer, minimum: 1 }
+                reason: { type: string, minLength: 1 }
+                step_code: { type: string, nullable: true }
+      responses:
+        "200":
+          description: The BCP.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BcpPlan" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bcp/plans/{plan_id}/approve-on-behalf:
+    post:
+      tags: [BCP]
+      summary: Approve the current step on the signer's behalf
+      description: |
+        Needs `bcp.approval.manage`. BCM approves the current step for its signer, with a reason
+        and an evidence file (multipart form: `reason`, `file`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: The BCP.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BcpPlan" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bcp/plans/{plan_id}/nudge:
+    post:
+      tags: [BCP]
+      summary: Remind the current signer of a BCP
+      description: Needs `bcp.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: Who was reminded, and the BCP (`plan`).
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bcp/plans/{plan_id}/signoffs/{signoff_id}/evidence:
+    get:
+      tags: [BCP]
+      summary: Download the evidence of an on-behalf approval
+      description: Needs `bcp.access` and access to the BCP.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+        - { name: signoff_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The evidence file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/approvals/email-action:
+    get:
+      tags: [BIANCA]
+      summary: Check an email-action link
+      description: |
+        Verifies the signed token from an approval email without acting on it, so email link
+        scanners can't approve anything. No session needed; rate limited.
+      parameters:
+        - { name: token, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: What the token allows, or why it can't be used.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+    post:
+      tags: [BIANCA]
+      summary: Approve or return a BIA from an email link
+      description: |
+        Confirms the decision with the single-use signed token from the approval email. No session
+        needed; rate limited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, minLength: 16, maxLength: 2048 }
+                action: { type: string, enum: [approve, reject], nullable: true }
+                note: { type: string, maxLength: 2000, nullable: true }
+      responses:
+        "200":
+          description: The result of the decision.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/bianca/approvals/email-action/export:
+    get:
+      tags: [BIANCA]
+      summary: Download the BIA workbook from an email link
+      description: The BIA Excel workbook for a valid email-action token. No session needed; rate limited.
+      parameters:
+        - { name: token, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The workbook
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/bianca/monitoring/assessments/{bia_id}/export:
+    get:
+      tags: [BIANCA]
+      summary: Export one section of a BIA's monitoring detail
+      description: |
+        Needs `bianca.access` and either `bianca.monitor` or access to the BIA. `section` picks the
+        part of the detail (`all` by default); `issues_only=1` keeps only the rows with issues.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: bia_id, in: path, required: true, schema: { type: integer } }
+        - { name: section, in: query, schema: { type: string, default: all } }
+        - { name: issues_only, in: query, schema: { type: string, enum: ["0", "1"] } }
+      responses:
+        "200":
+          description: The workbook
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/admin/audit/events.xlsx:
+    get:
+      tags: [Administration]
+      summary: Export the BIANCA audit trail as Excel
+      description: Needs `admin.audit.view`. The BIANCA activity under the tab's filters.
+      security:
+        - sessionCookie: []
+      parameters: &biancaAuditFilters
+        - { name: assessment_id, in: query, schema: { type: integer } }
+        - { name: group, in: query, schema: { type: string } }
+        - { name: event, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The workbook
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/audit/events.pdf:
+    get:
+      tags: [Administration]
+      summary: Export the BIANCA audit trail as PDF
+      description: Needs `admin.audit.view`. The BIANCA activity under the tab's filters, as a report.
+      security:
+        - sessionCookie: []
+      parameters: *biancaAuditFilters
+      responses:
+        "200":
+          description: The PDF report
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/bianca/assessments/{bia_id}/nudge:
     parameters:
       - { name: bia_id, in: path, required: true, schema: { type: integer } }

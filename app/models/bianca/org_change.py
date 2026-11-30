@@ -25,7 +25,7 @@ class _Paths:
     org_group: Mapped[str] = mapped_column(String(255), default="")
 
 
-class OrganizationChange(_Paths, db.Model):
+class OrganizationChange(_Paths, db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     __tablename__ = "bianca_organization_changes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -37,7 +37,7 @@ class OrganizationChange(_Paths, db.Model):
     recorded_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
-class OrganizationDetected(_Paths, db.Model):
+class OrganizationDetected(_Paths, db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     __tablename__ = "bianca_organization_detected"
 
     id: Mapped[int] = mapped_column(primary_key=True)

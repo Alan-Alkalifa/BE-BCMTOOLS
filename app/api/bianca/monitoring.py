@@ -216,7 +216,7 @@ def bianca_monitoring_assessment_detail(bia_id: int):
     can_see = bia is not None and (
         "bianca.monitor" in perms or assessments.can_view(bia, current_user(), perms)
     )
-    if not can_see:
+    if bia is None or not can_see:
         abort(404)
     return jsonify(monitoring.assessment_detail(bia, current_user()))
 
@@ -233,7 +233,7 @@ def bianca_monitoring_assessment_section_export(bia_id: int):
     can_see = bia is not None and (
         "bianca.monitor" in perms or assessments.can_view(bia, current_user(), perms)
     )
-    if not can_see:
+    if bia is None or not can_see:
         abort(404)
     issues_only = request.args.get("issues_only") == "1"
     detail = monitoring.assessment_detail(bia, current_user())

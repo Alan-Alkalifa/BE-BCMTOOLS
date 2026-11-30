@@ -106,7 +106,7 @@ def save_condition(plan: BcpPlan, code: str, body, actor: User) -> BcpPlan:
                 seq=seq,
                 scenario_code=row.scenario_code,
                 scenario_name=row.scenario_name,
-                procedure_code=before.procedure_code if keep_code else None,
+                procedure_code=before.procedure_code if before is not None and keep_code else None,
                 procedure=row.procedure,
                 form=row.form,
                 pic=row.pic,

@@ -482,8 +482,7 @@ def test_email_action_approve_reject_and_token_invalidation(app, client_a, outbo
         assert msg is not None
         html = msg.get_body(("html",)).get_content()
         tokens = [
-            unquote(m)
-            for m in re.findall(r"/bianca/email-action\?token=([A-Za-z0-9._=-]+)", html)
+            unquote(m) for m in re.findall(r"/bianca/email-action\?token=([A-Za-z0-9._=-]+)", html)
         ]
         export_tokens = [
             unquote(m)
