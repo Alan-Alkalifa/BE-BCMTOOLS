@@ -1,8 +1,11 @@
 # Changes to these paths need a review from a code owner (branch rules: PROD-BCMTOOLS).
-/.github/        @Alan-Alkalifa
-/deploy/         @Alan-Alkalifa
-/scripts/        @Alan-Alkalifa
-/migrations/     @Alan-Alkalifa
-/compose*.yaml   @Alan-Alkalifa
-/Dockerfile      @Alan-Alkalifa
+/.github/             @Alan-Alkalifa
+/deploy/              @Alan-Alkalifa
+/scripts/             @Alan-Alkalifa
+/migrations/          @Alan-Alkalifa
+/compose*.yaml        @Alan-Alkalifa
+/Dockerfile           @Alan-Alkalifa
+/.dockerignore        @Alan-Alkalifa
 /docker-entrypoint.sh @Alan-Alkalifa
+/requirements*        @Alan-Alkalifa
+/.trivyignore         @Alan-Alkalifa

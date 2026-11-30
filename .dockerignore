@@ -1,10 +1,14 @@
-.venv
+# Only what the image runs goes into the build context: app/, migrations/, wsgi.py,
+# gunicorn.conf.py, docker-entrypoint.sh and the requirements files. Everything else stays out
+# (smaller, faster builds, and no secrets or local data in an image).
+**
+!app/
+!migrations/
+!wsgi.py
+!gunicorn.conf.py
+!docker-entrypoint.sh
+!requirements.txt
+!requirements-dev.txt
+!pyproject.toml
 **/__pycache__
-.pytest_cache
-.ruff_cache
-.env
-.git
-.github
-compose*.yaml
-Dockerfile
-.dockerignore
+**/*.py[cod]

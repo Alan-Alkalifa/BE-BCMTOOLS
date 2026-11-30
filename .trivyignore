@@ -1,0 +1,5 @@
+# Vulnerabilities in the image that were looked at and accepted, one ID per line, each with the
+# reason and a date to look again (CI's image job fails on any other HIGH or CRITICAL one that
+# has a fix). Prefer updating: the base image (Dependabot, Dockerfile) or the lock (requirements.in).
+# Example:
+# CVE-2026-00000  # not reachable: libfoo is only used by apt; review 2027-01-31

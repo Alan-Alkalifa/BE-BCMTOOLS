@@ -25,7 +25,7 @@ DEV_APPROVALS="${DEV_APPROVALS:-1}"
 PROD_APPROVALS="${PROD_APPROVALS:-1}"
 
 FE_CHECKS='["lint","typecheck","build","e2e","security","secrets"]'
-BE_CHECKS='["lint","test","migrations","image","security","secrets"]'
+BE_CHECKS='["lint","typecheck","test","migrations","image","security","secrets"]'
 
 say() { printf '\n== %s\n' "$*"; }
 
