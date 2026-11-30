@@ -51,7 +51,15 @@ from . import activity, assessments, divisions, locations, regions, signoff
 from .access import signer_problem
 from .calculator import hazard_issues, rate_hazard
 from .formula import active_version, load_config
-from .reports.excel import CONTACT_SLOTS, DATE_CELL, DETAILS, DUE_CELL, ID_CELL, LAYOUTS, REASON_CELL
+from .reports.excel import (
+    CONTACT_SLOTS,
+    DATE_CELL,
+    DETAILS,
+    DUE_CELL,
+    ID_CELL,
+    LAYOUTS,
+    REASON_CELL,
+)
 
 MAX_BYTES = 10 * 1024 * 1024
 FRONT, RATING = "LRP (front)", "LRP(rating)"
@@ -310,18 +318,31 @@ def _read_details(sheet: _Sheet, result: Workbook) -> None:
     name = DETAILS[result.kind]
     reason = _value(sheet(REASON_CELL))
     if reason:
-        match = next((key for key, label in REASONS.items() if label.lower() == reason.lower()), None)
+        match = next(
+            (key for key, label in REASONS.items() if label.lower() == reason.lower()), None
+        )
         if match:
             result.reason = match
         else:
-            result.warn(name, REASON_CELL, f'Reason "{_short(reason)}" is not one of the reasons: choose it in the form.')
-    for key, cell, label in (("details_date", DATE_CELL, "Assessment date"), ("due_date", DUE_CELL, "Renewal date")):
+            result.warn(
+                name,
+                REASON_CELL,
+                f'Reason "{_short(reason)}" is not one of the reasons: choose it in the form.',
+            )
+    for key, cell, label in (
+        ("details_date", DATE_CELL, "Assessment date"),
+        ("due_date", DUE_CELL, "Renewal date"),
+    ):
         text = _value(sheet(cell))
         if not text:
             continue
         parsed = _date(text)
         if parsed is None:
-            result.warn(name, cell, f'{label}: "{_short(text)}" is not a date. Use dd/mm/yyyy, e.g. 16/09/2026.')
+            result.warn(
+                name,
+                cell,
+                f'{label}: "{_short(text)}" is not a date. Use dd/mm/yyyy, e.g. 16/09/2026.',
+            )
         else:
             setattr(result, key, parsed)
     result.building_code = _value(sheet(ID_CELL))

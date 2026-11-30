@@ -275,27 +275,27 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         categories.append((category.name, rows))
 
     current = assessment.current_signoff_role if assessment.status == "in_signoff" else None
-    rows_by_role = {row.role: row for row in assessment.signoffs}
+    rows_by_role = {signed.role: signed for signed in assessment.signoffs}
     signoffs = []
     for step in steps_when(version, _building_pending(assessment)):
         role, heading, title = step.code, step.label, step.title
-        row = rows_by_role.get(role)
+        signed = rows_by_role.get(role)
         signoffs.append(
             Signoff(
                 role=role,
                 heading=heading,
                 role_title=title,
                 box=step.report_box,
-                skipped=not step.mandatory and (row is None or row.signer_id is None),
-                name=row.name if row else None,
-                designation=(row.designation if row else None) or None,
-                signed_on=row.signed_on if row else None,
-                approved_at=row.approved_at if row else None,
-                approved_by=row.approved_by.name if row and row.approved_by else None,
-                comment=row.comment if row else None,
+                skipped=not step.mandatory and (signed is None or signed.signer_id is None),
+                name=signed.name if signed else None,
+                designation=(signed.designation if signed else None) or None,
+                signed_on=signed.signed_on if signed else None,
+                approved_at=signed.approved_at if signed else None,
+                approved_by=signed.approved_by.name if signed and signed.approved_by else None,
+                comment=signed.comment if signed else None,
                 is_current=role == current,
-                has_evidence=bool(row and row.evidence_id),
-                email=row.signer.email if row and getattr(row, "signer", None) else None,
+                has_evidence=bool(signed and signed.evidence_id),
+                email=signed.signer.email if signed and signed.signer else None,
             )
         )
 
@@ -328,7 +328,9 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         district=getattr(location, "district", None),
         zip_code=getattr(location, "zip_code", None),
         directorate=getattr(location, "directorate", None),
-        sub_directorate=getattr(location, "region" if kind == "branch" else "sub_directorate", None),
+        sub_directorate=getattr(
+            location, "region" if kind == "branch" else "sub_directorate", None
+        ),
         org_group=getattr(location, "area" if kind == "branch" else "org_group", None),
         org_level=getattr(location, "org_level", None),
         latitude=getattr(location, "latitude", None),

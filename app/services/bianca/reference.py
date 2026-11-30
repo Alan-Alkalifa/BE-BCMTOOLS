@@ -212,8 +212,13 @@ def workbook_guidance(cfg) -> list[list]:
     )
     rows.extend([band["label"], band["description"]] for band in cfg.FINANCIAL_BANDS)
     labels = cfg.OFFICE_LOCATION_LABELS
-    rows.append(["Office location types", f"{labels['work_from_home']}: no address or floor. "
-                 f"{labels['hyspace']}: select a site if known; floor is optional."])
+    rows.append(
+        [
+            "Office location types",
+            f"{labels['work_from_home']}: no address or floor. "
+            f"{labels['hyspace']}: select a site if known; floor is optional.",
+        ]
+    )
     rows.extend(
         [f"Suggested MTD — {period}", value]
         for period, value in getattr(cfg, "SUGGESTED_MTD_BY_PERIOD", {}).items()

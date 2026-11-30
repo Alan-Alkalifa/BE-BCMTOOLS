@@ -200,8 +200,8 @@ def _details_cells(data: ReportData) -> dict[int, tuple[str, object, str, str]]:
             "Branch ID" if branch else "Building ID",
             data.location_code or "",
             "set_by",
-            f"{'BR-0001' if branch else 'HO-0001'}; blank for a new {'branch' if branch else 'building'}."
-            " Filled in by the BCM Tools export",
+            f"{'BR-0001' if branch else 'HO-0001'}; blank for a new "
+            f"{'branch' if branch else 'building'}. Filled in by the BCM Tools export",
         ),
         5: ("Province", data.province or "", "fill_in", "DKI Jakarta"),
         6: ("City / Regency", data.city or "", "fill_in", "Jakarta Selatan"),
@@ -221,9 +221,24 @@ def _details_cells(data: ReportData) -> dict[int, tuple[str, object, str, str]]:
             "As in the region directory" if branch else org,
         ),
         12: ("Organization Level", data.org_level or "", "fill_in", org + ", e.g. D-2"),
-        13: ("Latitude", _decimal_text(data.latitude), "fill_in", "-6.208800 (decimal degrees, WGS84)"),
-        14: ("Longitude", _decimal_text(data.longitude), "fill_in", "106.845600 (decimal degrees, WGS84)"),
-        16: ("Reason for assessment", data.reason or "", "fill_in", "Drop-down: " + ", ".join(REASON_LIST)),
+        13: (
+            "Latitude",
+            _decimal_text(data.latitude),
+            "fill_in",
+            "-6.208800 (decimal degrees, WGS84)",
+        ),
+        14: (
+            "Longitude",
+            _decimal_text(data.longitude),
+            "fill_in",
+            "106.845600 (decimal degrees, WGS84)",
+        ),
+        16: (
+            "Reason for assessment",
+            data.reason or "",
+            "fill_in",
+            "Drop-down: " + ", ".join(REASON_LIST),
+        ),
         17: (
             "Assessment date",
             _date_text(data.assessment_date),
@@ -280,21 +295,36 @@ def details_sheet(data: ReportData) -> StyledSheet:
     heights[1] = 34
     lines[2] = [
         None,
-        Cell("Values the form has no cell for. Fill in column C; a blank cell is asked for on upload.", "subtitle"),
+        Cell(
+            "Values the form has no cell for. Fill in column C; "
+            "a blank cell is asked for on upload.",
+            "subtitle",
+        ),
         Cell(None, "subtitle"),
         Cell(None, "subtitle"),
     ]
     merges.append("B2:D2")
     heights[2] = 22
-    lines[3] = [None, Cell("Field", "head"), Cell("Value", "head"), Cell("Format and example", "head")]
+    lines[3] = [
+        None,
+        Cell("Field", "head"),
+        Cell("Value", "head"),
+        Cell("Format and example", "head"),
+    ]
     heights[3] = 22
     band(15, "Assessment and sign-off")
     for row, (label, value, style, example) in _details_cells(data).items():
         lines[row] = [None, Cell(label, "label"), Cell(value, style), Cell(example, "note")]
         heights[row] = max(
-            estimate_height(label, b * 0.85), estimate_height(value, c), estimate_height(example, d, 10)
+            estimate_height(label, b * 0.85),
+            estimate_height(value, c),
+            estimate_height(example, d, 10),
         )
-    band(WARDEN_HEAD - 1, f"Floor wardens after the fifth (the {noun}'s first five are in Section B)", "F")
+    band(
+        WARDEN_HEAD - 1,
+        f"Floor wardens after the fifth (the {noun}'s first five are in Section B)",
+        "F",
+    )
     lines[WARDEN_HEAD] = [
         None,
         *[Cell(text, "head") for text in ("No.", "Name", "Phone", "Group name", "Floor")],

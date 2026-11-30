@@ -1,6 +1,9 @@
 # Deploys one backend image to one on-premises server, through that server's self-hosted runner
-# (labels bcm-dev / bcm-prod). Called by deploy-dev.yml, deploy-prod.yml and rollback.yml.
-# The server keeps its settings in $BCM_DIR/.env (default /opt/bcm), never in GitHub.
+# (labels bcm-dev / bcm-prod, runner version 2.327.1 or newer for the Node 24 actions). Called by
+# deploy-dev.yml, deploy-prod.yml and rollback.yml. The server keeps its settings in
+# $BCM_DIR/.env (default /opt/bcm), never in GitHub. Each run is recorded as a deployment of the
+# GitHub environment `dev` or `prod` (Settings > Environments; on `prod` you can add required
+# reviewers as a second approval).
 name: Deploy to a server
 
 on:
@@ -26,17 +29,37 @@ permissions:
 jobs:
   deploy:
     runs-on: [self-hosted, "bcm-${{ inputs.server }}"]
-    timeout-minutes: 30
+    environment: ${{ inputs.server }}
+    timeout-minutes: 45
     env:
       BCM_DIR: ${{ vars.BCM_DIR || '/opt/bcm' }}
       BACKEND_IMAGE: ghcr.io/${{ github.repository_owner }}/bcm-backend
+      # Inputs reach the shell only through the environment, never pasted into the script.
+      SERVER: ${{ inputs.server }}
+      TAG: ${{ inputs.tag }}
+      ROLLBACK: ${{ inputs.rollback }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the inputs
+        run: |
+          case "$SERVER" in dev | prod) ;; *) echo "::error::server must be dev or prod"; exit 1 ;; esac
+          if [ -n "$TAG" ] && ! printf '%s' "$TAG" | grep -Eq '^[0-9a-f]{7,40}$'; then
+            echo "::error::The tag must be a commit SHA (7 to 40 hexadecimal characters)."
+            exit 1
+          fi
+          if [ "$ROLLBACK" != true ] && [ -z "$TAG" ]; then
+            echo "::error::A deploy needs the image tag."
+            exit 1
+          fi
       - name: Image name in lower case (registry rule)
         run: echo "BACKEND_IMAGE=${BACKEND_IMAGE,,}" >> "$GITHUB_ENV"
+      # Deploy: pull, back up, migrate, start, health check, smoke test, then watch for
+      # MONITOR_SECONDS (default 15 minutes) and roll back by itself if the release degrades.
       - name: Deploy
         if: ${{ !inputs.rollback }}
-        run: bash scripts/server/deploy.sh deploy "${{ inputs.tag }}"
+        env:
+          MONITOR_SECONDS: ${{ vars.MONITOR_SECONDS || '900' }}
+        run: bash scripts/server/deploy.sh deploy "$TAG"
       - name: Roll back
         if: ${{ inputs.rollback }}
-        run: bash scripts/server/deploy.sh rollback "${{ inputs.tag }}"
+        run: bash scripts/server/deploy.sh rollback "$TAG"

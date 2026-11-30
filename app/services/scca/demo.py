@@ -323,7 +323,9 @@ def _profile(user, title, department, directorate, sub_dir, division, level, nip
         # Clear the NIP from any other user that may have inherited it from a previous partial run
         # (e.g. fill_dummy_profiles or a reset that left users intact) to avoid uq_employee_id.
         db.session.execute(
-            db.update(User).where(User.employee_id == nip, User.id != user.id).values(employee_id=None)
+            db.update(User)
+            .where(User.employee_id == nip, User.id != user.id)
+            .values(employee_id=None)
         )
         user.employee_id = nip
 

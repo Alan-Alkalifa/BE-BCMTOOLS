@@ -152,7 +152,11 @@ def test_head_office_workbook(griya):
     details = book["RA HO Details"]
     cells = {ref: details[ref].value for ref in ("B4", "C4", "C5", "C6", "C7", "B16", "C17")}
     assert cells["B4"] == "Building ID" and cells["C4"].startswith("HO-")
-    assert (cells["C5"], cells["C6"], cells["C7"]) == ("DKI Jakarta", "Jakarta Selatan", "Setiabudi")
+    assert (cells["C5"], cells["C6"], cells["C7"]) == (
+        "DKI Jakarta",
+        "Jakarta Selatan",
+        "Setiabudi",
+    )
     assert (cells["B16"], cells["C17"]) == ("Reason for assessment", "10/03/2025")
     assert [details[f"B{row}"].value for row in range(19, 25)] == [
         "Email Location Incident Coordinator (LIC)",
@@ -163,10 +167,27 @@ def test_head_office_workbook(griya):
         "Email Acknowledged by Business Continuity Management Head",
     ]
     emails = [details[f"C{row}"].value for row in range(19, 25)]
-    assert emails == [ALAN["email"], BUDI["email"], ALAN["email"], RINA["email"], BUDI["email"], DEWI["email"]]
+    assert emails == [
+        ALAN["email"],
+        BUDI["email"],
+        ALAN["email"],
+        RINA["email"],
+        BUDI["email"],
+        DEWI["email"],
+    ]
     # The wardens after the fifth, from row 28 (No. 6).
-    assert [details[f"{col}27"].value for col in "BCDEF"] == ["No.", "Name", "Phone", "Group name", "Floor"]
-    assert (details["B28"].value, details["C28"].value, details["C29"].value) == ("6", "Warden 6", "Warden 7")
+    assert [details[f"{col}27"].value for col in "BCDEF"] == [
+        "No.",
+        "Name",
+        "Phone",
+        "Group name",
+        "Floor",
+    ]
+    assert (details["B28"].value, details["C28"].value, details["C29"].value) == (
+        "6",
+        "Warden 6",
+        "Warden 7",
+    )
     assert details["B32"].value == "10" and details["C30"].value is None
 
     front = book["LRP (front)"]

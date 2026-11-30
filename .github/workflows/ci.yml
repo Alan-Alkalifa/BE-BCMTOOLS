@@ -1,12 +1,18 @@
-# Checks every pull request into DEV-BCMTOOLS and PROD-BCMTOOLS. Branch rules require each job
-# below by name (lint, test, migrations, image, security, secrets). The deploy workflows call
-# this file first, so nothing is deployed without the same checks.
+# The quality gates every change passes (ci-cd-and-automation skill): lint, typecheck, test,
+# migrations, image, security and secrets, one job each, side by side. Branch rules require each
+# job by name; the deploy workflows call this file first, so nothing is deployed without them.
+# It also runs every Monday on DEV-BCMTOOLS, so a vulnerability published after the last change
+# still turns the build red. Third-party actions are pinned to commit SHAs (Dependabot updates
+# them); downloaded tools are checked against their SHA-256 (scripts/ci/install-tool.sh).
 name: CI
 
 on:
   pull_request:
     branches: [DEV-BCMTOOLS, PROD-BCMTOOLS]
   workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 0 * * 1" # Monday 07:23 WIB
 
 permissions:
   contents: read
@@ -15,52 +21,125 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  PYTHON_VERSION: "3.12"
-
 jobs:
+  # Ruff (lint and format), the lock files, the workflows, the shell scripts and the Dockerfile.
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: requirements*.txt
-      - run: pip install -r requirements-dev.txt
-      - run: ruff check .
-      - run: ruff format --check .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/python
+      - name: Ruff
+        run: |
+          ruff check --output-format=github .
+          ruff format --check .
+      - name: Lock files match requirements*.in
+        run: bash scripts/ci/check-lock.sh
+      - name: Install actionlint and hadolint
+        run: |
+          bash scripts/ci/install-tool.sh actionlint
+          bash scripts/ci/install-tool.sh hadolint
+      - name: Workflows (actionlint, with shellcheck on every run step)
+        run: actionlint -color
+      - name: Shell scripts (shellcheck)
+        run: |
+          command -v shellcheck >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq shellcheck; }
+          shellcheck docker-entrypoint.sh scripts/hooks/pre-push scripts/*/*.sh
+      - name: Dockerfile (hadolint)
+        run: hadolint --failure-threshold warning Dockerfile
 
-  test:
+  # mypy may not report any error that is not in scripts/ci/mypy-baseline.txt.
+  typecheck:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/python
+      - run: python scripts/ci/typecheck.py
+
+  # The suite in four shards at once (scripts/ci/run-tests.sh), each on every CPU of its runner.
+  test-shard:
+    name: test (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [core, bianca, ra, scca]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/python
+      - run: bash scripts/ci/run-tests.sh "${{ matrix.shard }}"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: requirements*.txt
-      - run: pip install -r requirements-dev.txt
-      - run: pytest -q
+          name: test-${{ matrix.shard }}
+          path: |
+            test-results/
+            .coverage.${{ matrix.shard }}
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # The required check `test`: every shard passed, every test file is in a shard. Writes the
+  # results, the failures and the coverage to the run's summary.
+  test:
+    needs: test-shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/python
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-*
+          merge-multiple: true
+      - name: Combine coverage
+        run: |
+          shopt -s nullglob
+          files=(.coverage.*)
+          if [ "${#files[@]}" -gt 0 ]; then
+            python -m coverage combine "${files[@]}"
+            python -m coverage xml -o coverage.xml
+          fi
+      - name: Summary
+        run: python scripts/ci/test_summary.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage.xml
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Every test file is in a shard
+        run: bash scripts/ci/run-tests.sh --check
+      - name: Every shard passed
+        if: needs.test-shard.result != 'success'
+        env:
+          RESULT: ${{ needs.test-shard.result }}
+        run: |
+          echo "::error::A test shard did not pass (${RESULT}); see the summary above."
+          exit 1
 
   # Every migration runs from an empty MySQL 8.4 database, there is one head, and the models match
   # the migrations (no change is left without a migration).
   migrations:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       mysql:
-        image: mysql:8.4
+        image: mysql:8.4.13
         env:
           MYSQL_DATABASE: bcm
           MYSQL_USER: bcm
-          MYSQL_PASSWORD: bcm
-          MYSQL_ROOT_PASSWORD: root
+          MYSQL_PASSWORD: bcm-ci-only
+          MYSQL_ROOT_PASSWORD: root-ci-only
         ports: ["3306:3306"]
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -ubcm -pbcm"
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ubcm -pbcm-ci-only"
           --health-interval=5s --health-timeout=5s --health-retries=30
     env:
+      # A throwaway database in this job only; nothing here is a real credential.
       APP_ENV: local
       SECRET_KEY: ci-only-secret
       PUBLIC_BASE_URL: http://localhost:3000
@@ -70,15 +149,10 @@ jobs:
       DB_PORT: "3306"
       DB_NAME: bcm
       DB_USER: bcm
-      DB_PASSWORD: bcm
+      DB_PASSWORD: bcm-ci-only
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: requirements*.txt
-      - run: pip install -r requirements-dev.txt
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/python
       - name: One migration head
         run: |
           heads=$(flask db heads | grep -c '(head)')
@@ -90,45 +164,91 @@ jobs:
       - run: flask db upgrade
       - run: flask db check
 
-  # The production image starts against real MySQL and Redis and reports healthy.
+  # Builds the production image, scans it, and rehearses a server deploy with it: the real
+  # deploy/compose.server.yaml and scripts/server/deploy.sh (first deploy, redeploy with backup and
+  # migrations, watch window, rollback), then checks the containers' hardening.
   image:
-    needs: [lint, test]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - name: Start production image with MySQL and Redis
-        run: docker compose -f compose.yaml -f compose.ci.yaml up -d --build --wait
-      - name: Check health and database readiness
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Today (rebuilds the Debian security-update layer once a day)
+        id: today
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - name: Build the production image (ci-a)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: prod
+          load: true
+          tags: bcm-backend:ci-a
+          build-args: |
+            APP_VERSION=ci-a
+            VCS_REF=${{ github.sha }}
+            SECURITY_UPDATES=${{ steps.today.outputs.date }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: The same code as a second release (ci-b), for the redeploy and the rollback
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: prod
+          load: true
+          tags: bcm-backend:ci-b
+          build-args: |
+            APP_VERSION=ci-b
+            VCS_REF=${{ github.sha }}
+            SECURITY_UPDATES=${{ steps.today.outputs.date }}
+          cache-from: type=gha
+      # A tool installed in one step is on PATH from the next step (GITHUB_PATH).
+      - name: Install Trivy
+        run: bash scripts/ci/install-tool.sh trivy
+      - name: Known vulnerabilities in the image (Trivy; accepted ones in .trivyignore)
         run: |
-          curl -fsS http://localhost:8000/api/health
-          curl -fsS http://localhost:8000/api/health/ready
-      - if: failure()
-        run: docker compose -f compose.yaml -f compose.ci.yaml logs
-      - if: always()
-        run: docker compose -f compose.yaml -f compose.ci.yaml down -v
+          trivy image --no-progress --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --exit-code 1 bcm-backend:ci-a
+      - name: Rehearse a server deploy, redeploy and rollback
+        env:
+          BCM_DIR: ${{ runner.temp }}/bcm
+        run: bash scripts/ci/deploy-rehearsal.sh
+      - name: Container logs
+        if: failure()
+        env:
+          BCM_DIR: ${{ runner.temp }}/bcm
+        run: |
+          docker compose --project-name bcm --project-directory "$BCM_DIR" --env-file "$BCM_DIR/.env" \
+            -f "$BCM_DIR/compose.server.yaml" logs --no-color --tail=300 || true
+      - name: Clean up
+        if: always()
+        env:
+          BCM_DIR: ${{ runner.temp }}/bcm
+        run: |
+          [ -f "$BCM_DIR/compose.server.yaml" ] || exit 0
+          docker compose --project-name bcm --project-directory "$BCM_DIR" --env-file "$BCM_DIR/.env" \
+            -f "$BCM_DIR/compose.server.yaml" --profile db down -v || true
 
+  # Known vulnerabilities in the locked runtime dependencies.
   security:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - run: pip install pip-audit
-      # Known vulnerabilities in the runtime dependencies (requirements.txt).
-      - run: pip-audit -r requirements.txt --strict --desc on
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/python
+      - run: pip-audit -r requirements.txt --require-hashes --disable-pip --strict --desc on
 
   # No key, password or token in the change (.env files included).
   secrets:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # A tool installed in one step is on PATH from the next step (GITHUB_PATH).
+      - name: Install gitleaks
+        run: bash scripts/ci/install-tool.sh gitleaks
       - name: gitleaks
         env:
-          GITLEAKS_VERSION: "8.21.2"
           RANGE: ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || format('{0}~1..{0}', github.sha) }}
-        run: |
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz gitleaks
-          ./gitleaks git --redact --verbose --log-opts="$RANGE" .
+        run: gitleaks git --redact --verbose --log-opts="$RANGE" .

@@ -202,9 +202,10 @@ def test_assigned_bcm_coordinator_sees_and_edits_returned_bia_in_manage(client_a
     ).json["items"]
     assert [row["id"] for row in returned] == [bia["id"]]
     assert returned[0]["my_role"] == "owner"
-    assert client_a.get(
-        "/api/bianca/assessments?status=draft&scope=manage&role=group"
-    ).json["items"] == []
+    assert (
+        client_a.get("/api/bianca/assessments?status=draft&scope=manage&role=group").json["items"]
+        == []
+    )
     detail = client_a.get(f"/api/bianca/assessments/{bia['id']}").json
     assert detail["can_edit"] is True
     assert client_a.post(f"/api/bianca/assessments/{bia['id']}/submit").status_code == 200

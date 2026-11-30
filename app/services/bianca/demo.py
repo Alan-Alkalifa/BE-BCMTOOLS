@@ -514,9 +514,7 @@ def seed_all_groups(fallback_owner: str | None = None) -> dict:
         clean_g = (unit.org_group or "").strip()
         if clean_g and clean_g not in rep_by_group:
             owner_u = db.session.get(User, unit.owner_id) if unit.owner_id else None
-            rep_by_group[clean_g] = (
-                owner_u if (owner_u and owner_u.is_active) else fallback_user
-            )
+            rep_by_group[clean_g] = owner_u if (owner_u and owner_u.is_active) else fallback_user
 
     active_users = db.session.scalars(
         db.select(User).where(User.is_active.is_(True)).order_by(User.id)

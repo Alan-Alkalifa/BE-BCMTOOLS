@@ -213,7 +213,7 @@ def _approvals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> 
         signer_emails = []
         if step.user and step.user.email:
             signer_emails.append(step.user.email)
-        elif (coord_email := _coordinator_email(bia)):
+        elif coord_email := _coordinator_email(bia):
             signer_emails.append(coord_email)
         _deliver(
             signer_emails,
@@ -372,14 +372,12 @@ def remind_approvals_manual(ids: list[int], actor: User | None) -> dict:
         role_label = escape(
             bia_cfg.ROLE_TITLES.get(pending_role, c.ROLE_TITLES.get(pending_role, pending_role))
         )
-        sender_name = escape(
-            (actor.display_name or actor.email) if actor else "BCM Administration"
-        )
+        sender_name = escape((actor.display_name or actor.email) if actor else "BCM Administration")
 
         signer_emails = []
         if step.user and step.user.email:
             signer_emails.append(step.user.email)
-        if (coord_email := _coordinator_email(bia)):
+        if coord_email := _coordinator_email(bia):
             signer_emails.append(coord_email)
 
         _deliver(
@@ -458,9 +456,7 @@ def remind_renewals_manual(ids: list[int], actor: User | None) -> dict:
         f_date = monitoring._approved_date(bia) or today
         r_date = monitoring._add_one_year(f_date)
         days_left = (r_date - today).days
-        sender_name = escape(
-            (actor.display_name or actor.email) if actor else "BCM Administration"
-        )
+        sender_name = escape((actor.display_name or actor.email) if actor else "BCM Administration")
         coord_emails = [
             e
             for e in (
