@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from app.extensions import db
-from app.models import BcpEvent, BcpPlan, BcpSignoff
+from app.models import BcpEvent, BcpPlan, BcpSignoff, BiancaAssessment
 from app.services.bcp import config as bcp_config
 from app.services.scca.workdays import now_utc
 from tests.bcp.factories import make_final_bia
@@ -108,20 +108,28 @@ def test_rejected_draft_needs_then_is_in_revision(setup):
     assert rows(client)[0]["status_detail"] == "in_revision"
 
 
-def test_final_in_renewal_and_ended(setup):
+def finalise(plan: BcpPlan, bia_days_ago: int) -> None:
+    """Final BCP whose source BIA became final `bia_days_ago` days ago (the BCP follows it)."""
+    bia = db.session.get(BiancaAssessment, plan.bia_assessment_id)
+    bia.finalised_at = now_utc() - timedelta(days=bia_days_ago)
+    plan.status, plan.finalised_at = "final", now_utc() - timedelta(days=bia_days_ago - 5)
+    db.session.commit()
+
+
+def test_final_in_renewal_follows_the_bia(setup):
     client, coordinator = setup
     plan = new_plan(client, coordinator)
-    plan.status = "final"
-    plan.finalised_at = now_utc() - timedelta(days=350)
-    db.session.commit()
+    # The BIA was final 350 days ago: its renewal (12 months) is due within 30 days, so is the BCP.
+    finalise(plan, 350)
     as_admin(client)
     row = rows(client)[0]
     assert row["status_group"] == "in_renewal" and row["status_detail"] == "due_30"
+    bia = db.session.get(BiancaAssessment, plan.bia_assessment_id)
+    assert row["renewal_date"] == (bia.finalised_at + timedelta(days=365)).date().isoformat()
     renewals = client.get(f"{BASE}/renewals").json
     assert renewals["total"] == 1 and renewals["counts"]["due_30"] == 1
 
-    plan.finalised_at = now_utc() - timedelta(days=30)
-    db.session.commit()
+    finalise(plan, 30)
     assert rows(client)[0]["status_detail"] == "full_approved"
 
     plan.status = "superseded"
@@ -129,6 +137,18 @@ def test_final_in_renewal_and_ended(setup):
     details = {r["status_detail"] for r in rows(client)}
     # The superseded BCP is Expired; the Group needs a BCP again (Waiting for Submission Task).
     assert details == {"expired", "waiting_submission"}
+
+
+def test_final_bcp_behind_a_renewed_bia(setup):
+    client, coordinator = setup
+    plan = new_plan(client, coordinator)
+    finalise(plan, 300)
+    make_final_bia(coordinator, ref_no="BIA-2026-0009", finalised_at=now_utc())
+    as_admin(client)
+    row = rows(client)[0]
+    assert row["bia_renewed"] is True and row["needs_sync"] is True
+    assert row["latest_bia_ref_no"] == "BIA-2026-0009"
+    assert [r["ref_no"] for r in rows(client, state="needs_sync")] == [plan.ref_no]
 
 
 def test_filters_and_org_values(setup):
@@ -205,7 +225,7 @@ def test_remind_signer_and_renewal(setup, outbox):
         )
     )
     final = new_plan(client, coordinator, group=OTHER, ref_no="BIA-2026-0002")
-    final.status, final.finalised_at = "final", now_utc() - timedelta(days=370)
+    finalise(final, 370)
     db.session.commit()
 
     # bcm_management monitors but doesn't send reminders.
@@ -226,3 +246,21 @@ def test_remind_signer_and_renewal(setup, outbox):
     assert outbox[-1]["To"] == ALAN["email"]
     assert client.get(f"{BASE}/renewals").json["items"][0]["renewal_notices"] == 1
     assert client.post(f"{BASE}/renewals/remind", json={"ids": []}).status_code == 422
+
+
+def test_group_id_from_the_organization_master(setup):
+    from app.models import OrganizationUnit
+
+    client, coordinator = setup
+    new_plan(client, coordinator)
+    db.session.add(
+        OrganizationUnit(
+            directorate="Operations, Technology, Analytics & AI",
+            sub_directorate="Central Operations",
+            org_group="Trade Operations",
+            code="GRP-TRO-01",
+        )
+    )
+    db.session.commit()
+    as_admin(client)
+    assert rows(client)[0]["group_code"] == "GRP-TRO-01"

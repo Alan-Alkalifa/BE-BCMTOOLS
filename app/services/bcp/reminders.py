@@ -175,7 +175,14 @@ def remind_renewals(ids: list[int], actor: User | None) -> dict:
         sent = _deliver(
             to,
             subject,
-            _body(plan, [line, "Please review the BCP and its BIA with your Group."]),
+            _body(
+                plan,
+                [
+                    line,
+                    "The BCP follows its BIA: renew the Group's BIA in BIANCA, then bring the BCP "
+                    "up to the new BIA in BCP > Manage.",
+                ],
+            ),
             related=plan,
         )
         plan.events.append(
