@@ -5,6 +5,8 @@ Deliberately excludes reminder/escalation timers, email notifications, and BCP m
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import date, datetime, time, timedelta
 from io import BytesIO
 
 from openpyxl import Workbook
@@ -277,6 +279,43 @@ def _step_reminders(plan: BcpPlan, step_code: str | None) -> tuple[int, str | No
     return len(nudges), latest.isoformat() + "Z" if latest else None
 
 
+_LEVEL_ORDER = {"ok": 0, "reminder": 1, "escalated": 2}
+
+
+def sort_rows(items: list[dict], sort: str | None = None, direction: str = "asc") -> list[dict]:
+    """Sort inbox or board rows by a known column, falling back to longest waiting first."""
+    if not sort:
+        return sorted(items, key=lambda r: (-r["working_days_waiting"], r["id"]))
+    reverse = direction.lower() == "desc"
+    if sort in ("working_days_waiting", "working_days_in_signoff", "reminders_sent", "critical"):
+        return sorted(
+            items,
+            key=lambda r: (r.get(sort) if r.get(sort) is not None else 0, r["id"]),
+            reverse=reverse,
+        )
+    if sort in ("level", "wait_level"):
+        return sorted(
+            items,
+            key=lambda r: (
+                _LEVEL_ORDER.get(r.get("level") or r.get("wait_level") or "ok", 0),
+                r["id"],
+            ),
+            reverse=reverse,
+        )
+    if sort in ("waiting_since", "submitted_at"):
+        filled = [r for r in items if r.get(sort)]
+        empty = [r for r in items if not r.get(sort)]
+        filled.sort(key=lambda r: (r[sort], r["id"]), reverse=reverse)
+        return filled + empty
+    if sort in ("ref_no", "name", "org_group", "step_title", "approver", "submitted_by"):
+        return sorted(
+            items,
+            key=lambda r: ((r.get(sort) or "").lower(), r["id"]),
+            reverse=reverse,
+        )
+    return sorted(items, key=lambda r: (-r["working_days_waiting"], r["id"]))
+
+
 def _paginate(items: list, page: int, per_page: int, max_per_page: int = 100) -> dict:
     per_page = max(1, min(per_page, max_per_page))
     page = max(1, page)
@@ -289,7 +328,15 @@ def _paginate(items: list, page: int, per_page: int, max_per_page: int = 100) ->
     }
 
 
-def inbox(user: User, *, page: int = 1, per_page: int = 20) -> dict:
+def inbox(
+    user: User,
+    *,
+    sort: str | None = None,
+    direction: str = "asc",
+    page: int = 1,
+    per_page: int = 20,
+    paginate: bool = True,
+) -> dict | list[dict]:
     """BCPs currently waiting on `user` to decide."""
     now = now_utc()
     rows = db.session.scalars(
@@ -303,6 +350,7 @@ def inbox(user: User, *, page: int = 1, per_page: int = 20) -> dict:
         if step is None or step.status != "pending" or step.user_id != user.id:
             continue
         waiting_since, wait_days = _wait_days(plan, step, now)
+        level = monitoring.wait_level(wait_days)
         rem_count, rem_last = _step_reminders(plan, step.step_code)
         items.append(
             {
@@ -319,13 +367,14 @@ def inbox(user: User, *, page: int = 1, per_page: int = 20) -> dict:
                 "submitted_at": plan.submitted_at.isoformat() + "Z" if plan.submitted_at else None,
                 "waiting_since": waiting_since,
                 "working_days_waiting": wait_days,
-                "wait_level": monitoring.wait_level(wait_days),
+                "level": level,
+                "wait_level": level,
                 "reminders_sent": rem_count,
                 "last_reminded_at": rem_last,
             }
         )
-    items.sort(key=lambda r: (-r["working_days_waiting"], r["id"]))
-    return _paginate(items, page, per_page)
+    ordered = sort_rows(items, sort, direction)
+    return _paginate(ordered, page, per_page) if paginate else ordered
 
 
 def upcoming(user: User, *, page: int = 1, per_page: int = 10) -> dict:
@@ -352,6 +401,7 @@ def upcoming(user: User, *, page: int = 1, per_page: int = 10) -> dict:
         if later is None:
             continue
         waiting_since, wait_days = _wait_days(plan, cur, now)
+        level = monitoring.wait_level(wait_days)
         items.append(
             {
                 "id": plan.id,
@@ -367,7 +417,8 @@ def upcoming(user: User, *, page: int = 1, per_page: int = 10) -> dict:
                 "my_step_title": later.title,
                 "waiting_since": waiting_since,
                 "working_days_waiting": wait_days,
-                "wait_level": monitoring.wait_level(wait_days),
+                "level": level,
+                "wait_level": level,
             }
         )
     items.sort(key=lambda r: (-r["working_days_waiting"], r["id"]))
@@ -379,9 +430,12 @@ def history(
     *,
     action: str | None = None,
     q: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
     page: int = 1,
     per_page: int = 20,
-) -> dict:
+    paginate: bool = True,
+) -> dict | list[dict]:
     """Approval decisions & submissions recorded by `user`, newest first."""
     actions = (action,) if action in HISTORY_ACTIONS else HISTORY_ACTIONS
     query = (
@@ -390,6 +444,12 @@ def history(
         .where(BcpEvent.actor_id == user.id, BcpEvent.action.in_(actions))
         .order_by(BcpEvent.id.desc())
     )
+    if date_from:
+        query = query.where(BcpEvent.created_at >= datetime.combine(date_from, time.min))
+    if date_to:
+        query = query.where(
+            BcpEvent.created_at < datetime.combine(date_to + timedelta(days=1), time.min)
+        )
     term = (q or "").strip()
     if term:
         like = f"%{term}%"
@@ -399,8 +459,13 @@ def history(
             | BcpPlan.org_group.ilike(like)
             | BcpPlan.directorate.ilike(like)
         )
-    found = db.paginate(query, page=page, per_page=per_page, max_per_page=100, error_out=False)
-    plan_ids = {event.plan_id for event in found.items}
+    if paginate:
+        found = db.paginate(query, page=page, per_page=per_page, max_per_page=100, error_out=False)
+        events_list = found.items
+    else:
+        found = None
+        events_list = db.session.scalars(query).all()
+    plan_ids = {event.plan_id for event in events_list}
     plans_by_id = (
         {
             p.id: p
@@ -410,7 +475,7 @@ def history(
         else {}
     )
     items = []
-    for event in found.items:
+    for event in events_list:
         plan = plans_by_id.get(event.plan_id)
         if plan is None:
             continue
@@ -431,6 +496,8 @@ def history(
                 "pending_step": plan.pending_step,
             }
         )
+    if not paginate:
+        return items
     return {"items": items, "total": found.total, "page": found.page, "per_page": found.per_page}
 
 
@@ -443,12 +510,18 @@ def board(
     step_group: str | None = None,
     directorate: str | None = None,
     approver_id: int | None = None,
+    level: str | None = None,
     state: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
     q: str | None = None,
+    sort: str | None = None,
+    direction: str = "asc",
     include_steps: bool = False,
 ) -> list[dict]:
     """Every BCP currently in approval, for BCM / Administrators on the approval board."""
     now = now_utc()
+    effective_level = level or state
     rows = db.session.scalars(
         db.select(BcpPlan)
         .where(BcpPlan.status == "in_approval")
@@ -466,7 +539,11 @@ def board(
             continue
         if approver_id and (step is None or step.user_id != approver_id):
             continue
-        if state == "unassigned" and step is not None and step.user_id is not None:
+        if effective_level == "unassigned" and step is not None and step.user_id is not None:
+            continue
+        if date_from and (plan.submitted_at is None or plan.submitted_at.date() < date_from):
+            continue
+        if date_to and (plan.submitted_at is None or plan.submitted_at.date() > date_to):
             continue
         step_title = step.title if step else plan.pending_step
         approver_name = step.name if step else None
@@ -485,7 +562,7 @@ def board(
             continue
         waiting_since, wait_days = _wait_days(plan, step, now)
         wait_level = monitoring.wait_level(wait_days)
-        if state in ("ok", "reminder", "escalated") and wait_level != state:
+        if effective_level in ("ok", "reminder", "escalated") and wait_level != effective_level:
             continue
         rem_count, rem_last = _step_reminders(plan, step.step_code if step else None)
         cfg = config.load(plan.config_version_id)
@@ -508,6 +585,7 @@ def board(
             "waiting_since": waiting_since,
             "working_days_waiting": wait_days,
             "working_days_in_signoff": _signoff_wait_days(plan, now),
+            "level": wait_level,
             "wait_level": wait_level,
             "reminders_sent": rem_count,
             "last_reminded_at": rem_last,
@@ -516,8 +594,7 @@ def board(
         if include_steps:
             item["steps"] = signoff_rows(plan)
         items.append(item)
-    items.sort(key=lambda r: (-r["working_days_waiting"], r["id"]))
-    return items
+    return sort_rows(items, sort, direction)
 
 
 def _check_board_step(plan: BcpPlan, actor: User, step_code: str | None = None) -> BcpSignoff:
@@ -682,7 +759,69 @@ def nudge(plan: BcpPlan, actor: User) -> dict:
     }
 
 
-BOARD_COLUMNS = [
+def nudge_many(plan_ids: list[int], actor: User) -> dict:
+    """Bulk send approval reminders from the BCM board (matches BIANCA/SCCA bulk nudge)."""
+    valid_ids: list[int] = []
+    skipped: list[dict] = []
+    for plan_id in dict.fromkeys(plan_ids):
+        plan = db.session.get(BcpPlan, plan_id)
+        if plan is None:
+            skipped.append({"id": plan_id, "ref_no": None, "reason": "BCP not found."})
+            continue
+        try:
+            _check_board_step(plan, actor)
+        except (Conflict, Forbidden) as exc:
+            skipped.append(
+                {"id": plan.id, "ref_no": plan.ref_no, "reason": exc.description or str(exc)}
+            )
+            continue
+        valid_ids.append(plan.id)
+
+    sent: list[dict] = []
+    failed: list[dict] = []
+    if valid_ids:
+        outcome = reminders.remind_approvals(valid_ids, actor)
+        for row in outcome["reminded"]:
+            entry = {
+                "id": row["id"],
+                "ref_no": row["ref_no"],
+                "signer": row.get("signer"),
+                "reminders_sent": row.get("reminders_sent"),
+            }
+            if row.get("sent"):
+                sent.append(entry)
+            else:
+                failed.append(entry)
+        skipped.extend(outcome["skipped"])
+    return {"sent": sent, "skipped": skipped, "failed": failed}
+
+
+INBOX_COLUMNS: list[tuple[str, Callable[[dict], object]]] = [
+    ("BCP ref. no.", lambda r: r["ref_no"]),
+    ("BCP name", lambda r: r["name"]),
+    ("Group", lambda r: r["org_group"]),
+    ("Directorate", lambda r: r["directorate"]),
+    ("Critical functions", lambda r: r["critical"]),
+    ("My step", lambda r: r["step_title"]),
+    ("Submitted by", lambda r: r["submitted_by"]),
+    ("Submitted at", lambda r: (r["submitted_at"] or "")[:10] or None),
+    ("Status", lambda r: r.get("level") or r.get("wait_level")),
+    ("Waiting days", lambda r: r["working_days_waiting"]),
+    ("Reminders sent", lambda r: r.get("reminders_sent", 0)),
+]
+
+HISTORY_COLUMNS: list[tuple[str, Callable[[dict], object]]] = [
+    ("When", lambda r: (r["at"] or "")[:19].replace("T", " ") or None),
+    ("BCP ref. no.", lambda r: r["ref_no"]),
+    ("BCP name", lambda r: r["name"]),
+    ("Group", lambda r: r["org_group"]),
+    ("Step", lambda r: r["step_title"]),
+    ("Action", lambda r: r["action"]),
+    ("Note", lambda r: r["note"]),
+    ("Status now", lambda r: (r["status_now"] or "").replace("_", " ")),
+]
+
+BOARD_COLUMNS: list[tuple[str, Callable[[dict], object]]] = [
     ("BCP ref. no.", lambda r: r["ref_no"]),
     ("BCP name", lambda r: r["name"]),
     ("Group", lambda r: r["org_group"]),
@@ -693,7 +832,7 @@ BOARD_COLUMNS = [
     ("Current step", lambda r: r["step_title"]),
     ("Step group", lambda r: WAITING_STEP_GROUPS.get(r["step_group"] or "", r["step_group"] or "")),
     ("Approver", lambda r: r["approver"]),
-    ("Wait level", lambda r: r.get("wait_level")),
+    ("Status", lambda r: r.get("level") or r.get("wait_level")),
     ("Submitted by", lambda r: r["submitted_by"]),
     ("Submitted at", lambda r: (r["submitted_at"] or "")[:10] or None),
     ("Waiting since", lambda r: r["waiting_since"]),
@@ -703,26 +842,32 @@ BOARD_COLUMNS = [
 ]
 
 
-def export_board_xlsx(rows: list[dict], filter_text: str) -> bytes:
-    """Export the filtered BCP approval board list to Excel."""
+def export_xlsx(
+    title: str,
+    filter_text: str,
+    sheet_name: str,
+    columns: list[tuple[str, Callable[[dict], object]]],
+    rows: list[dict],
+) -> bytes:
+    """Render an approval view (inbox, history, or board) to an Excel workbook."""
     book = Workbook()
     sheet = book.active
-    sheet.title = "BCP Approval Board"
-    sheet.append(["BCP Approval Board"])
+    sheet.title = sheet_name[:31]
+    sheet.append([title])
     sheet["A1"].font = Font(bold=True, size=13)
     sheet.append([f"Filters: {filter_text}"])
     sheet.append([f"Exported {local_today().isoformat()} · {len(rows)} rows"])
     sheet.append([])
-    sheet.append([name for name, _ in BOARD_COLUMNS])
+    sheet.append([name for name, _ in columns])
     header = sheet.max_row
     for cell in sheet[header]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="790008")
         cell.alignment = Alignment(vertical="center")
     for row in rows:
-        append_safe(sheet, [getter(row) for _, getter in BOARD_COLUMNS])
+        append_safe(sheet, [getter(row) for _, getter in columns])
     sheet.freeze_panes = sheet.cell(row=header + 1, column=1)
-    for index, (name, _) in enumerate(BOARD_COLUMNS, start=1):
+    for index, (name, _) in enumerate(columns, start=1):
         width = max(
             [len(name)]
             + [
@@ -734,3 +879,8 @@ def export_board_xlsx(rows: list[dict], filter_text: str) -> bytes:
     buffer = BytesIO()
     book.save(buffer)
     return buffer.getvalue()
+
+
+def export_board_xlsx(rows: list[dict], filter_text: str) -> bytes:
+    """Export the filtered BCP approval board list to Excel."""
+    return export_xlsx("BCP Approval Board", filter_text, "BCP Approval Board", BOARD_COLUMNS, rows)

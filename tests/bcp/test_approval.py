@@ -261,3 +261,18 @@ def test_board_wait_levels_state_filter_and_nudge_sync_with_monitoring(client, o
     mon = client.get(f"/api/bcp/monitoring/bottlenecks?q={plan['ref_no']}").json
     assert mon["items"][0]["reminders_sent"] == 1
     assert mon["items"][0]["level"] == "escalated"
+
+    # Standardized SCCA/BIANCA patterns: `level`, sort/dir, <view>.xlsx exports, & bulk nudge.
+    assert board_after["items"][0]["level"] == "escalated"
+    filtered_res = client.get(f"{APPROVAL_BASE}/board?level=escalated&sort=ref_no&dir=asc").json
+    assert filtered_res["total"] == 1
+    for view in ("inbox", "history", "board"):
+        exp = client.get(f"{APPROVAL_BASE}/{view}.xlsx")
+        assert exp.status_code == 200, (view, exp.status_code)
+        assert "spreadsheetml" in exp.content_type
+
+    bulk = client.post(f"{APPROVAL_BASE}/nudge", json={"plan_ids": [plan_id, 999999]})
+    assert bulk.status_code == 200, bulk.json
+    assert [row["id"] for row in bulk.json["sent"]] == [plan_id]
+    assert [row["id"] for row in bulk.json["skipped"]] == [999999]
+    assert bulk.json["sent"][0]["reminders_sent"] == 2

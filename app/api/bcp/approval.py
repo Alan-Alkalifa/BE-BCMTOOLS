@@ -1,11 +1,13 @@
 """BCP > Approval: inbox, upcoming, history, approve/return, and BCM board actions."""
 
+from datetime import date
 from io import BytesIO
 
 from flask import abort, jsonify, request, send_file
 from werkzeug.exceptions import Forbidden, NotFound
 
-from ...auth import current_user, require_permission
+from ...auth import current_permissions, current_user, require_permission
+from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BcpAttachment, BcpPlan, BcpSignoff
 from ...schemas.bcp.plan import DecisionIn, ReassignIn, RejectIn
@@ -31,12 +33,31 @@ def _plan(plan_id: int, *, lock: bool = False) -> BcpPlan:
     return plan
 
 
+def _date(name: str) -> date | None:
+    value = (request.args.get(name) or "").strip()
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValidationFailed({name: "Use a date like 2026-10-20."}) from exc
+
+
+def _sort() -> tuple[str | None, str]:
+    sort = (request.args.get("sort") or "").strip() or None
+    direction = (request.args.get("dir") or request.args.get("direction") or "asc").strip()
+    return sort, "desc" if direction.lower() == "desc" else "asc"
+
+
 def _board_filters() -> dict:
+    level = (request.args.get("level") or request.args.get("state") or "").strip() or None
     return {
         "step_group": (request.args.get("step_group") or "").strip() or None,
         "directorate": (request.args.get("directorate") or "").strip() or None,
         "approver_id": request.args.get("approver_id", type=int),
-        "state": (request.args.get("state") or "").strip() or None,
+        "level": level,
+        "date_from": _date("from"),
+        "date_to": _date("to"),
         "q": (request.args.get("q") or "").strip() or None,
     }
 
@@ -44,9 +65,12 @@ def _board_filters() -> dict:
 @api_bp.get(APPROVAL_BASE + "/inbox")
 @require_permission("bcp.access")
 def bcp_approval_inbox():
+    sort, direction = _sort()
     return jsonify(
         approval.inbox(
             current_user(),
+            sort=sort,
+            direction=direction,
             page=request.args.get("page", 1, type=int),
             per_page=request.args.get("per_page", 20, type=int),
         )
@@ -73,6 +97,8 @@ def bcp_approval_history():
             current_user(),
             action=(request.args.get("action") or "").strip() or None,
             q=(request.args.get("q") or "").strip() or None,
+            date_from=_date("from"),
+            date_to=_date("to"),
             page=request.args.get("page", 1, type=int),
             per_page=request.args.get("per_page", 20, type=int),
         )
@@ -83,7 +109,10 @@ def bcp_approval_history():
 @require_permission("bcp.approval.manage")
 def bcp_approval_board():
     filters = _board_filters()
-    rows = approval.board(current_user(), **filters, include_steps=True)
+    sort, direction = _sort()
+    rows = approval.board(
+        current_user(), **filters, sort=sort, direction=direction, include_steps=True
+    )
     page = max(1, request.args.get("page", 1, type=int))
     per_page = max(1, min(request.args.get("per_page", 20, type=int), 100))
     start = (page - 1) * per_page
@@ -92,24 +121,99 @@ def bcp_approval_board():
     )
 
 
+@api_bp.post(APPROVAL_BASE + "/nudge")
+@require_permission("bcp.approval.manage")
+def bcp_approval_bulk_nudge():
+    """BCM board > Send reminder (N): bulk reminder matching SCCA/BIANCA."""
+    raw = (request.get_json(silent=True) or {}).get("plan_ids")
+    if not isinstance(raw, list) or not raw or not all(isinstance(x, int) for x in raw):
+        raise ValidationFailed({"plan_ids": "Give a list of BCP IDs."})
+    return jsonify(approval.nudge_many(raw[:200], current_user()))
+
+
+def _send_xlsx(content: bytes, filename: str):
+    return send_file(
+        BytesIO(content),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=filename,
+        max_age=0,
+    )
+
+
+@api_bp.get(APPROVAL_BASE + "/<view>.xlsx")
+@require_permission("bcp.access")
+def bcp_approvals_export(view: str):
+    """Export BCP approval inbox, history, or BCM board as an Excel workbook."""
+    if view not in ("inbox", "history", "board"):
+        abort(404)
+    actor = current_user()
+    sort, direction = _sort()
+    if view == "board":
+        if "bcp.approval.manage" not in current_permissions():
+            abort(403)
+        filters = _board_filters()
+        rows = approval.board(actor, **filters, sort=sort, direction=direction)
+        shown = {k: v for k, v in filters.items() if v is not None}
+        filter_text = ", ".join(f"{key}: {value}" for key, value in shown.items()) or "none"
+        content = approval.export_xlsx(
+            "BCP BCM approval board",
+            filter_text,
+            "BCP Approval Board",
+            approval.BOARD_COLUMNS,
+            rows,
+        )
+    elif view == "history":
+        action = (request.args.get("action") or "").strip() or None
+        q = (request.args.get("q") or "").strip() or None
+        date_from, date_to = _date("from"), _date("to")
+        rows = approval.history(
+            actor, action=action, q=q, date_from=date_from, date_to=date_to, paginate=False
+        )
+        filter_text = ", ".join(
+            p
+            for p in (
+                f"action: {action}" if action else None,
+                f"q: {q}" if q else None,
+                f"from: {date_from}" if date_from else None,
+                f"to: {date_to}" if date_to else None,
+            )
+            if p
+        ) or "none"
+        content = approval.export_xlsx(
+            "BCP My approval history",
+            filter_text,
+            "BCP Approval History",
+            approval.HISTORY_COLUMNS,
+            rows,
+        )
+    else:
+        rows = approval.inbox(actor, sort=sort, direction=direction, paginate=False)
+        content = approval.export_xlsx(
+            "BCP My approval inbox",
+            "Waiting for my sign-off",
+            "BCP Approval Inbox",
+            approval.INBOX_COLUMNS,
+            rows,
+        )
+    audit.record("bcp.exported", actor, detail={"view": f"approvals_{view}", "rows": len(rows)})
+    db.session.commit()
+    return _send_xlsx(content, f"BCP-approval-{view}-{local_today():%Y%m%d}.xlsx")
+
+
 @api_bp.get(APPROVAL_BASE + "/board/export.xlsx")
 @require_permission("bcp.approval.manage")
 def bcp_approval_board_export():
     actor = current_user()
     filters = _board_filters()
-    rows = approval.board(actor, **filters)
+    sort, direction = _sort()
+    rows = approval.board(actor, **filters, sort=sort, direction=direction)
     shown = {k: v for k, v in filters.items() if v is not None}
     text = ", ".join(f"{key}: {value}" for key, value in shown.items()) or "none"
     content = approval.export_board_xlsx(rows, text)
     audit.record("bcp.exported", actor, detail={"view": "approval_board", "rows": len(rows)})
     db.session.commit()
-    return send_file(
-        BytesIO(content),
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        as_attachment=True,
-        download_name=f"BCP-approval-board-{local_today():%Y%m%d}.xlsx",
-        max_age=0,
-    )
+    return _send_xlsx(content, f"BCP-approval-board-{local_today():%Y%m%d}.xlsx")
 
 
 @api_bp.post(PLAN_BASE + "/<int:plan_id>/approve")
