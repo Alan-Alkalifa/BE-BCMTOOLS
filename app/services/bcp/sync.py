@@ -316,7 +316,7 @@ def _refresh_template(plan: BcpPlan, target, payload: dict, added: list, actor: 
             seq=len(plan.history) + 1,
             version_label=f"{plan.doc_version or 1}.{len(plan.history)}",
             date=local_today(),
-            changed_sections=f"Synced from {target.ref_no}",
+            changed_sections=f"{template.SYNCED_FROM}{target.ref_no}",
             revised_by=actor.display_name or actor.email,
         )
     )

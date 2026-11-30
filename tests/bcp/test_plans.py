@@ -104,6 +104,20 @@ def test_eligible_uses_the_latest_final_bia_per_group(coordinator):
         plans.create(old.id, coordinator)
 
 
+def test_create_takes_the_next_number_when_another_create_took_it(coordinator, monkeypatch):
+    """Two coordinators creating at once may pick the same reference: the loser retries."""
+    year = date.today().year
+    taken = BcpPlan(ref_no=f"BCP-{year}-0007", name="Other", status="draft")
+    db.session.add(taken)
+    db.session.commit()
+    picks = iter([f"BCP-{year}-0007"])
+    real = plans.next_ref_no
+    monkeypatch.setattr(plans, "next_ref_no", lambda on: next(picks, None) or real(on))
+    plan = plans.create(make_final_bia(coordinator).id, coordinator)
+    assert plan.ref_no == f"BCP-{year}-0008"
+    assert db.session.get(BcpPlan, plan.id).functions
+
+
 def test_create_copies_functions_apps_and_rto(coordinator):
     murex = application("MRX", "Murex", "2-6")
     blank = application("BLK", "Blank RTO", None)

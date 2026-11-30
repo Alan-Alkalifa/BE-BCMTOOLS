@@ -216,8 +216,15 @@ def fill_defaults(
     return filled
 
 
+# The cover's history row a sync adds; it is not the document's own first version.
+SYNCED_FROM = "Synced from "
+
+
 def _has_first_version(plan: BcpPlan) -> bool:
-    return any(row.version_label.endswith(".0") for row in plan.history)
+    """The history has a row of the document's own (the template's "Dokumen baru" or whatever the
+    coordinator saved on the Document tab). Labels are free text, so they can't tell; a history
+    holding only the rows a sync added still lacks its first version."""
+    return any(not row.changed_sections.startswith(SYNCED_FROM) for row in plan.history)
 
 
 def needs_fill(plan: BcpPlan) -> bool:
