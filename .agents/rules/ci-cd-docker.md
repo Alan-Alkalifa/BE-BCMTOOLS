@@ -28,6 +28,9 @@ Use the `ci-cd-and-automation` skill for any change here. Guide: `docs/ci-cd.md`
 ## Image (`Dockerfile`, `.dockerignore`)
 
 - Base image pinned to a patch release (`python:3.12.16-slim-trixie`); Dependabot updates it.
+  The build applies Debian's security updates (`apt-get upgrade`), so a fix published after
+  the base image does not wait for its rebuild. Never `apt-get install` extra packages
+  without a reason in the pull request.
 - Dependencies only from the lock: `pip install --require-hashes --no-deps -r requirements.txt`.
 - The app runs as `USER 10001:10001`; the code is owned by root and read-only to it; bytecode is
   compiled at build. Nothing in the image writes under `/app`.

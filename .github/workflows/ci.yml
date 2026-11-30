@@ -173,6 +173,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Today (rebuilds the Debian security-update layer once a day)
+        id: today
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - name: Build the production image (ci-a)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -183,6 +186,7 @@ jobs:
           build-args: |
             APP_VERSION=ci-a
             VCS_REF=${{ github.sha }}
+            SECURITY_UPDATES=${{ steps.today.outputs.date }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: The same code as a second release (ci-b), for the redeploy and the rollback
@@ -195,6 +199,7 @@ jobs:
           build-args: |
             APP_VERSION=ci-b
             VCS_REF=${{ github.sha }}
+            SECURITY_UPDATES=${{ steps.today.outputs.date }}
           cache-from: type=gha
       # A tool installed in one step is on PATH from the next step (GITHUB_PATH).
       - name: Install Trivy

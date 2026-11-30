@@ -38,6 +38,9 @@ jobs:
       - name: Image name in lower case (registry rule)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/bcm-backend" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Today (rebuilds the Debian security-update layer once a day)
+        id: today
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -52,6 +55,7 @@ jobs:
           build-args: |
             APP_VERSION=${{ github.sha }}
             VCS_REF=${{ github.sha }}
+            SECURITY_UPDATES=${{ steps.today.outputs.date }}
           tags: ${{ env.IMAGE }}:${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}

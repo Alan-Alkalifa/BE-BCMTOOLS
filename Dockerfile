@@ -8,6 +8,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_ROOT_USER_ACTION=ignore
 WORKDIR /app
+# Debian security fixes published after the base image was built (CI's Trivy scan fails on a
+# HIGH or CRITICAL one that has a fix). Upgrades only what the image already has, installs nothing.
+# CI passes today's date, so this layer is rebuilt once a day instead of coming from an old cache.
+ARG SECURITY_UPDATES=none
+RUN echo "Debian security updates: ${SECURITY_UPDATES}" \
+    && apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 # The app's user; USER takes its numeric ids (10001), which every runtime can check as non-root.
 RUN useradd --create-home --uid 10001 --user-group appuser
 # Exactly the versions and hashes in the lock file: nothing is resolved at build time, so the
