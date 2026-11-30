@@ -238,9 +238,7 @@ def bianca_monitoring_assessment_section_export(bia_id: int):
     issues_only = request.args.get("issues_only") == "1"
     detail = monitoring.assessment_detail(bia, current_user())
     content = section_export.render_detail_section_xlsx(detail, section, issues_only=issues_only)
-    activity.record(
-        "section_exported", bia, current_user(), format="xlsx", section=section
-    )
+    activity.record("section_exported", bia, current_user(), format="xlsx", section=section)
     db.session.commit()
     return send_file(
         BytesIO(content),

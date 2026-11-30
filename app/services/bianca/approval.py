@@ -278,9 +278,7 @@ def _send(
         return False
     cat = calc.highest_category([fn.category for fn in bia.functions], cfg) or "Not rated"
     mtd = calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], cfg) or "—"
-    submitted_by = (
-        bia.created_by.display_name or bia.created_by.username if bia.created_by else "—"
-    )
+    submitted_by = bia.created_by.display_name or bia.created_by.username if bia.created_by else "—"
     body = "".join(f"<p>{line}</p>" for line in lines) + (
         f"<p><b>Group:</b> {escape(bia.org_group or '—')}<br>"
         f"<b>Directorate:</b> {escape(bia.directorate or '—')}<br>"
@@ -968,9 +966,7 @@ def inspect_email_action(token: str) -> dict:
     }
 
 
-def execute_email_action(
-    token: str, *, action: str | None = None, note: str | None = None
-) -> dict:
+def execute_email_action(token: str, *, action: str | None = None, note: str | None = None) -> dict:
     """Execute Approve or Return for changes from a verified email token (single-use)."""
     bia, step, signer, intent = _resolve_email_action(token, lock=True)
     chosen = action or intent
