@@ -187,9 +187,14 @@ def run(filename: str, data: bytes, actor: User | None, dry_run: bool) -> dict:
                     if not dry_run:
                         setattr(user, column, value)
             if user.email != email and users.get_by_username(email) in (None, user):
-                row.changes.append("email")
-                if not dry_run:
-                    user.username = user.email = email
+                if user.id is not None and not users.can_manage(actor, user):
+                    # The ID is how a password reset reaches the user: changing a more
+                    # privileged user's ID would let the importer take over their account.
+                    row.remark = f"Email not changed: {users.NOT_YOURS}"
+                else:
+                    row.changes.append("email")
+                    if not dry_run:
+                        user.username = user.email = email
             if row.action != "create":
                 row.action = "update" if row.changes else "unchanged"
             touched.append(user)
