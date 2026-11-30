@@ -76,6 +76,10 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "bcp",
         "Send BCP reminders from Monitoring: to the signer waiting, and renewals due",
     ),
+    "bcp.approval.manage": (
+        "bcp",
+        "Manage BCP approval on the board (reassign steps and approve on behalf)",
+    ),
     "bcp.report.download": ("bcp", "Download the Word and PDF of a BCP"),
     "bcp.config.view": ("bcp", "Read BCP configuration versions"),
     "bcp.config.manage": ("bcp", "Edit draft BCP configurations and request publication"),
@@ -298,11 +302,18 @@ BCP_GRANTS: dict[str, tuple[str, ...]] = {
     "bcm_admin": (
         "bcp.access",
         "bcp.view_all",
+        "bcp.approval.manage",
         "bcp.report.download",
         "bcp.monitor",
         "bcp.remind",
     ),
-    "bcm_management": ("bcp.access", "bcp.view_all", "bcp.report.download", "bcp.monitor"),
+    "bcm_management": (
+        "bcp.access",
+        "bcp.view_all",
+        "bcp.approval.manage",
+        "bcp.report.download",
+        "bcp.monitor",
+    ),
     "bcm_user": ("bcp.access", "bcp.create", "bcp.report.download"),
     "viewer": ("bcp.access",),
 }
@@ -432,6 +443,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "bcp.monitor",
     ),
     ("bcp.manage", "Manage", "i-lucide-list-checks", "/bcp/manage", "bcp", 20, "bcp.access"),
+    (
+        "bcp.approval",
+        "Approval",
+        "i-lucide-badge-check",
+        "/bcp/approval",
+        "bcp",
+        30,
+        "bcp.access",
+    ),
     (
         "bianca.monitoring",
         "Monitoring",

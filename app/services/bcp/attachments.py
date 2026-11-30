@@ -14,10 +14,11 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BcpAttachment, BcpEvent, BcpPlan, User
 from ..admin import audit
-from ..bianca.attachments import sniff
+from ..bianca.attachments import sniff, sniff_evidence
 from ..scca.workdays import now_utc
 
 APPENDIX = "appendix"
+ON_BEHALF_EVIDENCE = "approval_evidence"
 MAX_BYTES = 10 * 1024 * 1024
 # content type -> extension
 TYPES = {
@@ -96,3 +97,37 @@ def info(plan: BcpPlan) -> dict | None:
         "uploaded_by": (uploader.display_name or uploader.email) if uploader else None,
         "uploaded_at": row.created_at.isoformat() + "Z" if row.created_at else None,
     }
+
+
+def store_evidence(
+    plan: BcpPlan, actor: User | None, filename: str | None, data: bytes
+) -> BcpAttachment:
+    """Validate and store on-behalf approval evidence on the BCP."""
+    if not data:
+        raise ValidationFailed({"file": "Attach the evidence (the approver's email or memo)."})
+    if len(data) > MAX_BYTES:
+        raise ValidationFailed({"file": "Use a file of 10 MB or less."})
+    content_type = sniff_evidence(data, filename)
+    if content_type is None:
+        raise ValidationFailed({"file": "Use a PDF, PNG, JPG, Outlook .msg or .eml file."})
+    ext_map = {
+        "application/pdf": "pdf",
+        "image/png": "png",
+        "image/jpeg": "jpg",
+        "application/vnd.ms-outlook": "msg",
+        "message/rfc822": "eml",
+    }
+    name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    row = BcpAttachment(
+        purpose=ON_BEHALF_EVIDENCE,
+        filename=(name or f"evidence.{ext_map[content_type]}")[-255:],
+        content_type=content_type,
+        size=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+        data=data,
+        uploaded_by_id=actor.id if actor else None,
+        created_at=now_utc(),
+    )
+    plan.attachments.append(row)
+    db.session.flush()
+    return row
