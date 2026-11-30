@@ -180,16 +180,27 @@ def _details_rows(data: ReportData) -> list[tuple[str, object, str, str]]:
     """(label, value, style, how BCM Tools uses it): what Manage holds that the workbook has no
     cell for. Column A is the label and column B the value, which an upload reads back."""
     noun = "Branch" if data.kind == "branch" else "Building"
-    highest = next((l for l in reversed(LEVELS) if data.counts.get("residual", {}).get(l)), "")
+    residual = data.counts.get("residual", {})
+    highest = next((level for level in reversed(LEVELS) if residual.get(level)), "")
     return [
-        ("RA ref. no.", data.ref_no if not data.template else "", "set_by", "Given by BCM Tools. Leave as it is."),
+        (
+            "RA ref. no.",
+            data.ref_no if not data.template else "",
+            "set_by",
+            "Given by BCM Tools. Leave as it is.",
+        ),
         (
             "Configuration version",
             data.formula_code,
             "set_by",
             "The version of the form. An upload warns when it differs. Do not change.",
         ),
-        ("Status", "" if data.template else data.status_label, "set_by", "At the time of download."),
+        (
+            "Status",
+            "" if data.template else data.status_label,
+            "set_by",
+            "At the time of download.",
+        ),
         (
             f"{noun} ID",
             data.location_code or "",
@@ -208,7 +219,12 @@ def _details_rows(data: ReportData) -> list[tuple[str, object, str, str]]:
             "fill_in",
             "One of: " + ", ".join(REASON_LIST) + ".",
         ),
-        ("Period", "" if data.template else data.period_year, "set_by", "The year of the assessment date."),
+        (
+            "Period",
+            "" if data.template else data.period_year,
+            "set_by",
+            "The year of the assessment date.",
+        ),
         (
             "Assessment date",
             day_text(data.assessment_date),
@@ -255,7 +271,13 @@ def details_sheet(data: ReportData) -> StyledSheet:
     def band(text: str) -> None:
         add(Cell(text, "band"), Cell(None, "band"), Cell(None, "band"), merge="A:C", height=24)
 
-    add(Cell(DETAILS_TITLE, "title"), Cell(None, "title"), Cell(None, "title"), merge="A:C", height=34)
+    add(
+        Cell(DETAILS_TITLE, "title"),
+        Cell(None, "title"),
+        Cell(None, "title"),
+        merge="A:C",
+        height=34,
+    )
     add(
         Cell("Values the workbook has no cell for. Review notes are not included.", "subtitle"),
         Cell(None, "subtitle"),
@@ -270,7 +292,12 @@ def details_sheet(data: ReportData) -> StyledSheet:
     )
     add()
     band("Assessment")
-    add(Cell("Field", "head"), Cell("Value", "head"), Cell("How BCM Tools uses it", "head"), height=22)
+    add(
+        Cell("Field", "head"),
+        Cell("Value", "head"),
+        Cell("How BCM Tools uses it", "head"),
+        height=22,
+    )
     for label, value, style, use in _details_rows(data):
         add(
             Cell(label, "label"),

@@ -52,8 +52,11 @@ def test_the_group_is_filled_in_and_the_lists_come_from_the_database(client_a):
     assert (sign["D7"].value, sign["D8"].value, sign["G8"].value) == ("Dir A", "Sub A", "Group A")
     offices = [wb[L.OFFICES].cell(r, 3).value for r in range(4, 9)]
     assert offices == [
-        "Graha CIMB (HO-0001)", "Work From Home", "Hyspace",
-        "Hyspace: Graha CIMB (HO-0001)", None,
+        "Graha CIMB (HO-0001)",
+        "Work From Home",
+        "Hyspace",
+        "Hyspace: Graha CIMB (HO-0001)",
+        None,
     ]
     assert wb[L.OFFICES]["D5"].value == "Not applicable"
     assert wb[L.OFFICES]["D6"].value == "Site not specified"

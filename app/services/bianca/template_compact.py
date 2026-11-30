@@ -493,8 +493,10 @@ def _part2b(ws, sizes, c) -> None:
     for side in ("up", "down"):
         # Internal groups are suggestions. External dependencies can still be entered.
         _validation(
-            ws, _range(L.LISTS_FIXED["groups"], sizes["groups"]),
-            span(f"{side}_name"), allow_custom=True,
+            ws,
+            _range(L.LISTS_FIXED["groups"], sizes["groups"]),
+            span(f"{side}_name"),
+            allow_custom=True,
         )
         capacity = "capacity" if side == "up" else "downstream_capacity"
         _validation(ws, _range(L.LISTS_FIXED[capacity], sizes[capacity]), span(f"{side}_capacity"))

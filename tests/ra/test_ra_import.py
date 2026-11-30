@@ -516,7 +516,10 @@ def test_the_data_bcm_tools_sheet_reads_back_reason_and_dates(ra):
     assert workbook.reason == "structural_change"
     assert str(workbook.assessment_date) == "2026-09-16"
     assert workbook.due_date is None
-    assert any(note.sheet == "Data BCM Tools" and "not a date" in note.message for note in workbook.warnings)
+    assert any(
+        note.sheet == "Data BCM Tools" and "not a date" in note.message
+        for note in workbook.warnings
+    )
 
 
 def test_preview_counts_a_hazard_without_its_mitigation_as_not_rated(ra):

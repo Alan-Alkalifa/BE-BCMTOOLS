@@ -323,18 +323,31 @@ def _read_details(sheet: _Sheet, result: Workbook) -> None:
 
     row, reason = get("Reason for assessment")
     if _value(reason):
-        match = next((key for key, label in REASONS.items() if label.lower() == reason.lower()), None)
+        match = next(
+            (key for key, label in REASONS.items() if label.lower() == reason.lower()), None
+        )
         if match:
             result.reason = match
         else:
-            result.warn(DETAILS, f"B{row}", f'Reason "{_short(reason)}" is not one of the reasons: choose it in the form.')
-    for key, labels in (("details_date", ("Assessment date",)), ("due_date", ("Renewal (due) date",))):
+            result.warn(
+                DETAILS,
+                f"B{row}",
+                f'Reason "{_short(reason)}" is not one of the reasons: choose it in the form.',
+            )
+    for key, labels in (
+        ("details_date", ("Assessment date",)),
+        ("due_date", ("Renewal (due) date",)),
+    ):
         row, text = get(*labels)
         if not _value(text):
             continue
         parsed = _date(text)
         if parsed is None:
-            result.warn(DETAILS, f"B{row}", f'{labels[0]}: "{_short(text)}" is not a date. Use e.g. 16-Sep-2026.')
+            result.warn(
+                DETAILS,
+                f"B{row}",
+                f'{labels[0]}: "{_short(text)}" is not a date. Use e.g. 16-Sep-2026.',
+            )
         else:
             setattr(result, key, parsed)
     _, code = get("Building ID", "Branch ID")
