@@ -33,7 +33,7 @@ services:
   # Only when the database runs on this server (`--profile db`, COMPOSE_PROFILES=db in .env).
   # With the bank's database server instead, leave the profile off and point DB_HOST at it.
   mysql:
-    image: mysql:8.4.13
+    image: mysql:26.10.0.1
     profiles: [db]
     environment:
       MYSQL_DATABASE: ${DB_NAME}
@@ -51,7 +51,7 @@ services:
     logging: *logging
 
   redis:
-    image: redis:7.4.12-alpine
+    image: redis:8.12.0-alpine
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis-data:/data
@@ -129,7 +129,7 @@ services:
   # One-off: the database backup before every deploy (deploy.sh step 2). Works for the db profile
   # and for the bank's database server alike.
   backup:
-    image: mysql:8.4.13
+    image: mysql:26.10.0.1
     profiles: [tools]
     env_file:
       - path: .env

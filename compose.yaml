@@ -25,7 +25,7 @@ x-backend-env: &backend-env
 
 services:
   mysql:
-    image: mysql:8.4.13
+    image: mysql:26.10.0.1
     environment:
       MYSQL_DATABASE: bcm
       MYSQL_USER: bcm
@@ -42,7 +42,7 @@ services:
       retries: 30
 
   redis:
-    image: redis:7.4.12-alpine
+    image: redis:8.12.0-alpine
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
