@@ -1,10 +1,11 @@
 """Master Data operations for the BIA organization register."""
 
 import io
+from datetime import date
 
 from flask import jsonify, request, send_file
 from openpyxl import Workbook
-from openpyxl.styles import Font
+from openpyxl.styles import Alignment, Font, PatternFill
 from pydantic import Field
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import Conflict, NotFound
@@ -12,11 +13,12 @@ from werkzeug.exceptions import Conflict, NotFound
 from ...auth import current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import OrganizationUnit, User
+from ...models import OrganizationDetected, OrganizationUnit, User
 from ...schemas.common import Medium, Name, Schema, text
 from ...services.admin import audit
-from ...services.bianca import lookups
+from ...services.bianca import lookups, org_changes, org_impact
 from ...services.bianca import organization as org
+from ...services.sanitize import append_safe
 from .. import api_bp
 from .common import _body
 
@@ -29,7 +31,7 @@ class UnitPath(Schema):
 
 class UnitIn(UnitPath):
     code: Medium | None = None
-    description: text(2000) | None = None
+    description: text(2000) | None = None  # type: ignore[valid-type]  # pydantic constrained type
     owner_id: int | None = Field(default=None, gt=0)
     is_active: bool = True
 
@@ -65,6 +67,7 @@ def organization_add():
     _validate_metadata(data, register, path)
     row = OrganizationUnit(**_values(data))
     db.session.add(row)
+    org_changes.record(None, path, actor=current_user())
     _save(row, "create", data)
     return jsonify(id=row.id, **data.model_dump()), 201
 
@@ -84,22 +87,16 @@ def organization_update():
     if existing["source"] == "hr" and (old != new or not data.unit.is_active):
         raise ValidationFailed({"organization": "HR manages this unit's name and status."})
     _validate_metadata(data.unit, register, new, old=old)
+    if not org_changes.same(old, new):
+        org_changes.record(old, new, actor=current_user())
     row = db.session.get(OrganizationUnit, existing["id"]) if existing["id"] is not None else None
     if row is None:
         row = OrganizationUnit(hr_overlay=existing["source"] == "hr")
         db.session.add(row)
+    if existing["source"] == "bia" and existing["is_active"] and not data.unit.is_active:
+        org_changes.record(new, None, actor=current_user(), move=False)
     for key, value in _values(data.unit).items():
         setattr(row, key, value)
-    if new != old:
-        field = org.FIELDS[size - 1]
-        prefix = [
-            getattr(OrganizationUnit, k) == v
-            for k, v in zip(org.FIELDS[:size], old[:size], strict=True)
-        ]
-        with db.session.no_autoflush:
-            descendants = db.session.scalars(db.select(OrganizationUnit).where(*prefix)).all()
-        for child in descendants:
-            setattr(child, field, new[size - 1])
     _save(row, "update", data.unit, previous=data.path.model_dump())
     return jsonify(org.register()[new])
 
@@ -218,3 +215,227 @@ def organization_export():
         download_name="BIA-Organization.xlsx",
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+
+
+# --- Change history and detected changes ----------------------------------------------------
+
+
+class PathIn(Schema):
+    directorate: Name = ""
+    sub_directorate: Name = ""
+    org_group: Name = ""
+
+
+class ChangeIn(Schema):
+    previous: PathIn | None = None
+    current: PathIn | None = None
+    effective_date: date | None = None
+    reference: Name | None = None
+    note: text(2000) | None = None  # type: ignore[valid-type]  # pydantic constrained type
+
+
+def _path_arg(model):
+    return org.path_of(model) if model else None
+
+
+def _history_filters():
+    args = request.args
+    # One unit's history (the row dialog): ?unit_directorate=…&unit_sub_directorate=…
+    path = [args.get(f"unit_{field}", "") for field in org.FIELDS]
+    return {
+        "q": args.get("q"),
+        "kind": args.get("kind"),
+        "level": args.get("level"),
+        "source": args.get("source"),
+        "directorate": args.get("directorate"),
+        "from": args.get("from"),
+        "to": args.get("to"),
+        "path": path if path[0] else None,
+    }
+
+
+def _int(name, default, high=None):
+    try:
+        value = max(1, int(request.args.get(name, default)))
+    except ValueError:
+        value = default
+    return min(value, high) if high else value
+
+
+@api_bp.get("/masterdata/organization/changes")
+@require_permission("masterdata.access", "masterdata.organization.manage")
+def organization_changes():
+    page, per_page = _int("page", 1), _int("per_page", 20, 100)
+    rows, total = org_changes.history(_history_filters(), page, per_page)
+    return jsonify(
+        items=[org_changes.serialize(row) for row in rows],
+        total=total,
+        page=page,
+        per_page=per_page,
+    )
+
+
+@api_bp.post("/masterdata/organization/changes")
+@require_permission("masterdata.organization.manage")
+def organization_change_add():
+    data = _body(ChangeIn)
+    change = _record(data, "manual")
+    db.session.commit()
+    return jsonify(org_changes.serialize(change)), 201
+
+
+def _record(data, source):
+    return org_changes.record(
+        _path_arg(data.previous),
+        _path_arg(data.current),
+        effective_date=data.effective_date,
+        reference=data.reference,
+        note=data.note,
+        source=source,
+        actor=current_user(),
+    )
+
+
+@api_bp.get("/masterdata/organization/changes/export.xlsx")
+@require_permission("masterdata.access", "masterdata.organization.manage")
+def organization_changes_export():
+    """The change history as SCCA exports a list: a title block, then the previous path and the
+    current one side by side, level by level. The levels the change touches are bold."""
+    filters = _history_filters()
+    rows, _ = org_changes.history(filters, 1, 0)
+    levels = (
+        ("directorate", "directorate"),
+        ("sub_directorate", "sub directorate"),
+        ("org_group", "group"),
+    )
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Change history"
+    sheet.append(["Organization structure change history"])
+    sheet["A1"].font = Font(bold=True, size=13)
+    shown = [
+        f"{name.replace('_', ' ')}: {value}"
+        for name, value in filters.items()
+        if value and name != "path"
+    ]
+    if filters["path"]:
+        shown.append("unit: " + " > ".join(part for part in filters["path"] if part))
+    sheet.append([f"Filters: {', '.join(shown) or 'none'}"])
+    sheet.append([f"Exported {date.today().isoformat()} · {len(rows)} rows"])
+    sheet.append([])
+    columns = [
+        "Effective date",
+        "Type",
+        "Level",
+        *[f"Previous {label}" for _, label in levels],
+        *[f"Current {label}" for _, label in levels],
+        "Reference",
+        "Note",
+        "Source",
+        "Recorded by",
+        "Recorded at",
+    ]
+    sheet.append(columns)
+    header = sheet.max_row
+    for cell in sheet[header]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="790008")
+        cell.alignment = Alignment(vertical="center")
+    first_level = 4  # column of "Previous directorate"
+    for row in rows:
+        item = org_changes.serialize(row)
+        prev, cur = item["previous"], item["current"]
+        append_safe(
+            sheet,
+            [
+                row.effective_date,
+                row.kind.title(),
+                row.level.replace("org_", "").replace("_", " ").title(),
+                *[prev[field] or None for field, _ in levels],
+                *[cur[field] or None for field, _ in levels],
+                row.reference,
+                row.note,
+                "HR import" if row.source == "hr_import" else "Manual",
+                (item["recorded_by"] or {}).get("name"),
+                row.recorded_at,
+            ],
+        )
+        line = sheet.max_row
+        for index, (field, _) in enumerate(levels):
+            if (prev[field] or "").strip().lower() != (cur[field] or "").strip().lower():
+                sheet.cell(line, first_level + index).font = Font(color="595959")
+                sheet.cell(line, first_level + len(levels) + index).font = Font(bold=True)
+    sheet.freeze_panes = sheet.cell(row=header + 1, column=1)
+    sheet.auto_filter.ref = (
+        f"A{header}:{sheet.cell(header, len(columns)).column_letter}{sheet.max_row}"
+    )
+    for index, name in enumerate(columns, start=1):
+        width = max(
+            [len(name)]
+            + [len(str(sheet.cell(r, index).value or "")) for r in range(header, sheet.max_row + 1)]
+        )
+        sheet.column_dimensions[sheet.cell(header, index).column_letter].width = min(width + 2, 48)
+    out = io.BytesIO()
+    book.save(out)
+    out.seek(0)
+    return send_file(
+        out,
+        as_attachment=True,
+        download_name="BIA-Organization-history.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@api_bp.get("/masterdata/organization/detected")
+@require_permission("masterdata.access", "masterdata.organization.manage")
+def organization_detected():
+    status = request.args.get("status", "pending")
+    query = db.select(OrganizationDetected).order_by(
+        OrganizationDetected.detected_at.desc(), OrganizationDetected.id.desc()
+    )
+    if status in ("pending", "confirmed", "dismissed"):
+        query = query.where(OrganizationDetected.status == status)
+    rows = db.session.scalars(query).all()
+    return jsonify(items=[org_changes.serialize_detected(row) for row in rows])
+
+
+def _detected(detected_id):
+    row = db.session.get(OrganizationDetected, detected_id)
+    if row is None:
+        raise NotFound("Detected change not found.")
+    return row
+
+
+@api_bp.post("/masterdata/organization/detected/<int:detected_id>/confirm")
+@require_permission("masterdata.organization.manage")
+def organization_detected_confirm(detected_id):
+    row = _detected(detected_id)
+    data = _body(ChangeIn)
+    if data.previous is None and data.current is None:
+        data.previous = PathIn(**dict(zip(org.FIELDS, org_changes.prev_of(row), strict=True)))
+        data.current = PathIn(**dict(zip(org.FIELDS, org_changes.cur_of(row), strict=True)))
+    if row.status != "pending":
+        raise Conflict("This change was already handled.")
+    change = _record(data, "hr_import")
+    org_changes.resolve(row, "confirmed", current_user(), change)
+    db.session.commit()
+    return jsonify(org_changes.serialize(change)), 201
+
+
+@api_bp.post("/masterdata/organization/detected/<int:detected_id>/dismiss")
+@require_permission("masterdata.organization.manage")
+def organization_detected_dismiss(detected_id):
+    row = _detected(detected_id)
+    org_changes.resolve(row, "dismissed", current_user())
+    db.session.commit()
+    return jsonify(org_changes.serialize_detected(row))
+
+
+@api_bp.get("/masterdata/organization/impact")
+@require_permission("masterdata.access", "masterdata.organization.manage")
+def organization_impact():
+    """The running BIAs a rename, move or closing of this unit would reach (services/bianca/
+    org_impact.py), for the warning before a change is recorded or confirmed."""
+    path = [request.args.get(field, "") for field in org.FIELDS]
+    bias = org_impact.affected(path)
+    return jsonify(total=len(bias), items=[org_impact.summary(bia) for bia in bias[:50]])

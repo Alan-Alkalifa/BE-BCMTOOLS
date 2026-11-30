@@ -118,11 +118,58 @@ def _button(url: str, label: str) -> str:
     )
 
 
+_ACTION_STYLES = {
+    "approve": ("#15803d", "#ffffff", "#15803d"),
+    "reject": ("#ffffff", "#b0170f", "#b0170f"),
+    "primary": (BUTTON, "#ffffff", BUTTON),
+    "neutral": ("#ffffff", INK, "#d1d5db"),
+}
+
+
+def _actions_block(
+    actions: list[tuple[str, str, str]], fallback_url: str | None, fallback_label: str
+) -> str:
+    cells = []
+    for index, (url, label, kind) in enumerate(actions):
+        bg, fg, border = _ACTION_STYLES.get(kind, _ACTION_STYLES["primary"])
+        safe_url = escape(url)
+        pad = "padding-right:10px;" if index < len(actions) - 1 else ""
+        cells.append(
+            f'<td style="{pad}padding-bottom:8px">'
+            f'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
+            f'<td align="center" bgcolor="{bg}" '
+            f'style="border-radius:6px;border:1px solid {border}">'
+            f'<a href="{safe_url}" style="display:inline-block;padding:11px 20px;'
+            f"font-family:{FONT};font-size:14px;font-weight:600;color:{fg};"
+            f'text-decoration:none;border-radius:6px">{escape(label)}</a>'
+            "</td></tr></table></td>"
+        )
+    portal_html = ""
+    if fallback_url:
+        safe_portal = escape(fallback_url)
+        portal_html = (
+            f'<p style="margin:8px 0 0;font-size:13px;line-height:1.5;color:{MUTED}">'
+            f'<a href="{safe_portal}" style="{LINK}">{escape(fallback_label)}</a></p>'
+        )
+    return (
+        '<table role="presentation" cellpadding="0" cellspacing="0" border="0" '
+        f'style="margin:10px 0 4px"><tr>{"".join(cells)}</tr></table>{portal_html}'
+    )
+
+
 def render(
-    title: str, body_html: str, action_url: str | None = None, action_label: str = "Open BCM Tools"
+    title: str,
+    body_html: str,
+    action_url: str | None = None,
+    action_label: str = "Open BCM Tools",
+    *,
+    actions: list[tuple[str, str, str]] | None = None,
 ) -> str:
     """The full HTML document. `body_html` is trusted markup (callers escape their data)."""
-    button = _button(action_url, action_label) if action_url else ""
+    if actions:
+        button = _actions_block(actions, action_url, action_label)
+    else:
+        button = _button(action_url, action_label) if action_url else ""
     return (
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'

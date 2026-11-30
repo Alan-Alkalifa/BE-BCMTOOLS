@@ -56,7 +56,7 @@ class ItDependencyIn(Schema):
     rpo: Medium | None = None
     workaround: YesNo | None = None
     backlog_hours: float | None = Field(default=None, ge=0, le=100_000)
-    system_usage: text(32) | None = None
+    system_usage: text(32) | None = None  # type: ignore[valid-type]  # pydantic constrained type
     gaps: Long | None = None
 
 
@@ -86,9 +86,9 @@ class FunctionIn(Schema):
     loss: list[float | None] | None = None
     regulatory_scores: list[int | None] | None = None
     customer_scores: list[int | None] | None = None
-    suggested_mtd: text(16) | None = None
+    suggested_mtd: text(16) | None = None  # type: ignore[valid-type]  # pydantic constrained type
     # Part 2a
-    expected_mtd: text(16) | None = None
+    expected_mtd: text(16) | None = None  # type: ignore[valid-type]  # pydantic constrained type
     it_dependencies: list[ItDependencyIn] = Field(default_factory=list, max_length=c.IT_SLOTS)
     # Part 2b
     planned_capacity: Percent | None = None
@@ -99,7 +99,7 @@ class FunctionIn(Schema):
     recovery_level: Percent | None = None
     prioritization_strategy: Long | None = None
     outstanding_strategy: Long | None = None
-    alt_site_strategy: text(128) | None = None
+    alt_site_strategy: text(128) | None = None  # type: ignore[valid-type]  # pydantic constrained type
     seats_current: int | None = Count
     seats_required: int | None = Count
     res_pc: int | None = Count
@@ -111,7 +111,7 @@ class FunctionIn(Schema):
     vital_record_location: Long | None = None
     # Part 4
     description: Long | None = None
-    frequency: text(64) | None = None
+    frequency: text(64) | None = None  # type: ignore[valid-type]  # pydantic constrained type
     critical_timings: Long | None = None
     critical_activity: Long | None = None
 
@@ -151,7 +151,7 @@ class AssessmentIn(Schema):
     personnel_counts: (
         dict[str, Annotated[int, Field(strict=True, ge=0, le=1_000_000)] | None] | None
     ) = None
-    personnel_notes: dict[str, text(2_000) | None] | None = None
+    personnel_notes: dict[str, text(2_000) | None] | None = None  # type: ignore[valid-type]  # pydantic constrained type
     signoff_users: dict[str, int | None] | None = None
     group_description: Long | None = None
     main_location_id: int | None = None
@@ -213,17 +213,26 @@ class AssessmentIn(Schema):
 class DecisionIn(Schema):
     """Approve (an optional note) or return for changes (the reason is required)."""
 
-    note: text(2_000) | None = None
+    note: text(2_000) | None = None  # type: ignore[valid-type]  # pydantic constrained type
 
 
 class ReassignIn(Schema):
-    """Hand the current approval step to another user, with a reason."""
+    """Hand the current (or admin-selected) approval step to another user, with a reason."""
 
     user_id: int
     reason: Medium
+    role: str | None = None
 
 
 class BulkNudgeIn(Schema):
     """Send a reminder to the current approver of each selected BIA."""
 
     assessment_ids: list[int] = Field(min_length=1, max_length=100)
+
+
+class EmailActionIn(Schema):
+    """Confirm an email-link BIA approval or return decision without a browser session."""
+
+    token: str = Field(min_length=16, max_length=2048)
+    action: Literal["approve", "reject"] | None = None
+    note: text(2_000) | None = None  # type: ignore[valid-type]  # pydantic constrained type

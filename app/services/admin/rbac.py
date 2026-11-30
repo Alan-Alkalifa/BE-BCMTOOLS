@@ -65,6 +65,25 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "bianca",
         "Use the BCM approval board: nudge, reassign a step, approve on behalf",
     ),
+    "bcp.access": ("bcp", "See the BCP menu and open the BCPs of the Groups you coordinate"),
+    "bcp.create": ("bcp", "Create the BCP of a Group you coordinate from its final BIA"),
+    "bcp.view_all": ("bcp", "Open every BCP, read-only"),
+    "bcp.monitor": (
+        "bcp",
+        "See BCP Monitoring: KPIs, the list of BCPs, renewals, approval waits and exports",
+    ),
+    "bcp.remind": (
+        "bcp",
+        "Send BCP reminders from Monitoring: to the signer waiting, and renewals due",
+    ),
+    "bcp.approval.manage": (
+        "bcp",
+        "Manage BCP approval on the board (reassign steps and approve on behalf)",
+    ),
+    "bcp.report.download": ("bcp", "Download the Word and PDF of a BCP"),
+    "bcp.config.view": ("bcp", "Read BCP configuration versions"),
+    "bcp.config.manage": ("bcp", "Edit draft BCP configurations and request publication"),
+    "bcp.config.publish": ("bcp", "Approve another person's BCP configuration publication"),
     "sites.access": (
         "sites",
         "See the Sites menu: the building pages, the building map, the guidebook, disasters and"
@@ -86,6 +105,15 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "masterdata",
         "Add and change the MTD choices of the BIA in Master data > Master MTD (used from the"
         " next BIA configuration version)",
+    ),
+    "masterdata.bcp_scenario.view": (
+        "masterdata",
+        "Read Master data > BCP scenario and procedure",
+    ),
+    "masterdata.bcp_scenario.manage": (
+        "masterdata",
+        "Change the BCP scenarios and their standard procedures (used from the next BCP"
+        " configuration version)",
     ),
     "masterdata.access": (
         "masterdata",
@@ -267,10 +295,34 @@ BIANCA_GRANTS: dict[str, tuple[str, ...]] = {
     "viewer": ("bianca.access",),
 }
 
+# BCP permissions of the default roles (the Administrator holds every permission). BCM admins
+# and management read every BCP but don't write one: the Group's BCM coordinator does (D39).
+# The migration that adds BCP Manage grants the same to existing databases.
+BCP_GRANTS: dict[str, tuple[str, ...]] = {
+    "bcm_admin": (
+        "bcp.access",
+        "bcp.view_all",
+        "bcp.approval.manage",
+        "bcp.report.download",
+        "bcp.monitor",
+        "bcp.remind",
+    ),
+    "bcm_management": (
+        "bcp.access",
+        "bcp.view_all",
+        "bcp.approval.manage",
+        "bcp.report.download",
+        "bcp.monitor",
+    ),
+    "bcm_user": ("bcp.access", "bcp.create", "bcp.report.download"),
+    "viewer": ("bcp.access",),
+}
+
 # Master data (Administration > Master data). The migration that adds it gives
 # masterdata.access to every role holding sites.master or bianca.config.view.
 MASTERDATA_GRANTS: dict[str, tuple[str, ...]] = {
-    "bcm_admin": ("masterdata.access",),
+    # The BCM team keeps the organization structure with the administrators (2026-11-24).
+    "bcm_admin": ("masterdata.access", "masterdata.organization.manage"),
 }
 
 DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
@@ -300,6 +352,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.migrate",
             *RA_GRANTS["bcm_admin"],
             *BIANCA_GRANTS["bcm_admin"],
+            *BCP_GRANTS["bcm_admin"],
             *MASTERDATA_GRANTS["bcm_admin"],
         ),
         False,
@@ -317,6 +370,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.application.view",
             *RA_GRANTS["bcm_management"],
             *BIANCA_GRANTS["bcm_management"],
+            *BCP_GRANTS["bcm_management"],
         ),
         False,
     ),
@@ -329,13 +383,14 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.report.download",
             *RA_GRANTS["bcm_user"],
             *BIANCA_GRANTS["bcm_user"],
+            *BCP_GRANTS["bcm_user"],
         ),
         False,
     ),
     "viewer": (
         "Viewer",
         "Opens the SCCAs and RAs they sign off; cannot create.",
-        ("scca.access", *RA_GRANTS["viewer"], *BIANCA_GRANTS["viewer"]),
+        ("scca.access", *RA_GRANTS["viewer"], *BIANCA_GRANTS["viewer"], *BCP_GRANTS["viewer"]),
         False,
     ),
     "ra_hq_user": (
@@ -376,6 +431,27 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "scca.access",
     ),
     ("bianca", "BIANCA", "i-lucide-file-spreadsheet", None, None, 25, None),
+    # BCP: the Group's business continuity plan, made from its final BIA.
+    ("bcp", "BCP", "i-lucide-life-buoy", None, None, 27, None),
+    (
+        "bcp.monitoring",
+        "Monitoring",
+        "i-lucide-chart-column",
+        "/bcp/monitoring",
+        "bcp",
+        10,
+        "bcp.monitor",
+    ),
+    ("bcp.manage", "Manage", "i-lucide-list-checks", "/bcp/manage", "bcp", 20, "bcp.access"),
+    (
+        "bcp.approval",
+        "Approval",
+        "i-lucide-badge-check",
+        "/bcp/approval",
+        "bcp",
+        30,
+        "bcp.access",
+    ),
     (
         "bianca.monitoring",
         "Monitoring",
@@ -537,14 +613,68 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     # (SHARED_MENU_GROUPS).
     ("tasks", "Task Management", "i-lucide-list-todo", "/tasks", None, 60, "scca.access"),
     ("admin", "Administration", "i-lucide-settings", None, None, 90, None),
-    (
-        "admin.bianca-config",
-        "BIA configuration",
-        "i-lucide-file-cog",
-        "/admin/bianca-config",
-        "admin",
-        55,
-        "bianca.config.view",
+    # A group: one submenu per tab of the page (the tab in the query), so the sections open from
+    # the sidebar and keep one draft between them. Like every menu, an administrator can reorder,
+    # move or hide them in Administration > Menus; the page's tabs follow the submenu order.
+    ("admin.bianca-config", "BIA configuration", "i-lucide-file-cog", None, "admin", 55, None),
+    *(
+        (
+            f"bianca_config.{tab}",
+            label,
+            icon,
+            f"/admin/bianca-config?tab={tab}",
+            "admin.bianca-config",
+            order,
+            permission,
+        )
+        for order, (tab, label, icon, permission) in enumerate(
+            (
+                ("versions", "Versions", "i-lucide-git-branch", "bianca.config.view"),
+                ("personnel", "Personnel levels", "i-lucide-users", "bianca.config.view"),
+                ("lists", "Lists", "i-lucide-list", "bianca.config.view"),
+                ("impact", "Impact and MTD", "i-lucide-calculator", "bianca.config.view"),
+                ("locations", "Office location types", "i-lucide-map-pin", "bianca.config.view"),
+                ("guides", "Guides and statements", "i-lucide-list-checks", "bianca.config.view"),
+                ("steps", "Approval template", "i-lucide-signature", "bianca.config.view"),
+                (
+                    "reminders",
+                    "Reminders and escalation",
+                    "i-lucide-bell-ring",
+                    "bianca.approval.manage",
+                ),
+                ("changes", "Changes", "i-lucide-git-compare", "bianca.config.view"),
+            ),
+            start=1,
+        )
+    ),
+    # BCP configuration: the same layout as BIA configuration, one submenu per tab.
+    ("admin.bcp-config", "BCP configuration", "i-lucide-file-cog", None, "admin", 56, None),
+    *(
+        (
+            f"bcp_config.{tab}",
+            label,
+            icon,
+            f"/admin/bcp-config?tab={tab}",
+            "admin.bcp-config",
+            order,
+            "bcp.config.view",
+        )
+        for order, (tab, label, icon) in enumerate(
+            (
+                ("versions", "Versions", "i-lucide-git-branch"),
+                ("scope", "Scope and triggers", "i-lucide-target"),
+                ("text", "Standard text", "i-lucide-file-text"),
+                ("glossary", "Glossary", "i-lucide-book-open"),
+                ("teams", "Crisis teams", "i-lucide-users"),
+                ("lod", "Level of disruption", "i-lucide-siren"),
+                ("workaround", "Workaround conditions", "i-lucide-route"),
+                ("contacts", "Contacts and checklists", "i-lucide-contact"),
+                ("steps", "Approval template", "i-lucide-signature"),
+                ("rules", "Document rules", "i-lucide-settings-2"),
+                ("changes", "Changes", "i-lucide-git-compare"),
+            ),
+            start=1,
+        )
     ),
     ("admin.users", "Users", "i-lucide-users", "/admin/users", "admin", 10, "admin.users.manage"),
     (
@@ -619,6 +749,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "admin.masterdata",
         35,
         "masterdata.mtd.view",
+    ),
+    (
+        "masterdata.bcp_scenario",
+        "BCP scenario and procedure",
+        "i-lucide-route",
+        "/masterdata/bcp-scenarios",
+        "admin.masterdata",
+        40,
+        "masterdata.bcp_scenario.view",
     ),
     (
         "admin.applications",
@@ -780,6 +919,7 @@ SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
         "masterdata.access": ("masterdata.organization.manage",),
         "masterdata.bcm_roles.view": ("masterdata.bcm_roles.manage",),
         "masterdata.mtd.view": ("masterdata.mtd.manage",),
+        "masterdata.bcp_scenario.view": ("masterdata.bcp_scenario.manage",),
         "scca.application.view": ("scca.application.manage",),
     },
     "tasks": {"scca.access": ("ra.access", "ra_branch.access", "bianca.access")},

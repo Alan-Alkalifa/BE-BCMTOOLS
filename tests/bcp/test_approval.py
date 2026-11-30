@@ -1,0 +1,276 @@
+"""BCP > Approval: sequential sign-off, return for changes, queues, and BCM board."""
+
+from datetime import timedelta
+from io import BytesIO
+
+from openpyxl import load_workbook
+
+from app.extensions import db
+from app.models import BcpPlan
+from app.services.bcp import config as bcp_config
+from app.services.scca.workdays import now_utc
+from tests.bcp.factories import complete_template, make_final_bia
+from tests.bcp.test_submit import BASE, LEADS, PEOPLE, PICKED, save_summary
+from tests.conftest import ALAN, RINA, make_user, sign_in
+
+APPROVAL_BASE = "/api/bcp/approvals"
+
+
+def _submit_plan(client):
+    bcp_config.seed()
+    db.session.commit()
+    coordinator = sign_in(client, ALAN, roles=("bcm_user",))
+    bia = make_final_bia(
+        coordinator, functions=(("Kliring", "4 hours", ()), ("Laporan", "1 day", ()))
+    )
+    plan = client.post(BASE, json={"bia_id": bia.id}).json
+
+    signers = {
+        code: make_user(person, roles=("viewer",), job_title=f"{code} title")
+        for code, person in PEOPLE.items()
+    }
+    plan = save_summary(
+        client, plan, signoff_users={code: signers[code].id for code in PICKED}
+    ).json
+    k2 = next(c for c in plan["conditions"] if c["code"] == "k2_system_network")
+    kliring = next(f for f in plan["functions"] if f["critical"])
+    plan = client.put(
+        f"{BASE}/{plan['id']}/conditions/k2_system_network",
+        json={
+            "revision": plan["revision"],
+            "rows": [
+                {
+                    k: r[k]
+                    for k in (
+                        "id",
+                        "scenario_code",
+                        "scenario_name",
+                        "procedure",
+                        "form",
+                        "pic",
+                        "functions",
+                    )
+                }
+                for r in k2["rows"]
+            ],
+            "fields": [
+                {
+                    "function_id": kliring["id"],
+                    "values": {"core_banking": "Core Banking", "other_system": "Excel"},
+                }
+            ],
+        },
+    ).json
+    plan = complete_template(
+        client,
+        plan,
+        rtf_lead=signers["rtf_lead"].id,
+        imt_lead=signers["imt_lead"].id,
+    )
+    res = client.post(f"{BASE}/{plan['id']}/submit", json={"revision": plan["revision"]})
+    assert res.status_code == 200, res.json
+    return res.json, signers, coordinator
+
+
+def test_sequential_approval_queues_and_finalisation(client):
+    plan, signers, coordinator = _submit_plan(client)
+    plan_id = plan["id"]
+    first_step = next(s for s in plan["signoffs"] if s["current"])
+
+    # Non-current signer sees upcoming, not inbox, and gets 403 when trying to approve early.
+    other_code = next(c for c in PICKED + LEADS if c != first_step["code"])
+    sign_in(client, PEOPLE[other_code], roles=("viewer",))
+    assert client.get(f"{BASE}/{plan_id}").status_code == 200
+    assert client.get(f"{APPROVAL_BASE}/inbox").json["total"] == 0
+    upcoming_items = client.get(f"{APPROVAL_BASE}/upcoming").json["items"]
+    assert any(row["id"] == plan_id for row in upcoming_items)
+    assert client.post(f"{BASE}/{plan_id}/approve", json={"note": "early"}).status_code == 403
+
+    # Approve each signer step in turn. Remaining fixed step without user_id waits for board.
+    ordered_pending = [s for s in plan["signoffs"] if s["status"] == "pending"]
+    for step in ordered_pending:
+        if step["user_id"] is None:
+            # Fixed signer without linked user_id in V1: board approves on behalf with evidence.
+            sign_in(client, RINA, roles=("bcm_admin",))
+            res = client.post(
+                f"{BASE}/{plan_id}/approve-on-behalf",
+                data={
+                    "reason": "Signed offline memo",
+                    "file": (BytesIO(b"%PDF-1.4\nevid"), "memo.pdf"),
+                },
+                content_type="multipart/form-data",
+            )
+            assert res.status_code == 200, res.json
+            plan = res.json
+            continue
+
+        user = next(u for u in signers.values() if u.id == step["user_id"])
+        sign_in(client, {"email": user.email, "name": user.display_name}, roles=("viewer",))
+        inbox = client.get(f"{APPROVAL_BASE}/inbox").json
+        assert any(
+            row["id"] == plan_id and row["step_code"] == step["code"] for row in inbox["items"]
+        )
+        res = client.post(f"{BASE}/{plan_id}/approve", json={"note": f"OK {step['code']}"})
+        assert res.status_code == 200, res.json
+        plan = res.json
+
+    assert plan["status"] == "final"
+    assert plan["pending_step"] is None
+    assert plan["finalised_at"] is not None
+
+    # Evidence uploaded on behalf is downloadable by authorized viewer.
+    ev_step = next(s for s in plan["signoffs"] if s["evidence_attachment_id"] is not None)
+    sign_in(client, ALAN, roles=("bcm_user",))
+    ev_res = client.get(f"{BASE}/{plan_id}/signoffs/{ev_step['id']}/evidence")
+    assert ev_res.status_code == 200
+    assert ev_res.data.startswith(b"%PDF-1.4")
+
+    # Coordinator's history includes submission.
+    hist = client.get(f"{APPROVAL_BASE}/history?action=submitted").json
+    assert any(row["plan_id"] == plan_id and row["status_now"] == "final" for row in hist["items"])
+
+
+def test_return_for_changes_resets_signoffs_and_resubmits(client):
+    plan, signers, _ = _submit_plan(client)
+    plan_id = plan["id"]
+    first_step = next(s for s in plan["signoffs"] if s["current"])
+    first_user = next(u for u in signers.values() if u.id == first_step["user_id"])
+
+    sign_in(client, {"email": first_user.email, "name": first_user.display_name}, roles=("viewer",))
+    assert client.post(f"{BASE}/{plan_id}/reject", json={"note": "   "}).status_code == 422
+
+    returned = client.post(
+        f"{BASE}/{plan_id}/reject", json={"note": "Please fix alternate contact"}
+    )
+    assert returned.status_code == 200, returned.json
+    body = returned.json
+    assert body["status"] == "draft"
+    assert body["in_revision"] is True
+    assert body["last_rejection"]["note"] == "Please fix alternate contact"
+    assert body["pending_step"] is None
+    assert all(s["status"] in ("rejected", None) for s in body["signoffs"])
+
+    hist = client.get(f"{APPROVAL_BASE}/history?action=rejected").json
+    assert any(
+        row["plan_id"] == plan_id and row["note"] == "Please fix alternate contact"
+        for row in hist["items"]
+    )
+
+    # Coordinator updates and submits again.
+    sign_in(client, ALAN, roles=("bcm_user",))
+    resub = client.post(f"{BASE}/{plan_id}/submit", json={"revision": body["revision"]})
+    assert resub.status_code == 200, resub.json
+    assert resub.json["status"] == "in_approval"
+    assert resub.json["in_revision"] is False
+
+
+def test_board_filters_reassign_admin_override_and_excel_export(client):
+    plan, signers, _ = _submit_plan(client)
+    plan_id = plan["id"]
+    replacement = make_user(
+        {"email": "new.signer@example.co.id", "name": "New Signer"},
+        roles=("viewer",),
+        job_title="Head Replacement",
+    )
+
+    # Regular bcm_user cannot access board endpoints.
+    sign_in(client, ALAN, roles=("bcm_user",))
+    assert client.get(f"{APPROVAL_BASE}/board").status_code == 403
+    assert client.get(f"{APPROVAL_BASE}/board/export.xlsx").status_code == 403
+    assert (
+        client.post(
+            f"{BASE}/{plan_id}/reassign",
+            json={"user_id": replacement.id, "reason": "Unauthorized"},
+        ).status_code
+        == 403
+    )
+
+    # BCM Admin sees board, exports Excel, and reassigns active step.
+    sign_in(client, RINA, roles=("bcm_admin",))
+    board = client.get(f"{APPROVAL_BASE}/board?q={plan['ref_no']}").json
+    assert board["total"] == 1
+    assert board["items"][0]["can_act"] is True
+
+    xlsx = client.get(f"{APPROVAL_BASE}/board/export.xlsx")
+    assert xlsx.status_code == 200
+    wb = load_workbook(BytesIO(xlsx.data))
+    ws = wb["BCP Approval Board"]
+    assert any(ws.cell(r, 1).value == plan["ref_no"] for r in range(6, ws.max_row + 1))
+
+    reassigned = client.post(
+        f"{BASE}/{plan_id}/reassign",
+        json={"user_id": replacement.id, "reason": "Original signer on leave"},
+    )
+    assert reassigned.status_code == 200, reassigned.json
+    cur = next(s for s in reassigned.json["signoffs"] if s["current"])
+    assert cur["user_id"] == replacement.id
+
+    # Administrator can assign a later pending step too.
+    sign_in(client, RINA, roles=("administrator",))
+    later = next(
+        s for s in reassigned.json["signoffs"] if not s["current"] and s["status"] == "pending"
+    )
+    admin_re = client.post(
+        f"{BASE}/{plan_id}/reassign",
+        json={
+            "user_id": replacement.id,
+            "reason": "Admin step assignment",
+            "step_code": later["code"],
+        },
+    )
+    assert admin_re.status_code == 200, admin_re.json
+    updated_later = next(s for s in admin_re.json["signoffs"] if s["code"] == later["code"])
+    assert updated_later["user_id"] == replacement.id
+
+
+def test_board_wait_levels_state_filter_and_nudge_sync_with_monitoring(client, outbox):
+    plan, _, _ = _submit_plan(client)
+    plan_id = plan["id"]
+
+    # Backdate active step pending_since by 14 calendar days (>= 7 working days -> escalated).
+    row = db.session.get(BcpPlan, plan_id)
+    now = now_utc()
+    row.submitted_at = now - timedelta(days=16)
+    cur = next(s for s in row.signoffs if s.step_code == row.pending_step)
+    cur.pending_since = now - timedelta(days=14)
+    db.session.commit()
+
+    sign_in(client, RINA, roles=("bcm_admin",))
+    escalated = client.get(f"{APPROVAL_BASE}/board?state=escalated").json
+    assert escalated["total"] == 1
+    item = escalated["items"][0]
+    assert item["wait_level"] == "escalated"
+    assert item["working_days_in_signoff"] >= item["working_days_waiting"]
+    assert item["reminders_sent"] == 0
+    assert client.get(f"{APPROVAL_BASE}/board?state=ok").json["total"] == 0
+
+    # Nudge from Approval board creates the same `reminded` event counted by Monitoring.
+    nudged = client.post(f"{BASE}/{plan_id}/nudge")
+    assert nudged.status_code == 200, nudged.json
+    assert nudged.json["reminded"] is True
+    assert nudged.json["sent"] is True
+    assert nudged.json["reminders_sent"] == 1
+    assert len(outbox) == 1
+
+    board_after = client.get(f"{APPROVAL_BASE}/board?q={plan['ref_no']}").json
+    assert board_after["items"][0]["reminders_sent"] == 1
+    assert board_after["items"][0]["last_reminded_at"] is not None
+
+    mon = client.get(f"/api/bcp/monitoring/bottlenecks?q={plan['ref_no']}").json
+    assert mon["items"][0]["reminders_sent"] == 1
+    assert mon["items"][0]["level"] == "escalated"
+
+    # Standardized SCCA/BIANCA patterns: `level`, sort/dir, <view>.xlsx exports, & bulk nudge.
+    assert board_after["items"][0]["level"] == "escalated"
+    filtered_res = client.get(f"{APPROVAL_BASE}/board?level=escalated&sort=ref_no&dir=asc").json
+    assert filtered_res["total"] == 1
+    for view in ("inbox", "history", "board"):
+        exp = client.get(f"{APPROVAL_BASE}/{view}.xlsx")
+        assert exp.status_code == 200, (view, exp.status_code)
+        assert "spreadsheetml" in exp.content_type
+
+    bulk = client.post(f"{APPROVAL_BASE}/nudge", json={"plan_ids": [plan_id, 999999]})
+    assert bulk.status_code == 200, bulk.json
+    assert [row["id"] for row in bulk.json["sent"]] == [plan_id]
+    assert [row["id"] for row in bulk.json["skipped"]] == [999999]
+    assert bulk.json["sent"][0]["reminders_sent"] == 2

@@ -13,7 +13,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaApprovalEvent, BiancaAssessment, BiancaSignoff, User
 from ..scca.workdays import now_utc
-from . import approval, assessments, completeness, config
+from . import activity, approval, assessments, completeness, config
 
 
 def assignments(bia: BiancaAssessment, cfg=None) -> tuple[dict, list[str]]:
@@ -73,6 +73,7 @@ def submit(bia: BiancaAssessment, user: User) -> BiancaAssessment:
     bia.events.append(
         BiancaApprovalEvent(action="submitted", role=cfg.SIGNOFF_ROLES[0], actor_id=user.id)
     )
+    activity.record("submitted", bia, user, role=pending_role)
     db.session.flush()
     first = next((s for s in bia.signoffs if s.role == pending_role), None)
     if first is not None:

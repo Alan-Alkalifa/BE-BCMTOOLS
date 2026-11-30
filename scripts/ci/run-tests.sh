@@ -11,7 +11,7 @@ SHARDS="core bianca ra scca"
 paths() {
   case "$1" in
     core) echo tests/admin tests/auth tests/test_*.py ;;
-    bianca) echo tests/bianca ;;
+    bianca) echo tests/bianca tests/bcp ;;
     ra) echo tests/ra ;;
     scca) echo tests/scca ;;
     all) echo tests ;;

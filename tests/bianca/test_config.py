@@ -63,6 +63,14 @@ def publish(client, version):
     return result.json
 
 
+def set_loss_alert(payload, value):
+    """The alert is the Very High band's minimum; the lower bands give up their bounds."""
+    payload["loss_alert_idr"] = value
+    for band in payload["financial_bands"]:
+        band.pop("max_idr", None)
+        band["min_idr"] = value if band["code"] == "very_high" else None
+
+
 def extra_grade(payload):
     payload["staff_grades"].append(
         {
@@ -153,7 +161,7 @@ def test_download_uses_published_impact_and_recovery_parameters(admin, compact):
     version = draft(client)
     suggested_master(client, [*version["payload"]["suggested_mtd"], "5 weeks"])
     payload = deepcopy(version["payload"])
-    payload["loss_alert_idr"] = 123_000_000
+    set_loss_alert(payload, 123_000_000)
     payload["score_alert"] = 2
     payload["percentages"].append("65%")
     payload["expected_support_capacity"] = ["65%"]
@@ -330,6 +338,41 @@ def test_invalid_parameter_relationships_are_rejected(admin, kind):
     assert config.get(version["id"]).revision == 1
 
 
+def test_financial_bands_have_ordered_bounds_and_follow_the_loss_alert(admin):
+    client, _ = admin
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    bands = {band["code"]: band for band in payload["financial_bands"]}
+    assert bands["very_high"]["min_idr"] == payload["loss_alert_idr"]
+    assert (bands["high"]["min_idr"], bands["high"]["max_idr"]) == (2e9, 4e9)
+    # A band may leave its bounds empty; an empty bound isn't stored.
+    del bands["medium"]["min_idr"]
+    bands["medium"]["max_idr"] = None
+    response = save(client, version, payload)
+    assert response.status_code == 200, response.json
+    saved = {band["code"]: band for band in config.get(version["id"]).payload["financial_bands"]}
+    assert "min_idr" not in saved["medium"] and "max_idr" not in saved["medium"]
+    assert saved["low"]["max_idr"] == 3e8
+
+
+@pytest.mark.parametrize("issue", ["alert_differs", "very_high_max", "reversed", "overlap"])
+def test_invalid_financial_bands_are_rejected(admin, issue):
+    client, _ = admin
+    version = draft(client)
+    payload = deepcopy(version["payload"])
+    bands = {band["code"]: band for band in payload["financial_bands"]}
+    if issue == "alert_differs":
+        payload["loss_alert_idr"] = 5e9
+    elif issue == "very_high_max":
+        bands["very_high"]["max_idr"] = 9e9
+    elif issue == "reversed":
+        bands["high"]["min_idr"] = 5e9
+    else:
+        bands["low"]["max_idr"] = 4e8
+    assert save(client, version, payload).status_code == 422
+    assert config.get(version["id"]).revision == 1
+
+
 @pytest.mark.parametrize(
     "issue",
     [
@@ -453,7 +496,7 @@ def test_new_version_changes_new_bias_and_preserves_old_bias(admin):
     old = client.post("/api/bianca/assessments", json={"staff_senior": 2}).json
     version = draft(client)
     payload = extra_grade(deepcopy(version["payload"]))
-    payload["loss_alert_idr"] = 100
+    set_loss_alert(payload, 100)
     payload["frequencies"] = ["Weekly"]
     updated = save(client, version, payload).json
     active = publish(client, updated)
