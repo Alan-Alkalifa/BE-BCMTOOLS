@@ -95,16 +95,34 @@ def same_group(bia: BiancaAssessment, user: User | None) -> bool:
     )
 
 
-def can_view(bia: BiancaAssessment, user: User | None, roles: list[str]) -> bool:
+def can_view(
+    bia: BiancaAssessment,
+    user: User | None,
+    roles: list[str],
+    *,
+    include_directorate: bool = False,
+) -> bool:
     signer = user is not None and any(s.user_id == user.id for s in bia.signoffs)
-    return VIEW_ALL in roles or is_owner(bia, user) or same_group(bia, user) or signer
+    same_dir = (
+        include_directorate
+        and user is not None
+        and bool((user.directorate or "").strip())
+        and (bia.directorate or "").strip() == (user.directorate or "").strip()
+    )
+    return VIEW_ALL in roles or is_owner(bia, user) or same_group(bia, user) or signer or same_dir
 
 
 def can_edit(bia: BiancaAssessment, user: User | None) -> bool:
     return bia.status == "draft" and is_owner(bia, user)
 
 
-def visible_to(query, user: User | None, roles: list[str]):
+def visible_to(
+    query,
+    user: User | None,
+    roles: list[str],
+    *,
+    include_directorate: bool = False,
+):
     if VIEW_ALL in roles:
         return query
     if user is None:
@@ -121,7 +139,10 @@ def visible_to(query, user: User | None, roles: list[str]):
         )
         .exists()
     )
-    if user.org_group:
+    user_dir = (user.directorate or "").strip()
+    if include_directorate and user_dir:
+        condition = condition | (BiancaAssessment.directorate == user_dir)
+    elif user.org_group:
         condition = condition | (
             (BiancaAssessment.directorate == user.directorate)
             & (BiancaAssessment.sub_directorate == user.sub_directorate)

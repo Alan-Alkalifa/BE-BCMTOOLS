@@ -12,8 +12,15 @@ from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaAssessment
-from ...services.bianca import activity, assessments, monitoring, reminders, section_export
+from ...services.bianca import (
+    activity,
+    audit_report,
+    monitoring,
+    reminders,
+    section_export,
+)
 from .. import api_bp
+from ..admin.common import _iso, _page
 
 
 def _date(name: str) -> date | None:
@@ -208,17 +215,73 @@ def bianca_monitoring_step_averages():
     return jsonify(monitoring.step_averages(_filters()))
 
 
+def _visible_bia_or_404(bia_id: int) -> BiancaAssessment:
+    bia = db.session.get(BiancaAssessment, bia_id)
+    perms = current_permissions()
+    can_see = bia is not None and monitoring.can_view_assessment(bia, current_user(), perms)
+    if bia is None or not can_see:
+        abort(404)
+    return bia
+
+
+def _activity_filters(bia_id: int) -> audit_report.BiancaAuditFilters:
+    return audit_report.BiancaAuditFilters(
+        assessment_id=bia_id,
+        group=_text("group"),
+        event=_text("event"),
+        date_from=_date("from"),
+        date_to=_date("to"),
+        q=_text("q"),
+    )
+
+
 @api_bp.get("/bianca/monitoring/assessments/<int:bia_id>")
 @require_permission("bianca.access")
 def bianca_monitoring_assessment_detail(bia_id: int):
-    bia = db.session.get(BiancaAssessment, bia_id)
-    perms = current_permissions()
-    can_see = bia is not None and (
-        "bianca.monitor" in perms or assessments.can_view(bia, current_user(), perms)
-    )
-    if bia is None or not can_see:
-        abort(404)
+    bia = _visible_bia_or_404(bia_id)
     return jsonify(monitoring.assessment_detail(bia, current_user()))
+
+
+@api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/activity")
+@require_permission("bianca.access")
+def bianca_monitoring_assessment_activity(bia_id: int):
+    _visible_bia_or_404(bia_id)
+    filters = _activity_filters(bia_id)
+    page, meta = _page(audit_report.bianca_query(filters))
+    return jsonify(
+        items=[
+            {
+                "id": row.id,
+                "event": row.event,
+                "username": row.username,
+                "actor": row.actor.name if row.actor else None,
+                "target_type": row.target_type,
+                "target_id": row.target_id,
+                "detail": row.detail,
+                "ip": row.ip,
+                "created_at": _iso(row.created_at),
+            }
+            for row in page.items
+        ],
+        **meta,
+    )
+
+
+@api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/activity.xlsx")
+@require_permission("bianca.access")
+def bianca_monitoring_assessment_activity_xlsx(bia_id: int):
+    """Export one BIA's filtered audit/activity trail as an Excel workbook."""
+    bia = _visible_bia_or_404(bia_id)
+    filters = _activity_filters(bia_id)
+    rows = list(db.session.scalars(audit_report.bianca_query(filters)).all())
+    content = audit_report.build_xlsx(rows, filters, printed_by=current_user(), bia=bia)
+    return send_file(
+        BytesIO(content),
+        mimetype=audit_report.XLSX_MIME_TYPE,
+        as_attachment=True,
+        download_name=audit_report.report_filename("xlsx", filters, bia),
+        max_age=0,
+    )
 
 
 @api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/export")
@@ -228,13 +291,7 @@ def bianca_monitoring_assessment_section_export(bia_id: int):
     if section not in section_export.DETAIL_SECTIONS:
         valid = ", ".join(section_export.DETAIL_SECTIONS)
         raise ValidationFailed({"section": f"Invalid section. Must be one of {valid}."})
-    bia = db.session.get(BiancaAssessment, bia_id)
-    perms = current_permissions()
-    can_see = bia is not None and (
-        "bianca.monitor" in perms or assessments.can_view(bia, current_user(), perms)
-    )
-    if bia is None or not can_see:
-        abort(404)
+    bia = _visible_bia_or_404(bia_id)
     issues_only = request.args.get("issues_only") == "1"
     detail = monitoring.assessment_detail(bia, current_user())
     content = section_export.render_detail_section_xlsx(detail, section, issues_only=issues_only)
