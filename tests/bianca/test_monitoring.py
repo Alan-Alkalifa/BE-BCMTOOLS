@@ -945,3 +945,178 @@ def test_monitoring_overview_by_assessments_counts_each_bia(client, monitoring_s
     # state=final_group returns only assessments with status_group == "final"
     final_list = client.get("/api/bianca/monitoring/assessments?state=final_group").json
     assert [row["ref_no"] for row in final_list["items"]] == ["BIA-2024-0001"]
+
+
+def test_monitoring_detail_activity_history_and_xlsx_export(client, monitoring_setup):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from app.models import AuditEvent
+
+    final_id = monitoring_setup["final_id"]
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db.session.add_all(
+        [
+            AuditEvent(
+                event="bianca.submitted",
+                username="alan@example.co.id",
+                target_type="bianca_assessments",
+                target_id=final_id,
+                detail={"ref_no": "BIA-2026-0001", "role": "group_head"},
+                created_at=now - timedelta(hours=2),
+            ),
+            AuditEvent(
+                event="bianca.approved",
+                username="gh@example.co.id",
+                target_type="bianca_assessments",
+                target_id=final_id,
+                detail={"ref_no": "BIA-2026-0001", "role": "group_head", "note": "Verified"},
+                created_at=now - timedelta(hours=1),
+            ),
+            AuditEvent(
+                event="bianca.workbook_exported",
+                username="alan@example.co.id",
+                target_type="bianca_assessments",
+                target_id=final_id,
+                detail={"ref_no": "BIA-2026-0001", "format": "xlsx"},
+                created_at=now,
+            ),
+        ]
+    )
+    db.session.commit()
+
+    # User with bianca.access + bianca.monitor (no admin.audit.view) can read & export activity.
+    res = client.get(f"/api/bianca/monitoring/assessments/{final_id}/activity")
+    assert res.status_code == 200, res.json
+    assert [item["event"] for item in res.json["items"]] == [
+        "bianca.workbook_exported",
+        "bianca.approved",
+        "bianca.submitted",
+    ]
+
+    signoff_only = client.get(
+        f"/api/bianca/monitoring/assessments/{final_id}/activity?group=signoff"
+    )
+    assert signoff_only.status_code == 200
+    assert [item["event"] for item in signoff_only.json["items"]] == [
+        "bianca.approved",
+        "bianca.submitted",
+    ]
+
+    xlsx = client.get(f"/api/bianca/monitoring/assessments/{final_id}/activity.xlsx?group=signoff")
+    assert xlsx.status_code == 200
+    assert "spreadsheetml" in xlsx.content_type
+    wb = load_workbook(BytesIO(xlsx.data))
+    assert wb.sheetnames == ["Summary", "Audit Trail"]
+    trail = wb["Audit Trail"]
+    assert trail.max_row >= 3
+
+
+def test_monitoring_list_directorate_scope_for_bia_user_without_view_all(client, monitoring_setup):
+    from app.models import Permission, Role
+    from tests.conftest import make_user, sign_in
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    # Second sub-directorate/group inside GROUP_A's directorate, plus a group in Directorate B.
+    dir_a_other_group = {
+        "directorate": GROUP_A["directorate"],
+        "sub_directorate": "Enterprise Ops",
+        "org_group": "Compliance Group",
+    }
+    dir_b_group = {
+        "directorate": "Network & Digital Banking",
+        "sub_directorate": "Branch Network",
+        "org_group": "Regional Sales Group",
+    }
+    unstarted_dir_a = {
+        "directorate": GROUP_A["directorate"],
+        "sub_directorate": "Service Desk",
+        "org_group": "Unstarted Dir A Group",
+    }
+    unstarted_dir_b = {
+        "directorate": "Network & Digital Banking",
+        "sub_directorate": "Digital Channels",
+        "org_group": "Unstarted Dir B Group",
+    }
+    for idx, org in enumerate((unstarted_dir_a, unstarted_dir_b), 1):
+        make_user(
+            {"email": f"unstarted{idx}@example.co.id", "name": f"Unstarted {idx}"},
+            directorate=org["directorate"],
+            sub_directorate=org["sub_directorate"],
+            org_group=org["org_group"],
+        )
+
+    bia_dir_a = BiancaAssessment(
+        ref_no="BIA-2026-0101",
+        directorate=dir_a_other_group["directorate"],
+        sub_directorate=dir_a_other_group["sub_directorate"],
+        org_group=dir_a_other_group["org_group"],
+        status="draft",
+        created_at=now - timedelta(days=1),
+    )
+    bia_dir_b = BiancaAssessment(
+        ref_no="BIA-2026-0102",
+        directorate=dir_b_group["directorate"],
+        sub_directorate=dir_b_group["sub_directorate"],
+        org_group=dir_b_group["org_group"],
+        status="final",
+        created_at=now - timedelta(days=2),
+        submitted_at=now - timedelta(days=1),
+        finalised_at=now - timedelta(days=1),
+    )
+    db.session.add_all([bia_dir_a, bia_dir_b])
+
+    # Custom BIA User role: can open BIANCA Monitoring (`bianca.monitor`) WITHOUT `bianca.view_all`.
+    perms = list(
+        db.session.scalars(
+            db.select(Permission).where(
+                Permission.code.in_(["bianca.access", "bianca.monitor", "bianca.report.download"])
+            )
+        )
+    )
+    bia_user_role = Role(code="bia_user", name="BIA User", is_system=False, permissions=perms)
+    db.session.add(bia_user_role)
+    db.session.commit()
+
+    make_user(
+        {"email": "biauser@example.co.id", "name": "BIA User"},
+        roles=("bia_user",),
+        directorate=GROUP_A["directorate"],
+        sub_directorate=GROUP_A["sub_directorate"],
+        org_group=GROUP_A["org_group"],
+    )
+    sign_in(client, {"email": "biauser@example.co.id", "name": "BIA User"}, roles=("bia_user",))
+
+    # All BIA mode: only sees BIAs within Directorate A (monitoring_setup's GROUP_A + bia_dir_a).
+    all_bias = client.get("/api/bianca/monitoring/assessments").json
+    ref_nos = {row["ref_no"] for row in all_bias["items"]}
+    assert "BIA-2026-0101" in ref_nos
+    assert "BIA-2026-0102" not in ref_nos
+
+    # All groups mode: sees Directorate A groups (started & unstarted), excludes Directorate B.
+    reg = client.get("/api/bianca/monitoring/register").json
+    group_names = {row["group"]["name"] for row in reg["items"]}
+    assert GROUP_A["org_group"] in group_names
+    assert dir_a_other_group["org_group"] in group_names
+    assert unstarted_dir_a["org_group"] in group_names
+    assert dir_b_group["org_group"] not in group_names
+    assert unstarted_dir_b["org_group"] not in group_names
+
+    # By directorate & org-values only expose Directorate A.
+    dirs = client.get("/api/bianca/monitoring/directorates").json
+    assert [d["name"] for d in dirs["items"]] == [GROUP_A["directorate"]]
+    org_vals = client.get("/api/bianca/monitoring/org-values").json
+    assert org_vals["directorates"] == [GROUP_A["directorate"]]
+
+    # Direct detail lookup succeeds inside own directorate and 404s outside it.
+    assert client.get(f"/api/bianca/monitoring/assessments/{bia_dir_a.id}").status_code == 200
+    assert client.get(f"/api/bianca/monitoring/assessments/{bia_dir_b.id}").status_code == 404
+
+    # Admins holding `bianca.view_all` still see all directorates.
+    sign_in(client, ALAN, roles=("bcm_admin",))
+    admin_dirs = client.get("/api/bianca/monitoring/directorates").json
+    assert {d["name"] for d in admin_dirs["items"]} >= {
+        GROUP_A["directorate"],
+        dir_b_group["directorate"],
+    }

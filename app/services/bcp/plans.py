@@ -288,8 +288,16 @@ def view(plan: BcpPlan, user: User) -> dict:
             "can_move": plan.status == "draft"
             and latest is not None
             and plan.config_version_id != latest.id,
+            "document": payload.get("document")
+            or {"review_period_months": 12, "test_period_months": 12, "template_label": None},
         },
         "sync": sync.status(plan),
+        "last_synced_at": _iso(
+            max(
+                (e.created_at for e in plan.events if e.action == "synced" and e.created_at),
+                default=None,
+            )
+        ),
         "coordinator": _person(plan.coordinator_id),
         "alternate": _person(plan.alternate_id),
         "functions": [
@@ -340,6 +348,9 @@ def view(plan: BcpPlan, user: User) -> dict:
         "can_submit": can_edit(plan, user),
         "can_decide": approval.can_decide(plan, user),
         "can_board_act": approval.can_board_act(plan, user),
+        "can_comment": approval.can_comment(plan, user),
+        "comments": approval.comment_rows(plan),
+        "thresholds": approval.thresholds(),
         "in_revision": plan.in_revision,
         "last_rejection": approval.last_rejection(plan),
         "signoffs": approval.signoff_rows(plan),
