@@ -19,6 +19,7 @@ from io import BytesIO
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from sqlalchemy.orm import selectinload
 
 from ...extensions import db
 from ...models import RaAssessment, RaLocation, RaSettings, RaSignoffEvent, User
@@ -223,10 +224,15 @@ def _matches(row: LocationRow, filters: Filters) -> bool:
 def location_rows(filters: Filters, today: date | None = None) -> list[LocationRow]:
     """Every active location of the kind with its current RA and the RA being worked on."""
     today = today or local_today()
-    query = db.select(RaLocation).where(
-        RaLocation.kind == filters.kind,
-        RaLocation.is_active.is_(True),
-        RaLocation.deleted_at.is_(None),
+    # Batch-load every location's RAs in one query instead of one lazy load per location.
+    query = (
+        db.select(RaLocation)
+        .options(selectinload(RaLocation.assessments))
+        .where(
+            RaLocation.kind == filters.kind,
+            RaLocation.is_active.is_(True),
+            RaLocation.deleted_at.is_(None),
+        )
     )
     if filters.q:
         term = f"%{filters.q}%"
