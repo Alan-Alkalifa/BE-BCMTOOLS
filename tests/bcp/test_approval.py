@@ -255,6 +255,8 @@ def test_board_wait_levels_state_filter_and_nudge_sync_with_monitoring(client, o
     board_after = client.get(f"{APPROVAL_BASE}/board?q={plan['ref_no']}").json
     assert board_after["items"][0]["reminders_sent"] == 1
     assert board_after["items"][0]["last_reminded_at"] is not None
+    assert board_after["items"][0]["escalated_at"] is not None
+    assert len(board_after["steps"]) >= 1
 
     mon = client.get(f"/api/bcp/monitoring/bottlenecks?q={plan['ref_no']}").json
     assert mon["items"][0]["reminders_sent"] == 1
@@ -262,7 +264,9 @@ def test_board_wait_levels_state_filter_and_nudge_sync_with_monitoring(client, o
 
     # Standardized SCCA/BIANCA patterns: `level`, sort/dir, <view>.xlsx exports, & bulk nudge.
     assert board_after["items"][0]["level"] == "escalated"
-    filtered_res = client.get(f"{APPROVAL_BASE}/board?level=escalated&sort=ref_no&dir=asc").json
+    filtered_res = client.get(
+        f"{APPROVAL_BASE}/board?level=escalated&sort=escalated_at&dir=desc"
+    ).json
     assert filtered_res["total"] == 1
     for view in ("inbox", "history", "board"):
         exp = client.get(f"{APPROVAL_BASE}/{view}.xlsx")
@@ -274,3 +278,63 @@ def test_board_wait_levels_state_filter_and_nudge_sync_with_monitoring(client, o
     assert [row["id"] for row in bulk.json["sent"]] == [plan_id]
     assert [row["id"] for row in bulk.json["skipped"]] == [999999]
     assert bulk.json["sent"][0]["reminders_sent"] == 2
+
+
+def test_approval_metadata_comments_and_summary_pdf(client):
+    plan, signers, _ = _submit_plan(client)
+    plan_id = plan["id"]
+    first_step = next(s for s in plan["signoffs"] if s["current"])
+    first_user = next(u for u in signers.values() if u.id == first_step["user_id"])
+
+    # Read-only Manage & Config context is exposed in Approval view, inbox, and board.
+    sign_in(client, {"email": first_user.email, "name": first_user.display_name}, roles=("viewer",))
+    detail = client.get(f"{BASE}/{plan_id}").json
+    assert detail["config"]["document"]["review_period_months"] == 12
+    assert detail["thresholds"] == {"reminder_days": 3, "escalation_days": 7}
+    assert detail["can_comment"] is True
+
+    inbox = client.get(f"{APPROVAL_BASE}/inbox").json
+    assert inbox["thresholds"] == {"reminder_days": 3, "escalation_days": 7}
+    assert inbox["items"][0]["bia_ref_no"] == plan["bia"]["ref_no"]
+    assert inbox["items"][0]["config_code"] == "V1"
+    assert inbox["items"][0]["needs_sync"] is False
+
+    # Approver can add a per-tab review comment; coordinator can read it but not post.
+    posted = client.post(
+        f"{BASE}/{plan_id}/comments",
+        json={"tab": "summary", "body": "Please clarify recovery priority 1."},
+    )
+    assert posted.status_code == 201, posted.json
+    assert posted.json["comment"]["tab_label"] == "Summary BIA"
+    assert len(posted.json["items"]) == 1
+
+    hist_comments = client.get(
+        f"{APPROVAL_BASE}/history?action=comment_added&step={first_step['code']}"
+    ).json
+    assert any(
+        row["plan_id"] == plan_id and row["tab_label"] == "Summary BIA"
+        for row in hist_comments["items"]
+    )
+    assert len(hist_comments["steps"]) >= 1
+
+    sign_in(client, ALAN, roles=("bcm_user",))
+    forbidden_comment = client.post(
+        f"{BASE}/{plan_id}/comments",
+        json={"tab": "summary", "body": "Owner should not review-comment"},
+    )
+    assert forbidden_comment.status_code == 403
+    assert len(client.get(f"{BASE}/{plan_id}/comments").json["items"]) == 1
+
+    # Summary PDF endpoint works for authorized viewers.
+    pdf_res = client.get(f"{BASE}/{plan_id}/approval-summary.pdf")
+    assert pdf_res.status_code == 200
+    assert pdf_res.content_type == "application/pdf"
+    assert pdf_res.data.startswith(b"%PDF")
+
+    # Coordinator with bcp.approval.manage can nudge own BCP on board while reassign stays blocked.
+    sign_in(client, ALAN, roles=("bcm_admin",))
+    board = client.get(f"{APPROVAL_BASE}/board").json
+    assert board["directorates"] == [plan["group"]["directorate"]]
+    assert board["items"][0]["can_act"] is False
+    assert board["items"][0]["can_nudge"] is True
+    assert client.post(f"{BASE}/{plan_id}/nudge").status_code == 200
