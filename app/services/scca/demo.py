@@ -831,16 +831,17 @@ def seed(signer_email: str, password: str | None = None, fill_users: bool = Fals
             return row
 
         # B-cases: the base finals the later reviews and changes renew (2023-2025).
+        # RPT renews in 25 days. "A month from today" would be 28-31 days and land
+        # outside the 30-day bucket at month ends, so anchor it in days.
         base = {}
-        for short, months, category in (
-            ("CBS", -27, "Critical"),
-            ("PAY", -14, "Very Important"),
-            ("LOS", -20, "Very Important"),
-            ("TRS", -40, "Important"),
-            ("RPT", -23, "Important"),
-            ("CRM", -22, "Necessary"),
+        for short, assessed, category in (
+            ("CBS", _add_months(today, -27), "Critical"),
+            ("PAY", _add_months(today, -14), "Very Important"),
+            ("LOS", _add_months(today, -20), "Very Important"),
+            ("TRS", _add_months(today, -40), "Important"),
+            ("RPT", _add_months(today + timedelta(days=25), -version.renewal_months), "Important"),
+            ("CRM", _add_months(today, -22), "Necessary"),
         ):
-            assessed = _add_months(today, months)
             base[short] = final(
                 _header(ctx, "new_application", assessed, short=short),
                 category,

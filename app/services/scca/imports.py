@@ -53,6 +53,16 @@ from .reports import excel
 from .reports.context import PLEASE_SELECT, ReportData, build_report_data
 
 MAX_BYTES = 10 * 1024 * 1024
+# What a workbook may hold once unzipped. openpyxl keeps every cell in memory (about 25 bytes of
+# RAM per byte of sheet XML), and XML compresses well: a 100 KB upload can unzip to 45 MB of
+# cells and take 1.2 GB of RAM. The SCCA Tools workbook is about 1.2 MB unzipped, its sheet XML
+# well under 1 MB, so these leave plenty of room for filled-in workbooks.
+MAX_UNZIPPED_BYTES = 64 * 1024 * 1024
+MAX_XML_BYTES = 12 * 1024 * 1024
+TOO_BIG_UNZIPPED = (
+    "This workbook is too large once opened. Delete unused sheets, rows and pictures, or use"
+    " the BCM Tools template, then upload again."
+)
 DETAILS_TITLE = "SCCA details (BCM Tools)"
 NEEDED_SHEETS = (excel.RATING, excel.A3, excel.RESULT)
 EMPTY_WORDS = {"", "-", "–", "—", "n/a", "tba", "tbd", "none", "nil", PLEASE_SELECT.lower()}
@@ -264,10 +274,21 @@ def open_book(data: bytes):
     if not zipfile.is_zipfile(io.BytesIO(data)):
         raise ValidationFailed({"file": "Use the .xlsx workbook."})
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        if any(name.lower().endswith("vbaproject.bin") for name in archive.namelist()):
+        members = archive.infolist()
+        if any(info.filename.lower().endswith("vbaproject.bin") for info in members):
             raise ValidationFailed(
                 {"file": "This workbook has macros (.xlsm). Save it as .xlsx and upload again."}
             )
+        # The sizes come from the zip's directory; zipfile stops at the stated size and fails
+        # the CRC check on more, so a member can't unzip to more than it says.
+        unzipped = sum(info.file_size for info in members)
+        xml = sum(
+            info.file_size
+            for info in members
+            if info.filename.lower().endswith((".xml", ".rels", ".vml"))
+        )
+        if unzipped > MAX_UNZIPPED_BYTES or xml > MAX_XML_BYTES:
+            raise ValidationFailed({"file": TOO_BIG_UNZIPPED})
     try:
         with python_warnings.catch_warnings():
             python_warnings.simplefilter("ignore")

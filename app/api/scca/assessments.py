@@ -559,6 +559,10 @@ def scca_list_assessments():
     )
 
 
+# Manage > Export: every SCCA the user can open (the list pages stop at 100 per page).
+EXPORT_MAX_ROWS = 10_000
+
+
 @api_bp.get("/scca/assessments/export.xlsx")
 @require_permission("scca.access")
 def scca_export_assessments():
@@ -576,7 +580,8 @@ def scca_export_assessments():
         q=request.args.get("q", "").strip() or None,
         category=request.args.get("category") or None,
         page=1,
-        per_page=10_000,
+        per_page=EXPORT_MAX_ROWS,
+        max_per_page=EXPORT_MAX_ROWS,
         user=_current_user(),
         roles=_roles(),
         status=status if status in STATUSES else None,

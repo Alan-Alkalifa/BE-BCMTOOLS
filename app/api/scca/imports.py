@@ -38,7 +38,13 @@ OPTION_FIELDS = (
 )
 
 
+# One workbook plus the form's other fields. Set on the request before the form is parsed, so a
+# larger body is refused (413) instead of being spooled to disk first.
+UPLOAD_LIMIT = imports.MAX_BYTES + 1024 * 1024
+
+
 def _upload() -> tuple[bytes, str | None]:
+    request.max_content_length = UPLOAD_LIMIT
     file = request.files.get("file")
     if file is None:
         raise ValidationFailed({"file": "Choose the workbook (.xlsx)."})

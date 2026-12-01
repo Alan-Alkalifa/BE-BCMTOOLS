@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["migrations", ".agents", "graphify-out", "_to_delete"]
+extend-exclude = ["migrations", ".agents", ".claude", "graphify-out", "_to_delete"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S"]

@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && [ -f graphify-out/graph.json ] && command -v graphify >/dev/null 2>&1 && graphify update . >/dev/null 2>&1 || true",
+            "shell": "bash",
+            "async": true,
+            "timeout": 300,
+            "statusMessage": "Updating graphify graph"
+          }
+        ]
+      }
+    ]
+  }
+}

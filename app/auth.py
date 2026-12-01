@@ -100,7 +100,10 @@ def _load_user():
     g.permissions = session.get("permissions", [])
     if request.method not in SAFE_METHODS:
         token = request.headers.get(CSRF_HEADER, "")
-        if not token or not secrets.compare_digest(token, session.get("csrf", "")):
+        # Compared as bytes: compare_digest raises TypeError on a non-ASCII str, which turned a
+        # forged header into a 500 instead of a 403.
+        expected = str(session.get("csrf", "")).encode()
+        if not token or not secrets.compare_digest(token.encode("utf-8", "replace"), expected):
             return jsonify(error="csrf_failed", message="Refresh the page and try again."), 403
     if user.must_change_password and request.endpoint not in PASSWORD_CHANGE_ENDPOINTS:
         return jsonify(
