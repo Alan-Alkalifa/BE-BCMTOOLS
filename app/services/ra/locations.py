@@ -25,7 +25,7 @@ from ...schemas.ra import (
     RecoveryTeamMemberIn,
 )
 from ..common import blank
-from . import activity, approvals, divisions, regions
+from . import activity, approvals, divisions, organization, regions
 from .access import APPROVE, is_manager
 
 
@@ -165,6 +165,7 @@ def create(
     _check_hyspace(location)
     # A branch's region and area come from the region directory (regions.py).
     regions.apply(location, data.model_fields_set, required=True)
+    organization.apply(location, data.model_fields_set)
     location.code = next_code(data.kind)
     # A new building waits for someone else's approval (four-eyes).
     _request(location, "register", user)
@@ -177,6 +178,20 @@ def create(
     if notify:
         approvals.building_requested(location)
     return location
+
+
+# Each place name and the code that goes with it.
+PLACE_CODES = {"province": "province_code", "city": "regency_code", "district": "district_code"}
+
+
+def _stale_codes(location: RaLocation, data: LocationUpdate, fields: set[str]) -> list[str]:
+    """The codes a change leaves wrong: a province, city or district renamed without its code
+    (an import, an older client) no longer is the place the code names."""
+    return [
+        code
+        for name, code in PLACE_CODES.items()
+        if name in fields and code not in fields and getattr(data, name) != getattr(location, name)
+    ]
 
 
 def _check_hyspace(location: RaLocation) -> None:
@@ -203,6 +218,8 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
             raise ValidationFailed({"latitude": "Send latitude and longitude together."})
         _check_pin(data.latitude, data.longitude)
     fields = set(data.model_fields_set)
+    stale = _stale_codes(location, data, fields)
+    org_before = (location.sub_directorate, location.directorate)
     before = {field: getattr(location, field) for field in fields}
     requested = False
     if (
@@ -223,8 +240,11 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
         _audit(location, "ra.building_approval_withdrawn", user, action="deactivate")
     for field in fields:
         setattr(location, field, getattr(data, field))
+    for field in stale:
+        setattr(location, field, None)
     _check_hyspace(location)
     regions.apply(location, fields, required=False)
+    organization.apply(location, fields, org_before)
     after = {field: getattr(location, field) for field in before}
     if edited := activity.changed(before, after):
         activity.record("building_updated", user, location, fields=edited)
@@ -438,6 +458,7 @@ def _filled(values: dict) -> dict:
 def set_recovery_team(
     location: RaLocation, items: list[RecoveryTeamMemberIn], user: User | None, commit: bool = True
 ):
+    _check_users(items, "members")
     rows = [
         RaRecoveryTeamMember(seq=index + 1, **_filled(item.model_dump()))
         for index, item in enumerate(items)
@@ -450,6 +471,7 @@ def set_recovery_team(
 def set_call_tree(
     location: RaLocation, items: list[CallTreeEntryIn], user: User | None, commit: bool = True
 ):
+    _check_users(items, "entries")
     seq = Counter()
     rows = []
     for item in items:
@@ -460,15 +482,32 @@ def set_call_tree(
     return _save(location, user, commit)
 
 
+def _check_users(items, name: str) -> None:
+    """A row's `user_id` must be a BCM Tools user (422 on that row)."""
+    asked = {item.user_id for item in items if item.user_id is not None}
+    if not asked:
+        return
+    known = set(db.session.scalars(db.select(User.id).where(User.id.in_(asked))))
+    errors = {
+        f"{name}.{index}.user_id": "This user is no longer in BCM Tools. Pick them again."
+        for index, item in enumerate(items)
+        if item.user_id is not None and item.user_id not in known
+    }
+    if errors:
+        raise ValidationFailed(errors)
+
+
 PROFILE_FIELDS = {
-    "contacts": ("kind", "name", "phone", "group_name", "floor", "address"),
+    "contacts": ("kind", "name", "phone", "group_name", "floor", "address", "osm_ref"),
     "occupants": (
         "division_id", "floor", "directorate", "unit_name", "company", "employee_count",
         "disabled_count", "pregnant_count", "pregnant_due_dates", "shift_work", "shift_times",
         "mtd", "has_bcp", "alternate_site", "remarks",
     ),
-    "recovery_team": ("team", "role", "name", "mobile", "home_phone"),
-    "call_tree": ("level", "caller", "contact_name", "division", "mobile", "home_phone"),
+    "recovery_team": ("team", "role", "name", "mobile", "home_phone", "user_id"),
+    "call_tree": (
+        "level", "caller", "contact_name", "division", "mobile", "home_phone", "user_id",
+    ),
 }  # fmt: skip
 
 

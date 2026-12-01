@@ -36,6 +36,9 @@ LOCATION_FIELDS = (
     "city",
     "district",
     "zip_code",
+    "province_code",
+    "regency_code",
+    "district_code",
     "onsite_capacity",
     "hyspace_available",
     "hyspace_floor",
@@ -64,7 +67,7 @@ HEADER_FIELDS = (
     "licom_name",
     "licom_phone",
 )
-CONTACT_FIELDS = ("kind", "seq", "name", "phone", "group_name", "floor", "address")
+CONTACT_FIELDS = ("kind", "seq", "name", "phone", "group_name", "floor", "address", "osm_ref")
 SIGNOFF_FIELDS = ("role", "name", "designation", "signed_on", "approved_at", "comment")
 
 

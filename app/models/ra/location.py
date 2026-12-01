@@ -50,6 +50,12 @@ class RaLocation(db.Model):
     city: Mapped[str | None] = mapped_column(String(255))
     district: Mapped[str | None] = mapped_column(String(255))
     zip_code: Mapped[str | None] = mapped_column(String(16))
+    # The Kemendagri codes of the province, city (regency) and district picked from the region
+    # list (services/ra/wilayah.py), e.g. "31", "31.74", "31.74.07". The names above are what
+    # the reports, exports and the past-disaster match read; empty when they were typed.
+    province_code: Mapped[str | None] = mapped_column(String(2))
+    regency_code: Mapped[str | None] = mapped_column(String(5))
+    district_code: Mapped[str | None] = mapped_column(String(8))
     # How many people the building can hold on site (Buildings: On-site Capacity).
     onsite_capacity: Mapped[int | None] = mapped_column(Integer)
     # Whether the building has a Hyspace (Building details: "Hyspace Available?"), and then on
@@ -182,6 +188,9 @@ class RaContact(db.Model):
     group_name: Mapped[str | None] = mapped_column(String(255))
     floor: Mapped[str | None] = mapped_column(String(32))
     address: Mapped[str | None] = mapped_column(Text)
+    # The OpenStreetMap element the contact came from ("node/123"), for a hospital, police or
+    # fire station taken from the nearby places; empty for one typed by hand.
+    osm_ref: Mapped[str | None] = mapped_column(String(32))
 
 
 class RaNetworkUnit(db.Model):
@@ -270,6 +279,10 @@ class RaRecoveryTeamMember(db.Model):
     name: Mapped[str] = mapped_column(String(255))
     mobile: Mapped[str | None] = mapped_column(String(255))
     home_phone: Mapped[str | None] = mapped_column(String(255))
+    # The BCM Tools user picked as the name, if any. The name text is what reports show.
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
 
 
 class RaCallTreeEntry(db.Model):
@@ -288,6 +301,10 @@ class RaCallTreeEntry(db.Model):
     division: Mapped[str | None] = mapped_column(String(255))
     mobile: Mapped[str | None] = mapped_column(String(255))
     home_phone: Mapped[str | None] = mapped_column(String(255))
+    # The BCM Tools user picked as the contact, if any. The contact text is what reports show.
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
 
 
 class RaLocationCounter(db.Model):

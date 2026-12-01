@@ -175,6 +175,22 @@ def load_config() -> dict:
         ),
         "GDACS_TIMEOUT_SECONDS": int(os.getenv("GDACS_TIMEOUT_SECONDS", "60")),
         "GDACS_HISTORY_BATCH": int(os.getenv("GDACS_HISTORY_BATCH", "40")),
+        # Provinces, cities, districts, villages, postal codes and boundaries (emsifa's open
+        # region list, services/ra/wilayah.py), read by the server and kept 30 days.
+        "WILAYAH_BASE_URL": os.getenv(
+            "WILAYAH_BASE_URL", "https://www.emsifa.com/api-wilayah-indonesia/v2"
+        ).rstrip("/"),
+        "WILAYAH_TIMEOUT_SECONDS": int(os.getenv("WILAYAH_TIMEOUT_SECONDS", "10")),
+        # Nearby hospitals, police and fire stations from OpenStreetMap's Overpass API
+        # (services/ra/nearby.py), switched on in Sites configuration. OpenStreetMap's usage
+        # policy asks for a User-Agent that names the app and a contact: set one with an email
+        # address that may be shown to the Overpass operator.
+        "OVERPASS_URL": os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interpreter"),
+        "OVERPASS_TIMEOUT_SECONDS": int(os.getenv("OVERPASS_TIMEOUT_SECONDS", "30")),
+        "OVERPASS_USER_AGENT": os.getenv("OVERPASS_USER_AGENT", "").strip()
+        or "BCM Tools (CIMB Niaga)",
+        # Calls to Overpass per day (WIB); afterwards only the cache answers.
+        "OVERPASS_DAILY_LIMIT": int(os.getenv("OVERPASS_DAILY_LIMIT", "100")),
         # Sentry error & performance monitoring. Leave empty to disable (default).
         # Set traces_sample_rate < 1.0 in prod to reduce volume (e.g. 0.2 = 20 %).
         "SENTRY_DSN": os.getenv("SENTRY_DSN", ""),

@@ -878,6 +878,29 @@ def ra_import_regions(path: str | None, sample: bool):
     click.echo(f"Region directory: {names} regions and {areas} areas.")
 
 
+@ra_group.command(
+    "sync-wilayah",
+    help="Read Indonesia's provinces, cities and districts into the region list's cache ahead "
+    "of time (a few minutes). Answers younger than 30 days are kept unless --force.",
+)
+@click.option("--force", is_flag=True, help="Read everything again.")
+def ra_sync_wilayah(force: bool):
+    from .services.ra import wilayah
+
+    result = wilayah.sync(force=force)
+    for error in result.errors:
+        click.echo(f"Not read: {error}", err=True)
+    click.echo(
+        f"{result.provinces} provinces, {result.regencies} cities and regencies, "
+        f"{result.districts} districts in the cache ({result.read} read now, "
+        f"{len(result.errors)} not read)."
+    )
+    if result.errors:
+        if result.gave_up:
+            click.echo("Stopped: the region list doesn't answer. Run it again later.", err=True)
+        raise SystemExit(1)
+
+
 @click.group("bcp", help="BCP configuration.")
 def bcp_group():
     pass

@@ -407,6 +407,12 @@ All configuration comes from environment variables, read once in `app/config.py`
 | `GDACS_API_URL` | No | `https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH` | GDACS's event search. |
 | `GDACS_TIMEOUT_SECONDS` | No | `60` | How long a GDACS read may take. |
 | `GDACS_HISTORY_BATCH` | No | `40` | History requests per run (100 alerts a page). |
+| `WILAYAH_BASE_URL` | No | `https://www.emsifa.com/api-wilayah-indonesia/v2` | Where the provinces, cities, districts, villages, postal codes and boundaries of a building's address are read (https only). The server must be allowed to reach it. See *Building address, region list and zip code area*. |
+| `WILAYAH_TIMEOUT_SECONDS` | No | `10` | How long one read of the region list may take in all (keep it under gunicorn's 60 s). |
+| `OVERPASS_URL` | No | `https://overpass-api.de/api/interpreter` | OpenStreetMap's Overpass API for the nearby hospitals, police and fire stations (https only). The server must be allowed to reach it. See *Nearby emergency places from OpenStreetMap*. |
+| `OVERPASS_TIMEOUT_SECONDS` | No | `30` | How long an Overpass call may take in all (the query itself is limited to 25 seconds; keep it under gunicorn's 60 s). |
+| `OVERPASS_USER_AGENT` | No | `BCM Tools (CIMB Niaga)` | Sent with every Overpass call. OpenStreetMap's usage policy asks for the app's name and a contact: set e.g. `BCM Tools (CIMB Niaga) <a team mailbox>` on the servers. |
+| `OVERPASS_DAILY_LIMIT` | No | `100` | Calls to Overpass per day (WIB). After them only the 7 day cache answers. |
 | `MAP_TILE_URL` | No | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Raster tile server for the RA location maps (`{z}/{x}/{y}` template). Default OpenStreetMap, which suits light internal use; point it at a company-approved provider for production. The frontend reads it from `/api/ra/map-settings`, so no rebuild is needed. |
 | `MAP_TILE_ATTRIBUTION` | No | | HTML attribution the tile provider requires. Default the OpenStreetMap credit. |
 | `MAP_MAX_ZOOM` | No | `19` | Highest zoom the tile server offers. |
@@ -641,6 +647,7 @@ Gmail allows a personal account about 500 recipients a day; Resend's limit depen
 | `flask settings rotate-key` | Re-encrypt stored secrets after changing `SETTINGS_ENCRYPTION_KEY` |
 | `flask scca run-reminders [--ignore-window]` | Send the approval reminders, escalations and renewal notices that are due (every 30 minutes) |
 | `flask ra run-reminders [--ignore-window]` | The same for RA and RA Branch: sign-off reminders, escalations, renewal and overdue notices (every 30 minutes). Also reads BNPB's past disasters, WHO's outbreak news and OpenAQ's air quality when due (see *Past disasters from BNPB's DIBI*) |
+| `flask ra sync-wilayah [--force]` | Read Indonesia's provinces, cities and districts into the region list's cache ahead of time (see *Building address, region list and zip code area*) |
 | `flask ra sync-dibi [--year YYYY] [--from DIR]` | Read BNPB's past disasters from DIBI now (see *Past disasters from BNPB's DIBI*) |
 | `flask ra poll-weather [--from DIR]` | Read BMKG's weather early warnings now (see *Weather early warnings from BMKG*). `flask ra poll-bmkg` also reads them every 10 minutes |
 | `flask ra sync-outbreaks` | Read WHO's Disease Outbreak News about the country now (see *Outbreak news from WHO and air quality from OpenAQ*) |
@@ -1128,8 +1135,36 @@ Administration > Sites configuration (`/admin/sites-config`, `app/api/ra/sites_c
 | Disaster or incident | Whether each hazard is a disaster or an incident (`ra_hazard_types`, see *Disasters and incidents*) | `PUT …/hazard-types` (read with `GET /api/ra/hazard-types`, whose `can_edit` is `sites.config.manage`) |
 | Earthquakes | BMKG's earthquakes on the building map (see *Earthquakes from BMKG*) | `GET/PUT …/bmkg` |
 | Past disasters | BNPB's DIBI, WHO's outbreak news, OpenAQ's air quality and BMKG's weather early warnings (sections below) | `…/dibi` (`/import`, `/read`), `…/outbreaks` (`/read`), `…/air-quality` (`/read`), `…/weather` (`/read`) |
+| Nearby emergency places | OpenStreetMap's hospitals, police and fire stations around a building (see *Nearby emergency places from OpenStreetMap*) | `GET/PUT …/nearby-emergency` |
 
-Audited as before (`ra.hazard_types_updated`, `ra.bmkg_settings_updated`, `ra.dibi_settings_updated`, `ra.dibi_imported`, `ra.outbreak_settings_updated`, `ra.air_quality_settings_updated`, `ra.weather_settings_updated`), in the RA and Sites configuration group of RA activity, which links them to the tab.
+Audited as before (`ra.hazard_types_updated`, `ra.bmkg_settings_updated`, `ra.dibi_settings_updated`, `ra.dibi_imported`, `ra.outbreak_settings_updated`, `ra.air_quality_settings_updated`, `ra.weather_settings_updated`, `ra.nearby_emergency_settings_updated`), in the RA and Sites configuration group of RA activity, which links them to the tab.
+
+### Building address, region list and zip code area
+
+A building's Province, City, District and Zip code are picked from Indonesia's administrative regions, from emsifa's open **API Wilayah Indonesia** v2 ([emsifa.com/api-wilayah-indonesia](https://www.emsifa.com/api-wilayah-indonesia/)), static JSON without a key (`app/services/ra/wilayah.py`, 1 Dec 2026, migration `f9b3d5a7c1e4` after `e7b1d4a9c2f6`).
+
+- **Through the backend only.** `GET /api/wilayah/provinces`, `/regencies/{province}`, `/districts/{regency}`, `/villages/{district}`, `/postal-codes/{code}` and `/paths/{region}` (location read permissions). Each answer is kept 30 days in `ra_wilayah_cache`, so it survives restarts. While the source is down an older copy still answers; with nothing cached the answer is 503 "The region list can't be reached right now." and the form falls back to typed text.
+- **Filling it ahead of time.** `flask ra sync-wilayah [--force]` reads the provinces, every city and every district (about 550 small files; villages, postal codes and boundaries are read when first asked). It stops after five failures in a row.
+- **Names** are saved as people write them: "DKI Jakarta", "DI Yogyakarta", "Kota Jakarta Selatan", "Kabupaten Kepulauan Seribu". The names stay in `ra_locations.province`, `city`, `district` and `zip_code` (reports, exports, imports and the DIBI past-disaster match read them); the Kemendagri codes picked are in `province_code`, `regency_code` and `district_code`, null for typed names. A name changed without its code clears the code.
+- **Map.** The building's Map tab outlines the villages of its zip code (`/postal-codes/{code}`, then `/paths/{village}`) and zooms to them; without boundaries, to their coordinates.
+
+### A head office building's Region and Group
+
+As a branch, a head office building has a **Region Description** (free text, optional), a **Region** (a Sub Directorate of Master data > Organization structure) and a **Group** of it (`GET /api/ra/org-options?sub_directorate=`). They are saved in `region_description`, `sub_directorate` and `org_group`; the Directorate follows the Sub Directorate (the form offers a choice when several Directorates have it, and the API fills it in when only one does and none is sent). A branch's region and area still come from the region directory.
+
+### Recovery team and call tree names
+
+The Name (recovery team) and Contact (call tree) can be a BCM Tools user, picked with the user search and its filters, or typed text such as "(Sesuai Shift)". The text is always kept (reports and exports show it); a picked user is also kept as `user_id` (null once the user is deleted, and for imported rows).
+
+### Nearby emergency places from OpenStreetMap
+
+A pinned building's Contacts tab starts its Hospital, Police and Fire brigade from the nearest places in **OpenStreetMap**, as a draft the user checks and saves (`app/services/ra/nearby.py`).
+
+- **API.** `GET /api/ra/locations/{id}/nearby-emergency`, or `GET /api/ra/nearby-emergency?lat=&lng=` for a building not saved yet (location read permissions). Per kind: name, phone, address, coordinates, distance in km, the OpenStreetMap element and its link. A phone or address OpenStreetMap doesn't have stays empty.
+- **One query** to the Overpass API for `amenity=hospital`, `police` and `fire_station` within the radius, sent by POST with `OVERPASS_USER_AGENT`.
+- **Usage policy.** The public server `overpass-api.de` is shared and meant for light use: answers are kept 7 days per position (4 decimals) in `ra_nearby_cache`, at most `OVERPASS_DAILY_LIMIT` calls a day are made (`ra_nearby_usage`, then "Nearby places can't be looked up again today."), and a timeout, 429 or error is 503 "OpenStreetMap can't be reached right now.". Saving a building never depends on it. For heavier use, point `OVERPASS_URL` at your own instance.
+- **Credit.** Wherever the places show: "Places from OpenStreetMap", © OpenStreetMap contributors, [openstreetmap.org/copyright](https://www.openstreetmap.org/copyright) (data under the ODbL). A contact taken from a place keeps it in `ra_location_contacts.osm_ref`.
+- **Settings.** Sites configuration > Nearby emergency places: on or off, the radius (5 km, 1 to 25) and places per kind (3, 1 to 10), audited as `ra.nearby_emergency_settings_updated`.
 
 ### Team diagrams
 
@@ -1365,6 +1400,8 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `ra_location_occupants` | Section C (division from the list, floor, directorate, unit name, company, employees, disabled, pregnant and due dates, shift work) and Section F (MTD, BCP yes/no, alternate work location yes/no, remarks) for the same unit |
 | `ra_location_recovery_team` | Team (Location Recovery Team = level 1; Damage Assessment, Emergency Response and Core Support teams = level 2), role, name, mobile, home phone. A role with several people is repeated on each of their rows (in order); the workbook and the PDF write it once |
 | `ra_location_call_tree` | Level 1–3, caller, contact, division, mobile, home phone. A caller who calls several contacts is repeated on each of their rows (in order); the workbook and the PDF write it once |
+| `ra_wilayah_cache` | The region list's answers by path, kept 30 days |
+| `ra_nearby_cache` / `ra_nearby_usage` | OpenStreetMap's emergency places per position and radius, kept 7 days / the day's calls to Overpass |
 | `ra_crisis_events` | `DS-<year>-NNNN` (disaster) or `IC-<year>-NNNN` (incident), hazard code, location (optional), point, radius in metres, description, start, open/closed, closed by/at with a note, declared by |
 | `ra_hazard_types` | Whether a hazard (by code) is a disaster or an incident; a hazard without a row follows its category (Natural disasters are disasters) |
 | `ra_crisis_updates` | Disaster history: declared, updated (what changed), note, closed, reopened — user, note, time |
@@ -1381,6 +1418,9 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/ra/formula` | Active version of a kind (`?kind=branch`; default `head_office`), or `?version=<code>` (the one an assessment was created on): its inputs, sign-off steps (`signoff_steps`), categories, hazards, rating guides, matrix, mitigation examples and texts |
+| `GET` | `/api/ra/org-options?sub_directorate=` | A head office building's Region and Group: the Sub Directorates, and one's Directorates and Groups |
+| `GET` | `/api/wilayah/{provinces\|regencies/{id}\|districts/{id}\|villages/{id}\|postal-codes/{code}\|paths/{id}}` | The region list behind a building's address (cached; location read permissions) |
+| `GET` | `/api/ra/nearby-emergency?lat=&lng=`, `/api/ra/locations/{id}/nearby-emergency` | The nearest hospitals, police and fire stations in OpenStreetMap |
 | `GET` | `/api/ra/building-types` | Head office building and branch, with the description RA configuration gives each |
 | `GET` / `POST` | `/api/ra/divisions` | The active divisions / add one while adding a unit to a building (`ra.edit`) |
 | `POST` | `/api/ra/calculate` | Preview hazard results, issues and warnings without saving (`?kind=`) |
@@ -1428,6 +1468,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET` | `/api/ra/map` | Every pinned building and branch with its latest RA, `is_active`, `in_service` and where its approval stands (`approval`: `{status, action}`; inactive, waiting and rejected places are listed too), the open disasters (only places in service are affected), and how many places in service have no pin |
 | `GET` | `/api/ra/earthquakes?days=7` | BMKG's recent earthquakes kept (magnitude 5.0 or more, or felt), with the places within the alert radius, the disasters declared from them, the poll status and the source (BMKG) |
 | `GET` / `POST` | `/api/admin/ra-migration/manifest`, `/preview`, `/runs`, `/runs/start`, `/runs/{id}/files`, `/runs/{id}/finish`, `/runs/{id}/undo` | RA migration, the manifest, the review, the runs in parts and their undo (`ra.migrate`) |
+| `GET/PUT` | `/api/admin/sites-config/nearby-emergency` | Nearby emergency places: on or off, radius, places per kind (`sites.config.view` / `sites.config.manage`) |
 | `GET/PUT` | `/api/admin/sites-config/bmkg` | Earthquakes from BMKG: on or off, minimum magnitude, last poll (the alert radius follows each earthquake's magnitude) (`sites.config.view` / `sites.config.manage`) |
 | `GET` / `POST` | `/api/ra/crises` | Disasters and incidents (`type`: disaster, incident; `status`: pending, open, closed, rejected; `decided=1`; `q`, paginated) / declare one (`sites.disaster.declare` or `sites.incident.declare`, by its type; optional `type`); it is `pending` until someone else approves it |
 | `GET` | `/api/ra/crises/monitoring?type=&year=` | Disaster (or Incident) > Monitoring: counts by status, month and hazard, places affected now, the open and pending ones |

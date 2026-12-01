@@ -547,11 +547,12 @@ def historical_rating(times: int) -> int | None:
 
 def match(location: RaLocation) -> str | None:
     """The DIBI regency (regency_key) the building's city is, or None. "Jakarta Selatan" also
-    matches DIBI's "Kota Adm. Jakarta Selatan"."""
+    matches DIBI's "Kota Adm. Jakarta Selatan", and "Kabupaten Kepulauan Seribu" (the region
+    list's name) DIBI's "Kab. Adm. Kepulauan Seribu"."""
     key = regency_key(location.city)
     if not key:
         return None
-    for candidate in (key, f"kota {key}"):
+    for candidate in (key, f"kota {key}", f"adm {key}", f"administrasi {key}"):
         found = db.session.scalar(
             db.select(RaPastDisaster.regency_key)
             .where(RaPastDisaster.regency_key == candidate)

@@ -69,6 +69,8 @@ from .ra import (
     RaMediacloudStory,
     RaMigrationRun,
     RaMitigationExample,
+    RaNearbyCache,
+    RaNearbyUsage,
     RaNetworkUnit,
     RaNotice,
     RaOccupantUnit,
@@ -85,6 +87,7 @@ from .ra import (
     RaSignoffEvent,
     RaStepSigner,
     RaWeatherWarning,
+    RaWilayahCache,
 )
 from .scca import (
     SccaAccessRule,
@@ -188,6 +191,9 @@ __all__ = [
     "RaSignoffEvent",
     "RaStepSigner",
     "RaWeatherWarning",
+    "RaNearbyCache",
+    "RaNearbyUsage",
+    "RaWilayahCache",
     "AuditEvent",
     "EmailOutbox",
     "Menu",

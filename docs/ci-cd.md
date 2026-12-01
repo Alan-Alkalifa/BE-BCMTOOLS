@@ -142,6 +142,11 @@ Do it in this order. Nothing here needs a secret written into a file in Git.
    deploys* part at the end): `APP_ENV=dev` or `prod`, own `SECRET_KEY`,
    `SETTINGS_ENCRYPTION_KEY`, `BACKEND_EDGE_KEY`, `NGROK_AUTHTOKEN`, `NGROK_URL`, database. Then
    `chmod 600 /opt/bcm/.env`. Keep `SETTINGS_ENCRYPTION_KEY` in the team's vault too.
+   A building's address lists and nearby emergency places are read from `www.emsifa.com` and
+   `overpass-api.de` (`WILAYAH_BASE_URL`, `WILAYAH_TIMEOUT_SECONDS`, `OVERPASS_URL`,
+   `OVERPASS_TIMEOUT_SECONDS`, `OVERPASS_DAILY_LIMIT`; allow both, and run
+   `flask ra sync-wilayah` once after the first deploy). Set `OVERPASS_USER_AGENT` to the app's
+   name and a team mailbox, as OpenStreetMap's usage policy asks.
 4. Registry login as `bcm-deploy`: a GitHub token (classic) with only `read:packages`, then
    `echo <token> | docker login ghcr.io -u <github login> --password-stdin`.
 5. The runner (GitHub > BE-BCMTOOLS > Settings > Actions > Runners > New self-hosted runner,

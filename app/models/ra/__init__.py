@@ -109,8 +109,12 @@ from .location import (
     RaOccupantUnit,
     RaRecoveryTeamMember,
 )
+from .lookups import RaNearbyCache, RaNearbyUsage, RaWilayahCache
 
 __all__ = [
+    "RaNearbyCache",
+    "RaNearbyUsage",
+    "RaWilayahCache",
     "RENEWAL_STATUSES",
     "SCOPED_REASONS",
     "RaAccessRule",

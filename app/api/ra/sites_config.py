@@ -1,7 +1,7 @@
 """Administration > Sites configuration: the live settings of the Sites menu, not versioned.
-Whether each hazard is a disaster or an incident, BMKG's earthquakes, and the past disasters
+Whether each hazard is a disaster or an incident, BMKG's earthquakes, the past disasters
 (BNPB's DIBI, WHO's outbreak news, OpenAQ's air quality, BMKG's weather early warnings, GDELT's
-disaster news).
+disaster news) and the nearby emergency places from OpenStreetMap.
 Read with sites.config.view, changed with sites.config.manage."""
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from ...schemas.ra import (
     GdeltSettingsIn,
     HazardTypesIn,
     MediacloudSettingsIn,
+    NearbyEmergencySettingsIn,
     OutbreakSettingsIn,
     WaqiSettingsIn,
     WeatherSettingsIn,
@@ -34,6 +35,7 @@ from ...services.ra import (
     gdacs,
     gdelt,
     mediacloud,
+    nearby,
     outbreaks,
     waqi,
     weather,
@@ -288,6 +290,23 @@ def sites_config_set_gdacs():
 def sites_config_read_gdacs():
     """Read the map at the next earthquake poll (within 2 minutes)."""
     return jsonify(gdacs.read_now())
+
+
+# --- nearby emergency places (OpenStreetMap) ---------------------------------------------------
+
+
+@api_bp.get(f"{BASE}/nearby-emergency")
+@require_permission(VIEW)
+def sites_config_nearby_emergency():
+    """The nearby hospitals, police and fire stations from OpenStreetMap: on or off, the radius,
+    the places per kind and today's calls against the daily limit."""
+    return jsonify(nearby.settings_view())
+
+
+@api_bp.put(f"{BASE}/nearby-emergency")
+@require_permission(MANAGE)
+def sites_config_set_nearby_emergency():
+    return jsonify(nearby.set_settings(body(NearbyEmergencySettingsIn), current_user()))
 
 
 # --- disaster or incident per hazard -----------------------------------------------------------

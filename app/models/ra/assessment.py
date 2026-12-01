@@ -393,6 +393,14 @@ class RaSettings(db.Model):
     gdacs_held_from: Mapped[date | None] = mapped_column(Date)
     gdacs_history_at: Mapped[datetime | None] = mapped_column(DateTime)
     gdacs_history_error: Mapped[str | None] = mapped_column(Text)
+    # Nearby emergency places (services/ra/nearby.py, Sites configuration): the hospitals, police
+    # and fire stations OpenStreetMap has within nearby_radius_km of a building's pin, at most
+    # nearby_per_kind of each, as starting data for its emergency contacts.
+    nearby_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    nearby_radius_km: Mapped[Decimal] = mapped_column(
+        Numeric(4, 1), default=Decimal("5.0"), server_default="5.0"
+    )
+    nearby_per_kind: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()

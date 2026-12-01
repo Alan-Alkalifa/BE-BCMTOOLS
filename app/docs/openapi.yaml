@@ -5505,6 +5505,50 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/sites-config/nearby-emergency:
+    get:
+      tags: [Administration]
+      summary: Nearby emergency places
+      description: "Sites configuration > Nearby emergency places: OpenStreetMap's hospitals, police and fire stations around a building, on or off, the radius, the places per kind and today's calls against the daily limit. Needs `sites.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergencySettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the nearby emergency places settings
+      description: "Logged as `ra.nearby_emergency_settings_updated` with what changed. Needs `sites.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                radius_km: { type: number, minimum: 1, maximum: 25, default: 5 }
+                per_kind: { type: integer, minimum: 1, maximum: 10, default: 3 }
+      responses:
+        "200":
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergencySettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/sites-config/hazard-types:
     put:
       tags: [Administration]
@@ -7211,6 +7255,184 @@ paths:
             application/json:
               schema: { type: object, additionalProperties: { type: array, items: { type: string } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /api/ra/org-options:
+    get:
+      tags: [RA locations]
+      summary: "A head office building's Region and Group options"
+      description: "Every Sub Directorate of the organization structure (as GET /api/masterdata/organization) and, with `sub_directorate`, the Directorates it belongs to and its Groups. Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: sub_directorate, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { sub_directorates: { type: array, items: { type: string } }, directorates: { type: array, items: { type: string } }, groups: { type: array, items: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/wilayah/provinces:
+    get:
+      tags: [RA locations]
+      summary: "Indonesia's provinces"
+      description: "Sorted by name. Read by the server from emsifa's API Wilayah Indonesia and kept 30 days (an older copy answers while the source is down). Location read permissions."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaRegionList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: "The region list can't be reached right now (`message`), and nothing is cached." }
+
+  /api/wilayah/regencies/{province_id}:
+    get:
+      tags: [RA locations]
+      summary: "A province's cities and regencies"
+      description: "By the province's code. Read by the server from emsifa's API Wilayah Indonesia and kept 30 days (an older copy answers while the source is down). Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: province_id, in: path, required: true, schema: { type: string }, example: "31" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaRegionList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: "The region list can't be reached right now (`message`), and nothing is cached." }
+
+  /api/wilayah/districts/{regency_id}:
+    get:
+      tags: [RA locations]
+      summary: "A city's districts"
+      description: "By the city or regency's code. Read by the server from emsifa's API Wilayah Indonesia and kept 30 days (an older copy answers while the source is down). Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: regency_id, in: path, required: true, schema: { type: string }, example: "31.74" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaRegionList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: "The region list can't be reached right now (`message`), and nothing is cached." }
+
+  /api/wilayah/villages/{district_id}:
+    get:
+      tags: [RA locations]
+      summary: "A district's villages"
+      description: "Each with its postal code and coordinates. Read by the server from emsifa's API Wilayah Indonesia and kept 30 days (an older copy answers while the source is down). Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: district_id, in: path, required: true, schema: { type: string }, example: "31.74.07" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaVillage" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: "The region list can't be reached right now (`message`), and nothing is cached." }
+
+  /api/wilayah/postal-codes/{code}:
+    get:
+      tags: [RA locations]
+      summary: "The villages sharing a postal code"
+      description: "Each with its province, city and district; none for a code nothing uses. A code can span several districts. Read by the server from emsifa's API Wilayah Indonesia and kept 30 days (an older copy answers while the source is down). Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string }, example: "12160" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaPostalVillage" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: "The region list can't be reached right now (`message`), and nothing is cached." }
+
+  /api/wilayah/paths/{region_id}:
+    get:
+      tags: [RA locations]
+      summary: "A region's boundary"
+      description: "A province's, city's, district's or village's outline as rings of [latitude, longitude] points. Read by the server from emsifa's API Wilayah Indonesia and kept 30 days (an older copy answers while the source is down). Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: region_id, in: path, required: true, schema: { type: string }, example: "31.74.07.1001" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaRegionBoundary" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: "The region list can't be reached right now (`message`), and nothing is cached." }
+
+  /api/ra/nearby-emergency:
+    get:
+      tags: [RA locations]
+      summary: "Nearby hospitals, police and fire stations of a position"
+      description: "For a building not saved yet: the nearest places in OpenStreetMap (Overpass) within the radius of Sites configuration, per kind, nearest first. Kept 7 days per position (4 decimals); at most OVERPASS_DAILY_LIMIT calls a day. Credit OpenStreetMap contributors (`attribution`). Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: lat, in: query, required: true, schema: { type: number, minimum: -90, maximum: 90 } }
+        - { name: lng, in: query, required: true, schema: { type: number, minimum: -180, maximum: 180 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergency" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { description: "Nearby places can't be looked up again today (`message`): the daily limit is used up and nothing is cached for the position." }
+        "503": { description: "OpenStreetMap can't be reached right now (`message`)." }
+
+  /api/ra/locations/{location_id}/nearby-emergency:
+    get:
+      tags: [RA locations]
+      summary: "Nearby hospitals, police and fire stations of a building"
+      description: "As GET /api/ra/nearby-emergency, around the building's pin. 422 on `latitude` without a pin. Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: location_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergency" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { description: "Nearby places can't be looked up again today (`message`): the daily limit is used up and nothing is cached for the position." }
+        "503": { description: "OpenStreetMap can't be reached right now (`message`)." }
 
   /api/ra/locations/scope:
     get:
@@ -13340,6 +13562,94 @@ components:
               area: { type: string }
               example: { type: string }
 
+    RaRegionList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, description: The Kemendagri code., example: "31.74" }
+              name: { type: string, example: Kota Jakarta Selatan }
+
+    RaVillage:
+      type: object
+      properties:
+        id: { type: string, example: "31.74.07.1001" }
+        name: { type: string, example: Melawai }
+        postal_code: { type: string, nullable: true, example: "12160" }
+        lat: { type: number, nullable: true }
+        lng: { type: number, nullable: true }
+
+    RaPostalVillage:
+      type: object
+      properties:
+        id: { type: string, example: "31.74.07.1001" }
+        name: { type: string, example: Melawai }
+        postal_code: { type: string, nullable: true, example: "12160" }
+        province:
+          type: object
+          properties: { id: { type: string }, name: { type: string } }
+        regency:
+          type: object
+          properties: { id: { type: string }, name: { type: string } }
+        district:
+          type: object
+          properties: { id: { type: string }, name: { type: string } }
+
+    RaRegionBoundary:
+      type: object
+      properties:
+        id: { type: string, example: "31.74.07.1001" }
+        polygons:
+          type: array
+          description: Rings of [latitude, longitude] points, one or more.
+          items: { type: array, items: { type: array, items: { type: number }, minItems: 2, maxItems: 2 } }
+
+    RaNearbyPlace:
+      type: object
+      properties:
+        name: { type: string }
+        phone: { type: string, description: "Empty when OpenStreetMap has none." }
+        address: { type: string, description: "From the addr:* tags; empty when there are none." }
+        latitude: { type: number }
+        longitude: { type: number }
+        distance_km: { type: number, description: "Straight line from the position, to 0.1 km." }
+        osm_type: { type: string, enum: [node, way, relation] }
+        osm_id: { type: integer }
+        osm_ref: { type: string, example: node/123, description: "To keep with a contact (`osm_ref`)." }
+        url: { type: string, example: "https://www.openstreetmap.org/node/123" }
+
+    RaNearbyEmergency:
+      type: object
+      properties:
+        enabled: { type: boolean, description: "False: switched off in Sites configuration (no places)." }
+        radius_km: { type: number }
+        per_kind: { type: integer }
+        fetched_at: { type: string, format: date-time, nullable: true }
+        cached: { type: boolean }
+        kinds:
+          type: object
+          properties:
+            hospital: { type: array, items: { $ref: "#/components/schemas/RaNearbyPlace" } }
+            police: { type: array, items: { $ref: "#/components/schemas/RaNearbyPlace" } }
+            fire_brigade: { type: array, items: { $ref: "#/components/schemas/RaNearbyPlace" } }
+        attribution:
+          type: object
+          properties: { text: { type: string }, licence: { type: string }, url: { type: string } }
+
+    RaNearbyEmergencySettings:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        radius_km: { type: number, example: 5 }
+        per_kind: { type: integer, example: 3 }
+        daily_limit: { type: integer, example: 100, description: "OVERPASS_DAILY_LIMIT on the server." }
+        calls_today: { type: integer }
+        source: { type: string }
+        source_url: { type: string }
+
     RaLocationInput:
       type: object
       description: |
@@ -13357,19 +13667,22 @@ components:
         city: { type: string, minLength: 1 }
         district: { type: string, minLength: 1 }
         zip_code: { type: string, minLength: 1, maxLength: 10 }
+        province_code: { type: string, nullable: true, example: "31", description: "The codes of the province, city and district picked from GET /api/wilayah/*. Null for typed names; a name changed without its code clears the code." }
+        regency_code: { type: string, nullable: true, example: "31.74" }
+        district_code: { type: string, nullable: true, example: "31.74.07" }
         onsite_capacity: { type: integer, nullable: true, minimum: 0, maximum: 100000, description: "How many people the building can hold on site (Buildings: On-site Capacity)." }
         hyspace_available: { type: boolean, default: false, description: "Building details: Hyspace Available? With true, hyspace_floor and hyspace_capacity are required (422 on each, \"Enter the Hyspace floor.\", \"Enter the Hyspace capacity, 1 or more.\"). With false both are cleared." }
         hyspace_floor: { type: string, nullable: true, maxLength: 32, example: Lantai 12 }
         hyspace_capacity: { type: integer, nullable: true, minimum: 1, maximum: 100000 }
         region: { type: string, nullable: true, description: "A branch's region (Sub Directorate) from GET /api/ra/regions; required for a new branch once the directory has regions, free text while it is empty." }
-        directorate: { type: string, nullable: true, description: "The organization the location belongs to (GET /api/ra/org-values). A branch's Directorate and Sub Directorate follow its region." }
+        directorate: { type: string, nullable: true, description: "The organization the location belongs to (GET /api/ra/org-values). A branch's Directorate and Sub Directorate follow its region. A head office building sent a `sub_directorate` without one gets the Directorate that has it, when only one does (GET /api/ra/org-options)." }
         sub_directorate: { type: string, nullable: true }
         org_group: { type: string, nullable: true, description: "A branch's Group follows its area. While the region directory is empty, a branch's region and area follow its Sub Directorate and Group instead." }
         org_level: { type: string, nullable: true, description: "The location's Organisation level (as the user master's `org_level`)." }
         division: { type: string, nullable: true }
         department: { type: string, nullable: true }
         area: { type: string, nullable: true, description: "A branch's area (Group) of that region; required when the region has areas." }
-        region_description: { type: string, nullable: true, maxLength: 255, description: "A branch's own description of its region (free text, below its name on the form)." }
+        region_description: { type: string, nullable: true, maxLength: 255, description: "The building's own description of its region (free text, below its name on the form)." }
         latitude: { type: number, nullable: true, minimum: -90, maximum: 90, description: "Map pin (WGS 84), stored to six decimals. Set with longitude, or clear both." }
         longitude: { type: number, nullable: true, minimum: -180, maximum: 180 }
         is_active: { type: boolean, default: true }
@@ -13405,6 +13718,9 @@ components:
         city: { type: string, nullable: true }
         district: { type: string, nullable: true }
         zip_code: { type: string, nullable: true, maxLength: 10 }
+        province_code: { type: string, nullable: true }
+        regency_code: { type: string, nullable: true }
+        district_code: { type: string, nullable: true }
         onsite_capacity: { type: integer, nullable: true, description: "How many people the building can hold on site." }
         hyspace_available: { type: boolean, description: "The building has a Hyspace." }
         hyspace_floor: { type: string, nullable: true, description: "Its floor, with a Hyspace." }
@@ -13418,7 +13734,7 @@ components:
         department: { type: string, nullable: true }
         region: { type: string, nullable: true }
         area: { type: string, nullable: true }
-        region_description: { type: string, nullable: true, description: "A branch's own description of its region (free text)." }
+        region_description: { type: string, nullable: true, description: "The building's own description of its region (free text)." }
         latitude: { type: number, nullable: true }
         longitude: { type: number, nullable: true }
         is_active: { type: boolean, description: "The building's own switch." }
@@ -13572,6 +13888,7 @@ components:
         group_name: { type: string, nullable: true }
         floor: { type: string, nullable: true }
         address: { type: string, nullable: true }
+        osm_ref: { type: string, nullable: true, example: node/123, description: "The OpenStreetMap element the contact came from (GET /api/ra/nearby-emergency)." }
 
     RaSignoff:
       type: object
@@ -13788,6 +14105,7 @@ components:
         name: { type: string, maxLength: 255, description: A person or a note, e.g. "(Sesuai Shift)". }
         mobile: { type: string, maxLength: 255, description: Any text, a number or a note such as "Sesuai dokumen BCP masing-masing". }
         home_phone: { type: string, nullable: true }
+        user_id: { type: integer, nullable: true, description: "The BCM Tools user (users.id) picked as the name, if any; 422 for one that doesn't exist. Null once the user is deleted. The Excel import leaves it empty." }
 
     RaRecoveryTeamInput:
       type: object
@@ -13807,6 +14125,7 @@ components:
         division: { type: string, nullable: true, description: Optional, any text, e.g. "(Jika ada)". }
         mobile: { type: string, maxLength: 255, description: Any text, a number or a note such as "Sesuai dokumen BCP masing-masing". }
         home_phone: { type: string, nullable: true }
+        user_id: { type: integer, nullable: true, description: "The BCM Tools user (users.id) picked as the contact, if any, as for the recovery team." }
 
     RaCallTreeInput:
       type: object
