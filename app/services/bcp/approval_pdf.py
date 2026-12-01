@@ -152,24 +152,24 @@ def build_summary_pdf(plan: BcpPlan, *, printed_by: User | None = None) -> bytes
 
     meta_rows = [
         [
-            _p("<b>Status</b>", TEXT),
+            _p("Status", BOLD),
             _p(plan.status.replace("_", " ").title()),
-            _p("<b>Source BIA</b>", TEXT),
+            _p("Source BIA", BOLD),
             _p(f"{plan.bia_ref_no or '—'} (Finalised {_dt(plan.bia_finalised_at)})"),
         ],
         [
-            _p("<b>Config Version</b>", TEXT),
+            _p("Config Version", BOLD),
             _p(
                 f"{cfg.code} · {doc_rules.get('template_label') or 'Standard'} "
                 f"(Review {doc_rules.get('review_period_months', 12)}m)"
             ),
-            _p("<b>BIA Sync Check</b>", TEXT),
+            _p("BIA Sync Check", BOLD),
             _p(sync_note),
         ],
         [
-            _p("<b>Submitted At</b>", TEXT),
+            _p("Submitted At", BOLD),
             _p(_dt(plan.submitted_at)),
-            _p("<b>Main / Alt Site</b>", TEXT),
+            _p("Main / Alt Site", BOLD),
             _p(f"{main_loc} / {alt_loc}"),
         ],
     ]
