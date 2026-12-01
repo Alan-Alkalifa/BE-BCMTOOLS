@@ -928,6 +928,29 @@ def bcp_seed_demo(owner, reset):
 
 
 @bcp_group.command(
+    "run-reminders",
+    help="Send the BCP approval reminders, escalations and renewal notices that are due. "
+    "Safe to run often (every 30 minutes): nothing is sent twice.",
+)
+@click.option("--now", "now_text", default=None, help="Pretend it is this UTC time (testing).")
+@click.option("--ignore-window", is_flag=True, help="Send outside the weekday sending window.")
+def bcp_run_reminders(now_text: str | None, ignore_window: bool):
+    from datetime import datetime
+
+    from .services.bcp import reminders
+
+    now = datetime.fromisoformat(now_text) if now_text else None
+    result = reminders.run(now, ignore_window=ignore_window)
+    if result.skipped:
+        click.echo(f"Nothing sent: {result.skipped}")
+        return
+    click.echo(
+        f"{result.reminded} reminders, {result.escalated} escalations, "
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+    )
+
+
+@bcp_group.command(
     "seed-monitoring-demo",
     help="Create dummy BCPs for BCP > Monitoring: one Group per status (draft, need/in revision,"
     " in approval, escalated, full approved, expired, cancelled, invalid, due in 90/60/30 days,"

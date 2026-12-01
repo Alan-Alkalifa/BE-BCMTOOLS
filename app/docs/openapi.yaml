@@ -604,6 +604,66 @@ paths:
               schema: { type: string, format: binary }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/bcp/settings:
+    get:
+      tags: [BCP]
+      summary: BCP reminder, escalation and renewal-notice rules
+      description: Needs bcp.approval.manage. The live rules of Administration > BCP configuration > Reminders and escalation (the latest saved, or the defaults), with who changed them last. Monitoring's and the approval board's wait levels read the same numbers.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: The rules.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [BCP]
+      summary: Save the BCP reminder rules
+      description: Needs bcp.approval.manage. Saved as an audit event (bcp.settings_updated) with what changed; applies from the next run.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reminders_enabled: { type: boolean }
+                reminder_after_days: { type: integer, minimum: 1, maximum: 60 }
+                reminder_every_days: { type: integer, minimum: 1, maximum: 30 }
+                escalate_after_days: { type: integer, minimum: 1, maximum: 90 }
+                escalate_to_supervisor: { type: boolean }
+                extra_escalation_emails: { type: array, items: { type: string } }
+                renewal_notice_days: { type: array, items: { type: integer, minimum: 0, maximum: 365 } }
+                overdue_repeat_days: { type: integer, minimum: 1, maximum: 365 }
+                window_start_hour: { type: integer, minimum: 0, maximum: 23 }
+                window_end_hour: { type: integer, minimum: 1, maximum: 24 }
+      responses:
+        "200":
+          description: The saved rules.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/bcp/settings/run-reminders:
+    post:
+      tags: [BCP]
+      summary: Run the BCP reminders now
+      description: Needs bcp.approval.manage. Sends what is due now, outside the sending window too (as flask bcp run-reminders --ignore-window). Nothing is sent twice.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      responses:
+        "200":
+          description: How many reminders, escalations and notices went out, or why none.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/bcp/monitoring/org-values:
     get:
       tags: [BCP]
