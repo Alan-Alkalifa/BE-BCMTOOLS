@@ -4,6 +4,8 @@ have stays empty, and a place without a name is left out."""
 
 from __future__ import annotations
 
+import re
+
 from ..sanitize import clean_text
 
 # The OpenStreetMap tags a name and a phone are taken from, the first one present.
@@ -11,6 +13,27 @@ NAME_TAGS = ("name", "name:id", "official_name")
 PHONE_TAGS = ("phone", "contact:phone", "emergency:phone")
 OSM_TYPES = ("node", "way", "relation")
 ADDRESS_LIMIT = 1000
+# OpenStreetMap often has one hospital twice, as a point and as its building, a few metres
+# apart. Same-named places this close are one; further apart they are two (two "Pos Polisi").
+SAME_PLACE_METRES = 250
+# Mappers write a hospital both ways.
+ABBREVIATIONS = {"rs": "rumah sakit"}
+
+
+def same_name_key(name: str) -> str:
+    """A name as two records of one place are compared: case, punctuation and "RS" for "Rumah
+    Sakit" aside. "RSIA …" and "RSU …" stay different hospitals."""
+    words = re.sub(r"[^\w\s]", " ", name.casefold()).split()
+    return " ".join(ABBREVIATIONS.get(word, word) for word in words)
+
+
+def without_name(address: str, name: str) -> str:
+    """The address without the place's name in front ("RS Agung, Jalan Padang, …" is "Jalan
+    Padang, …"): the contact has its own name field."""
+    start, rest = address[: len(name)], address[len(name) :].lstrip()
+    if start.casefold() != name.casefold() or (rest and not rest.startswith(",")):
+        return address
+    return rest.lstrip(", ")
 
 
 def tag(tags: dict, *names: str, limit: int = 255) -> str:

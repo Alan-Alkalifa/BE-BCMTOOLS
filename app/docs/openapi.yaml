@@ -13612,13 +13612,14 @@ components:
       properties:
         name: { type: string }
         phone: { type: string, description: "Empty when the source has none." }
-        address: { type: string, description: "From the addr:* tags; empty when there are none." }
+        address: { type: string, description: "As the source gives it, without the place's name in front; empty when there is none." }
         latitude: { type: number }
         longitude: { type: number }
         distance_km: { type: number, description: "Straight line from the position, to 0.1 km." }
         osm_type: { type: string, nullable: true, enum: [node, way, relation] }
         osm_id: { type: integer, nullable: true }
         osm_ref: { type: string, example: "osm:node/123", description: "To keep with a contact (`osm_ref`): `osm:<type>/<id>`, else `geoapify:<place_id>`." }
+        also_refs: { type: array, items: { type: string }, description: "The references of other records of the same place merged into this one (same kind and name, within 250 m)." }
         url: { type: string, nullable: true, example: "https://www.openstreetmap.org/node/123", description: "Null when the OpenStreetMap element isn't known." }
 
     RaNearbyEmergency:

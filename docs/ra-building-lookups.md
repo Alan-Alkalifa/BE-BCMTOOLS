@@ -21,8 +21,8 @@ places*.
   once.
 - Confirm with Geoapify that the free plan covers BCM Tools in production: its terms allow
   commercial use there only "with some limitations", its pricing page without that caveat.
-- Geoapify (OpenStreetMap) can list one hospital twice ("RS AGUNG" and "RS Agung", metres
-  apart), which takes two of the places shown for the kind.
+- Same-named places within 250 m are shown once ("RS AGUNG" and "RS Agung"). Two records of
+  one hospital under different names ("RS MMC", "RS MCC") still show as two.
 - The Overpass fallback has never answered from the development machine, which can't reach it.
 - A head office building's Directorate, Sub Directorate and Group can no longer be typed on the
   form once the organization structure has Sub Directorates: they follow the region.

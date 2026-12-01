@@ -30,6 +30,7 @@ from ..admin import audit
 from ..scca.workdays import local_today
 from . import admin_config, fetch, geoapify, overpass
 from .crisis import distance_m
+from .places import SAME_PLACE_METRES, same_name_key, without_name
 
 KINDS = ("hospital", "police", "fire_brigade")
 KEEP = timedelta(days=7)
@@ -227,18 +228,62 @@ def _places(
 
 def _answer(place: dict, metres: float) -> dict:
     """A place as the API gives it. `osm_ref` is what a contact keeps: its OpenStreetMap
-    element, else Geoapify's own id. Only the first has a page on openstreetmap.org."""
+    element, else Geoapify's own id. Only the first has a page on openstreetmap.org.
+    `also_refs`: the other records merged into it."""
     element = f"{place['osm_type']}/{place['osm_id']}" if place.get("osm_type") else None
     reference = f"osm:{element}" if element else f"geoapify:{place['place_id']}"
     return {
         **{
             key: place.get(key)
-            for key in ("name", "phone", "address", "latitude", "longitude", "osm_type", "osm_id")
+            for key in ("name", "phone", "latitude", "longitude", "osm_type", "osm_id")
         },
+        "address": without_name(place.get("address") or "", place["name"]),
         "distance_km": round(metres / 1000, 1),
         "osm_ref": reference,
+        "also_refs": [],
         "url": f"https://www.openstreetmap.org/{element}" if element else None,
     }
+
+
+def _nearest(
+    latitude: float, longitude: float, places: list[dict], radius_m: float
+) -> list[tuple[str, dict]]:
+    """The places within the radius as (kind, answer), nearest first, each once: a record of the
+    same kind and name within SAME_PLACE_METRES of a nearer one is merged into it, which takes
+    the phone or address it lacks and keeps the other's reference."""
+    measured = []
+    for place in places:
+        # The provider's own distance, else the straight line from the building's pin.
+        metres = place.get("distance_m")
+        if metres is None:
+            metres = distance_m(latitude, longitude, place["latitude"], place["longitude"])
+        # Overpass also gives an area that only reaches into the radius: its centre is outside.
+        if metres <= radius_m:
+            measured.append((metres, place))
+    merged: list[tuple[str, dict]] = []
+    for metres, place in sorted(measured, key=lambda pair: (pair[0], pair[1]["name"])):
+        answer = _answer(place, metres)
+        name = same_name_key(answer["name"])
+        same = next(
+            (
+                kept
+                for kind, kept in merged
+                if kind == place["kind"]
+                and same_name_key(kept["name"]) == name
+                and distance_m(
+                    kept["latitude"], kept["longitude"], answer["latitude"], answer["longitude"]
+                )
+                <= SAME_PLACE_METRES
+            ),
+            None,
+        )
+        if same is None:
+            merged.append((place["kind"], answer))
+            continue
+        same["phone"] = same["phone"] or answer["phone"]
+        same["address"] = same["address"] or answer["address"]
+        same["also_refs"].append(answer["osm_ref"])
+    return merged
 
 
 def nearby(latitude: float, longitude: float) -> dict:
@@ -269,17 +314,8 @@ def nearby(latitude: float, longitude: float) -> dict:
         fetched_at=_iso(fetched_at),
         cached=cached,
     )
-    measured = []
-    for place in places:
-        # The provider's own distance, else the straight line from the building's pin.
-        metres = place.get("distance_m")
-        if metres is None:
-            metres = distance_m(latitude, longitude, place["latitude"], place["longitude"])
-        measured.append((metres, place))
-    for metres, place in sorted(measured, key=lambda pair: (pair[0], pair[1]["name"])):
-        found = out["kinds"].get(place["kind"])
-        # Overpass also gives an area that only reaches into the radius: its centre is outside.
-        if found is None or len(found) >= per_kind or metres > radius_km * 1000:
-            continue
-        found.append(_answer(place, metres))
+    for kind, answer in _nearest(latitude, longitude, places, radius_km * 1000):
+        found = out["kinds"].get(kind)
+        if found is not None and len(found) < per_kind:
+            found.append(answer)
     return out

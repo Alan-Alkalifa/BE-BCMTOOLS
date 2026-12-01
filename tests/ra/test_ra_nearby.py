@@ -20,6 +20,7 @@ from app.config import load_config
 from app.extensions import db
 from app.models import AuditEvent, RaNearbyCache, RaNearbyUsage
 from app.services.ra import geoapify, nearby, overpass
+from app.services.ra.places import without_name
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import seed_ra_formula
 from tests.ra.test_ra_api import create_location
@@ -219,21 +220,28 @@ def test_a_real_answer_becomes_contacts_nearest_first(ra, keyed):
         "provider_url": "https://www.geoapify.com/",
     }
     kinds = body["kinds"]
-    # Three per kind by Geoapify's distance; the nearest fire station has no name.
+    # Three per kind by Geoapify's distance; the nearest fire station has no name. "RS AGUNG"
+    # and "RS Agung", metres apart, are one hospital.
     assert [(place["name"], place["distance_km"]) for place in kinds["hospital"]] == [
-        ("RS AGUNG", 0.1), ("RS Agung", 0.1), ("RSIA Tambak", 0.4),
+        ("RS AGUNG", 0.1), ("RSIA Tambak", 0.4), ("RS K", 0.8),
     ]  # fmt: skip
+    agung = kinds["hospital"][0]
+    (merged,) = agung["also_refs"]
+    assert merged.startswith("osm:") and merged != agung["osm_ref"]
+    # The name isn't repeated in front of the address.
+    assert agung["address"] == "Jalan Sultan Agung, Setiabudi, Jakarta Selatan 12850, Indonesia"
     assert [place["name"] for place in kinds["police"]] == [
         "SubSektor Manggarai", "Polsek Senen", "Polsek Matraman",
     ]  # fmt: skip
     assert [place["name"] for place in kinds["fire_brigade"]] == [
         "Pos Pemadam Casablanca", "Suku Dinas Kebakaran Matraman Jakarta Timur",
     ]  # fmt: skip
-    tambak = kinds["hospital"][2]
+    tambak = kinds["hospital"][1]
     assert tambak == {
         "name": "RSIA Tambak",
         "phone": "+62212303444",
-        "address": tambak["address"],
+        "address": "Jalan Tambak, Menteng, Jakarta Pusat 10320, Indonesia",
+        "also_refs": [],
         "latitude": -6.206253,
         "longitude": 106.8486027,
         "osm_type": "node",
@@ -242,7 +250,6 @@ def test_a_real_answer_becomes_contacts_nearest_first(ra, keyed):
         "osm_ref": "osm:node/6249775451",
         "url": "https://www.openstreetmap.org/node/6249775451",
     }
-    assert tambak["address"].startswith("RSIA Tambak, Jalan Tambak, Menteng, Jakarta Pusat")
     # What Geoapify doesn't give stays empty.
     assert kinds["hospital"][0]["phone"] == ""
     casablanca = kinds["fire_brigade"][0]
@@ -292,6 +299,74 @@ def test_a_place_without_an_osm_element_is_known_by_geoapifys_id(ra, keyed):
     )  # fmt: skip
     # Without Geoapify's distance, the straight line from the pin.
     assert hospital["distance_km"] == 1.0
+
+
+# --- one entry per place -----------------------------------------------------------------------
+
+
+def located(name: str, osm_id: int, metres: int, category="healthcare.hospital", **properties):
+    """A Geoapify feature `metres` north of the Jakarta position."""
+    return feature(
+        name,
+        categories=[category],
+        distance=metres,
+        lat=JAKARTA["lat"] + metres / 111_195,
+        lon=JAKARTA["lng"],
+        place_id=f"51{osm_id}",
+        datasource={"raw": {"osm_type": "n", "osm_id": osm_id}},
+        **properties,
+    )
+
+
+def test_same_named_records_close_together_are_one_place(ra, keyed):
+    keyed["features"] = [
+        located("RS Mayapada", 1, 100),
+        located("Rumah Sakit Mayapada", 2, 150, contact={"phone": "150"},
+                formatted="Rumah Sakit Mayapada, Jl. Satu, Jakarta"),
+        located("RS. MAYAPADA", 3, 200, contact={"phone": "999"}),
+        # A different hospital with a similar name, and the same name far away.
+        located("RSIA Mayapada", 4, 210),
+        located("RS Mayapada", 5, 600),
+        # The same name of another kind stays.
+        located("RS Mayapada", 6, 110, category="service.police"),
+    ]  # fmt: skip
+    ra.put(SETTINGS, json={"per_kind": 10})
+    kinds = jakarta(ra).json["kinds"]
+    assert [(place["name"], place["osm_ref"]) for place in kinds["hospital"]] == [
+        ("RS Mayapada", "osm:node/1"),
+        ("RSIA Mayapada", "osm:node/4"),
+        ("RS Mayapada", "osm:node/5"),
+    ]
+    first = kinds["hospital"][0]
+    # The nearest stays, takes what it lacked and remembers the others' references.
+    assert (first["phone"], first["address"], first["also_refs"]) == (
+        "150", "Jl. Satu, Jakarta", ["osm:node/2", "osm:node/3"],
+    )  # fmt: skip
+    assert [place["osm_ref"] for place in kinds["police"]] == ["osm:node/6"]
+
+
+def test_merging_happens_before_the_places_are_counted(ra, keyed):
+    keyed["features"] = [
+        located("RS Satu", 1, 100), located("RS SATU", 2, 110), located("RS Dua", 3, 300),
+        located("RS Tiga", 4, 400), located("RS Empat", 5, 500),
+    ]  # fmt: skip
+    names = [place["name"] for place in jakarta(ra).json["kinds"]["hospital"]]
+    assert names == ["RS Satu", "RS Dua", "RS Tiga"]
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("RS Agung, Jalan Padang, Jakarta", "Jalan Padang, Jakarta"),
+        ("rs agung,Jalan Padang", "Jalan Padang"),
+        ("RS Agung", ""),
+        ("Jalan Padang, Jakarta", "Jalan Padang, Jakarta"),
+        # Another name that only starts the same way.
+        ("RS Agung Raya, Jalan Padang", "RS Agung Raya, Jalan Padang"),
+    ],
+)
+def test_the_places_name_is_dropped_from_the_front_of_its_address(address, expected):
+    assert without_name(address, "RS Agung") == expected
 
 
 # --- the fallback to Overpass ------------------------------------------------------------------
@@ -544,6 +619,7 @@ def test_overpass_places_read_from_the_tags_nearest_first(ra, services):
         "osm_id": 1,
         "distance_km": 1.1,
         "osm_ref": "osm:node/1",
+        "also_refs": [],
         "url": "https://www.openstreetmap.org/node/1",
     }
     # A phone or address OpenStreetMap doesn't have stays empty.
