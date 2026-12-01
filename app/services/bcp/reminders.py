@@ -22,11 +22,14 @@ days, as BIANCA's.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from html import escape
 
 from flask import current_app
+from sqlalchemy import text
 
 from ...extensions import db
 from ...models import BcpEvent, BcpPlan, User
@@ -267,27 +270,63 @@ def _approval_link(plan: BcpPlan) -> tuple[str, str]:
     return f"{base}/bcp/approval/{plan.id}", "Review the BCP in BCM Tools"
 
 
+RUN_LOCK = "bcm_tools.bcp_reminders"
+
+
+@contextmanager
+def _run_lock() -> Iterator[bool]:
+    """One run at a time across processes: the scheduler and Run reminders now (any gunicorn
+    worker). Each run checks what it already sent, then sends: two at once would both send.
+
+    A MySQL named lock, held on a connection of its own: each email commits the session, which
+    hands the session's connection back to the pool, so a lock taken there would not last.
+    Timeout 0: a second run doesn't wait, it stops. SQLite (the tests) runs in one process."""
+    if db.engine.dialect.name not in ("mysql", "mariadb"):
+        yield True
+        return
+    conn = db.engine.connect()
+    try:
+        got = conn.execute(text("SELECT GET_LOCK(:name, 0)"), {"name": RUN_LOCK}).scalar()
+        try:
+            yield bool(got)
+        finally:
+            if got:
+                conn.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": RUN_LOCK})
+    finally:
+        conn.close()
+
+
 def run(now: datetime | None = None, *, ignore_window: bool = False) -> RunResult:
     """Send what is due by the reminder rules. Safe to run often: nothing is sent twice."""
-    now = now or now_utc()
-    rules = bcp_settings.get()
     result = RunResult()
+    with _run_lock() as mine:
+        if not mine:
+            result.skipped = "Another reminder run is in progress."
+            return result
+        # Read what the run before has committed: end any transaction (MySQL's REPEATABLE READ
+        # snapshot) that began before the lock was taken.
+        db.session.commit()
+        _run(now or now_utc(), ignore_window, result)
+    return result
+
+
+def _run(now: datetime, ignore_window: bool, result: RunResult) -> None:
+    rules = bcp_settings.get()
     if not rules.get("reminders_enabled", True):
         result.skipped = "Reminders are off in BCP settings."
-        return result
+        return
     start, end = int(rules.get("window_start_hour", 8)), int(rules.get("window_end_hour", 17))
     if not ignore_window and not in_window(now, start, end):
         result.skipped = "Outside the sending window."
-        return result
+        return
     if mail.active_provider() is None:
         # Every run would otherwise queue a failed email per reminder in the outbox.
         result.skipped = "Email is off: no SMTP provider is active."
-        return result
+        return
     bcm = bcm_emails()
     _approvals(now, rules, bcm, result)
     _renewals(now, rules, bcm, result)
     db.session.commit()
-    return result
 
 
 def _approvals(now: datetime, rules: dict, bcm: list[str], result: RunResult) -> None:

@@ -226,3 +226,19 @@ def test_failed_delivery_is_tried_again(setup, outbox, monkeypatch):
     assert (result.escalated, result.reminded, result.renewal_notices) == (1, 1, 1)
     result = reminders.run(at(11, 12))
     assert (result.escalated, result.reminded, result.renewal_notices) == (0, 0, 0)
+
+
+def test_a_second_run_stops_while_one_is_running(setup, outbox, monkeypatch):
+    from contextlib import contextmanager
+
+    client, coordinator = setup
+    signer = make_user({"email": "signer@example.co.id", "name": "Signer"}, roles=("viewer",))
+    plan = in_approval(new_plan(client, coordinator), signer)
+
+    @contextmanager
+    def held_elsewhere():
+        yield False
+
+    monkeypatch.setattr(reminders, "_run_lock", held_elsewhere)
+    assert reminders.run(at(5)).skipped == "Another reminder run is in progress."
+    assert events(plan, "reminded") == [] and outbox == []
