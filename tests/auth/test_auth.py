@@ -13,6 +13,14 @@ def login(client, username=ALAN["email"], password=PASSWORD):
     return client.post("/api/auth/login", json={"username": username, "password": password})
 
 
+def forgot(client, username):
+    """POST /api/auth/forgot. The email goes after the answer, when the server closes the
+    response (gunicorn always does; the test client only when asked)."""
+    response = client.post("/api/auth/forgot", json={"username": username})
+    response.close()
+    return response
+
+
 def csrf_from(response) -> str:
     return response.json["csrf_token"]
 
@@ -149,14 +157,14 @@ def test_recent_passwords_cannot_be_reused(app):
 
 def test_forgot_and_reset_password(app, client, outbox):
     make_user(ALAN, password=PASSWORD)
-    unknown = client.post("/api/auth/forgot", json={"username": "ghost@example.co.id"})
+    unknown = forgot(client, "ghost@example.co.id")
     assert unknown.status_code == 202 and outbox == []
 
-    response = client.post("/api/auth/forgot", json={"username": ALAN["email"]})
-    assert response.status_code == 202
+    response = forgot(client, ALAN["email"])
+    assert response.status_code == 202 and response.json == unknown.json
     assert len(outbox) == 1 and outbox[0]["To"] == ALAN["email"]
     html = outbox[0].get_body(("html",)).get_content()
-    token = re.search(r"reset-password\?token=([\w-]+)", html).group(1)
+    token = re.search(r"reset-password#token=([\w-]+)", html).group(1)
 
     bad = client.post("/api/auth/reset", json={"token": "nope", "password": "Another-pass-55"})
     assert bad.status_code == 422
@@ -201,7 +209,7 @@ def test_menu_follows_permissions(app, client):
         "/bianca/manage",
         "/bianca/approval",
     ]
-    assert [child["route"] for child in tree[3]["children"]] == ["/bcp/manage"]
+    assert [child["route"] for child in tree[3]["children"]] == ["/bcp/manage", "/bcp/approval"]
     assert [child["route"] for child in tree[4]["children"]] == [
         "/ra/monitoring",
         "/ra/manage",

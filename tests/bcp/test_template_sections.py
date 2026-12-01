@@ -6,7 +6,7 @@ from datetime import date, datetime
 import pytest
 
 from app.extensions import db
-from app.models import BcpPlan, BiancaDependency, RaLocation
+from app.models import BcpHistory, BcpPlan, BiancaDependency, RaLocation
 from app.services.bcp import config as bcp_config
 from tests.bcp.factories import make_final_bia
 from tests.conftest import ALAN, RINA, make_user, sign_in
@@ -100,6 +100,48 @@ def test_fill_template_only_fills_what_is_empty(plan):
     ).json
     assert (len(again["people"]), len(again["contacts"]), len(again["history"])) == counts
     assert again["needs_fill"] is False
+
+
+def test_a_custom_history_label_counts_as_the_first_version(plan):
+    """Labels are free text on the Document tab: one without ".0" is still the document's own."""
+    client, body = plan
+    row = db.session.get(BcpPlan, body["id"])
+    row.history[0].version_label = "Rev A"
+    db.session.commit()
+    body = client.get(f"{BASE}/{body['id']}").json
+    assert body["needs_fill"] is False
+    filled = client.post(f"{BASE}/{body['id']}/fill-template", json={"revision": body["revision"]})
+    assert filled.status_code == 200, filled.json
+    assert [(h["version_label"], h["changed_sections"]) for h in filled.json["history"]] == [
+        ("Rev A", "Dokumen baru")
+    ]
+
+
+def test_a_history_of_sync_rows_only_still_gets_its_first_version(plan):
+    """A sync on an empty history writes "1.0": that is not the document's first version."""
+    client, body = plan
+    row = db.session.get(BcpPlan, body["id"])
+    row.history.clear()
+    db.session.flush()
+    row.history.append(
+        BcpHistory(
+            seq=1,
+            version_label="1.0",
+            date=date.today(),
+            changed_sections="Synced from BIA-2026-0002",
+            revised_by="Alan Alkalifa",
+        )
+    )
+    db.session.commit()
+    body = client.get(f"{BASE}/{body['id']}").json
+    assert body["needs_fill"] is True
+    filled = client.post(f"{BASE}/{body['id']}/fill-template", json={"revision": body["revision"]})
+    assert filled.status_code == 200, filled.json
+    assert [h["changed_sections"] for h in filled.json["history"]] == [
+        "Dokumen baru",
+        "Synced from BIA-2026-0002",
+    ]
+    assert filled.json["needs_fill"] is False
 
 
 def test_fill_template_needs_a_draft_and_the_revision(plan):
@@ -384,6 +426,18 @@ def test_sync_keeps_a_typed_building_when_the_bia_has_none(plan):
     ).json
     assert synced["locations"]["alt"]["building"] == "Rumah Ketua"
     assert synced["locations"]["alt"]["address"] == "Jl. X"
+
+
+def test_a_new_bcp_from_a_bia_without_staff_required_needs_no_fill(client):
+    bcp_config.seed()
+    db.session.commit()
+    user = sign_in(client, ALAN, roles=("bcm_user",))
+    bia = make_final_bia(user, functions=(("Kliring", "2 hours", ()), ("Laporan", "1 day", ())))
+    assert all(fn.staff_required is None for fn in bia.functions)
+    body = client.post(BASE, json={"bia_id": bia.id}).json
+    assert all(fn["min_staff"] is None for fn in body["functions"])
+    assert body["needs_fill"] is False
+    assert any("minimum staff" in item for item in body["missing"]["staff"])
 
 
 def test_fill_gives_an_old_bcp_the_bia_staff_and_the_default_contacts(plan):

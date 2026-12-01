@@ -41,7 +41,7 @@ The companion frontend lives in a separate repository (`bcm-frontend`). In every
 | ORM / migrations | SQLAlchemy 2, Flask-SQLAlchemy, Flask-Migrate (Alembic) |
 | Database | MySQL 8.4 (a container next to the backend, or the bank's database server) |
 | Email | `smtplib` (STARTTLS or SSL); several SMTP providers (Gmail, Resend, ...) in the database, one active; passwords and API keys encrypted with Fernet (`cryptography`) |
-| Tests / lint | pytest, ruff |
+| Tests / lint | pytest (xdist, coverage), ruff, mypy (baseline) |
 
 ## Architecture
 
@@ -125,19 +125,25 @@ backend/
 │   ├── admin/             # test_admin.py
 │   └── scca/              # scca_seed.py (V4.2 seed loader, the workbook's sample), test_scca_<area>.py
 ├── .github/workflows/     # ci.yml, deploy-dev.yml, deploy-prod.yml, deploy-server.yml, rollback.yml, codeql.yml
+├── .github/actions/python/ # CI: Python 3.12 + the locked dev dependencies
+├── .agents/               # Rules, workflows (/verify, /add-endpoint, ...) and skills for coding agents
 ├── compose.yaml           # Local dev stack: MySQL, Redis, backend (hot reload), ngrok profile
 ├── compose.ci.yaml        # Override: run the prod image instead of dev (CI)
 ├── compose.prod.yaml      # PROD on one PC: copy to compose.override.yaml (Environments)
 ├── deploy/                # compose.server.yaml, ngrok-policy.template.yml: DEV/PROD servers
-├── scripts/               # server/deploy.sh, ci/prod-gate.sh, ci/release-tag.sh, github/apply-settings.sh
+├── scripts/               # server/deploy.sh, github/apply-settings.sh; ci/: prod-gate, release-tag,
+│                          # run-tests (shards), typecheck (+ mypy-baseline.txt), check-lock,
+│                          # deploy-rehearsal, install-tool (pinned tool checksums), test_summary
 ├── docs/ci-cd.md          # CI/CD setup and day-to-day use
-├── Dockerfile             # Targets: dev, prod
+├── Dockerfile             # Targets: dev, prod (non-root, code read-only, locked dependencies)
+├── .dockerignore          # Allow-list: only what the image runs
+├── .trivyignore           # Accepted image vulnerabilities (reason + review date)
 ├── docker-entrypoint.sh   # Optional migrations, then exec the command
 ├── gunicorn.conf.py
 ├── wsgi.py                # WSGI entry point (wsgi:app)
-├── requirements.txt       # Runtime dependencies
-├── requirements-dev.txt   # + pytest, ruff
-└── pyproject.toml         # ruff and pytest configuration
+├── requirements.in        # Runtime dependencies (ranges) → requirements.txt (pinned, hashed)
+├── requirements-dev.in    # + pytest, ruff, mypy, pip-audit, uv → requirements-dev.txt
+└── pyproject.toml         # ruff, pytest, mypy and coverage configuration
 ```
 
 ### Naming conventions
@@ -239,7 +245,7 @@ You still need MySQL and Redis; the simplest option is to start only those from 
 docker compose up -d mysql redis
 
 python -m venv .venv
-.\.venv\Scripts\pip install -r requirements-dev.txt
+.\.venv\Scripts\pip install --require-hashes --no-deps -r requirements-dev.txt
 
 $env:SECRET_KEY = "local-dev-secret"
 $env:PUBLIC_BASE_URL = "http://localhost:3000"
@@ -356,6 +362,8 @@ All configuration comes from environment variables, read once in `app/config.py`
 | `WEB_CONCURRENCY` | No | `3` | Number of gunicorn workers. Default `3`. |
 | `API_DOCS_ENABLED` | No | `true` | Serve Swagger UI at `/api/docs/`. Default `true`, except `false` when `APP_ENV=prod`. |
 | `SEAL_SECRETS` | No | `required` | `required` or `optional`: whether passwords must arrive sealed (see [Authentication](#authentication)). Default `required` in `dev`/`test`/`prod`, `optional` in `local`. |
+| `SESSION_MAX_HOURS` | No | `12` | A session ends this many hours after sign-in, however active it is (idle limit: 1 hour). |
+| `TRUSTED_PROXY_HOPS` | No | `1` | Proxies in front of gunicorn that append to `X-Forwarded-For`. `1` = nginx alone; **`2` = Vercel → ngrok**. Sets the client IP used by rate limits and the audit log; too low makes every user share the proxy's IP, too high lets clients forge theirs. |
 | `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Applies to the app and gunicorn. Default `INFO`. |
 | `APP_VERSION` | No | | Set at image build time to the git commit; returned by `/api/health`. |
 | `BMKG_BASE_URL` | No | `https://data.bmkg.go.id/DataMKG/TEWS` | Where `flask ra poll-bmkg` reads BMKG's earthquake feeds (https only). The server must be allowed to reach it. |
@@ -471,6 +479,16 @@ sequenceDiagram
 | `smtp_password` | `POST`/`PUT /api/admin/settings/mail/providers` | `password` (app password or API key) |
 
 `SEAL_SECRETS=required` (default when `APP_ENV` is `dev`, `test` or `prod`) refuses a password sent in plain JSON with `400 sealed_invalid`. `optional` (the `local` default) also accepts plain ones, so the API tests and `curl` keep working on a developer machine. Web Crypto only runs on HTTPS pages or `localhost`, which the deployed site is anyway.
+
+**Sessions.** Each session holds a stamp of the user's ID and password hash: a new password (own change, reset link or admin) or a new ID signs out the user's other sessions, and voids their unused reset and invitation links. The session that changed its own password gets a new ID and CSRF token. Sessions end after 1 hour idle and `SESSION_MAX_HOURS` after sign-in.
+
+**Account enumeration.** An unknown ID (and an LDAP account, until the LDAP API exists) costs the same Argon2 check as a wrong password. Unknown IDs count failures and lock for 15 minutes after 5, exactly like a real account. `/api/auth/forgot` sends its email after answering, and allows 3 per ID per hour. The audit log keeps only the shape of an unknown ID (`a***@example.co.id`, else `[not an account]`), never the text typed. Rate-limit counts and their expiry are set in one Redis round trip.
+
+**Reset links** are `/reset-password#token=…`: the fragment never reaches a server, so the token stays out of Vercel's and nginx's request logs (the page still reads `?token=` from older links). Sent reset emails are stored with `token=[redacted]`.
+
+**API docs and CSP reports.** On a deployed server (`APP_ENV` dev or test, where `API_DOCS_ENABLED` defaults to on) `/api/docs` needs a signed-in session. `POST /api/csp-report` receives the frontend's report-only CSP violations and logs them as `bcm.csp` (16 KB, 30 per minute per IP).
+
+**Managing users.** Without `admin.roles.manage`, `admin.users.manage` only gives or removes roles whose permissions the actor holds, and can't change the ID, password or status of a user holding permissions the actor lacks (the HR import skips such email changes).
 
 **Temporary passwords.** A password set by an administrator (or printed by the bootstrap) sets `must_change_password`. Until the user chooses their own, every endpoint except `/api/me`, `/api/me/menu`, `/api/auth/password` and `/api/auth/logout` answers `403 password_change_required`.
 
@@ -1475,10 +1493,17 @@ Rules that follow from this:
 ## Testing and linting
 
 ```powershell
-.\.venv\Scripts\pytest            # tests
-.\.venv\Scripts\ruff check .      # lint
-.\.venv\Scripts\ruff format .     # format (CI runs: ruff format --check .)
+.\.venv\Scripts\pytest -n auto                     # tests, on every CPU
+.\.venv\Scripts\ruff check .                       # lint
+.\.venv\Scripts\ruff format .                      # format (CI runs: ruff format --check .)
+.\.venv\Scripts\python scripts\ci\typecheck.py     # mypy: no error beyond the baseline
 ```
+
+CI runs the same tools at the versions in `requirements-dev.txt` (what the commands above use
+after the install with `--require-hashes`); docs/ci-cd.md > *Backend quality gates* says what
+each check runs. To add or update a dependency, change `requirements.in` (or
+`requirements-dev.in`) and recompile both lock files with the commands at the top of
+`requirements.in`.
 
 The test suite needs no external services:
 
@@ -1508,7 +1533,8 @@ def test_viewers_cannot_create(app, client):
 
 Both use `docker-entrypoint.sh`, which runs migrations when `RUN_MIGRATIONS=true` and then `exec`s the command.
 
-Build and run the production image locally against MySQL and Redis (this is what CI does):
+Build and run the production image locally against MySQL and Redis (CI goes further: it runs
+`deploy/compose.server.yaml` through `scripts/server/deploy.sh`, `scripts/ci/deploy-rehearsal.sh`):
 
 ```powershell
 docker compose -f compose.yaml -f compose.ci.yaml up -d --build --wait
@@ -1528,14 +1554,14 @@ Pull requests, DEV and PROD deploys and rollbacks run in GitHub Actions; the bac
 
 | Workflow | When | What it does |
 | --- | --- | --- |
-| `ci.yml` | Pull requests into DEV-BCMTOOLS / PROD-BCMTOOLS; called by the deploys | `lint`, `test`, `migrations` (empty MySQL 8.4, one head, `flask db check`), `image` (prod image healthy with MySQL and Redis), `security` (pip-audit), `secrets` (gitleaks) |
+| `ci.yml` | Pull requests into DEV-BCMTOOLS / PROD-BCMTOOLS; called by the deploys; Mondays | `lint` (ruff, lock, actionlint, shellcheck, hadolint), `typecheck` (mypy baseline), `test` (4 shards, coverage), `migrations` (empty MySQL 8.4, one head, `flask db check`), `image` (Trivy, rehearsed server deploy, redeploy and rollback), `security` (pip-audit), `secrets` (gitleaks) |
 | `deploy-dev.yml` | Merge into DEV-BCMTOOLS, manual | CI, image `ghcr.io/<owner>/bcm-backend:<sha>` built once (SBOM, provenance), deployed to the DEV server, status `deploy-dev` |
 | `deploy-prod.yml` | Merge into PROD-BCMTOOLS, manual | `scripts/ci/prod-gate.sh` (approver, release window, same files green on DEV), CI, the DEV image on the PROD server, tag `vYYYY.MM.DD` + release |
 | `deploy-server.yml` | Called by the three above | `scripts/server/deploy.sh` on the server's runner (`bcm-dev` / `bcm-prod`) |
 | `rollback.yml` | Manual | The previous (or given) image on DEV or PROD, no migration |
 | `codeql.yml` | Pull requests, weekly | Code scanning |
 
-`scripts/server/deploy.sh` backs up the database, migrates once, restarts `deploy/compose.server.yaml` on the new tag, waits for `/api/health` to report it and `/api/health/ready`, and starts the previous tag again when that fails. `scripts/github/apply-settings.sh` sets the branch rules, variables and secrets of both repos.
+`scripts/server/deploy.sh` backs up the database, migrates once, restarts `deploy/compose.server.yaml` on the new tag, waits for `/api/health` to report it and `/api/health/ready`, watches it for 15 minutes (`MONITOR_SECONDS`), and starts the previous tag again when any of that fails. `scripts/github/apply-settings.sh` sets the branch rules, variables and secrets of both repos.
 
 ## Compatibility with the frontend
 

@@ -247,7 +247,7 @@ def _ensure_action_jti(step: BiancaSignoff, *, rotate: bool = False) -> str:
 def email_action_buttons(
     bia: BiancaAssessment, step: BiancaSignoff, *, rotate: bool = False
 ) -> list[tuple[str, str, str]]:
-    """Build single-use signed confirmation URLs (Approve & Return) for the current signer."""
+    """Build single-use confirmation URLs (Approve & Return) plus Excel download for the signer."""
     if not step.user_id:
         return []
     jti = _ensure_action_jti(step, rotate=rotate)
@@ -255,9 +255,15 @@ def email_action_buttons(
     base_payload = {"jti": jti, "bia_id": bia.id, "role": step.role, "user_id": step.user_id}
     approve_token = serializer.dumps({**base_payload, "intent": "approve"})
     reject_token = serializer.dumps({**base_payload, "intent": "reject"})
+    export_token = serializer.dumps({**base_payload, "intent": "export"})
     return [
         (_url(f"/bianca/email-action?token={approve_token}"), "Approve BIA", "approve"),
         (_url(f"/bianca/email-action?token={reject_token}"), "Return for changes", "reject"),
+        (
+            _url(f"/api/bianca/approvals/email-action/export?token={export_token}"),
+            "Download Excel",
+            "neutral",
+        ),
     ]
 
 
@@ -278,9 +284,7 @@ def _send(
         return False
     cat = calc.highest_category([fn.category for fn in bia.functions], cfg) or "Not rated"
     mtd = calc.shortest_mtd([fn.expected_mtd for fn in bia.functions], cfg) or "—"
-    submitted_by = (
-        bia.created_by.display_name or bia.created_by.username if bia.created_by else "—"
-    )
+    submitted_by = bia.created_by.display_name or bia.created_by.username if bia.created_by else "—"
     body = "".join(f"<p>{line}</p>" for line in lines) + (
         f"<p><b>Group:</b> {escape(bia.org_group or '—')}<br>"
         f"<b>Directorate:</b> {escape(bia.directorate or '—')}<br>"
@@ -336,7 +340,7 @@ def _notify_owner(bia, subject, lines, cfg, link: str | None = None) -> bool:
     owner = bia.created_by
     if owner and owner.email:
         recipients.append(owner.email)
-    if (assigned := organization.assigned_owner_email(bia)):
+    if assigned := organization.assigned_owner_email(bia):
         recipients.append(assigned)
     return _send(
         recipients,
@@ -844,7 +848,10 @@ def approve_on_behalf(
 
 
 def _resolve_email_action(
-    token: str, *, lock: bool = False
+    token: str,
+    *,
+    lock: bool = False,
+    allowed_intents: tuple[str, ...] = ("approve", "reject"),
 ) -> tuple[BiancaAssessment, BiancaSignoff, User, str]:
     """Verify signed token, TTL, single-use JTI, active BIA state and current signer."""
     if not token:
@@ -874,7 +881,7 @@ def _resolve_email_action(
         or not isinstance(bia_id, int)
         or not isinstance(role, str)
         or not isinstance(user_id, int)
-        or intent not in ("approve", "reject")
+        or intent not in allowed_intents
     ):
         raise EmailActionError(400, "invalid", "This approval link is invalid.")
 
@@ -923,6 +930,14 @@ def _resolve_email_action(
     return bia, step, signer, intent
 
 
+def export_from_email_action(token: str) -> tuple[BiancaAssessment, User]:
+    """Verify an email-action/export token without consuming it so the signer can read Excel."""
+    bia, _step, signer, _intent = _resolve_email_action(
+        token, lock=False, allowed_intents=("approve", "reject", "export")
+    )
+    return bia, signer
+
+
 def inspect_email_action(token: str) -> dict:
     """Validate an email action token and return the read-only BIA summary for confirmation."""
     bia, step, signer, intent = _resolve_email_action(token, lock=False)
@@ -968,9 +983,7 @@ def inspect_email_action(token: str) -> dict:
     }
 
 
-def execute_email_action(
-    token: str, *, action: str | None = None, note: str | None = None
-) -> dict:
+def execute_email_action(token: str, *, action: str | None = None, note: str | None = None) -> dict:
     """Execute Approve or Return for changes from a verified email token (single-use)."""
     bia, step, signer, intent = _resolve_email_action(token, lock=True)
     chosen = action or intent

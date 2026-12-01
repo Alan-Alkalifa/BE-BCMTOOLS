@@ -66,6 +66,8 @@ class Signoff:
     has_evidence: bool = False
     # Its box on the Excel report (1-4), or None when it is not on the form.
     box: int | None = None
+    # The signer's email (RA HO / RA Branch Details, C21-C24).
+    email: str | None = None
     # An optional step without a signer is skipped: "Not required" on the reports.
     skipped: bool = False
 
@@ -175,8 +177,22 @@ class ReportData:
     diagrams: dict[str, team_diagrams.Picture] = field(default_factory=dict)
     # The empty workbook offered as the import template: no building, ratings or approvals.
     template: bool = False
-    # The building ID BCM Tools gave it (the "Data BCM Tools" sheet; empty on the template).
+    # The building ID BCM Tools gave it (RA HO / RA Branch Details; empty on the template).
     location_code: str | None = None
+    # The building's profile and the team's emails, for RA HO / RA Branch Details (the cells the
+    # workbook has no room for). A branch's Sub Directorate is its region and its Group its area.
+    province: str | None = None
+    city: str | None = None
+    district: str | None = None
+    zip_code: str | None = None
+    directorate: str | None = None
+    sub_directorate: str | None = None
+    org_group: str | None = None
+    org_level: str | None = None
+    latitude: object = None
+    longitude: object = None
+    lic_email: str | None = None
+    licom_email: str | None = None
 
     @property
     def single_risk(self) -> bool:
@@ -259,26 +275,27 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         categories.append((category.name, rows))
 
     current = assessment.current_signoff_role if assessment.status == "in_signoff" else None
-    rows_by_role = {row.role: row for row in assessment.signoffs}
+    rows_by_role = {signed.role: signed for signed in assessment.signoffs}
     signoffs = []
     for step in steps_when(version, _building_pending(assessment)):
         role, heading, title = step.code, step.label, step.title
-        row = rows_by_role.get(role)
+        signed = rows_by_role.get(role)
         signoffs.append(
             Signoff(
                 role=role,
                 heading=heading,
                 role_title=title,
                 box=step.report_box,
-                skipped=not step.mandatory and (row is None or row.signer_id is None),
-                name=row.name if row else None,
-                designation=(row.designation if row else None) or None,
-                signed_on=row.signed_on if row else None,
-                approved_at=row.approved_at if row else None,
-                approved_by=row.approved_by.name if row and row.approved_by else None,
-                comment=row.comment if row else None,
+                skipped=not step.mandatory and (signed is None or signed.signer_id is None),
+                name=signed.name if signed else None,
+                designation=(signed.designation if signed else None) or None,
+                signed_on=signed.signed_on if signed else None,
+                approved_at=signed.approved_at if signed else None,
+                approved_by=signed.approved_by.name if signed and signed.approved_by else None,
+                comment=signed.comment if signed else None,
                 is_current=role == current,
-                has_evidence=bool(row and row.evidence_id),
+                has_evidence=bool(signed and signed.evidence_id),
+                email=signed.signer.email if signed and signed.signer else None,
             )
         )
 
@@ -306,6 +323,20 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         formula_name=version.name,
         location_name=location.name,
         location_code=getattr(location, "code", None),
+        province=getattr(location, "province", None),
+        city=getattr(location, "city", None),
+        district=getattr(location, "district", None),
+        zip_code=getattr(location, "zip_code", None),
+        directorate=getattr(location, "directorate", None),
+        sub_directorate=getattr(
+            location, "region" if kind == "branch" else "sub_directorate", None
+        ),
+        org_group=getattr(location, "area" if kind == "branch" else "org_group", None),
+        org_level=getattr(location, "org_level", None),
+        latitude=getattr(location, "latitude", None),
+        longitude=getattr(location, "longitude", None),
+        lic_email=_email(getattr(assessment, "lic_user", None)),
+        licom_email=_email(getattr(assessment, "licom_user", None)),
         location_address=location.address,
         region=location.region,
         lic_name=assessment.lic_name,
@@ -367,6 +398,10 @@ def blank_report_data(version: RaFormulaVersion, now: datetime | None = None) ->
     data.signoffs = [replace(signoff, skipped=False) for signoff in data.signoffs]
     data.template = True
     return data
+
+
+def _email(user) -> str | None:
+    return getattr(user, "email", None) if user else None
 
 
 def _snapshot_time(snapshot: dict | None) -> datetime | None:

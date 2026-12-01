@@ -247,9 +247,7 @@ def _revision_state(bia: BiancaAssessment) -> str | None:
     if not bia.in_revision:
         return None
     rejected_times = [
-        ev.created_at
-        for ev in bia.events
-        if ev.action == "rejected" and ev.created_at is not None
+        ev.created_at for ev in bia.events if ev.action == "rejected" and ev.created_at is not None
     ]
     if not rejected_times:
         return "need_revision"
@@ -693,13 +691,10 @@ def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
             not open_row or open_row.get("status_detail") != "waiting_approval"
         ):
             return False
-        if st == "escalated" and (
-            not open_row or open_row.get("status_detail") != "escalated"
-        ):
+        if st == "escalated" and (not open_row or open_row.get("status_detail") != "escalated"):
             return False
         if st == "draft_group" and not (
-            (open_row and open_row.get("status_group") == "draft")
-            or (not open_row and not app_row)
+            (open_row and open_row.get("status_group") == "draft") or (not open_row and not app_row)
         ):
             return False
         if st == "draft" and (
@@ -723,9 +718,7 @@ def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
             return False
         if st == "overdue" and not (app_row and row.get("bucket") == "overdue"):
             return False
-        if st in ("due_soon", "due_30") and not (
-            app_row and row.get("bucket") == "due_30"
-        ):
+        if st in ("due_soon", "due_30") and not (app_row and row.get("bucket") == "due_30"):
             return False
         if st == "due_60" and not (app_row and row.get("bucket") == "due_60"):
             return False
@@ -1279,9 +1272,7 @@ def overview(filters: Filters) -> dict:
             "due_60": existing_counts["due_60"],
             "due_90": existing_counts["due_90"],
             "due_in_90_days": (
-                existing_counts["due_30"]
-                + existing_counts["due_60"]
-                + existing_counts["due_90"]
+                existing_counts["due_30"] + existing_counts["due_60"] + existing_counts["due_90"]
             ),
             "business_critical": by_category_map["Business Critical"],
             "stuck_approvals": stuck,
@@ -1366,6 +1357,7 @@ def _sort_register(items: list[dict], sort_key: str | None, direction: str) -> l
             reverse=reverse,
         )
     if sort_key == "shortest_mtd":
+
         def _mtd_key(r: dict) -> tuple:
             mtd = (r.get("approved") or r.get("open") or {}).get("shortest_mtd")
             hrs = calc.mtd_hours(mtd) if mtd else None
@@ -1373,6 +1365,7 @@ def _sort_register(items: list[dict], sort_key: str | None, direction: str) -> l
 
         return sorted(items, key=_mtd_key, reverse=reverse)
     if sort_key in ("functions", "assessment_count"):
+
         def _count_key(r: dict) -> tuple:
             val = (
                 r.get("assessment_count") or 0
@@ -1838,9 +1831,7 @@ def _group_urgency_key(row: dict, bottlenecks_by_gid: dict[int, list[dict]]) -> 
     )
 
 
-def _build_needs_action(
-    rows: list[dict], bottlenecks_by_gid: dict[int, list[dict]]
-) -> list[dict]:
+def _build_needs_action(rows: list[dict], bottlenecks_by_gid: dict[int, list[dict]]) -> list[dict]:
     """Build prioritized actionable items across a Directorate for the Needs Action panel."""
     items: list[dict] = []
     priority_order = {"overdue": 0, "returned": 1, "stuck": 2, "due_soon": 3, "not_started": 4}
@@ -2044,9 +2035,7 @@ def directorates(
         "not_started": overall["alert_counts"]["not_started"],
         "as_of": local_today().isoformat(),
     }
-    out["escalation_days"] = int(
-        bianca_settings.get().get("escalate_after_days", ESCALATION_DAYS)
-    )
+    out["escalation_days"] = int(bianca_settings.get().get("escalate_after_days", ESCALATION_DAYS))
     return out
 
 
@@ -2091,9 +2080,7 @@ def directorate_detail(
     sort_key = sort if sort in ("urgent", "name", "groups") else "urgent"
     switcher_raw.sort(key=lambda item: _directorate_sort_key(item, sort_key))
     if attention_only:
-        switcher_raw = [
-            d for d in switcher_raw if d["needs_attention"] or d["name"] == target
-        ]
+        switcher_raw = [d for d in switcher_raw if d["needs_attention"] or d["name"] == target]
     switcher_list = [
         {
             "name": d["name"],
@@ -2170,9 +2157,7 @@ def directorate_detail(
         "needs_action": _build_needs_action(dir_rows, dir_bots),
         "sub_directorates": sub_items,
         "directorates": switcher_list,
-        "escalation_days": int(
-            bianca_settings.get().get("escalate_after_days", ESCALATION_DAYS)
-        ),
+        "escalation_days": int(bianca_settings.get().get("escalate_after_days", ESCALATION_DAYS)),
     }
 
 
@@ -2225,9 +2210,7 @@ def _sort_bottlenecks(items: list[dict], sort_key: str | None, direction: str) -
         with_val.sort(key=lambda x: (x[sort_key], x["id"]), reverse=reverse)
         return with_val + without_val
     if sort_key == "group":
-        return sorted(
-            items, key=lambda x: (x["group"]["name"].lower(), x["id"]), reverse=reverse
-        )
+        return sorted(items, key=lambda x: (x["group"]["name"].lower(), x["id"]), reverse=reverse)
     if sort_key in ("ref_no", "step_title"):
         return sorted(
             items, key=lambda x: ((x.get(sort_key) or "").lower(), x["id"]), reverse=reverse
@@ -2603,9 +2586,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                         "is_outsourcing": _list_label(
                             labels, "yes_no", dep.up_outsourced or "No", "No"
                         ),
-                        "is_material": _list_label(
-                            labels, "yes_no", dep.up_material or "No", "No"
-                        ),
+                        "is_material": _list_label(labels, "yes_no", dep.up_material or "No", "No"),
                         "justification": dep.up_justification,
                         "alignment_warnings": calc.dependency_needs_justification(
                             fn.planned_capacity, fn.expected_mtd, dep.up_capacity, dep.up_mtd, cfg
@@ -2815,9 +2796,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
     is_replaced = bool(
         bia.status == "final" and latest_final_id is not None and bia.id != latest_final_id
     )
-    detail_days_left = (
-        (r_date - local_today()).days if (r_date and not is_replaced) else None
-    )
+    detail_days_left = (r_date - local_today()).days if (r_date and not is_replaced) else None
     s_group, s_group_lbl, s_detail, s_detail_lbl = _std_status(
         bia,
         cfg,
@@ -2873,10 +2852,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
                 for row in (cfg.payload.get("expected_mtd") or [])
             ],
             "alternate_site_by_category": {
-                category: [
-                    _list_label(labels, "alt_site_strategies", s, s)
-                    for s in strategies
-                ]
+                category: [_list_label(labels, "alt_site_strategies", s, s) for s in strategies]
                 for category, strategies in (
                     getattr(cfg, "ALTERNATE_SITE_BY_CATEGORY", None) or {}
                 ).items()

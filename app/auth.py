@@ -1,16 +1,23 @@
 """Session-based sign-in guard, CSRF check and permission checks.
 
-The session (Redis) holds the user id, a CSRF token and the user's permission codes with the
-`permissions_version` they were read at. Each request reloads the user, so a deactivated user
-is signed out and a role change takes effect on the next request.
+The session (Redis) holds the user id, a CSRF token, the user's permission codes with the
+`permissions_version` they were read at, an auth stamp and the sign-in time. Each request reloads
+the user, so a deactivated user is signed out and a role change takes effect on the next request.
+
+The auth stamp is an HMAC of the user's ID (email) and password hash. A new password (change,
+reset link, admin) or a new ID changes it, which signs out every other session of that user. A
+session also ends `SESSION_MAX_HOURS` after sign-in, however active it is.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import secrets
+import time
 from functools import wraps
 
-from flask import g, jsonify, request, session
+from flask import current_app, g, jsonify, request, session
 
 from .models import User
 from .services.admin import rbac
@@ -22,11 +29,38 @@ CSRF_HEADER = "X-CSRF-Token"
 PASSWORD_CHANGE_ENDPOINTS = {"api.me", "api.my_menu", "api.auth_change_password", "api.auth_logout"}
 
 
-def start_session(user: User, regenerate) -> None:
-    regenerate(session)
+def session_stamp(user: User) -> str:
+    """Changes when the user's ID or password changes (module docstring)."""
+    message = f"{user.id}\x00{user.username}\x00{user.password_hash or ''}".encode()
+    key = current_app.config["SECRET_KEY"].encode()
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+def start_session(user: User, regenerate=None) -> None:
+    """A new session (new ID, new CSRF token) for `user`: at sign-in, and after the user changed
+    their own password or ID, so the session that made the change stays signed in."""
+    # Flask-Session's interface adds regenerate(); Flask's base SessionInterface type lacks it.
+    (regenerate or current_app.session_interface.regenerate)(session)  # type: ignore[attr-defined]
+    session.clear()
     session["user"] = {"id": user.id}
     session["csrf"] = secrets.token_urlsafe(32)
+    session["auth"] = session_stamp(user)
+    session["login_at"] = int(time.time())
     _refresh_permissions(user)
+
+
+def keep_signed_in(user: User) -> None:
+    """After an admin changed their own ID or password: this session stays valid (same ID and
+    CSRF token, so the open page keeps working); their other sessions end."""
+    current = g.get("user")
+    if current is not None and current.id == user.id:
+        session["auth"] = session_stamp(user)
+
+
+def _expired() -> bool:
+    login_at = session.get("login_at")
+    max_age = current_app.config.get("SESSION_MAX_HOURS", 12) * 3600
+    return not isinstance(login_at, int) or time.time() - login_at > max_age
 
 
 def _refresh_permissions(user: User) -> None:
@@ -52,7 +86,12 @@ def _load_user():
     if not data:
         return _unauthenticated()
     user = users.get(data.get("id"))
-    if user is None or not user.is_active:
+    if (
+        user is None
+        or not user.is_active
+        or not hmac.compare_digest(session.get("auth", ""), session_stamp(user))
+        or _expired()
+    ):
         session.clear()
         return _unauthenticated()
     if session.get("pv") != user.permissions_version:
@@ -68,6 +107,12 @@ def _load_user():
             error="password_change_required", message="Set a new password to continue."
         ), 403
     return None
+
+
+def check_signed_in():
+    """None when a user is signed in (and `g.user` is set), else the 401/403 response. For
+    blueprints that guard every route with before_request."""
+    return _load_user()
 
 
 def login_required(view):

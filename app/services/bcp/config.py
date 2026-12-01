@@ -71,17 +71,21 @@ def get(code: str, *, lock: bool = False) -> BcpConfigVersion:
 
 
 def _published() -> list[BcpConfigVersion]:
-    return db.session.scalars(
-        db.select(BcpConfigVersion)
-        .where(BcpConfigVersion.status.in_(("active", "retired")))
-        .order_by(BcpConfigVersion.id)
-    ).all()
+    return list(
+        db.session.scalars(
+            db.select(BcpConfigVersion)
+            .where(BcpConfigVersion.status.in_(("active", "retired")))
+            .order_by(BcpConfigVersion.id)
+        ).all()
+    )
 
 
 def locked_codes() -> dict:
     """The codes a published version used: the editor can't remove or rename them (BCPs store
     them). Anything added in the draft and not published yet stays free to change."""
-    levels, conditions, columns = set(), set(), {}
+    levels: set = set()
+    conditions: set = set()
+    columns: dict = {}
     for version in _published():
         levels |= {x["code"] for x in version.payload["lod"]["levels"]}
         for condition in version.payload["workaround"]["conditions"]:

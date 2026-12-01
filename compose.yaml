@@ -25,7 +25,7 @@ x-backend-env: &backend-env
 
 services:
   mysql:
-    image: mysql:8.4
+    image: mysql:8.4.13
     environment:
       MYSQL_DATABASE: bcm
       MYSQL_USER: bcm
@@ -42,7 +42,7 @@ services:
       retries: 30
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -88,6 +88,7 @@ services:
       <<: *backend-env
     volumes:
       - .:/app
+    init: true
     # BMKG earthquakes every 2 minutes; the reminders every 15th run (30 minutes).
     command: ["sh", "-c", "i=0; while true; do flask ra poll-bmkg || true; if [ $$((i % 15)) -eq 0 ]; then flask scca run-reminders || true; flask ra run-reminders || true; flask bianca run-reminders || true; fi; i=$$((i + 1)); sleep 120; done"]
     depends_on:

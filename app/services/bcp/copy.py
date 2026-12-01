@@ -67,7 +67,7 @@ def copy_header(plan: BcpPlan, bia: BiancaAssessment) -> None:
     plan.coordinator_id, plan.alternate_id = bia.bcm_coordinator_id, bia.bcm_alternate_id
 
 
-def refresh_rtos(apps: list[dict]) -> list[dict]:
+def refresh_rtos(apps: list[dict] | None) -> list[dict]:
     """The copied applications with the RTO the application master has now, where it has one."""
     fresh = []
     for app in apps or []:
@@ -131,7 +131,7 @@ def match_functions(current: list[BcpFunction], incoming: list[BiancaFunction]):
 def prune_rows(plan: BcpPlan, critical: set[int]) -> list[dict]:
     """The procedure rows naming functions outside `critical`, and what they keep (nothing is
     changed here). A row left with no function covers every business critical function."""
-    names = {fn.id: fn.name for fn in plan.functions}
+    names: dict = {fn.id: fn.name for fn in plan.functions}
     affected = []
     for row in plan.workarounds:
         if row.functions in (None, "all"):

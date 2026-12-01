@@ -91,8 +91,12 @@ class SccaQuestion(db.Model):
     label: Mapped[str] = mapped_column(String(255))
     question: Mapped[str] = mapped_column(Text)
 
+    # Selectin so a version's questions load all their options in one query (the config
+    # payload reads every question's options).
     options: Mapped[list["SccaQuestionOption"]] = relationship(
-        order_by="SccaQuestionOption.rating.desc()", cascade="all, delete-orphan"
+        order_by="SccaQuestionOption.rating.desc()",
+        cascade="all, delete-orphan",
+        lazy="selectin",
     )
 
 

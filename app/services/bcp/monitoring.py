@@ -348,7 +348,7 @@ def _plan_row(plan: BcpPlan, names: _Names, categories: dict, now: datetime, new
         "latest_bia_ref_no": newer.ref_no if bia_renewed else None,
         "no_longer_required": plan.status not in ("invalid", "cancelled", "superseded")
         and plans.no_longer_required(plan) is not None,
-        "date": _local_date(last_change).isoformat() if last_change else None,
+        "date": day.isoformat() if (day := _local_date(last_change)) else None,
         "updated_at": _iso(plan.updated_at),
     }
 

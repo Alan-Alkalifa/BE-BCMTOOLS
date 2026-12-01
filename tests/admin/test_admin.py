@@ -49,7 +49,7 @@ def test_create_user_with_invitation_email(admin, outbox):
     assert [r["code"] for r in user["roles"]] == ["bcm_user"]
     assert response.json["invitation_sent"] is True
     html = outbox[0].get_body(("html",)).get_content()
-    assert "Set my password" in html and "reset-password?token=" in html
+    assert "Set my password" in html and "reset-password#token=" in html
 
     duplicate = admin.post(
         "/api/admin/users", json={"email": "rina@example.co.id", "display_name": "R"}

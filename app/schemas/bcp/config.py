@@ -6,6 +6,7 @@ need other data (BIA categories, codes a published version used) are the version
 """
 
 import re
+from collections.abc import Callable
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import Field, StringConstraints, TypeAdapter, model_validator
@@ -105,7 +106,7 @@ class GlossaryItem(Schema):
 class CrisisRole(Schema):
     code: Code
     label: Name = Field(min_length=1)
-    min_level: text(32) | None = None
+    min_level: text(32) | None = None  # type: ignore[valid-type]  # pydantic constrained type
     required: bool = False
     min_count: int = Field(default=1, ge=0, le=20)
 
@@ -353,7 +354,7 @@ def _check_steps(steps: list[ApprovalStep]) -> list[ApprovalStep]:
 class DocumentPart(Schema):
     review_period_months: int = Field(ge=1, le=36)
     test_period_months: int = Field(ge=1, le=36)
-    template_label: text(32) = Field(min_length=1)
+    template_label: text(32) = Field(min_length=1)  # type: ignore[valid-type]  # pydantic constrained type
 
 
 ApprovalPart = Annotated[list[ApprovalStep], Field(min_length=2, max_length=20)]
@@ -399,7 +400,7 @@ PARTS: dict[str, Any] = {
     "approval_steps": ApprovalPart,
     "document": DocumentPart,
 }
-_CHECKS = {
+_CHECKS: dict[str, Callable[[Any], object]] = {
     "standard_text": _check_text,
     "glossary": lambda rows: _unique(rows, "Glossary term"),
     "approval_steps": _check_steps,

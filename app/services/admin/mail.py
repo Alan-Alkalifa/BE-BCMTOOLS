@@ -7,6 +7,7 @@ caller."""
 from __future__ import annotations
 
 import logging
+import re
 import smtplib
 import ssl
 from datetime import UTC, datetime
@@ -223,6 +224,9 @@ def transport(settings: SmtpProvider, message: EmailMessage) -> None:
         server.send_message(message)
 
 
+_SECRET_LINK = re.compile(r"([?&#]token=)[^&#\"'<\s]+")
+
+
 def deliver(row: EmailOutbox, provider: SmtpProvider | None = None) -> bool:
     """Send one outbox row through `provider`, by default the active one."""
     real, dummy = split_recipients(row.to or [])
@@ -254,6 +258,9 @@ def deliver(row: EmailOutbox, provider: SmtpProvider | None = None) -> bool:
         db.session.commit()
         return False
     row.status, row.sent_at, row.last_error = "sent", _now(), None
+    # Set-password links are single-use secrets: once the email is out, the stored copy loses
+    # the token, so the outbox (and database backups) can't be used to take over an account.
+    row.html_body = _SECRET_LINK.sub(r"\1[redacted]", row.html_body)
     db.session.commit()
     return True
 

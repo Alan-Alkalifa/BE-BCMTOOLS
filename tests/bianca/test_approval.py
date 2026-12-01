@@ -1,5 +1,7 @@
 """BIANCA Approval: inbox, approve step by step to final, return for changes, history."""
 
+from io import BytesIO
+
 from app.extensions import db
 from app.models import BiancaAssessment
 from app.models.bianca import constants as c
@@ -470,31 +472,60 @@ def test_email_action_approve_reject_and_token_invalidation(app, client_a, outbo
     import re
     from urllib.parse import unquote
 
-    from app.models import EmailOutbox
     from app.services.bianca import approval as bianca_approval
 
     def latest_email_tokens(recipient: str | None = None):
-        rows = db.session.scalars(db.select(EmailOutbox).order_by(EmailOutbox.id.desc())).all()
-        row = next(
-            (r for r in rows if recipient is None or recipient in (r.to or [])),
+        msg = next(
+            (m for m in reversed(outbox) if recipient is None or recipient in (m["To"] or "")),
             None,
         )
-        assert row is not None
+        assert msg is not None
+        html = msg.get_body(("html",)).get_content()
         tokens = [
-            unquote(m)
-            for m in re.findall(r"/bianca/email-action\?token=([A-Za-z0-9._=-]+)", row.html_body)
+            unquote(m) for m in re.findall(r"/bianca/email-action\?token=([A-Za-z0-9._=-]+)", html)
         ]
-        assert len(tokens) == 2, row.html_body
-        return row, tokens[0], tokens[1]
+        export_tokens = [
+            unquote(m)
+            for m in re.findall(
+                r"/api/bianca/approvals/email-action/export\?token=([A-Za-z0-9._=-]+)",
+                html,
+            )
+        ]
+        assert len(tokens) == 2, html
+        assert len(export_tokens) == 1, html
+        return msg["To"], html, tokens[0], tokens[1], export_tokens[0]
 
     bia = submitted(client_a)
-    email_row, approve_tok, reject_tok = latest_email_tokens()
-    assert email_row.to == [GH["email"]]
-    assert "Approve BIA" in email_row.html_body
-    assert "Return for changes" in email_row.html_body
+    email_to, email_html, approve_tok, reject_tok, export_tok = latest_email_tokens()
+    assert GH["email"] in email_to
+    assert "Approve BIA" in email_html
+    assert "Return for changes" in email_html
+    assert "Download Excel" in email_html
 
     # Anonymous browser client (never signed in)
     anon = app.test_client()
+
+    # Export token downloads the BIA Excel workbook without login or consuming the action token,
+    # and cannot be used to inspect or execute approve/reject.
+    from openpyxl import load_workbook
+
+    xlsx = anon.get(f"/api/bianca/approvals/email-action/export?token={export_tok}")
+    assert xlsx.status_code == 200
+    assert "spreadsheetml" in xlsx.content_type
+    wb = load_workbook(BytesIO(xlsx.data))
+    assert wb.sheetnames
+    assert anon.get(f"/api/bianca/approvals/email-action?token={export_tok}").status_code == 400
+    assert (
+        anon.post(
+            "/api/bianca/approvals/email-action",
+            json={"token": export_tok, "action": "approve"},
+        ).status_code
+        == 400
+    )
+
+    # Approve/reject token can also download Excel from the confirmation page.
+    xlsx_from_preview = anon.get(f"/api/bianca/approvals/email-action/export?token={approve_tok}")
+    assert xlsx_from_preview.status_code == 200
 
     # GET inspects without mutating state (safe against mail link scanners)
     preview = anon.get(f"/api/bianca/approvals/email-action?token={approve_tok}")
@@ -518,8 +549,11 @@ def test_email_action_approve_reject_and_token_invalidation(app, client_a, outbo
     assert confirmed.json["pending_role"] == "head_of"
     assert confirmed.json["next_signer_name"] == HO["name"]
 
-    # Replay (same approve or reject link from the same email) is rejected
+    # Replay (same approve, reject, or export link from the same email) is rejected
     assert anon.get(f"/api/bianca/approvals/email-action?token={approve_tok}").status_code == 409
+    assert (
+        anon.get(f"/api/bianca/approvals/email-action/export?token={export_tok}").status_code == 409
+    )
     replay = anon.post(
         "/api/bianca/approvals/email-action",
         json={"token": reject_tok, "action": "reject", "note": "Late"},
@@ -527,8 +561,8 @@ def test_email_action_approve_reject_and_token_invalidation(app, client_a, outbo
     assert replay.status_code == 409
 
     # Verify next signer (Head Of) received a fresh email with tokens
-    ho_email, ho_approve_tok, ho_reject_tok = latest_email_tokens()
-    assert ho_email.to == [HO["email"]]
+    ho_to, _, ho_approve_tok, ho_reject_tok, _ = latest_email_tokens()
+    assert HO["email"] in ho_to
 
     # Manual reminder (nudge) sends new email WITHOUT breaking HO's earlier token
     sign_in(client_a, RINA, roles=("bcm_admin",))
@@ -545,8 +579,8 @@ def test_email_action_approve_reject_and_token_invalidation(app, client_a, outbo
     assert reassigned.status_code == 200
     assert anon.get(f"/api/bianca/approvals/email-action?token={ho_approve_tok}").status_code == 409
 
-    deputy_email, dep_approve_tok, dep_reject_tok = latest_email_tokens(deputy.email)
-    assert deputy_email.to == [deputy.email]
+    dep_to, _, dep_approve_tok, dep_reject_tok, _ = latest_email_tokens(deputy.email)
+    assert deputy.email in dep_to
 
     # Return for changes requires reason; with reason returns BIA to coordinator and logs event
     missing_reason = anon.post(
@@ -571,7 +605,7 @@ def test_email_action_approve_reject_and_token_invalidation(app, client_a, outbo
     # Expired token (> 7 days) returns 410
     sign_in(client_a, ALAN)
     assert client_a.post(f"/api/bianca/assessments/{bia['id']}/submit").status_code == 200
-    _, fresh_tok, _ = latest_email_tokens()
+    _, _, fresh_tok, _, _ = latest_email_tokens()
     monkeypatch.setattr(bianca_approval, "EMAIL_ACTION_TTL_SECONDS", -1)
     expired = anon.get(f"/api/bianca/approvals/email-action?token={fresh_tok}")
     assert expired.status_code == 410

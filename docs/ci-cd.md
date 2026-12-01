@@ -14,8 +14,46 @@ up and use it.
 
 Checks on every pull request (required by name in the branch rules):
 
-- Backend: `lint` (ruff), `test` (pytest), `migrations` (empty MySQL 8.4 → `flask db upgrade`, one head, `flask db check`), `image` (prod image + MySQL + Redis healthy), `security` (pip-audit), `secrets` (gitleaks).
+- Backend (side by side, each with a time limit; details in *Backend quality gates* below):
+  `lint` (ruff, lock files, actionlint, shellcheck, hadolint), `typecheck` (mypy, no new errors),
+  `test` (pytest in four shards, coverage and results in the run's summary), `migrations` (empty
+  MySQL 8.4 → `flask db upgrade`, one head, `flask db check`), `image` (prod image, Trivy scan,
+  rehearsal of a server deploy, redeploy and rollback), `security` (pip-audit on the lock),
+  `secrets` (gitleaks). CI also runs every Monday on DEV-BCMTOOLS.
 - Frontend: `lint`, `typecheck`, `build`, `e2e` (Playwright UI on the nginx image), `security` (npm audit, a warning until `NPM_AUDIT_BLOCKING=true`), `secrets` (gitleaks).
+
+## Backend quality gates
+
+What each required check does, and what to do when it is red. No gate is skipped: fix the
+cause, don't turn the rule off.
+
+| Check | What it runs | When it is red |
+| --- | --- | --- |
+| `lint` | `ruff check`, `ruff format --check`; `scripts/ci/check-lock.sh` (the lock files match `requirements*.in`); actionlint on the workflows; shellcheck on the scripts; hadolint on the Dockerfile | `ruff check --fix . && ruff format .`; for the lock, the two `uv pip compile` commands in `requirements.in`; otherwise the message names the file and line |
+| `typecheck` | `scripts/ci/typecheck.py`: mypy on `app/`, failing only on errors that are not in `scripts/ci/mypy-baseline.txt` (704 when it started) | fix the new error, or `# type: ignore[<code>]  # <why>` where mypy is wrong. After fixing old ones, `python scripts/ci/typecheck.py --update` and commit the smaller baseline |
+| `test` | `scripts/ci/run-tests.sh` in four shards at once (`core`, `bianca`, `ra`, `scca`), each with pytest-xdist on every CPU; then the combined coverage, a results table and the failures in the run's summary, `coverage.xml` and JUnit files as artifacts | the summary lists each failure. A new test folder must be added to a shard in `run-tests.sh` (the check says so) |
+| `migrations` | an empty MySQL 8.4 → one head → `flask db upgrade` → `flask db check` | see `docs/migrations.md` |
+| `image` | builds the `prod` image; Trivy (HIGH/CRITICAL with a fix); then `scripts/ci/deploy-rehearsal.sh` runs `deploy/compose.server.yaml` through `scripts/server/deploy.sh` as a server does: first deploy, a second deploy with backup and migrations, the watch window, a rollback, and checks that the app runs as uid 10001 without capabilities and cannot change its code | Trivy: update the base image or the lock; accept a finding only in `.trivyignore` with a reason and a review date. Rehearsal: the step's logs and *Container logs* |
+| `security` | `pip-audit` on the hashed `requirements.txt` | update the package in `requirements.in`, recompile the lock |
+| `secrets` | gitleaks on the change | remove the secret and rotate it: it is in Git history now |
+
+### Dependencies are locked
+
+`requirements.in` and `requirements-dev.in` hold the ranges; `requirements.txt` and
+`requirements-dev.txt` are compiled from them by uv with every version and hash pinned, for
+Linux and Windows alike. The image and CI install the lock with `--require-hashes`, so a commit
+always builds the same dependencies and a tampered package is refused. To add or update one:
+change the `.in` file, run the two commands at the top of `requirements.in`, commit all four
+files. Dependabot opens the weekly update pull requests; the Monday CI run's `security` check
+catches a vulnerability published since.
+
+### Pinned actions and tools
+
+Every third-party action is pinned to a commit SHA, with the version in a comment (Dependabot
+updates both). gitleaks, Trivy, hadolint and actionlint are downloaded by
+`scripts/ci/install-tool.sh` and checked against the SHA-256 written there; update a tool by
+changing its version and checksum together. The actions run on Node 24: a self-hosted runner
+must be version **2.327.1 or newer**.
 
 ## Backend deploys: by hand now, by runner later
 
@@ -24,7 +62,14 @@ The repository variable **`BACKEND_RUNNERS`** chooses how the backend reaches DE
 | `BACKEND_RUNNERS` | Deploy DEV | Deploy PROD | Roll back backend |
 | --- | --- | --- | --- |
 | not set (**today**: DEV and PROD on one PC with Docker Desktop) | CI, then status `deploy-dev`; you update DEV by hand | gate, CI, tag `vYYYY.MM.DD`; the run's summary lists the commands to update PROD by hand | refuses; check out the previous tag and rebuild (below) |
-| `true` (a Linux server per environment with its self-hosted runner, step 3) | image built once, pushed to GHCR, deployed by `deploy.sh`, health and smoke checked | the DEV image deployed by `deploy.sh`, then the tag | starts the previous tag |
+| `true` (a Linux server per environment with its self-hosted runner, step 3) | image built once, pushed to GHCR, deployed by `deploy.sh`: backup, migrations, health and smoke checks, then a 15-minute watch | the DEV image deployed by `deploy.sh` the same way, then the tag | starts the previous tag |
+
+With the runners each deploy is a deployment of the GitHub environment `dev` or `prod`
+(Settings > Environments): the history of what ran where, and on `prod` you can add required
+reviewers as a second approval after the `PROD_APPROVERS` gate. The watch after a deploy
+(`MONITOR_SECONDS`, repository variable, default 900; 0 turns it off) checks health every 30
+seconds and rolls back to the previous tag by itself after three failures in a row or a restart
+of the backend container.
 
 By hand on the PC (PowerShell):
 
@@ -60,7 +105,10 @@ Do it in this order. Nothing here needs a secret written into a file in Git.
    ```
    It sets DEV-BCMTOOLS as the default branch, the rulesets for DEV-BCMTOOLS, PROD-BCMTOOLS and a
    read-only `main`, the variables, and asks for the four Vercel secrets (step 2 tells where they
-   come from). Run it again after changing anything; it updates the same rules.
+   come from). Run it again after changing anything; it updates the same rules. **Run it again
+   now**: the backend's required checks gained `typecheck`.
+   Check afterwards that a pull request with a red check cannot be merged (the merge button is
+   greyed out). If it can, the rules are not active: on a private repo they need GitHub Pro.
 4. Delete the old Azure variables in both repos (Settings > Secrets and variables > Actions):
    `AZURE_*`, `ACR_NAME`, `*_APP_NAME`, `APP_URL`, `BACKEND_URL`, `DEPLOY_RUNNER`.
 
@@ -127,8 +175,10 @@ account on each server. Check that the plan includes two reserved domains and Tr
 
 ## When something goes wrong
 
-- **A backend deploy fails its health check:** deploy.sh starts the previous tag again by itself and the
-  run fails; the logs of the run show the container logs.
+- **A backend deploy fails its health check, or degrades in the 15 minutes after:** deploy.sh
+  starts the previous tag again by itself and the run fails; the logs of the run show the
+  container logs. The migrations of the failed release stay (they are additive), so the
+  previous tag runs on the new schema.
 - **Roll back the backend later:** Actions > *Roll back backend* > server, tag (empty = previous).
   No migration runs.
 - **Roll back the frontend:** Actions > *Roll back frontend* (or the Vercel dashboard > Instant
