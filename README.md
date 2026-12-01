@@ -409,10 +409,13 @@ All configuration comes from environment variables, read once in `app/config.py`
 | `GDACS_HISTORY_BATCH` | No | `40` | History requests per run (100 alerts a page). |
 | `WILAYAH_BASE_URL` | No | `https://www.emsifa.com/api-wilayah-indonesia/v2` | Where the provinces, cities, districts, villages, postal codes and boundaries of a building's address are read (https only). The server must be allowed to reach it. See *Building address, region list and zip code area*. |
 | `WILAYAH_TIMEOUT_SECONDS` | No | `10` | How long one read of the region list may take in all (keep it under gunicorn's 60 s). |
-| `OVERPASS_URL` | No | `https://overpass-api.de/api/interpreter` | OpenStreetMap's Overpass API for the nearby hospitals, police and fire stations (https only). The server must be allowed to reach it. See *Nearby emergency places from OpenStreetMap*. |
+| `GEOAPIFY_API_KEY` | No | (empty) | The Geoapify key for the nearby hospitals, police and fire stations (free at [myprojects.geoapify.com](https://myprojects.geoapify.com)). A secret: sent only to Geoapify, never to the browser or a log. Without it the public Overpass server answers. See *Nearby emergency places*. |
+| `GEOAPIFY_URL` | No | `https://api.geoapify.com/v2/places` | The Geoapify Places API (https only). The server must be allowed to reach it. |
+| `GEOAPIFY_TIMEOUT_SECONDS` | No | `15` | How long one Geoapify request may take in all (a lookup is three; both providers together stop at 50 s). |
+| `NEARBY_DAILY_LIMIT` | No | `1000` | Answered calls to the providers per day (WIB). After them only the 7 day cache answers. `OVERPASS_DAILY_LIMIT` (its older name) is still read when this isn't set. |
+| `OVERPASS_URL` | No | `https://overpass-api.de/api/interpreter` | OpenStreetMap's Overpass API, the fallback for the nearby places (https only). The server must be allowed to reach it. |
 | `OVERPASS_TIMEOUT_SECONDS` | No | `30` | How long an Overpass call may take in all (the query itself is limited to 25 seconds; keep it under gunicorn's 60 s). |
 | `OVERPASS_USER_AGENT` | No | `BCM Tools (CIMB Niaga)` | Sent with every Overpass call. OpenStreetMap's usage policy asks for the app's name and a contact: set e.g. `BCM Tools (CIMB Niaga) <a team mailbox>` on the servers. |
-| `OVERPASS_DAILY_LIMIT` | No | `100` | Calls to Overpass per day (WIB). After them only the 7 day cache answers. |
 | `MAP_TILE_URL` | No | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Raster tile server for the RA location maps (`{z}/{x}/{y}` template). Default OpenStreetMap, which suits light internal use; point it at a company-approved provider for production. The frontend reads it from `/api/ra/map-settings`, so no rebuild is needed. |
 | `MAP_TILE_ATTRIBUTION` | No | | HTML attribution the tile provider requires. Default the OpenStreetMap credit. |
 | `MAP_MAX_ZOOM` | No | `19` | Highest zoom the tile server offers. |
@@ -1135,7 +1138,7 @@ Administration > Sites configuration (`/admin/sites-config`, `app/api/ra/sites_c
 | Disaster or incident | Whether each hazard is a disaster or an incident (`ra_hazard_types`, see *Disasters and incidents*) | `PUT …/hazard-types` (read with `GET /api/ra/hazard-types`, whose `can_edit` is `sites.config.manage`) |
 | Earthquakes | BMKG's earthquakes on the building map (see *Earthquakes from BMKG*) | `GET/PUT …/bmkg` |
 | Past disasters | BNPB's DIBI, WHO's outbreak news, OpenAQ's air quality and BMKG's weather early warnings (sections below) | `…/dibi` (`/import`, `/read`), `…/outbreaks` (`/read`), `…/air-quality` (`/read`), `…/weather` (`/read`) |
-| Nearby emergency places | OpenStreetMap's hospitals, police and fire stations around a building (see *Nearby emergency places from OpenStreetMap*) | `GET/PUT …/nearby-emergency` |
+| Nearby emergency places | Hospitals, police and fire stations around a building (see *Nearby emergency places*) | `GET/PUT …/nearby-emergency` |
 
 Audited as before (`ra.hazard_types_updated`, `ra.bmkg_settings_updated`, `ra.dibi_settings_updated`, `ra.dibi_imported`, `ra.outbreak_settings_updated`, `ra.air_quality_settings_updated`, `ra.weather_settings_updated`, `ra.nearby_emergency_settings_updated`), in the RA and Sites configuration group of RA activity, which links them to the tab.
 
@@ -1156,15 +1159,18 @@ As a branch, a head office building has a **Region Description** (free text, opt
 
 The Name (recovery team) and Contact (call tree) can be a BCM Tools user, picked with the user search and its filters, or typed text such as "(Sesuai Shift)". The text is always kept (reports and exports show it); a picked user is also kept as `user_id` (null once the user is deleted, and for imported rows).
 
-### Nearby emergency places from OpenStreetMap
+### Nearby emergency places
 
-A pinned building's Contacts tab starts its Hospital, Police and Fire brigade from the nearest places in **OpenStreetMap**, as a draft the user checks and saves (`app/services/ra/nearby.py`).
+A pinned building's Contacts tab starts its Hospital, Police and Fire brigade from the nearest places, as a draft the user checks and saves (`app/services/ra/nearby.py`). The data is **OpenStreetMap's**, from the **Geoapify Places API** (`geoapify.py`) or the public **Overpass API** (`overpass.py`). Geoapify since 1 Dec 2026 (migration `a7c1e9f3b5d2` after `f9b3d5a7c1e4`), because the public Overpass server is often too busy.
 
-- **API.** `GET /api/ra/locations/{id}/nearby-emergency`, or `GET /api/ra/nearby-emergency?lat=&lng=` for a building not saved yet (location read permissions). Per kind: name, phone, address, coordinates, distance in km, the OpenStreetMap element and its link. A phone or address OpenStreetMap doesn't have stays empty.
-- **One query** to the Overpass API for `amenity=hospital`, `police` and `fire_station` within the radius, sent by POST with `OVERPASS_USER_AGENT`.
-- **Usage policy.** The public server `overpass-api.de` is shared and meant for light use: answers are kept 7 days per position (4 decimals) in `ra_nearby_cache`, at most `OVERPASS_DAILY_LIMIT` calls a day are made (`ra_nearby_usage`, then "Nearby places can't be looked up again today."), and a timeout, 429 or error is 503 "OpenStreetMap can't be reached right now.". Saving a building never depends on it. For heavier use, point `OVERPASS_URL` at your own instance.
-- **Credit.** Wherever the places show: "Places from OpenStreetMap", © OpenStreetMap contributors, [openstreetmap.org/copyright](https://www.openstreetmap.org/copyright) (data under the ODbL). A contact taken from a place keeps it in `ra_location_contacts.osm_ref`.
-- **Settings.** Sites configuration > Nearby emergency places: on or off, the radius (5 km, 1 to 25) and places per kind (3, 1 to 10), audited as `ra.nearby_emergency_settings_updated`.
+- **API.** `GET /api/ra/locations/{id}/nearby-emergency`, or `GET /api/ra/nearby-emergency?lat=&lng=` for a building not saved yet (location read permissions). Per kind: name, phone, address, coordinates, distance in km, the reference to keep (`osm_ref`: `osm:node/123`, else `geoapify:<place_id>`) and a link on openstreetmap.org when the OpenStreetMap element is known. `source` says who answered. A phone or address the source doesn't have stays empty; a place without a name is left out.
+- **Getting a Geoapify key.** Sign in at [myprojects.geoapify.com](https://myprojects.geoapify.com), create a project and copy its API key into `GEOAPIFY_API_KEY` on the server. Without it, Overpass answers, so a developer machine needs none.
+- **Free plan** ([pricing](https://www.geoapify.com/pricing/)): 3,000 credits a day and 5 requests a second; a Places request of up to 20 places costs 1 credit. A lookup is **three requests** (one per kind, 3 credits): in a real search around central Jakarta one combined request gave 7 hospitals, 2 police stations and no fire station. The [terms](https://www.geoapify.com/terms-and-conditions) allow commercial use of the free plan "with some limitations" in production and ask to be contacted, while the pricing page allows it: confirm with Geoapify before production.
+- **Fallback.** Overpass answers when there is no key, or Geoapify fails with a network error, a timeout, 429, 5xx or an answer that can't be read. A refused key (401, 403) is logged once ("Geoapify refused the API key") and answers 503: no fallback, so a wrong key is noticed. When no provider answers: 503 "Nearby places can't be looked up right now.". Saving a building never depends on it. The key is never logged or put in a message.
+- **Cache and limit.** Answers are kept 7 days per position (4 decimals), radius and places per kind in `ra_nearby_cache`. At most `NEARBY_DAILY_LIMIT` answered calls a day (`ra_nearby_usage`; failed calls don't count), then "Nearby places can't be looked up again today." with only the cache answering.
+- **Attribution** (shown under the suggestions, the places list and the settings card). Geoapify: "Places from OpenStreetMap, via Geoapify", **Powered by [Geoapify](https://www.geoapify.com/)** as a followed link (required on the free plan) and **© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)** (required always, data under the ODbL). Overpass: the OpenStreetMap credit. Geoapify's Places documentation says results may be cached and stored without limits. A contact taken from a place keeps its reference in `ra_location_contacts.osm_ref` (`node/123` for ones saved before).
+- **Overpass.** One query for `amenity=hospital`, `police` and `fire_station`, sent by POST with `OVERPASS_USER_AGENT`. The public server is shared and meant for light use; for heavier use point `OVERPASS_URL` at your own instance.
+- **Settings.** Sites configuration > Emergency places: on or off, the radius (5 km, 1 to 25) and places per kind (3, 1 to 10), audited as `ra.nearby_emergency_settings_updated`. It shows the source in use, whether a key is set (never the key) and today's calls.
 
 ### Team diagrams
 
@@ -1401,7 +1407,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `ra_location_recovery_team` | Team (Location Recovery Team = level 1; Damage Assessment, Emergency Response and Core Support teams = level 2), role, name, mobile, home phone. A role with several people is repeated on each of their rows (in order); the workbook and the PDF write it once |
 | `ra_location_call_tree` | Level 1–3, caller, contact, division, mobile, home phone. A caller who calls several contacts is repeated on each of their rows (in order); the workbook and the PDF write it once |
 | `ra_wilayah_cache` | The region list's answers by path, kept 30 days |
-| `ra_nearby_cache` / `ra_nearby_usage` | OpenStreetMap's emergency places per position and radius, kept 7 days / the day's calls to Overpass |
+| `ra_nearby_cache` / `ra_nearby_usage` | The nearby emergency places per position, radius and places per kind with their source, kept 7 days / the day's answered calls |
 | `ra_crisis_events` | `DS-<year>-NNNN` (disaster) or `IC-<year>-NNNN` (incident), hazard code, location (optional), point, radius in metres, description, start, open/closed, closed by/at with a note, declared by |
 | `ra_hazard_types` | Whether a hazard (by code) is a disaster or an incident; a hazard without a row follows its category (Natural disasters are disasters) |
 | `ra_crisis_updates` | Disaster history: declared, updated (what changed), note, closed, reopened — user, note, time |
@@ -1420,7 +1426,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET` | `/api/ra/formula` | Active version of a kind (`?kind=branch`; default `head_office`), or `?version=<code>` (the one an assessment was created on): its inputs, sign-off steps (`signoff_steps`), categories, hazards, rating guides, matrix, mitigation examples and texts |
 | `GET` | `/api/ra/org-options?sub_directorate=` | A head office building's Region and Group: the Sub Directorates, and one's Directorates and Groups |
 | `GET` | `/api/wilayah/{provinces\|regencies/{id}\|districts/{id}\|villages/{id}\|postal-codes/{code}\|paths/{id}}` | The region list behind a building's address (cached; location read permissions) |
-| `GET` | `/api/ra/nearby-emergency?lat=&lng=`, `/api/ra/locations/{id}/nearby-emergency` | The nearest hospitals, police and fire stations in OpenStreetMap |
+| `GET` | `/api/ra/nearby-emergency?lat=&lng=`, `/api/ra/locations/{id}/nearby-emergency` | The nearest hospitals, police and fire stations (Geoapify, or Overpass) |
 | `GET` | `/api/ra/building-types` | Head office building and branch, with the description RA configuration gives each |
 | `GET` / `POST` | `/api/ra/divisions` | The active divisions / add one while adding a unit to a building (`ra.edit`) |
 | `POST` | `/api/ra/calculate` | Preview hazard results, issues and warnings without saving (`?kind=`) |

@@ -90,6 +90,7 @@ def app():
             "MEDIACLOUD_SCHEDULED": False,
             "MEDIACLOUD_API_KEY": "",
             "SITES_SYNC_KEY": "",
+            "GEOAPIFY_API_KEY": "",
             "SESSION_TYPE": "cachelib",
             "SESSION_CACHELIB": SimpleCache(),
         }

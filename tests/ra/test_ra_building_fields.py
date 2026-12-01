@@ -238,3 +238,61 @@ def test_the_building_lookups_migration_goes_up_down_and_up_again():
         ).one()
         assert tuple(settings) == (1, 5, 3)
     engine.dispose()
+
+
+# --- the longer contact references -------------------------------------------------------------
+
+NEARBY_MIGRATION = next(
+    (Path(__file__).resolve().parents[2] / "migrations" / "versions").glob(
+        "*_ra_nearby_geoapify.py"
+    )
+)
+
+
+def test_the_geoapify_migration_goes_up_down_and_up_again():
+    spec = importlib.util.spec_from_file_location("ra_nearby_geoapify_migration", NEARBY_MIGRATION)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "CREATE TABLE ra_location_contacts (id INTEGER PRIMARY KEY, osm_ref VARCHAR(32))"
+            )
+        )
+        connection.execute(sa.text("CREATE TABLE ra_nearby_cache (position VARCHAR(48))"))
+        connection.execute(
+            sa.text("INSERT INTO ra_location_contacts (id, osm_ref) VALUES (1, 'node/1')")
+        )
+
+        def state() -> tuple[int, bool]:
+            inspector = sa.inspect(connection)
+            reference = next(
+                column
+                for column in inspector.get_columns("ra_location_contacts")
+                if column["name"] == "osm_ref"
+            )
+            cache = {column["name"] for column in inspector.get_columns("ra_nearby_cache")}
+            return reference["type"].length, "source" in cache
+
+        long = "geoapify:" + "a" * 100
+        with Operations.context(MigrationContext.configure(connection)):
+            for step, expected in ((migration.upgrade, (255, True)),
+                                   (migration.downgrade, (32, False))) * 2:  # fmt: skip
+                step()
+                step()  # safe to run again
+                assert state() == expected
+                if expected[1]:
+                    connection.execute(
+                        sa.text("INSERT INTO ra_location_contacts (id, osm_ref) VALUES (2, :ref)"),
+                        {"ref": long},
+                    )
+                else:
+                    # A reference too long to keep is removed, the others stay.
+                    rows = connection.execute(
+                        sa.text("SELECT id, osm_ref FROM ra_location_contacts ORDER BY id")
+                    ).all()
+                    assert [tuple(row) for row in rows] == [(1, "node/1"), (2, None)]
+                    connection.execute(sa.text("DELETE FROM ra_location_contacts WHERE id = 2"))
+    engine.dispose()

@@ -188,9 +188,10 @@ class RaContact(db.Model):
     group_name: Mapped[str | None] = mapped_column(String(255))
     floor: Mapped[str | None] = mapped_column(String(32))
     address: Mapped[str | None] = mapped_column(Text)
-    # The OpenStreetMap element the contact came from ("node/123"), for a hospital, police or
-    # fire station taken from the nearby places; empty for one typed by hand.
-    osm_ref: Mapped[str | None] = mapped_column(String(32))
+    # What a hospital, police or fire station taken from the nearby places is known by:
+    # "osm:node/123" (its OpenStreetMap element; "node/123" before Geoapify), else
+    # "geoapify:<place_id>". Empty for one typed by hand.
+    osm_ref: Mapped[str | None] = mapped_column(String(255))
 
 
 class RaNetworkUnit(db.Model):

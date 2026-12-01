@@ -5509,7 +5509,7 @@ paths:
     get:
       tags: [Administration]
       summary: Nearby emergency places
-      description: "Sites configuration > Nearby emergency places: OpenStreetMap's hospitals, police and fire stations around a building, on or off, the radius, the places per kind and today's calls against the daily limit. Needs `sites.config.view`."
+      description: "Sites configuration > Nearby emergency places: the hospitals, police and fire stations around a building, on or off, the radius and the places per kind; read-only, the source in use, whether a Geoapify key is set (never the key) and today's calls against the daily limit. Needs `sites.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -7394,7 +7394,7 @@ paths:
     get:
       tags: [RA locations]
       summary: "Nearby hospitals, police and fire stations of a position"
-      description: "For a building not saved yet: the nearest places in OpenStreetMap (Overpass) within the radius of Sites configuration, per kind, nearest first. Kept 7 days per position (4 decimals); at most OVERPASS_DAILY_LIMIT calls a day. Credit OpenStreetMap contributors (`attribution`). Location read permissions."
+      description: "For a building not saved yet: the nearest places within the radius of Sites configuration, per kind, nearest first, from the Geoapify Places API when GEOAPIFY_API_KEY is set (three requests), else the public Overpass API; Overpass also answers when Geoapify fails with a network error, a timeout, 429 or 5xx. Kept 7 days per position (4 decimals); at most NEARBY_DAILY_LIMIT answered calls a day. Show `attribution` with the places. Location read permissions."
       security:
         - sessionCookie: []
       parameters:
@@ -7410,7 +7410,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "429": { description: "Nearby places can't be looked up again today (`message`): the daily limit is used up and nothing is cached for the position." }
-        "503": { description: "OpenStreetMap can't be reached right now (`message`)." }
+        "503": { description: "Nearby places can't be looked up right now (`message`): no provider answered, or Geoapify refused the key." }
 
   /api/ra/locations/{location_id}/nearby-emergency:
     get:
@@ -7432,7 +7432,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "429": { description: "Nearby places can't be looked up again today (`message`): the daily limit is used up and nothing is cached for the position." }
-        "503": { description: "OpenStreetMap can't be reached right now (`message`)." }
+        "503": { description: "Nearby places can't be looked up right now (`message`): no provider answered, or Geoapify refused the key." }
 
   /api/ra/locations/scope:
     get:
@@ -13611,20 +13611,21 @@ components:
       type: object
       properties:
         name: { type: string }
-        phone: { type: string, description: "Empty when OpenStreetMap has none." }
+        phone: { type: string, description: "Empty when the source has none." }
         address: { type: string, description: "From the addr:* tags; empty when there are none." }
         latitude: { type: number }
         longitude: { type: number }
         distance_km: { type: number, description: "Straight line from the position, to 0.1 km." }
-        osm_type: { type: string, enum: [node, way, relation] }
-        osm_id: { type: integer }
-        osm_ref: { type: string, example: node/123, description: "To keep with a contact (`osm_ref`)." }
-        url: { type: string, example: "https://www.openstreetmap.org/node/123" }
+        osm_type: { type: string, nullable: true, enum: [node, way, relation] }
+        osm_id: { type: integer, nullable: true }
+        osm_ref: { type: string, example: "osm:node/123", description: "To keep with a contact (`osm_ref`): `osm:<type>/<id>`, else `geoapify:<place_id>`." }
+        url: { type: string, nullable: true, example: "https://www.openstreetmap.org/node/123", description: "Null when the OpenStreetMap element isn't known." }
 
     RaNearbyEmergency:
       type: object
       properties:
         enabled: { type: boolean, description: "False: switched off in Sites configuration (no places)." }
+        source: { type: string, enum: [geoapify, overpass], description: "Who answered; the credit follows it." }
         radius_km: { type: number }
         per_kind: { type: integer }
         fetched_at: { type: string, format: date-time, nullable: true }
@@ -13637,7 +13638,7 @@ components:
             fire_brigade: { type: array, items: { $ref: "#/components/schemas/RaNearbyPlace" } }
         attribution:
           type: object
-          properties: { text: { type: string }, licence: { type: string }, url: { type: string } }
+          properties: { text: { type: string }, licence: { type: string }, url: { type: string }, provider: { type: string, description: "Geoapify only: Powered by Geoapify." }, provider_url: { type: string } }
 
     RaNearbyEmergencySettings:
       type: object
@@ -13645,9 +13646,10 @@ components:
         enabled: { type: boolean }
         radius_km: { type: number, example: 5 }
         per_kind: { type: integer, example: 3 }
-        daily_limit: { type: integer, example: 100, description: "OVERPASS_DAILY_LIMIT on the server." }
+        daily_limit: { type: integer, example: 1000, description: "NEARBY_DAILY_LIMIT on the server." }
         calls_today: { type: integer }
-        source: { type: string }
+        source: { type: string, enum: ["Geoapify", "OpenStreetMap Overpass (no Geoapify key)"] }
+        key_set: { type: boolean, description: "GEOAPIFY_API_KEY is set (the key is never sent)." }
         source_url: { type: string }
 
     RaLocationInput:
@@ -13888,7 +13890,7 @@ components:
         group_name: { type: string, nullable: true }
         floor: { type: string, nullable: true }
         address: { type: string, nullable: true }
-        osm_ref: { type: string, nullable: true, example: node/123, description: "The OpenStreetMap element the contact came from (GET /api/ra/nearby-emergency)." }
+        osm_ref: { type: string, nullable: true, maxLength: 255, example: "osm:node/123", description: "The nearby place the contact came from (GET /api/ra/nearby-emergency): `osm:<type>/<id>`, `geoapify:<place_id>`, or `<type>/<id>` as saved before Geoapify." }
 
     RaSignoff:
       type: object

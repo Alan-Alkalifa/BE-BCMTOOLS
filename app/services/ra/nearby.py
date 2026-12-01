@@ -1,29 +1,25 @@
-"""The nearest hospitals, police stations and fire stations of a building, from OpenStreetMap,
-as starting data for its emergency contacts (Section B of the LRP). The user checks each one
-before saving: nothing here changes a building.
+"""The nearest hospitals, police stations and fire stations of a building, as starting data for
+its emergency contacts (Section B of the LRP). The user checks each one before saving: nothing
+here changes a building.
 
-Source: OpenStreetMap through the Overpass API (OVERPASS_URL), one query for the three kinds
-around the building's pin: `nwr` elements tagged `amenity=hospital`, `amenity=police` or
-`amenity=fire_station`. Data © OpenStreetMap contributors, ODbL
-(https://www.openstreetmap.org/copyright), credited wherever it shows.
+Source: OpenStreetMap data, from the Geoapify Places API when GEOAPIFY_API_KEY is set
+(services/ra/geoapify.py), else from the public Overpass API (services/ra/overpass.py). Overpass
+also answers when Geoapify fails with a network error, a timeout, 429 or 5xx; a refused key
+(401, 403) does not fall back. The answer says which (`source`), and the screens credit it.
 
-The public server is shared, so it is asked as little as possible: an answer is kept 7 days per
-position (the pin rounded to 4 decimals, about 11 m) and radius, in the database; no more than
-OVERPASS_DAILY_LIMIT calls a day (WIB), after which only the cache answers; and every call says
-who asks (OVERPASS_USER_AGENT). A failed call is a clear message and never blocks saving a
-building. Switched on or off, with the radius and how many places per kind, in Administration >
-Sites configuration.
+An answer is kept 7 days per position (the pin rounded to 4 decimals, about 11 m), radius and
+places per kind, in the database. No more than NEARBY_DAILY_LIMIT answered calls a day (WIB) are
+made, after which only the cache answers; a call that fails doesn't count. A failed lookup is a
+clear message and never blocks saving a building. Switched on or off, with the radius and how
+many places per kind, in Administration > Sites configuration.
 """
 
 from __future__ import annotations
 
-import json
-import urllib.error
-import urllib.parse
+import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
-from urllib.request import Request, urlopen
 
 from flask import current_app
 from sqlalchemy.exc import IntegrityError
@@ -31,29 +27,45 @@ from sqlalchemy.exc import IntegrityError
 from ...extensions import db
 from ...models import RaNearbyCache, RaNearbyUsage, User
 from ..admin import audit
-from ..sanitize import clean_text
 from ..scca.workdays import local_today
-from . import admin_config, fetch
+from . import admin_config, fetch, geoapify, overpass
 from .crisis import distance_m
 
-# The contact kinds and the OpenStreetMap amenity each is.
-KINDS = {"hospital": "hospital", "police": "police", "fire_brigade": "fire_station"}
+KINDS = ("hospital", "police", "fire_brigade")
 KEEP = timedelta(days=7)
-ATTRIBUTION = {
-    "text": "Places from OpenStreetMap",
-    "licence": "© OpenStreetMap contributors",
-    "url": "https://www.openstreetmap.org/copyright",
+# A whole lookup, both providers: under gunicorn's 60 s.
+LOOKUP_SECONDS = 50
+GEOAPIFY, OVERPASS = "geoapify", "overpass"
+SOURCES = {
+    GEOAPIFY: "Geoapify",
+    OVERPASS: "OpenStreetMap Overpass (no Geoapify key)",
 }
-UNREACHABLE = "OpenStreetMap can't be reached right now."
+OSM_COPYRIGHT = "https://www.openstreetmap.org/copyright"
+# What the screens must credit, per source. Geoapify's free plan requires its "Powered by
+# Geoapify" link beside OpenStreetMap's credit (geoapify.com/terms-and-conditions).
+ATTRIBUTION = {
+    GEOAPIFY: {
+        "text": "Places from OpenStreetMap, via Geoapify",
+        "licence": "© OpenStreetMap contributors",
+        "url": OSM_COPYRIGHT,
+        "provider": "Powered by Geoapify",
+        "provider_url": "https://www.geoapify.com/",
+    },
+    OVERPASS: {
+        "text": "Places from OpenStreetMap",
+        "licence": "© OpenStreetMap contributors",
+        "url": OSM_COPYRIGHT,
+    },
+}
+UNREACHABLE = "Nearby places can't be looked up right now."
 LIMIT_REACHED = "Nearby places can't be looked up again today."
-MAX_BYTES = 10 * 1024 * 1024
-# The tags a place's name and phone are taken from, the first one present.
-NAME_TAGS = ("name", "name:id", "official_name")
-PHONE_TAGS = ("phone", "contact:phone", "emergency:phone")
+# Whether the refused key has been logged since Geoapify last answered (one line, not one per
+# visit of a Contacts tab).
+_refused = {"logged": False}
 
 
 class Unavailable(Exception):
-    """Overpass didn't answer (timeout, 429 or an error)."""
+    """No provider gave an answer."""
 
 
 class LimitReached(Exception):
@@ -68,20 +80,26 @@ def _iso(moment: datetime | None) -> str | None:
     return f"{moment.isoformat(timespec='seconds')}Z" if moment else None
 
 
+def source_in_use() -> str:
+    return GEOAPIFY if current_app.config["GEOAPIFY_API_KEY"] else OVERPASS
+
+
 # --- settings (Sites configuration) ------------------------------------------------------------
 
 
 def settings_view(row=None) -> dict:
+    """The settings, and read-only: the source in use, whether a key is set (never the key) and
+    today's calls against the daily limit."""
     row = row or admin_config.settings()
-    used = db.session.get(RaNearbyUsage, local_today())
     return {
         "enabled": bool(row.nearby_enabled),
         "radius_km": float(row.nearby_radius_km),
         "per_kind": row.nearby_per_kind,
-        "daily_limit": current_app.config["OVERPASS_DAILY_LIMIT"],
-        "calls_today": used.calls if used else 0,
-        "source": ATTRIBUTION["text"],
-        "source_url": ATTRIBUTION["url"],
+        "daily_limit": current_app.config["NEARBY_DAILY_LIMIT"],
+        "calls_today": _used_today(),
+        "source": SOURCES[source_in_use()],
+        "key_set": bool(current_app.config["GEOAPIFY_API_KEY"]),
+        "source_url": OSM_COPYRIGHT,
     }
 
 
@@ -108,153 +126,119 @@ def set_settings(data, actor: User | None) -> dict:
     return after
 
 
-# --- Overpass ----------------------------------------------------------------------------------
+# --- the day's calls ---------------------------------------------------------------------------
 
 
-def query_for(latitude: float, longitude: float, radius_m: int) -> str:
-    """One Overpass QL query for the three kinds around a position."""
-    around = f"(around:{radius_m},{latitude:.4f},{longitude:.4f})"
-    parts = "".join(f'nwr["amenity"="{amenity}"]{around};' for amenity in KINDS.values())
-    return f"[out:json][timeout:25];({parts});out center tags;"
-
-
-def _ask(query: str) -> list[dict]:
-    url = current_app.config["OVERPASS_URL"]
-    if not url.startswith("https://"):
-        raise ValueError("OVERPASS_URL must be an https:// address.")
-    request = Request(  # noqa: S310 (https only, checked above)
-        url,
-        data=urllib.parse.urlencode({"data": query}).encode("utf-8"),
-        headers={
-            "User-Agent": current_app.config["OVERPASS_USER_AGENT"],
-            "Accept": "application/json",
-            "Content-Type": "application/x-www-form-urlencoded",
-        },
-        method="POST",
+def _used_today() -> int:
+    calls = db.session.scalar(
+        db.select(RaNearbyUsage.calls).where(RaNearbyUsage.day == local_today())
     )
-    try:
-        seconds = current_app.config["OVERPASS_TIMEOUT_SECONDS"]
-        body = fetch.read(urlopen, request, seconds, MAX_BYTES)
-        if len(body) > MAX_BYTES:
-            raise Unavailable("the answer is too large")
-        answer = json.loads(body)
-        elements = answer["elements"]
-    except urllib.error.HTTPError as error:
-        raise Unavailable(f"HTTP {error.code}") from error
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
-        raise Unavailable(str(getattr(error, "reason", error))) from error
-    except (ValueError, KeyError, TypeError) as error:
-        raise Unavailable("the answer is not the expected JSON") from error
-    # A query that ran out of time or memory answers 200 with a remark and part of the places.
-    remark = str(answer.get("remark") or "")
-    if "runtime error" in remark.lower():
-        raise Unavailable(remark[:200])
-    if not isinstance(elements, list):
-        raise Unavailable("the answer is not the expected JSON")
-    return elements
+    return calls or 0
 
 
-def _tag(tags: dict, *names: str, limit: int = 255) -> str:
-    for name in names:
-        value = tags.get(name)
-        if isinstance(value, str) and (text := " ".join(clean_text(value).split())):
-            return text[:limit]
-    return ""
-
-
-def _address(tags: dict) -> str:
-    """ "Jl. Sehat 1, Gunung, Jakarta Selatan 12120" from the addr:* tags present."""
-    street = " ".join(filter(None, (_tag(tags, "addr:street"), _tag(tags, "addr:housenumber"))))
-    district = _tag(tags, "addr:subdistrict", "addr:district")
-    city = " ".join(filter(None, (_tag(tags, "addr:city"), _tag(tags, "addr:postcode"))))
-    return ", ".join(filter(None, (street, district, city)))
-
-
-def parse(elements: list) -> list[dict]:
-    """The places of an Overpass answer that have a name and a position. A phone or address
-    OpenStreetMap doesn't have stays empty."""
-    kinds = {amenity: kind for kind, amenity in KINDS.items()}
-    places = []
-    for element in elements:
-        if not isinstance(element, dict):
-            continue
-        tags = element.get("tags") or {}
-        kind = kinds.get(tags.get("amenity"))
-        name = _tag(tags, *NAME_TAGS)
-        # A node has its own position; a way or relation the centre asked for.
-        position = element if "lat" in element else element.get("center") or {}
-        latitude, longitude = position.get("lat"), position.get("lon")
-        osm_type, osm_id = element.get("type"), element.get("id")
-        if (
-            kind is None
-            or not name
-            or osm_type not in ("node", "way", "relation")
-            or not isinstance(osm_id, int)
-            or not isinstance(latitude, (int, float))
-            or not isinstance(longitude, (int, float))
-        ):
-            continue
-        places.append(
-            {
-                "kind": kind,
-                "name": name,
-                "phone": _tag(tags, *PHONE_TAGS),
-                "address": _address(tags),
-                "latitude": float(latitude),
-                "longitude": float(longitude),
-                "osm_type": osm_type,
-                "osm_id": osm_id,
-            }
-        )
-    return places
-
-
-def _take_call() -> bool:
-    """Count one call against today's limit; False when the limit is used up."""
+def _count_call() -> None:
+    """Count one call a provider answered against today's limit."""
     day = local_today()
-    limit = current_app.config["OVERPASS_DAILY_LIMIT"]
     for _ in range(2):
-        row = db.session.get(RaNearbyUsage, day, with_for_update=True)
-        if row is None:
-            row = RaNearbyUsage(day=day, calls=0)
-            db.session.add(row)
-        if row.calls >= limit:
-            db.session.rollback()
-            return False
-        row.calls += 1
+        counted = db.session.execute(
+            db.update(RaNearbyUsage)
+            .where(RaNearbyUsage.day == day)
+            .values(calls=RaNearbyUsage.calls + 1)
+        ).rowcount
+        if not counted:
+            db.session.add(RaNearbyUsage(day=day, calls=1))
         try:
             db.session.commit()
+            return
         except IntegrityError:
             # Someone else started the day's row first.
             db.session.rollback()
-            continue
-        return True
-    return False
 
 
-def _places(latitude: float, longitude: float, radius_m: int) -> tuple[list, datetime, bool]:
-    """The places around a position: (places, when read, from the cache)."""
-    position = f"{latitude:.4f},{longitude:.4f},{radius_m}"
-    row = db.session.get(RaNearbyCache, position)
-    if row is not None and now() - row.fetched_at < KEEP:
-        return row.places, row.fetched_at, True
-    kept = (row.places, row.fetched_at) if row is not None else None
-    if not _take_call():
-        if kept:
-            return kept[0], kept[1], True
-        raise LimitReached(LIMIT_REACHED)
+# --- the providers -----------------------------------------------------------------------------
+
+
+def _lookup(latitude: float, longitude: float, radius_m: int, per_kind: int) -> tuple[list, str]:
+    """The places around a position and the provider that gave them. Raises Unavailable."""
+    config = current_app.config
+    deadline = time.monotonic() + LOOKUP_SECONDS
+
+    def seconds(timeout: float) -> float:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise fetch.Failed("no time left")
+        return min(timeout, left)
+
+    if source_in_use() == GEOAPIFY:
+        try:
+            places = geoapify.search(
+                latitude,
+                longitude,
+                radius_m,
+                per_kind,
+                lambda: seconds(config["GEOAPIFY_TIMEOUT_SECONDS"]),
+                _count_call,
+            )
+        except fetch.Refused as error:
+            if not _refused["logged"]:
+                _refused["logged"] = True
+                current_app.logger.warning("Geoapify refused the API key (%s)", error)
+            raise Unavailable(UNREACHABLE) from None
+        except fetch.Failed as error:
+            current_app.logger.warning("Geoapify not read: %s", error)
+            if not error.retry:
+                raise Unavailable(UNREACHABLE) from None
+        else:
+            _refused["logged"] = False
+            return places, GEOAPIFY
     try:
-        places = parse(_ask(query_for(latitude, longitude, radius_m)))
-    except Unavailable as error:
+        places = overpass.search(
+            latitude, longitude, radius_m, seconds(config["OVERPASS_TIMEOUT_SECONDS"])
+        )
+    except fetch.Failed as error:
         current_app.logger.warning("Overpass not read: %s", error)
-        raise Unavailable(UNREACHABLE) from error
+        raise Unavailable(UNREACHABLE) from None
+    _count_call()
+    return places, OVERPASS
+
+
+def _places(
+    latitude: float, longitude: float, radius_m: int, per_kind: int
+) -> tuple[list, str, datetime, bool]:
+    """The places around a position: (places, source, when read, from the cache)."""
+    position = f"{latitude:.4f},{longitude:.4f},{radius_m},{per_kind}"
+    row = db.session.get(RaNearbyCache, position)
+    kept = (row.places, row.source or OVERPASS, row.fetched_at) if row is not None else None
+    if kept and now() - kept[2] < KEEP:
+        return (*kept, True)
+    if _used_today() >= current_app.config["NEARBY_DAILY_LIMIT"]:
+        if kept:
+            return (*kept, True)
+        raise LimitReached(LIMIT_REACHED)
+    places, source = _lookup(round(latitude, 4), round(longitude, 4), radius_m, per_kind)
     at = now()
-    db.session.merge(RaNearbyCache(position=position, places=places, fetched_at=at))
+    db.session.merge(RaNearbyCache(position=position, places=places, source=source, fetched_at=at))
     try:
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-    return places, at, False
+    return places, source, at, False
+
+
+def _answer(place: dict, metres: float) -> dict:
+    """A place as the API gives it. `osm_ref` is what a contact keeps: its OpenStreetMap
+    element, else Geoapify's own id. Only the first has a page on openstreetmap.org."""
+    element = f"{place['osm_type']}/{place['osm_id']}" if place.get("osm_type") else None
+    reference = f"osm:{element}" if element else f"geoapify:{place['place_id']}"
+    return {
+        **{
+            key: place.get(key)
+            for key in ("name", "phone", "address", "latitude", "longitude", "osm_type", "osm_id")
+        },
+        "distance_km": round(metres / 1000, 1),
+        "osm_ref": reference,
+        "url": f"https://www.openstreetmap.org/{element}" if element else None,
+    }
 
 
 def nearby(latitude: float, longitude: float) -> dict:
@@ -262,39 +246,40 @@ def nearby(latitude: float, longitude: float) -> dict:
     their distance in km. Switched off: no places and `enabled` false (nothing is asked)."""
     settings = admin_config.settings()
     radius_km = float(settings.nearby_radius_km)
+    per_kind = settings.nearby_per_kind
+    source = source_in_use()
     out: dict[str, Any] = {
         "enabled": bool(settings.nearby_enabled),
         "radius_km": radius_km,
-        "per_kind": settings.nearby_per_kind,
+        "per_kind": per_kind,
+        "source": source,
         "fetched_at": None,
         "cached": False,
         "kinds": {kind: [] for kind in KINDS},
-        "attribution": ATTRIBUTION,
+        "attribution": ATTRIBUTION[source],
     }
     if not settings.nearby_enabled:
         return out
-    per_kind = settings.nearby_per_kind
-    places, fetched_at, cached = _places(latitude, longitude, round(radius_km * 1000))
-    out["fetched_at"], out["cached"] = _iso(fetched_at), cached
-    measured = sorted(
-        (
-            (distance_m(latitude, longitude, place["latitude"], place["longitude"]), place)
-            for place in places
-        ),
-        key=lambda pair: (pair[0], pair[1]["name"]),
+    places, source, fetched_at, cached = _places(
+        latitude, longitude, round(radius_km * 1000), per_kind
     )
-    for metres, place in measured:
+    out.update(
+        source=source,
+        attribution=ATTRIBUTION[source],
+        fetched_at=_iso(fetched_at),
+        cached=cached,
+    )
+    measured = []
+    for place in places:
+        # The provider's own distance, else the straight line from the building's pin.
+        metres = place.get("distance_m")
+        if metres is None:
+            metres = distance_m(latitude, longitude, place["latitude"], place["longitude"])
+        measured.append((metres, place))
+    for metres, place in sorted(measured, key=lambda pair: (pair[0], pair[1]["name"])):
         found = out["kinds"].get(place["kind"])
         # Overpass also gives an area that only reaches into the radius: its centre is outside.
         if found is None or len(found) >= per_kind or metres > radius_km * 1000:
             continue
-        ref = f"{place['osm_type']}/{place['osm_id']}"
-        found.append(
-            {
-                **{key: value for key, value in place.items() if key != "kind"},
-                "distance_km": round(metres / 1000, 1),
-                "osm_ref": ref,
-                "url": f"https://www.openstreetmap.org/{ref}",
-            }
-        )
+        found.append(_answer(place, metres))
     return out

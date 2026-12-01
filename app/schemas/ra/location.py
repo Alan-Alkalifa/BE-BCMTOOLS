@@ -19,8 +19,15 @@ Address = text(20_000, min_length=1)
 ProvinceCode = Annotated[str, StringConstraints(pattern=r"^\d{2}$")]
 RegencyCode = Annotated[str, StringConstraints(pattern=r"^\d{2}\.\d{2}$")]
 DistrictCode = Annotated[str, StringConstraints(pattern=r"^\d{2}\.\d{2}\.\d{2}$")]
-# The OpenStreetMap element a contact came from.
-OsmRef = Annotated[str, StringConstraints(pattern=r"^(node|way|relation)/\d{1,20}$")]
+# What a contact taken from the nearby places is known by: its OpenStreetMap element
+# ("osm:node/123", or "node/123" as saved before Geoapify), else Geoapify's id of the place.
+OsmRef = Annotated[
+    str,
+    StringConstraints(
+        max_length=255,
+        pattern=r"^((osm:)?(node|way|relation)/\d{1,20}|geoapify:[0-9A-Za-z_-]+)$",
+    ),
+]
 
 
 class LocationCreate(Schema):
