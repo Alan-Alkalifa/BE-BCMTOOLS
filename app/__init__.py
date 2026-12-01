@@ -27,6 +27,10 @@ def _init_sentry(config: dict) -> None:
         ],
         environment=config.get("APP_ENV", "local"),
         release=config.get("APP_VERSION"),
+        # sentry-sdk 3 sends every local variable of every frame by default, unfiltered: a
+        # failed sign-in would carry the plaintext password (`authenticate(password=...)`, the
+        # unsealed LoginIn) to Sentry. Request bodies (IDs, profile data) stay here too.
+        data_collection={"stack_frame_variables": False, "http_bodies": []},
     )
 
 
