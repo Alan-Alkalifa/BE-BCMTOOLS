@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from sqlalchemy import func, or_
+from sqlalchemy.orm import selectinload
 
 from ...errors import ValidationFailed
 from ...extensions import db
@@ -76,6 +77,51 @@ def latest_assessment(application: Application) -> SccaAssessment | None:
     ).first()
 
 
+def _latest_by_application(ids, criteria, order_by, options=()) -> dict[int, SccaAssessment]:
+    """The first SCCA per application in `ids` under `order_by`, in one query."""
+    ids = {i for i in ids if i is not None}
+    if not ids:
+        return {}
+    rank = (
+        func.row_number()
+        .over(partition_by=SccaAssessment.application_id, order_by=order_by)
+        .label("rank")
+    )
+    ranked = (
+        db.select(SccaAssessment.id, rank)
+        .where(SccaAssessment.application_id.in_(ids), *criteria)
+        .subquery()
+    )
+    rows = db.session.scalars(
+        db.select(SccaAssessment)
+        .join(ranked, ranked.c.id == SccaAssessment.id)
+        .where(ranked.c.rank == 1)
+        .options(*options)
+    ).all()
+    return {row.application_id: row for row in rows}
+
+
+def latest_finals(ids) -> dict[int, SccaAssessment]:
+    """`latest_final` for many applications at once (application id -> SCCA), with their
+    recovery values loaded."""
+    return _latest_by_application(
+        ids,
+        (SccaAssessment.status == "final",),
+        (SccaAssessment.finalised_at.desc(), SccaAssessment.id.desc()),
+        (selectinload(SccaAssessment.recovery_values),),
+    )
+
+
+def latest_assessments(ids) -> dict[int, SccaAssessment]:
+    """`latest_assessment` for many applications at once (application id -> SCCA)."""
+    return _latest_by_application(
+        ids, (), (SccaAssessment.assessment_date.desc(), SccaAssessment.id.desc())
+    )
+
+
+_UNSET = object()
+
+
 def _final_row(assessment: SccaAssessment | None):
     if assessment is None:
         return None
@@ -98,10 +144,12 @@ def dr_percent(value: str | None, cfg=None) -> str | None:
     return digits or None
 
 
-def characteristics(application: Application, cfg=None) -> dict:
+def characteristics(application: Application, cfg=None, *, final=_UNSET) -> dict:
     """What an interdependency row takes when this application is picked: the final category,
-    RTO, RPO and DR capacity of its latest final SCCA (the master's values when it has none)."""
-    final = latest_final(application)
+    RTO, RPO and DR capacity of its latest final SCCA (the master's values when it has none).
+    Pass `final` (from `latest_finals`) when it is already loaded."""
+    if final is _UNSET:
+        final = latest_final(application)
     row = _final_row(final)
     if final is not None:
         return {
