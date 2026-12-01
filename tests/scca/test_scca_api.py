@@ -404,6 +404,39 @@ def test_application_search_covers_assessments_the_user_cannot_open(signed_in):
     assert items[0]["last_assessment"]["status"] == "draft"
 
 
+def test_application_search_loads_sccas_in_a_fixed_number_of_queries(signed_in):
+    from datetime import date
+
+    from sqlalchemy import event
+
+    def scca_queries() -> int:
+        statements = []
+
+        def count(conn, cursor, statement, *args):
+            if "FROM scca_assessments" in statement or "FROM scca_recovery_values" in statement:
+                statements.append(statement)
+
+        engine = db.engine
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            response = signed_in.get("/api/scca/applications?q=NPLUS")
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
+        assert response.status_code == 200, response.json
+        return len(statements)
+
+    for number in range(2):
+        give_final(
+            add_application(f"NPLUS{number}", f"Nplus {number}"), assessment_date=date(2024, 3, 1)
+        )
+    few = scca_queries()
+    for number in range(2, 6):
+        give_final(
+            add_application(f"NPLUS{number}", f"Nplus {number}"), assessment_date=date(2024, 3, 1)
+        )
+    assert scca_queries() == few
+
+
 def test_get_missing_assessment(signed_in):
     assert signed_in.get("/api/scca/assessments/999").status_code == 404
 

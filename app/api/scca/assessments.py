@@ -658,6 +658,7 @@ def scca_search_applications():
     own_id = request.args.get("assessment_id", type=int)
     rows = assessments.search_applications(request.args.get("q", "").strip() or None, ids=ids)
     states = scope.app_states([row.id for row, _ in rows]) if scoped else {}
+    finals = applications.latest_finals(row.id for row, _ in rows)
     items = []
     for application, last in rows:
         header = _pick(last, assessments.APPLICATION_FIELDS) if last else {}
@@ -688,7 +689,9 @@ def scca_search_applications():
                 "category": application.category,
                 "rto_hours": application.rto_hours,
                 "rpo": application.rpo,
-                "characteristics": applications.characteristics(application, cfg),
+                "characteristics": applications.characteristics(
+                    application, cfg, final=finals.get(application.id)
+                ),
                 "last_assessment": (
                     {
                         "id": last.id,

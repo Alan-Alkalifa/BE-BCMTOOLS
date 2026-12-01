@@ -202,7 +202,8 @@ def search_applications(q: str | None, limit: int = 20, ids: set[int] | None = N
     if ids is not None:
         query = query.where(Application.id.in_(ids or {0}))
     rows = db.session.scalars(query.limit(limit)).all()
-    return [(row, applications.latest_assessment(row)) for row in rows]
+    latest = applications.latest_assessments(row.id for row in rows)
+    return [(row, latest.get(row.id)) for row in rows]
 
 
 def assessment_date_problem(value: date | None, today: date | None = None) -> str | None:
