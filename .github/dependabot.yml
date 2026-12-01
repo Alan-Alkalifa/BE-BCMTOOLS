@@ -6,6 +6,8 @@
 #   docker-compose the MySQL, Redis and ngrok images in compose.yaml and deploy/compose.server.yaml
 # The tools in scripts/ci/install-tool.sh (gitleaks, trivy, hadolint, actionlint) are updated by
 # hand: version and checksum together.
+# Cooldown: a version is proposed only once it has been public for 7 days, so a hijacked release
+# (usually pulled from the registry within hours) never reaches a pull request.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -13,6 +15,7 @@ updates:
     target-branch: DEV-BCMTOOLS
     schedule: {interval: weekly, day: monday, time: "08:00", timezone: Asia/Jakarta}
     open-pull-requests-limit: 5
+    cooldown: {default-days: 7}
     groups:
       python: {patterns: ["*"]}
   - package-ecosystem: github-actions
@@ -20,6 +23,7 @@ updates:
     target-branch: DEV-BCMTOOLS
     schedule: {interval: weekly, day: monday, time: "08:00", timezone: Asia/Jakarta}
     open-pull-requests-limit: 5
+    cooldown: {default-days: 7}
     groups:
       actions: {patterns: ["*"]}
   - package-ecosystem: docker
@@ -27,6 +31,7 @@ updates:
     target-branch: DEV-BCMTOOLS
     schedule: {interval: weekly, day: monday, time: "08:00", timezone: Asia/Jakarta}
     open-pull-requests-limit: 5
+    cooldown: {default-days: 7}
     # Patch releases only: Python stays 3.12 (a new minor is a planned change, not a weekly PR).
     ignore:
       - dependency-name: python
@@ -36,6 +41,7 @@ updates:
     target-branch: DEV-BCMTOOLS
     schedule: {interval: weekly, day: monday, time: "08:00", timezone: Asia/Jakarta}
     open-pull-requests-limit: 5
+    cooldown: {default-days: 7}
     groups:
       compose: {patterns: ["*"]}
     # MySQL stays on the 8.4 LTS and Redis on 7.4: patch releases only.

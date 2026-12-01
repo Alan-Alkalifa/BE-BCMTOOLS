@@ -615,6 +615,8 @@ def scca_reassign(assessment_id: int):
 @api_bp.post("/scca/assessments/<int:assessment_id>/approve-on-behalf")
 @require_permission("scca.approval.manage")
 def scca_approve_on_behalf(assessment_id: int):
+    # The evidence file plus the reason: refused (413) before the form is parsed when larger.
+    request.max_content_length = ATTACHMENT_MAX_BYTES + 1024 * 1024
     upload = request.files.get("file")
     data = upload.read(ATTACHMENT_MAX_BYTES + 1) if upload else b""
     if len(data) > ATTACHMENT_MAX_BYTES:
