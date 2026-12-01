@@ -151,7 +151,27 @@ def submit_problems(assessment: SccaAssessment) -> dict[str, str]:
         problems["signoffs"] = (
             "Pick a user for every required sign-off step: " + ", ".join(missing) + "."
         )
-    _found, no_fixed = signers.fixed_signers(cfg)
+    found, no_fixed = signers.fixed_signers(cfg)
+    editors = access.editor_ids(assessment)
+    own_roles = {row.role for row in access.own_signoffs(assessment)}
+    own = [
+        step.title for step in cfg.steps if step.signer_mode != "fixed" and step.code in own_roles
+    ]
+    if own:
+        problems["own_signoffs"] = (
+            "The assessor or contributor can't sign their own SCCA. Pick someone else for: "
+            + ", ".join(own)
+            + "."
+        )
+    own_fixed = [
+        step.title for step in cfg.steps if step.code in found and found[step.code].id in editors
+    ]
+    if own_fixed:
+        problems["own_fixed_signers"] = (
+            "The fixed signer of " + ", ".join(own_fixed) + " assesses or contributes to this"
+            " SCCA, and nobody signs their own SCCA. Change the contributor, or ask BCM to set"
+            " another fixed signer in Administration > SCCA configuration > Sign-off steps."
+        )
     if no_fixed:
         problems["fixed_signers"] = (
             "No fixed signer who can sign for: " + ", ".join(no_fixed) + ". Ask BCM to set one"
@@ -202,6 +222,7 @@ def submit(assessment: SccaAssessment, actor: User | None, roles: list[str]) -> 
     problems = submit_problems(assessment)
     if problems:
         raise ValidationFailed(problems)
+    _claim_assessment(assessment, "draft", "in_approval")
     dr.apply_to(assessment)  # the decision is frozen with the submission
 
     cfg = scca_config.for_assessment(assessment)
@@ -242,6 +263,7 @@ def submit(assessment: SccaAssessment, actor: User | None, roles: list[str]) -> 
 
 def approve(assessment: SccaAssessment, actor: User | None, note: str | None) -> Outcome:
     row = _current_step(assessment, actor)
+    _claim_step(row, row.user_id, status="approved")
     row.status, row.decided_at, row.decision_note = "approved", _now(), _clean(note)
     _event(assessment, "approved", actor, row.role, row.decision_note)
     return _advance(assessment, row, actor)
@@ -315,6 +337,7 @@ def reassign(
             {"user_id": "The assessor or contributor cannot approve their own SCCA."}
         )
     previous = row.user
+    _claim_step(row, row.user_id, user_id=target.id)
     signers.fill(row, target)
     row.status = "pending"
     _start_clock(row)
@@ -402,7 +425,13 @@ def approve_on_behalf(
         raise ValidationFailed(
             {"reason": "Say how the approver approved (e.g. by email on 12 Oct)."}
         )
+    if row.user_id in access.editor_ids(assessment):
+        raise Conflict(
+            "This step's approver assesses or contributes to this SCCA and can't approve it."
+            " Reassign the step to someone else first."
+        )
     attachment = store_attachment(assessment, actor, filename, data)
+    _claim_step(row, row.user_id, status="approved")
     approver = row.user
     row.status, row.decided_at, row.decision_note = "approved", _now(), reason
     row.on_behalf_by = actor
@@ -428,6 +457,7 @@ def reject(assessment: SccaAssessment, actor: User | None, note: str | None) -> 
     if not note:
         raise ValidationFailed({"note": "Give a reason for the rejection."})
     row = _current_step(assessment, actor)
+    _claim_step(row, row.user_id, status="rejected")
     row.status, row.decided_at, row.decision_note = "rejected", _now(), note
     _event(assessment, "rejected", actor, row.role, note)
     assessment.status = "draft"
@@ -493,7 +523,48 @@ def _current_step(assessment: SccaAssessment, actor: User | None):
         raise Conflict("This assessment is not waiting for approval.")
     if not access.is_pending_approver(assessment, actor):
         raise Forbidden()
+    if access.is_editor(assessment, actor):
+        raise Forbidden(
+            "You assess or contribute to this SCCA, so you can't sign it. BCM can reassign"
+            " the step."
+        )
     return _signoff(assessment, assessment.pending_role)
+
+
+STALE = "Someone else acted on this step at the same time. Reload the SCCA and try again."
+
+
+def _claim_step(row: SccaSignoff, signer_id: int | None, /, **values) -> None:
+    """Take the pending step for one decision (approve, reject, reassign, approve on behalf)
+    with a single UPDATE that only matches while the step is still pending with the signer this
+    request saw. Two requests at once (a double click, an approval while BCM reassigns) can't
+    both win: the database lets one through and the other matches nothing (409)."""
+    claimed = db.session.execute(
+        db.update(SccaSignoff)
+        .where(
+            SccaSignoff.id == row.id,
+            SccaSignoff.status == "pending",
+            SccaSignoff.user_id == signer_id,
+        )
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:  # type: ignore[attr-defined]
+        db.session.rollback()
+        raise Conflict(STALE)
+
+
+def _claim_assessment(assessment: SccaAssessment, from_status: str, to_status: str) -> None:
+    """The same for the SCCA itself (submit): only one request moves it out of `from_status`."""
+    claimed = db.session.execute(
+        db.update(SccaAssessment)
+        .where(SccaAssessment.id == assessment.id, SccaAssessment.status == from_status)
+        .values(status=to_status)
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:  # type: ignore[attr-defined]
+        db.session.rollback()
+        raise Conflict(STALE)
 
 
 def _clean(text: str | None) -> str | None:

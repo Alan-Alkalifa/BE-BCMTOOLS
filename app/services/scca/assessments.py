@@ -34,6 +34,9 @@ from .recovery import interdependency_gaps, validate_interdependencies, validate
 from .workdays import local_today
 
 NO_ACCESS = "This user has no SCCA access. Ask an administrator to give them a role."
+OWN_SIGNOFF = (
+    "The assessor or contributor can't sign their own SCCA. Pick someone else for this step."
+)
 # Application-tab fields whose choices come from a configuration list.
 CHOICE_FIELDS = {
     "assessment_reason": "assessment_reason",
@@ -114,7 +117,10 @@ def list_assessments(
     reason: str | None = None,
     sort: str | None = None,
     direction: str = "desc",
+    max_per_page: int = 100,
 ):
+    """One page of the SCCAs this user may open. The Manage export asks for every row
+    (`max_per_page`); the list pages are capped at 100."""
     query = access.visible_to(db.select(SccaAssessment), user, roles or [])
     if reason:
         query = query.where(SccaAssessment.assessment_reason == reason)
@@ -167,7 +173,9 @@ def list_assessments(
         query = query.order_by(column.is_(None), ordered, SccaAssessment.id.desc())
     else:
         query = query.order_by(SccaAssessment.updated_at.desc(), SccaAssessment.id.desc())
-    return db.paginate(query, page=page, per_page=per_page, max_per_page=100, error_out=False)
+    return db.paginate(
+        query, page=page, per_page=per_page, max_per_page=max_per_page, error_out=False
+    )
 
 
 APPLICATION_FIELDS = (
@@ -652,7 +660,22 @@ def set_contributor(assessment: SccaAssessment, user_id: int | None, actor: User
     creator_id = assessment.created_by_id or (actor.id if actor else None)
     if contributor.id == creator_id:
         raise ValidationFailed({"contributor_id": "The assessor is already an editor."})
+    signs = [row for row in assessment.signoffs if row.user_id == contributor.id]
+    if signs:
+        cfg = scca_config.for_assessment(assessment)
+        steps = ", ".join(_step_title(cfg, row.role) for row in signs)
+        raise ValidationFailed(
+            {
+                "contributor_id": f"This user signs {steps}, and nobody signs their own SCCA."
+                " Pick another contributor, or another signer for that step first."
+            }
+        )
     assessment.contributor = contributor
+
+
+def _step_title(cfg, role: str) -> str:
+    step = cfg.step(role)
+    return step.title if step is not None else role
 
 
 def _save(assessment: SccaAssessment, user: User | None) -> SccaAssessment:
@@ -705,6 +728,7 @@ def _set_signoffs(assessment: SccaAssessment, items: list[SignoffIn], cfg) -> No
     the body is ignored and a change is refused."""
     _reject_duplicates("signoffs", [item.role for item in items])
     existing = {row.role: row for row in assessment.signoffs}
+    editors = access.editor_ids(assessment)
     errors = {}
     for index, item in enumerate(items):
         step = cfg.step(item.role)
@@ -721,6 +745,9 @@ def _set_signoffs(assessment: SccaAssessment, items: list[SignoffIn], cfg) -> No
         user = db.session.get(User, item.user_id) if item.user_id is not None else None
         if item.user_id is not None and user is None:
             errors[f"signoffs.{index}.user_id"] = "Unknown user."
+            continue
+        if user is not None and user.id in editors:
+            errors[f"signoffs.{index}.user_id"] = OWN_SIGNOFF
             continue
         if user is not None and (row is None or row.user_id != user.id):
             problem = signers.signer_problem(step, user)

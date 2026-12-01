@@ -2,6 +2,8 @@
 
 - The assessor (creator) and one contributor edit, while the assessment is a draft.
 - The users picked for the sign-off steps can view it, and approve their own step.
+- Nobody signs their own SCCA: the assessor and the contributor can't hold a sign-off step
+  (picked, default or fixed), and can't approve one even if an old record gives them one.
 - Holders of the `scca.view_all` permission (the BCM Admin role) view every assessment.
 - Users an access scope rule covers view the generated annual reviews of their directorate's
   applications, read-only (services/scca/scope.py).
@@ -58,6 +60,21 @@ def is_editor(assessment: SccaAssessment, user: User | None) -> bool:
     return is_assessor(assessment, user) or _is(user, assessment.contributor_id)
 
 
+def editor_ids(assessment: SccaAssessment) -> set[int]:
+    """The assessor's and the contributor's user ids (read from the relationships, so a new or
+    just-changed SCCA that isn't flushed yet answers right)."""
+    people = (assessment.created_by, assessment.contributor)
+    return {person.id for person in people if person is not None and person.id is not None}
+
+
+def own_signoffs(assessment: SccaAssessment) -> list[SccaSignoff]:
+    """Sign-off steps held by the assessor or the contributor. Nobody signs their own SCCA
+    (segregation of duties): these must get another signer before submit, and are never
+    approved by their holder."""
+    editors = editor_ids(assessment)
+    return [row for row in assessment.signoffs if row.user_id in editors and not row.skipped]
+
+
 def signoff_roles(assessment: SccaAssessment, user: User | None) -> list[str]:
     return [row.role for row in assessment.signoffs if _is(user, row.user_id)]
 
@@ -98,7 +115,7 @@ def permissions(assessment: SccaAssessment, user: User | None, roles: list[str])
         can_edit=editor and draft,
         can_set_contributor=(is_assessor(assessment, user) or admin) and draft,
         can_submit=editor and draft,
-        can_decide=is_pending_approver(assessment, user),
+        can_decide=is_pending_approver(assessment, user) and not editor,
         comment_tabs=tabs,
     )
 

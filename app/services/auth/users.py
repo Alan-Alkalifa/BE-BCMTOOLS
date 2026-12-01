@@ -11,6 +11,7 @@ import hashlib
 import secrets as token_bytes
 import string
 from datetime import UTC, datetime, timedelta
+from html import escape
 from typing import NoReturn
 
 from flask import current_app
@@ -88,6 +89,19 @@ def get_by_username(username: str) -> User | None:
     return db.session.scalars(db.select(User).filter_by(username=normalize(username))).first()
 
 
+def find_account(username: str) -> User | None:
+    """The account whose ID is exactly `username` (normalized), for sign-in and reset requests.
+
+    MySQL's default collation (utf8mb4_0900_ai_ci) also matches accented spellings: `álan@…`
+    finds `alan@…`. Rate limits and the unknown-ID lock are keyed on the typed text, so each
+    spelling would get its own limits on one account, and a spelling sharing a real account's
+    lock would tell that the account exists. Only the exact ID counts as that account.
+    """
+    name = normalize(username)
+    user = get_by_username(name)
+    return user if user is not None and user.username == name else None
+
+
 def search(
     term: str, permission: str | None = None, limit: int = 20, levels: list[str] | None = None
 ) -> list[User]:
@@ -157,7 +171,7 @@ def _ghost_failure(name: str) -> NoReturn:
 
 def authenticate(username: str, password: str) -> User:
     """The signed-in user, or LoginError. Counts failures and locks after MAX_FAILED_LOGINS."""
-    user = get_by_username(username) if username else None
+    user = find_account(username) if username else None
     if user is None or not user.is_active:
         # Same work and same answers as a real account: the Argon2 check, and "locked" after
         # MAX_FAILED_LOGINS failures, so neither tells whether the ID exists.
@@ -177,22 +191,63 @@ def authenticate(username: str, password: str) -> User:
         db.session.commit()
         raise LoginError.locked()
     if not _check_password(user, password):
-        user.failed_login_count += 1
-        detail = {"attempt": user.failed_login_count}
-        if user.failed_login_count >= MAX_FAILED_LOGINS:
-            user.locked_until = _now() + timedelta(minutes=LOCK_MINUTES)
-            user.failed_login_count = 0
+        attempt = _count_failure(user)
+        detail = {"attempt": attempt}
+        if attempt >= MAX_FAILED_LOGINS:
+            _lock(user)
             audit.record("auth.locked", user, detail=detail)
         else:
             audit.record("auth.login_failed", user, detail=detail)
         db.session.commit()
         raise LoginError.invalid()
+    if _locked_meanwhile(user):
+        # Another request locked the account while this one checked the password.
+        audit.record("auth.login_locked", user)
+        db.session.commit()
+        raise LoginError.locked()
     user.failed_login_count = 0
     user.locked_until = None
     user.last_login_at = _now()
     audit.record("auth.login", user)
     db.session.commit()
     return user
+
+
+def _count_failure(user: User) -> int:
+    """Add one failed sign-in in the database and return the new count.
+
+    An UPDATE … SET n = n + 1, not `user.failed_login_count += 1`: the ORM writes back the value
+    it read before the Argon2 check, so parallel wrong guesses each wrote the same count and the
+    account never reached MAX_FAILED_LOGINS. The UPDATE also holds the row until commit, so the
+    count read back here is this request's own.
+    """
+    db.session.execute(
+        db.update(User)
+        .where(User.id == user.id)
+        .values(failed_login_count=User.failed_login_count + 1)
+        .execution_options(synchronize_session=False)
+    )
+    count = db.session.scalar(db.select(User.failed_login_count).where(User.id == user.id))
+    user.failed_login_count = count or 0
+    return user.failed_login_count
+
+
+def _lock(user: User) -> None:
+    db.session.execute(
+        db.update(User)
+        .where(User.id == user.id)
+        .values(locked_until=_now() + timedelta(minutes=LOCK_MINUTES), failed_login_count=0)
+        .execution_options(synchronize_session=False)
+    )
+    db.session.expire(user, ["locked_until", "failed_login_count"])
+
+
+def _locked_meanwhile(user: User) -> bool:
+    """The lock as committed now (a locking read, not this transaction's first snapshot)."""
+    locked_until = db.session.scalar(
+        db.select(User.locked_until).where(User.id == user.id).with_for_update()
+    )
+    return locked_until is not None and locked_until > _now()
 
 
 # --- passwords ---------------------------------------------------------------------------
@@ -288,7 +343,10 @@ def send_password_link(user: User, *, invite: bool = False) -> bool:
             f"{RESET_MINUTES} minutes. If it wasn't you, ignore this email.",
             "Reset my password",
         )
-    body = mail.layout(title, f"<p>{intro}</p><p><b>ID:</b> {user.username}</p>", link, label)
+    # body_html is trusted markup: the ID is escaped (the email pattern allows < > " ').
+    body = mail.layout(
+        title, f"<p>{intro}</p><p><b>ID:</b> {escape(user.username)}</p>", link, label
+    )
     return mail.send([user.email or user.username], title, body, related=user)
 
 
@@ -297,7 +355,7 @@ def request_reset(username: str, *, client: tuple[str | None, str | None] | None
 
     `client` is the requester's (ip, user agent) when this runs after the request has closed.
     """
-    user = get_by_username(username) if username else None
+    user = find_account(username) if username else None
     audit.record(
         "auth.reset_requested",
         user,
@@ -313,10 +371,22 @@ def reset_with_token(token: str, password: str) -> User:
     row = db.session.scalars(
         db.select(PasswordResetToken).filter_by(token_hash=_hash_token(token or ""))
     ).first()
+    expired = ValidationFailed(
+        {"token": "This link has expired or was already used. Ask for a new one."}
+    )
     if row is None or row.used_at is not None or row.expires_at < _now() or not row.user.is_active:
-        raise ValidationFailed(
-            {"token": "This link has expired or was already used. Ask for a new one."}
-        )
+        raise expired
+    # Claimed with a conditional UPDATE: of two requests carrying the same link at once, only
+    # one finds it unused (the row stays locked until commit; a failed password check rolls the
+    # claim back).
+    claimed = db.session.execute(
+        db.update(PasswordResetToken)
+        .where(PasswordResetToken.id == row.id, PasswordResetToken.used_at.is_(None))
+        .values(used_at=_now())
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:  # type: ignore[attr-defined]
+        raise expired
     set_password(row.user, password)
     row.used_at = _now()
     audit.record("auth.reset_done", row.user)
@@ -491,6 +561,8 @@ def _keep_an_administrator(user: User, role_ids: list[int]) -> None:
 
 
 def unlock(user: User, actor: User | None) -> None:
+    # Like a new password: clearing an Administrator's lock is for an Administrator.
+    _check_manage(actor, user, "user")
     user.locked_until = None
     user.failed_login_count = 0
     audit.record("admin.user_unlocked", actor, target=user)

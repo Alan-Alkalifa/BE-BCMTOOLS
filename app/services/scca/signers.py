@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from ...extensions import db
 from ...models import SccaSignoff, SccaStepSigner, User
 from ..admin import rbac
+from .access import editor_ids
 
 
 def can_take_part(user: User) -> bool:
@@ -92,9 +93,12 @@ def fill(row: SccaSignoff, user: User | None) -> None:
 
 def prefill(assessment, cfg) -> None:
     """Fill the default and fixed steps of a new SCCA with the live signers (when they may
-    sign). Steps that already have a signer keep it, except fixed steps."""
+    sign). Steps that already have a signer keep it, except fixed steps. A default signer who
+    is the SCCA's assessor or contributor is left out (nobody signs their own SCCA); a fixed
+    one is kept and stops Submit with a message (approval.submit_problems)."""
     live = live_signers()
     rows = {row.role: row for row in assessment.signoffs}
+    editors = editor_ids(assessment)
     for step in cfg.steps:
         if step.signer_mode == "chosen":
             continue
@@ -103,6 +107,8 @@ def prefill(assessment, cfg) -> None:
         row = rows.get(step.code)
         if step.signer_mode == "default" and row is not None and row.user_id is not None:
             continue
+        if step.signer_mode == "default" and user is not None and user.id in editors:
+            continue  # nobody signs their own SCCA: the assessor picks someone else
         if user is None or signer_problem(step, user) is not None:
             if step.signer_mode == "fixed" and row is not None:
                 fill(row, None)
