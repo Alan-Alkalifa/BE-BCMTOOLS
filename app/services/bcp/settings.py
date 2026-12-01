@@ -18,7 +18,9 @@ from ...models import AuditEvent, User
 from ..admin import audit
 
 EVENT_CODE = "bcp.settings_updated"
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# Linear: no two parts can match the same characters (labels exclude "."), so no backtracking.
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$")
+_EMAIL_MAX = 254
 _CACHE = "bcp_reminder_settings"
 
 DEFAULTS: dict = {
@@ -116,7 +118,7 @@ def _validate(data: dict) -> dict:
         errors["extra_escalation_emails"] = "Give a list of email addresses."
     else:
         cleaned = [e.strip().lower() for e in raw_emails if e.strip()]
-        bad = [e for e in cleaned if not _EMAIL_RE.match(e)]
+        bad = [e for e in cleaned if len(e) > _EMAIL_MAX or not _EMAIL_RE.match(e)]
         if bad:
             errors["extra_escalation_emails"] = f"Invalid email address: {bad[0]}."
         else:

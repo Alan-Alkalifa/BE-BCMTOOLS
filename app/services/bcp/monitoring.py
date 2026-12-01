@@ -316,7 +316,9 @@ def _plan_row(plan: BcpPlan, names: _Names, categories: dict, now: datetime, new
     nudges = [
         e
         for e in plan.events
-        if e.action == "reminded" and (e.detail or {}).get("step") == step_code
+        if e.action == "reminded"
+        and (e.detail or {}).get("step") == step_code
+        and (e.detail or {}).get("sent", True)
     ]
     notices = [e for e in plan.events if e.action == "renewal_notice"]
     return {

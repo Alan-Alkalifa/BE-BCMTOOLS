@@ -1,11 +1,14 @@
 """BCP reminder rules and the automatic run (flask bcp run-reminders), as BIANCA's."""
 
+import time
 from datetime import datetime
 
 import pytest
 
+from app.errors import ValidationFailed
 from app.extensions import db
 from app.models import BcpEvent, BcpPlan, BcpSignoff, BiancaAssessment
+from app.services.admin import mail
 from app.services.bcp import config as bcp_config
 from app.services.bcp import monitoring, reminders, settings
 from tests.bcp.factories import make_final_bia
@@ -105,7 +108,7 @@ def test_reminders_repeat_then_escalate_once(setup, outbox):
     assert row["reminders_sent"] == 3 and row["status_detail"] == "escalated"
 
 
-def test_window_and_switch(setup):
+def test_window_and_switch(setup, outbox):
     client, coordinator = setup
     signer = make_user({"email": "signer@example.co.id", "name": "Signer"}, roles=("viewer",))
     in_approval(new_plan(client, coordinator), signer)
@@ -163,7 +166,63 @@ def test_renewal_notices_by_threshold_then_overdue(setup, outbox):
     ]
 
 
-def test_cli(app, setup):
+def test_cli(app, setup, outbox):
     result = app.test_cli_runner().invoke(args=["bcp", "run-reminders", "--ignore-window"])
     assert result.exit_code == 0, result.output
     assert "0 reminders, 0 escalations" in result.output
+
+
+def test_email_check_is_linear_and_strict(app):
+    rules = settings.get()
+    # A crafted address that made the old pattern backtrack: rejected at once.
+    started = time.perf_counter()
+    with pytest.raises(ValidationFailed):
+        settings._validate({**rules, "extra_escalation_emails": ["!@!." + "!." * 20000 + "@"]})
+    assert time.perf_counter() - started < 0.5
+    for bad in ("a@b", "a@.b", "a@b..c", "a@b.", "a b@c.d", "x" * 250 + "@b.co"):
+        with pytest.raises(ValidationFailed):
+            settings._validate({**rules, "extra_escalation_emails": [bad]})
+    ok = settings._validate(
+        {**rules, "extra_escalation_emails": ["BCM.Team@cimbniaga.co.id", "a@b.c"]}
+    )
+    assert ok["extra_escalation_emails"] == ["bcm.team@cimbniaga.co.id", "a@b.c"]
+
+
+def test_no_smtp_provider_sends_and_records_nothing(setup):
+    client, coordinator = setup
+    signer = make_user({"email": "signer@example.co.id", "name": "Signer"}, roles=("viewer",))
+    plan = in_approval(new_plan(client, coordinator), signer)
+    result = reminders.run(at(11))
+    assert result.skipped == "Email is off: no SMTP provider is active."
+    assert events(plan, "reminded") == [] and events(plan, "escalated") == []
+
+
+def test_failed_delivery_is_tried_again(setup, outbox, monkeypatch):
+    client, coordinator = setup
+    make_user(RINA, roles=("bcm_admin",))
+    signer = make_user({"email": "signer@example.co.id", "name": "Signer"}, roles=("viewer",))
+    plan = in_approval(new_plan(client, coordinator), signer)
+    final = new_plan(
+        client, coordinator, group=("Retail", "Branch", "ATM Operations"), ref_no="BIA-2026-0002"
+    )
+    bia = db.session.get(BiancaAssessment, final.bia_assessment_id)
+    bia.finalised_at = final.finalised_at = datetime(2025, 12, 1, 2)
+    final.status = "final"
+    db.session.commit()
+
+    def refuse(settings_, message):
+        raise OSError("SMTP down")
+
+    good = mail.transport
+    monkeypatch.setattr(mail, "transport", refuse)
+    result = reminders.run(at(11))
+    assert (result.escalated, result.reminded, result.renewal_notices) == (0, 0, 0)
+    assert events(plan, "escalated") == [] and events(plan, "reminded") == []
+    assert events(final, "renewal_notice") == []
+
+    # SMTP back: the next run sends what failed, once.
+    monkeypatch.setattr(mail, "transport", good)
+    result = reminders.run(at(11, 11))
+    assert (result.escalated, result.reminded, result.renewal_notices) == (1, 1, 1)
+    result = reminders.run(at(11, 12))
+    assert (result.escalated, result.reminded, result.renewal_notices) == (0, 0, 0)

@@ -279,6 +279,10 @@ def run(now: datetime | None = None, *, ignore_window: bool = False) -> RunResul
     if not ignore_window and not in_window(now, start, end):
         result.skipped = "Outside the sending window."
         return result
+    if mail.active_provider() is None:
+        # Every run would otherwise queue a failed email per reminder in the outbox.
+        result.skipped = "Email is off: no SMTP provider is active."
+        return result
     bcm = bcm_emails()
     _approvals(now, rules, bcm, result)
     _renewals(now, rules, bcm, result)
@@ -304,7 +308,7 @@ def _approvals(now: datetime, rules: dict, bcm: list[str], result: RunResult) ->
             recipients = [*bcm, *extra, _email(plan.coordinator_id)]
             if rules.get("escalate_to_supervisor", True):
                 recipients.append(_supervisor_email(step.user_id))
-            _deliver(
+            delivered = _deliver(
                 [r for r in recipients if r],
                 f"Escalated BCP approval ({days} working days): {_title(plan)}",
                 _body(
@@ -317,20 +321,22 @@ def _approvals(now: datetime, rules: dict, bcm: list[str], result: RunResult) ->
                 ),
                 related=plan,
             )
-            plan.events.append(
-                BcpEvent(
-                    action="escalated",
-                    detail={"step": step.step_code, "working_days": days},
-                    created_at=now,
+            # Not delivered (SMTP refused, nobody to send to): the next run tries again.
+            if delivered:
+                plan.events.append(
+                    BcpEvent(
+                        action="escalated",
+                        detail={"step": step.step_code, "working_days": days},
+                        created_at=now,
+                    )
                 )
-            )
-            audit.record(
-                "bcp.approval_escalated",
-                None,
-                target=plan,
-                detail={"ref_no": plan.ref_no, "step": step.step_code, "working_days": days},
-            )
-            result.escalated += 1
+                audit.record(
+                    "bcp.approval_escalated",
+                    None,
+                    target=plan,
+                    detail={"ref_no": plan.ref_no, "step": step.step_code, "working_days": days},
+                )
+                result.escalated += 1
 
         if days < first:
             continue
@@ -339,6 +345,7 @@ def _approvals(now: datetime, rules: dict, bcm: list[str], result: RunResult) ->
             for e in plan.events
             if e.action == "reminded"
             and (e.detail or {}).get("step") == step.step_code
+            and (e.detail or {}).get("sent", True)
             and e.created_at is not None
             and e.created_at >= since
         ]
@@ -358,13 +365,14 @@ def _approvals(now: datetime, rules: dict, bcm: list[str], result: RunResult) ->
             url=url,
             label=label,
         )
-        sent = _deliver(
+        if not _deliver(
             [to], f"Reminder: BCP waiting for your approval – {_title(plan)}", body, related=plan
-        )
+        ):
+            continue  # not delivered: the next run tries again
         plan.events.append(
             BcpEvent(
                 action="reminded",
-                detail={"step": step.step_code, "to": to, "sent": sent, "auto": True},
+                detail={"step": step.step_code, "to": to, "sent": True, "auto": True},
                 created_at=now,
             )
         )
@@ -394,7 +402,7 @@ def _renewals(now: datetime, rules: dict, bcm: list[str], result: RunResult) -> 
             kind = f"renewal_{min(reached)}"
             if kind in kinds:
                 continue
-            _deliver(
+            delivered = _deliver(
                 owners,
                 f"BCP review due in {days_left} days: {_title(plan)}",
                 _body(
@@ -409,7 +417,8 @@ def _renewals(now: datetime, rules: dict, bcm: list[str], result: RunResult) -> 
                 ),
                 related=plan,
             )
-            result.renewal_notices += 1
+            if delivered:
+                result.renewal_notices += 1
         else:
             last = max(
                 (
@@ -422,7 +431,7 @@ def _renewals(now: datetime, rules: dict, bcm: list[str], result: RunResult) -> 
             if last is not None and (today - local(last).date()).days < repeat:
                 continue
             kind = "overdue"
-            _deliver(
+            delivered = _deliver(
                 [*owners, *bcm, *extra],
                 f"Overdue BCP review ({-days_left} days overdue): {_title(plan)}",
                 _body(
@@ -435,7 +444,10 @@ def _renewals(now: datetime, rules: dict, bcm: list[str], result: RunResult) -> 
                 ),
                 related=plan,
             )
-            result.overdue_notices += 1
+            if delivered:
+                result.overdue_notices += 1
+        if not delivered:
+            continue  # not delivered: the next run tries again
         plan.events.append(
             BcpEvent(
                 action="renewal_notice",
