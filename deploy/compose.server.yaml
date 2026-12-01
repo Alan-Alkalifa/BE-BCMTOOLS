@@ -91,7 +91,7 @@ services:
     command:
       - sh
       - -c
-      - i=0; while true; do flask ra poll-bmkg || true; if [ $$((i % 15)) -eq 0 ]; then flask scca run-reminders || true; flask ra run-reminders || true; flask bianca run-reminders || true; fi; i=$$((i + 1)); touch /tmp/scheduler-heartbeat; sleep 120; done
+      - i=0; while true; do flask ra poll-bmkg || true; if [ $$((i % 15)) -eq 0 ]; then flask scca run-reminders || true; flask ra run-reminders || true; flask bianca run-reminders || true; flask bcp run-reminders || true; fi; i=$$((i + 1)); touch /tmp/scheduler-heartbeat; sleep 120; done
     healthcheck:
       test: ["CMD-SHELL", "test -n \"$$(find /tmp/scheduler-heartbeat -mmin -120 2>/dev/null)\""]
       interval: 5m

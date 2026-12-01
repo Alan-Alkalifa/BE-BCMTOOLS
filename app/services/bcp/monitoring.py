@@ -36,6 +36,7 @@ from ..bianca.renewal import add_months
 from ..sanitize import append_safe
 from ..scca.workdays import local, local_today, now_utc, working_days_between
 from . import config, plans, sync
+from . import settings as bcp_settings
 
 REVIEW_MONTHS = 12
 RENEWAL_HORIZON_DAYS = 90
@@ -187,10 +188,27 @@ def renewal_bucket(days_left: int | None) -> str | None:
     return "later"
 
 
-def wait_level(days: int) -> str:
-    if days >= ESCALATION_DAYS:
+def escalated_at(plan: BcpPlan, step_code: str | None, since: datetime | None):
+    """When the automatic run escalated this step (an "escalated" event since it became
+    pending), or None."""
+    found = [
+        e.created_at
+        for e in plan.events
+        if e.action == "escalated"
+        and (e.detail or {}).get("step") == step_code
+        and e.created_at is not None
+        and (since is None or e.created_at >= since)
+    ]
+    return max(found) if found else None
+
+
+def wait_level(days: int, rules: dict | None = None) -> str:
+    """ok / reminder / escalated, by the reminder rules (Administration > BCP configuration >
+    Reminders and escalation). The approval board reads it too."""
+    rules = rules or bcp_settings.get()
+    if days >= int(rules.get("escalate_after_days", ESCALATION_DAYS)):
         return "escalated"
-    if days >= REMINDER_DAYS:
+    if days >= int(rules.get("reminder_after_days", REMINDER_DAYS)):
         return "reminder"
     return "ok"
 
@@ -203,7 +221,11 @@ def std_status(plan: BcpPlan, *, now: datetime | None = None) -> tuple[str, str]
     if plan.status == "in_approval":
         signoff = pending_signoff(plan)
         since = (signoff.pending_since if signoff else None) or plan.submitted_at
-        if working_days_between(since, now) >= ESCALATION_DAYS:
+        step_code = signoff.step_code if signoff else None
+        if (
+            escalated_at(plan, step_code, since)
+            or wait_level(working_days_between(since, now)) == "escalated"
+        ):
             return "in_approval", "escalated"
         return "in_approval", "waiting_approval"
     if plan.status == "superseded":

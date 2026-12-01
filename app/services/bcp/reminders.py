@@ -1,26 +1,39 @@
-"""BCP reminders sent by hand from BCP > Monitoring, as BIA Monitoring's:
+"""BCP reminders, escalation and renewal notices, as BIANCA's (services/bianca/reminders.py).
 
+By hand from BCP > Monitoring (and the approval board's nudge):
 - Approval: to the signer of the BCP's current sign-off step (the Group's BCM coordinator when
   the step has no signer with an email).
 - Renewals: to the BCP's coordinator and alternate, when the final BCP is due for review or
-  overdue.
+  overdue (a BCP follows its BIA: it is due when its source BIA is due for renewal).
 
-Each reminder is a `bcp_events` row ("reminded" / "renewal_notice"), so the count per step needs
-no new column. The automatic reminders and escalation belong to the BCP approval module.
+Automatically by `run()` (`flask bcp run-reminders`, every 30 minutes by the scheduler), by the
+rules in Administration > BCP configuration > Reminders and escalation (services/bcp/settings.py):
+- reminders to the signer from `reminder_after_days`, then every `reminder_every_days`;
+- one escalation per step at `escalate_after_days`, to BCM (bcp.approval.manage), the extra
+  addresses, the coordinator and, when set, the signer's supervisor;
+- renewal notices at each of `renewal_notice_days` before the review date, then an overdue
+  notice every `overdue_repeat_days` (copied to BCM).
+
+Everything is a `bcp_events` row ("reminded", "escalated", "renewal_notice"), so no new column is
+needed and nothing is sent twice. Days of approval are working days; renewal days are calendar
+days, as BIANCA's.
 """
 
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict, dataclass
+from datetime import datetime
 from html import escape
 
 from flask import current_app
 
 from ...extensions import db
 from ...models import BcpEvent, BcpPlan, User
-from ..admin import audit, mail
-from ..scca.workdays import local_today, now_utc, working_days_between
+from ..admin import audit, mail, rbac
+from ..scca.workdays import in_window, local, local_today, now_utc, working_days_between
 from . import monitoring
+from . import settings as bcp_settings
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +58,9 @@ def _title(plan: BcpPlan) -> str:
     return f"{plan.ref_no} – {plan.org_group or 'Group'}"
 
 
-def _body(plan: BcpPlan, lines: list[str]) -> str:
+def _body(
+    plan: BcpPlan, lines: list[str], url: str | None = None, label: str = "Open BCP in BCM Tools"
+) -> str:
     base = current_app.config.get("PUBLIC_BASE_URL", "http://localhost:3000").rstrip("/")
     paragraphs = "".join(f"<p>{line}</p>" for line in lines)
     details = (
@@ -55,9 +70,7 @@ def _body(plan: BcpPlan, lines: list[str]) -> str:
         f"<b>BCP ref. no.:</b> {escape(plan.ref_no)}<br>"
         f"<b>Source BIA:</b> {escape(plan.bia_ref_no or '—')}</p>"
     )
-    return mail.layout(
-        _title(plan), details, f"{base}/bcp/monitoring/{plan.id}", "Open BCP in BCM Tools"
-    )
+    return mail.layout(_title(plan), details, url or f"{base}/bcp/monitoring/{plan.id}", label)
 
 
 def _sender(actor: User | None) -> str:
@@ -193,7 +206,12 @@ def remind_renewals(ids: list[int], actor: User | None) -> dict:
             BcpEvent(
                 action="renewal_notice",
                 actor_id=actor.id if actor else None,
-                detail={"due": due.isoformat(), "days_left": days_left, "sent": sent},
+                detail={
+                    "kind": "manual",
+                    "due": due.isoformat(),
+                    "days_left": days_left,
+                    "sent": sent,
+                },
                 created_at=now,
             )
         )
@@ -208,3 +226,221 @@ def remind_renewals(ids: list[int], actor: User | None) -> dict:
         )
     db.session.commit()
     return {"reminded": reminded, "skipped": skipped}
+
+
+# --- Automatic run (flask bcp run-reminders) --------------------------------------------------
+
+
+@dataclass
+class RunResult:
+    reminded: int = 0
+    escalated: int = 0
+    renewal_notices: int = 0
+    overdue_notices: int = 0
+    skipped: str | None = None
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def bcm_emails() -> list[str]:
+    """Active users who run the BCP approval board (bcp.approval.manage)."""
+    return [
+        email
+        for email in db.session.scalars(
+            db.select(User.email).where(
+                User.is_active.is_(True), User.id.in_(rbac.users_with("bcp.approval.manage"))
+            )
+        )
+        if email
+    ]
+
+
+def _supervisor_email(user_id: int | None) -> str | None:
+    from ..bianca.reminders import supervisor_email
+
+    return supervisor_email(db.session.get(User, user_id)) if user_id else None
+
+
+def _approval_link(plan: BcpPlan) -> tuple[str, str]:
+    base = current_app.config.get("PUBLIC_BASE_URL", "http://localhost:3000").rstrip("/")
+    return f"{base}/bcp/approval/{plan.id}", "Review the BCP in BCM Tools"
+
+
+def run(now: datetime | None = None, *, ignore_window: bool = False) -> RunResult:
+    """Send what is due by the reminder rules. Safe to run often: nothing is sent twice."""
+    now = now or now_utc()
+    rules = bcp_settings.get()
+    result = RunResult()
+    if not rules.get("reminders_enabled", True):
+        result.skipped = "Reminders are off in BCP settings."
+        return result
+    start, end = int(rules.get("window_start_hour", 8)), int(rules.get("window_end_hour", 17))
+    if not ignore_window and not in_window(now, start, end):
+        result.skipped = "Outside the sending window."
+        return result
+    bcm = bcm_emails()
+    _approvals(now, rules, bcm, result)
+    _renewals(now, rules, bcm, result)
+    db.session.commit()
+    return result
+
+
+def _approvals(now: datetime, rules: dict, bcm: list[str], result: RunResult) -> None:
+    first = int(rules.get("reminder_after_days", 3))
+    every = int(rules.get("reminder_every_days", 2))
+    escalate = int(rules.get("escalate_after_days", 7))
+    extra = list(rules.get("extra_escalation_emails") or [])
+    waiting = db.session.scalars(db.select(BcpPlan).where(BcpPlan.status == "in_approval")).all()
+    for plan in waiting:
+        step = monitoring.pending_signoff(plan)
+        if step is None:
+            continue
+        since = step.pending_since or plan.submitted_at or plan.created_at or now
+        days = max(0, working_days_between(since, now))
+        title = escape(step.title)
+
+        if days >= escalate and monitoring.escalated_at(plan, step.step_code, since) is None:
+            recipients = [*bcm, *extra, _email(plan.coordinator_id)]
+            if rules.get("escalate_to_supervisor", True):
+                recipients.append(_supervisor_email(step.user_id))
+            _deliver(
+                [r for r in recipients if r],
+                f"Escalated BCP approval ({days} working days): {_title(plan)}",
+                _body(
+                    plan,
+                    [
+                        f"This BCP has been waiting <b>{days} working days</b> at step "
+                        f"<b>{title}</b> ({escape(step.name or 'Unassigned')}).",
+                        "It has passed the escalation threshold set in BCP reminders.",
+                    ],
+                ),
+                related=plan,
+            )
+            plan.events.append(
+                BcpEvent(
+                    action="escalated",
+                    detail={"step": step.step_code, "working_days": days},
+                    created_at=now,
+                )
+            )
+            audit.record(
+                "bcp.approval_escalated",
+                None,
+                target=plan,
+                detail={"ref_no": plan.ref_no, "step": step.step_code, "working_days": days},
+            )
+            result.escalated += 1
+
+        if days < first:
+            continue
+        sent_at = [
+            e.created_at
+            for e in plan.events
+            if e.action == "reminded"
+            and (e.detail or {}).get("step") == step.step_code
+            and e.created_at is not None
+            and e.created_at >= since
+        ]
+        if sent_at and working_days_between(max(sent_at), now) < every:
+            continue
+        to = _email(step.user_id) or _email(plan.coordinator_id)
+        if not to:
+            continue
+        url, label = _approval_link(plan)
+        body = _body(
+            plan,
+            [
+                f"This BCP has been waiting <b>{days} working days</b> for your sign-off at "
+                f"step <b>{title}</b>.",
+                "Please review it in BCM Tools.",
+            ],
+            url=url,
+            label=label,
+        )
+        sent = _deliver(
+            [to], f"Reminder: BCP waiting for your approval – {_title(plan)}", body, related=plan
+        )
+        plan.events.append(
+            BcpEvent(
+                action="reminded",
+                detail={"step": step.step_code, "to": to, "sent": sent, "auto": True},
+                created_at=now,
+            )
+        )
+        result.reminded += 1
+        db.session.flush()
+
+
+def _renewals(now: datetime, rules: dict, bcm: list[str], result: RunResult) -> None:
+    today = local_today(now)
+    thresholds = sorted({int(d) for d in (rules.get("renewal_notice_days") or [90, 30, 7])})
+    repeat = max(1, int(rules.get("overdue_repeat_days", 30)))
+    extra = list(rules.get("extra_escalation_emails") or [])
+    finals = db.session.scalars(db.select(BcpPlan).where(BcpPlan.status == "final")).all()
+    for plan in finals:
+        due = monitoring.due_date(plan)
+        if due is None:
+            continue
+        days_left = (due - today).days
+        notices = [e for e in plan.events if e.action == "renewal_notice"]
+        kinds = {(e.detail or {}).get("kind") for e in notices}
+        owners = [e for e in (_email(plan.coordinator_id), _email(plan.alternate_id)) if e]
+        group = escape(plan.org_group or "this Group")
+        if days_left >= 0:
+            reached = [d for d in thresholds if days_left <= d]
+            if not reached:
+                continue
+            kind = f"renewal_{min(reached)}"
+            if kind in kinds:
+                continue
+            _deliver(
+                owners,
+                f"BCP review due in {days_left} days: {_title(plan)}",
+                _body(
+                    plan,
+                    [
+                        f"The review of the BCP of <b>{group}</b> is due on "
+                        f"<b>{due:%d %b %Y}</b> ({days_left} days left), when its BIA is due "
+                        "for renewal.",
+                        "The BCP follows its BIA: renew the Group's BIA in BIANCA, then bring "
+                        "the BCP up to the new BIA in BCP > Manage.",
+                    ],
+                ),
+                related=plan,
+            )
+            result.renewal_notices += 1
+        else:
+            last = max(
+                (
+                    e.created_at
+                    for e in notices
+                    if (e.detail or {}).get("kind") == "overdue" and e.created_at
+                ),
+                default=None,
+            )
+            if last is not None and (today - local(last).date()).days < repeat:
+                continue
+            kind = "overdue"
+            _deliver(
+                [*owners, *bcm, *extra],
+                f"Overdue BCP review ({-days_left} days overdue): {_title(plan)}",
+                _body(
+                    plan,
+                    [
+                        f"The BCP of <b>{group}</b> passed its review date on "
+                        f"<b>{due:%d %b %Y}</b> (<b>{-days_left} days overdue</b>).",
+                        "Renew the Group's BIA, then bring the BCP up to it as soon as possible.",
+                    ],
+                ),
+                related=plan,
+            )
+            result.overdue_notices += 1
+        plan.events.append(
+            BcpEvent(
+                action="renewal_notice",
+                detail={"kind": kind, "due": due.isoformat(), "days_left": days_left},
+                created_at=now,
+            )
+        )
+        db.session.flush()
