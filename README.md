@@ -491,6 +491,8 @@ sequenceDiagram
 
 **Managing users.** Without `admin.roles.manage`, `admin.users.manage` only gives or removes roles whose permissions the actor holds, and can't change the ID, password or status of a user holding permissions the actor lacks (the HR import skips such email changes).
 
+**HR file columns.** *Import from HR file* reads these headers (any order, any case): `NIP` and `Email Address` (both required), `Emp Name`, `Directorate`, `Sub Directorate`, `Group`, `Division`, `Department`, `Job Name`, `Organization Level`, `Location`, `Town or City`, `Province`, `District` (optional; `Kecamatan` is accepted too), `DS NIP`, `DS Name` and `Email DS` (`No` and `Remark` are not stored). A missing column, like an empty cell, leaves that field as it is, so a file without a district never blanks one.
+
 **Temporary passwords.** A password set by an administrator (or printed by the bootstrap) sets `must_change_password`. Until the user chooses their own, every endpoint except `/api/me`, `/api/me/menu`, `/api/auth/password` and `/api/auth/logout` answers `403 password_change_required`.
 
 **CSRF.** The session has a random token, returned as `csrf_token`. Every POST, PUT and DELETE must send it as `X-CSRF-Token` (`403 csrf_failed` otherwise). The frontend does this for every `$fetch`.
@@ -661,14 +663,33 @@ Gmail allows a personal account about 500 recipients a day; Resend's limit depen
 | `POST` | `/api/auth/login`, `/logout`, `/password`, `/forgot`, `/reset` | See [Authentication](#authentication) | Sign-in and passwords |
 | `GET` | `/api/me` | Signed in | Current user (`id`, `username`, `name`, `email`, `roles`, `permissions`, `must_change_password`, `csrf_token`); `401` if not signed in |
 | `GET` | `/api/me/menu` | Signed in | The menu tree the user's permissions allow |
-| `GET` | `/api/me/profile` | Signed in | The user's record, roles and permissions, with the HR fields (NIP, Job Name, Directorate, Sub Directorate, Group, Division, Department, organization level, town or city, province) and the direct supervisor: `supervisor_nip`, `supervisor_name`, `supervisor_email`, and `supervisor` (their account, when a user has the DS NIP) |
+| `GET` | `/api/me/profile` | Signed in | The user's record, roles and permissions, with the HR fields (NIP, Job Name, Directorate, Sub Directorate, Group, Division, Department, organization level, town or city, province, district) and the direct supervisor: `supervisor_nip`, `supervisor_name`, `supervisor_email`, and `supervisor` (their account, when a user has the DS NIP) |
 | `GET` `PUT` `DELETE` | `/api/me/photo` | Signed in | The user's photo (`ETag`, `304` when unchanged; `404` without one); upload PNG/JPEG/WebP up to 2 MB as multipart `photo` |
-| `GET` | `/api/users` | `scca.access`, `ra.access`, `ra_branch.access` or `admin.users.manage` | Active users for pickers (`q`; `permission=` narrows it: `scca.access` for SCCA participants, `ra.access` / `ra_branch.access` for RA and RA Branch signers, LIC and LICOM) |
+| `GET` | `/api/users` | `scca.access`, `ra.access`, `ra_branch.access`, `bianca.access`, `bianca.config.manage` or `admin.users.manage` | Active users for pickers: the first 20 by name, and `total`; see [User search](#user-search) |
+| `GET` | `/api/users/filter-options` | As `/api/users` | The values of the user search's filters |
 | | `/api/admin/*` | `admin.*` permissions | Users, roles, permissions, menus, email settings, audit log |
 | | `/api/scca/*` | `scca.*` permissions | SCCA assessments; see [SCCA module](#scca-module) |
 | | `/api/ra/*` | `ra.*` permissions | RA locations, assessments, the location map and disasters; see [RA module](#ra-module) |
 
 Every error response is JSON of the form `{"error": "<code>"}`, often with a `message` to show: `unauthenticated` (401), `forbidden`, `csrf_failed` or `password_change_required` (403), `too_many_requests` (429), `not_found` (404), `method_not_allowed` (405), and so on, with `internal_server_error` (500) for unhandled exceptions (the traceback is logged, never returned). Invalid request bodies return `422` with `{"error": "validation_failed", "details": {"<field>": "<message>"}}`. All responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
+
+### User search
+
+`GET /api/users` serves every screen that picks a person. All parameters are optional and all of them must match:
+
+| Parameter | Matches |
+|---|---|
+| `q` | Part of the name, email, ID, NIP, department or division |
+| `permission` | Users holding the permission (`scca.access` for SCCA participants, `ra.access` / `ra_branch.access` for RA and RA Branch signers, LIC and LICOM); an unknown code is ignored |
+| `levels` | Organization levels, comma-separated or repeated (`D-1,D-2`) |
+| `directorate`, `sub_directorate`, `org_group` | The HR Directorate, Sub Directorate and Group, exactly |
+| `province`, `city`, `district` | The HR Province, Town or City and District, exactly |
+
+It answers `{"items": [...], "total": 134}`: at most 20 active users (`id`, `display_name`, `email`, `job_title`, `department`, `mobile_phone`, `division`, `directorate`, `org_level`, `sub_directorate`, `org_group`, `province`, `city`, `district`) and how many match in all.
+
+`GET /api/users/filter-options` takes the same parameters except `q` and answers `{"directorates": [], "sub_directorates": [], "groups": [], "provinces": [], "cities": [], "districts": []}`: the distinct, sorted, non-empty values, as stored, among the active users who have the `permission` and `levels` and match every picked filter *except that list's own*. Picking a Directorate narrows Sub-directorate and Group, picking a Province narrows City and District, and a later pick narrows the earlier lists. `districts` stays empty until the HR file has the column.
+
+On the server side, `users.search(term, permission, limit, levels, filters)` takes the same filters as an optional dict (`app/services/auth/users.py`). The frontend component is `UserFilters` (FE-BCMTOOLS, `docs/design-system.md`).
 
 ### Swagger UI
 

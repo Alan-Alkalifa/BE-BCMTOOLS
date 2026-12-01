@@ -1692,7 +1692,11 @@ paths:
     get:
       tags: [Users]
       summary: Search active users for pickers
-      description: Needs `scca.access` or `admin.users.manage`. Matches name, email, ID or department. `permission=scca.access` lists only users who may take part in an SCCA (contributor, sign-off).
+      description: >-
+        Needs one of `scca.access`, `ra.access`, `ra_branch.access`, `bianca.access`,
+        `bianca.config.manage` or `admin.users.manage`.
+        `q` matches name, email, ID, NIP, department or division. `permission`, `levels`
+        and the six filters narrow the result; all of them must match.
       security:
         - sessionCookie: []
       parameters:
@@ -1701,15 +1705,44 @@ paths:
           schema: { type: string }
         - name: permission
           in: query
+          description: "Only users holding this permission (an unknown code is ignored)."
           schema: { type: string, example: scca.access }
+        - name: levels
+          in: query
+          description: "Only these organization levels, comma-separated or repeated."
+          schema: { type: string, example: "D-1,D-2" }
+        - name: directorate
+          in: query
+          description: "Exact match."
+          schema: { type: string }
+        - name: sub_directorate
+          in: query
+          description: "Exact match."
+          schema: { type: string }
+        - name: org_group
+          in: query
+          description: "HR Group. Exact match."
+          schema: { type: string }
+        - name: province
+          in: query
+          description: "Exact match."
+          schema: { type: string }
+        - name: city
+          in: query
+          description: "Town or city. Exact match."
+          schema: { type: string }
+        - name: district
+          in: query
+          description: "Kecamatan. Exact match."
+          schema: { type: string }
       responses:
         "200":
-          description: Up to 20 matching users.
+          description: The first 20 matching users by name, and how many match in all.
           content:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, total]
                 properties:
                   items:
                     type: array
@@ -1722,6 +1755,82 @@ paths:
                         job_title: { type: string, nullable: true }
                         department: { type: string, nullable: true }
                         mobile_phone: { type: string, nullable: true }
+                        division: { type: string, nullable: true }
+                        directorate: { type: string, nullable: true }
+                        org_level: { type: string, nullable: true }
+                        sub_directorate: { type: string, nullable: true }
+                        org_group: { type: string, nullable: true }
+                        province: { type: string, nullable: true }
+                        city: { type: string, nullable: true }
+                        district: { type: string, nullable: true }
+                  total:
+                    type: integer
+                    description: "How many users match, before the limit of 20."
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/users/filter-options:
+    get:
+      tags: [Users]
+      summary: The values of the user search filters
+      description: >-
+        Needs one of `scca.access`, `ra.access`, `ra_branch.access`, `bianca.access`,
+        `bianca.config.manage` or `admin.users.manage`.
+        Each list holds the distinct, sorted, non-empty values, as stored, among the
+        active users who have `permission` and one of `levels` and match every picked
+        filter except that list's own.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: permission
+          in: query
+          description: "Only users holding this permission (an unknown code is ignored)."
+          schema: { type: string, example: scca.access }
+        - name: levels
+          in: query
+          description: "Only these organization levels, comma-separated or repeated."
+          schema: { type: string, example: "D-1,D-2" }
+        - name: directorate
+          in: query
+          description: "Exact match."
+          schema: { type: string }
+        - name: sub_directorate
+          in: query
+          description: "Exact match."
+          schema: { type: string }
+        - name: org_group
+          in: query
+          description: "HR Group. Exact match."
+          schema: { type: string }
+        - name: province
+          in: query
+          description: "Exact match."
+          schema: { type: string }
+        - name: city
+          in: query
+          description: "Town or city. Exact match."
+          schema: { type: string }
+        - name: district
+          in: query
+          description: "Kecamatan. Exact match."
+          schema: { type: string }
+      responses:
+        "200":
+          description: One list per filter.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [directorates, sub_directorates, groups, provinces, cities, districts]
+                properties:
+                  directorates: { type: array, items: { type: string } }
+                  sub_directorates: { type: array, items: { type: string } }
+                  groups: { type: array, items: { type: string } }
+                  provinces: { type: array, items: { type: string } }
+                  cities: { type: array, items: { type: string } }
+                  districts: { type: array, items: { type: string } }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -12319,6 +12428,7 @@ components:
         org_level: { type: string, nullable: true, example: D-2 }
         city: { type: string, nullable: true, description: Town or city }
         province: { type: string, nullable: true }
+        district: { type: string, nullable: true, description: Kecamatan }
         supervisor_nip: { type: string, nullable: true, description: DS NIP }
         supervisor_name: { type: string, nullable: true, description: DS name }
         supervisor_email: { type: string, nullable: true, description: Email DS }
@@ -12419,6 +12529,7 @@ components:
         org_level: { type: string, nullable: true, description: "Organization level, e.g. D-1, D-2, D-4." }
         city: { type: string, nullable: true }
         province: { type: string, nullable: true }
+        district: { type: string, nullable: true, description: "Kecamatan." }
         supervisor_nip: { type: string, nullable: true, description: "Direct supervisor's NIP (DS NIP); links `supervisor` when that user exists." }
         supervisor_name: { type: string, nullable: true }
         supervisor_email: { type: string, nullable: true }

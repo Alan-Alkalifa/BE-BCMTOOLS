@@ -27,6 +27,7 @@ class UserFields(Schema):
     org_level: text(16) | None = None
     city: text(128) | None = None
     province: text(128) | None = None
+    district: text(128) | None = None
     supervisor_nip: Medium | None = None
     supervisor_name: Name | None = None
     supervisor_email: Name | None = None

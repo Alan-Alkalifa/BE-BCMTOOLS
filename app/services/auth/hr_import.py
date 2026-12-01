@@ -3,7 +3,8 @@
 The file has the HR columns (No, NIP, Emp Name, Directorate, Sub Directorate, Group, Division,
 Department, Job Name, Organization Level, Location, Town or City, Province, Email Address,
 DS NIP, DS Name, Email DS, Remark), one employee per row. A sheet laid out the other way
-(the field names down the first column, one employee per column) is read too.
+(the field names down the first column, one employee per column) is read too. A District (or
+Kecamatan) column is optional. A missing column, like an empty cell, leaves the field as it is.
 
 - Rows match an account on NIP, then on email. A matched account gets the HR fields; a new
   person is created without a role and without an invitation, so they can't sign in until an
@@ -48,13 +49,18 @@ COLUMNS = {
     "location": "office_location",
     "town or city": "city",
     "province": "province",
+    "district": "district",
+    "kecamatan": "district",
     "email address": "email",
     "ds nip": "supervisor_nip",
     "ds name": "supervisor_name",
     "email ds": "supervisor_email",
     "remark": None,
 }
-HR_FIELDS = tuple(column for column in COLUMNS.values() if column and column != "email")
+# Each users column once (two HR headers may name the same one).
+HR_FIELDS = tuple(
+    dict.fromkeys(column for column in COLUMNS.values() if column and column != "email")
+)
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -118,7 +124,8 @@ def _records(table: list[list]) -> list[tuple[int, dict]]:
         for index, name in enumerate(header_row):
             column = COLUMNS.get(name)
             if column and index < len(row):
-                values[column] = _text(row[index])
+                # Of two headers for one column (District, Kecamatan), the filled cell counts.
+                values[column] = _text(row[index]) or values.get(column)
         if any(values.values()):
             records.append((line, values))
     if len(records) > MAX_ROWS:
