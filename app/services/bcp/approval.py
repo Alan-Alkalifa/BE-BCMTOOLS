@@ -16,7 +16,7 @@ from ...models import BcpEvent, BcpPlan, BcpSignoff, User
 from ..admin import audit, rbac
 from ..sanitize import append_safe
 from ..scca.workdays import local, local_today, now_utc, working_days_between
-from . import attachments, config, monitoring, reminders, signers, sync
+from . import attachments, config, monitoring, reminders, settings, signers, sync
 
 HISTORY_ACTIONS = (
     "submitted",
@@ -47,11 +47,11 @@ WAITING_STEP_GROUPS = {
 
 
 def reminder_days() -> int:
-    return monitoring.REMINDER_DAYS
+    return int(settings.get().get("reminder_after_days", monitoring.REMINDER_DAYS))
 
 
 def escalation_days() -> int:
-    return monitoring.ESCALATION_DAYS
+    return int(settings.get().get("escalate_after_days", monitoring.ESCALATION_DAYS))
 
 
 def thresholds() -> dict[str, int]:
