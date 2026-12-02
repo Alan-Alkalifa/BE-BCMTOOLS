@@ -35,6 +35,8 @@ from .bianca import (
     BiancaSignoff,
     OrganizationChange,
     OrganizationDetected,
+    OrganizationImport,
+    OrganizationImportUnit,
     OrganizationUnit,
 )
 from .ra import (
@@ -140,6 +142,8 @@ __all__ = [
     "BiancaSignoff",
     "OrganizationChange",
     "OrganizationDetected",
+    "OrganizationImport",
+    "OrganizationImportUnit",
     "OrganizationUnit",
     "RaAccessRule",
     "RaAirDaily",
