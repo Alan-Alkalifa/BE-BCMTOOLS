@@ -39,12 +39,17 @@ def test_build_hierarchy_without_hr_users(client):
     sign_in(client, ALAN, roles=("administrator",))
     menu = client.get("/api/me/menu").json["items"]
     admin = next(item for item in menu if item["code"] == "admin")
+    # Administration > Organization structure, no longer under Master data (2026-12-02).
+    organization = next(i for i in admin["children"] if i["code"] == "admin.organization")
+    assert organization["route"] == "/admin/organization"
     master = next(item for item in admin["children"] if item["code"] == "admin.masterdata")
     assert master["route"] is None
-    organization = next(
-        item for item in master["children"] if item["code"] == "masterdata.structure"
-    )
-    assert organization["route"] == "/masterdata/organization"
+    assert "masterdata.structure" not in [item["code"] for item in master["children"]]
+    # Who read the structure under Master data still sees it.
+    sign_in(client, RINA, roles=("bcm_admin",))
+    admin = next(i for i in client.get("/api/me/menu").json["items"] if i["code"] == "admin")
+    assert "admin.organization" in [item["code"] for item in admin["children"]]
+    sign_in(client, ALAN, roles=("administrator",))
 
     path = {}
     for field, name in [("directorate", "New"), ("sub_directorate", "Area"), ("org_group", "Team")]:
