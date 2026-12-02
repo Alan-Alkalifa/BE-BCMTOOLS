@@ -12,6 +12,9 @@ The user search narrows by Directorate, Sub-directorate, Group, Province, City a
 ## Open
 
 - No user has a district until HR sends the column (or an administrator types it). Until then
-  the District filter is disabled: *No districts yet*.
+  the District filter is disabled: *No districts yet*. The demo seeds give their users all
+  six values (`flask scca seed-demo`, `flask ra seed-demo`, the organization and BCP demos):
+  Jakarta / Kebayoran Baru for head office users, Bandung and Bogor for the RA branch network's
+  region head, branch manager and BOSM.
 - No index was added: with 20,000 users on MySQL 8.0 each query took well under 100 ms
   (all six lists together at most 170 ms).

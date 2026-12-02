@@ -5,7 +5,7 @@ import pytest
 from app.extensions import db
 from app.models import BcpPlan, BiancaAssessment
 from app.services.bcp import demo, plans, sync
-from tests.conftest import ALAN, RINA, make_user
+from tests.conftest import ALAN, RINA, assert_search_filters_filled, make_user
 
 
 @pytest.fixture
@@ -86,6 +86,7 @@ def test_seed_on_a_database_with_only_the_owner_makes_a_demo_signer(app):
     lines = demo.seed(owner)
     signer = db.session.scalar(db.select(User).filter_by(email=demo.SIGNER_EMAIL))
     assert signer is not None and signer.is_active and signer.id != owner.id
+    assert_search_filters_filled(demo.SIGNER_EMAIL)
     assert demo.SIGNER_EMAIL in lines[0] and len(lines) == 8
     ready = plans.view(by_group()["Payment Operations"], owner)
     assert not any(ready["missing"].values()) and ready["can_submit"] is True

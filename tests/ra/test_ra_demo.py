@@ -7,7 +7,7 @@ import pytest
 from app.extensions import db
 from app.models import RaLocation
 from app.services.ra import demo
-from tests.conftest import ALAN, sign_in
+from tests.conftest import ALAN, assert_search_filters_filled, sign_in
 from tests.ra.ra_seed import seed_playbook, seed_ra_formula
 
 MONITORING = "/api/ra/monitoring"
@@ -124,6 +124,13 @@ def test_seed_fills_the_organization_and_the_access_scope_like_sccas(ra):
         "D-3",
         demo.email("d2_ot"),
     )
+    assert_search_filters_filled("demo.ra.%@example.com")
+    # The branch network's users are in Bandung and Bogor, the others at head office.
+    cities = {
+        key: user_service.get_by_username(demo.email(key)).city
+        for key in ("nrsoh", "bm", "bosm", "lic")
+    }
+    assert cities == {"nrsoh": "Bandung", "bm": "Bogor", "bosm": "Bogor", "lic": "Jakarta"}
     lic = user_service.get_by_username(demo.email("lic"))
     assert lic.employee_id.startswith("DEMO-RA-") and lic.supervisor_id == d3.id
     # The signer keeps their own HR fields (Alan is OPS's D-2).

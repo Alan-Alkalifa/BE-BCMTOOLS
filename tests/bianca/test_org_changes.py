@@ -6,7 +6,13 @@ from openpyxl import load_workbook
 
 from app.extensions import db
 from app.models import BiancaAssessment, OrganizationDetected, OrganizationUnit
-from tests.conftest import ALAN, RINA, make_user, sign_in
+from tests.conftest import (
+    ALAN,
+    RINA,
+    assert_search_filters_filled,
+    make_user,
+    sign_in,
+)
 
 API = "/api/masterdata/organization"
 OPS = {"directorate": "Bank", "sub_directorate": "Ops", "org_group": "Net"}
@@ -222,6 +228,7 @@ def test_the_workbook_demo_shows_five_detected_changes(client):
 
     org_demo.seed()
     db.session.commit()
+    assert_search_filters_filled("demo.org.%@example.co.id")
     sign_in(client, ALAN, roles=("administrator",))
     assert len(changes(client)) == 3
     response = client.post(

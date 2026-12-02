@@ -61,7 +61,7 @@ from ...schemas.ra import (
 )
 from ..admin import rbac
 from ..auth import users as user_service
-from ..scca.demo import _add_working, _at_nine, _sub_working
+from ..scca.demo import HEAD_OFFICE, _add_working, _at_nine, _sub_working
 from ..scca.workdays import local_today, now_utc
 from . import assessments, crisis, locations, regions, signoff
 from .formula import active_version
@@ -128,6 +128,21 @@ USER_ORG = {
     "bosm": (NETWORK, "Network - Jabar & Jateng Region",
              "Network - Jabar & Jateng Region - Jabar Area II", "Branch Network", "D-4", "bm"),
 }  # fmt: skip
+# Where they work. The branch network's users are in Jawa Barat: the region head in Bandung
+# (D08), the Bogor area's manager and BOSM at their branch (D07). The others are at head office.
+BANDUNG = {
+    "city": "Bandung",
+    "province": "Jawa Barat",
+    "district": "Sumur Bandung",
+    "office_location": "KC Bandung Asia Afrika",
+}
+BOGOR = {
+    "city": "Bogor",
+    "province": "Jawa Barat",
+    "district": "Bogor Timur",
+    "office_location": "KCP Bogor Pajajaran",
+}
+USER_PLACE = {"nrsoh": BANDUNG, "bm": BOGOR, "bosm": BOGOR}
 
 # Each head office building's Organization: directorate, Sub Directorate, Group, level,
 # division, department.
@@ -291,17 +306,20 @@ def _users(ctx: Context, password: str | None) -> None:
     for number, (key, *_rest) in enumerate(USERS, start=1):
         directorate, sub_directorate, group, division, level, _boss = USER_ORG[key]
         _profile(ctx.users[key], directorate, sub_directorate, group, division, level,
-                 f"DEMO-RA-{number:03d}")  # fmt: skip
+                 f"DEMO-RA-{number:03d}", USER_PLACE.get(key, HEAD_OFFICE))  # fmt: skip
     for key, (*_org, boss) in USER_ORG.items():
         _supervise(ctx.users[key], ctx.users[boss] if boss else None)
     db.session.commit()
 
 
-def _profile(user: User, directorate, sub_directorate, group, division, level, nip) -> None:
-    """The HR fields Monitoring and the access scope read (as SCCA's demo)."""
+def _profile(
+    user: User, directorate, sub_directorate, group, division, level, nip, place=HEAD_OFFICE
+) -> None:
+    """The HR fields Monitoring, the access scope and the user search read (as SCCA's demo)."""
     user.directorate, user.sub_directorate, user.org_group = directorate, sub_directorate, group
     user.division, user.org_level = division, level
-    user.city, user.province, user.office_location = "Jakarta", "DKI Jakarta", "Graha Niaga"
+    for name, value in place.items():
+        setattr(user, name, value)
     # Clear the NIP from any other user that may have inherited it from a previous partial run
     # (e.g. fill_dummy_profiles or a reset that left users intact) to avoid uq_employee_id.
     if nip:
