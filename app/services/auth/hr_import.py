@@ -14,6 +14,10 @@ DS NIP, DS Name, Email DS, Remark), one employee per row. A sheet laid out the o
 - The preview (`dry_run`) returns the same rows without writing anything.
 
 LDAP will later fill the same columns, so nothing in SCCA changes when it takes over.
+
+- Since 2026-12-02 this file no longer changes the organization structure (Administration >
+  Organization structure has its own HR and LDAP unit lists). A person placed in a unit the
+  structure does not have is still imported, with a warning (`unit_warnings`).
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import User
 from ..admin import audit
-from ..bianca import org_changes
+from ..bianca import organization
 from . import users
 
 MAX_ROWS = 20_000
@@ -56,6 +60,7 @@ COLUMNS = {
 }
 HR_FIELDS = tuple(column for column in COLUMNS.values() if column and column != "email")
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+NOT_IN_STRUCTURE = "Unit not in the organization structure"
 
 
 @dataclass
@@ -83,7 +88,8 @@ def _text(value) -> str | None:
     return text or None
 
 
-def _table(filename: str, data: bytes) -> list[list]:
+def read_table(filename: str, data: bytes) -> list[list]:
+    """The rows of an .xlsx (first sheet) or .csv file, as cell values."""
     if filename.lower().endswith(".csv"):
         text = data.decode("utf-8-sig", errors="replace")
         dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t") if text.strip() else "excel"
@@ -135,9 +141,8 @@ def _remark(values: dict) -> str:
 
 
 def run(filename: str, data: bytes, actor: User | None, dry_run: bool) -> dict:
-    records = _records(_table(filename, data))
-    # The structure before the import, to find the organization changes it makes.
-    before = None if dry_run else org_changes.hr_paths()
+    records = _records(read_table(filename, data))
+    structure = organization.available_keys()
     rows: list[Row] = []
     seen_nips: set[str] = set()
     seen_emails: set[str] = set()
@@ -159,6 +164,9 @@ def run(filename: str, data: bytes, actor: User | None, dry_run: bool) -> dict:
         seen_emails.add(email)
         if nip:
             seen_nips.add(nip)
+        place = tuple(values.get(field) or "" for field in organization.FIELDS)
+        if place[0] and organization.key(place) not in structure:
+            row.remark = NOT_IN_STRUCTURE
         user = (
             db.session.scalars(db.select(User).filter_by(employee_id=nip)).first() if nip else None
         ) or users.get_by_username(email)
@@ -212,16 +220,19 @@ def run(filename: str, data: bytes, actor: User | None, dry_run: bool) -> dict:
         action: sum(1 for row in rows if row.action == action)
         for action in ("create", "update", "unchanged", "skip", "error")
     }
-    detected = 0
-    if not dry_run and before is not None:
-        detected = org_changes.detect(before, org_changes.hr_paths(), filename)
+    unit_warnings = sum(1 for row in rows if row.remark == NOT_IN_STRUCTURE)
+    if not dry_run:
         audit.record(
-            "admin.users_imported", actor, detail={"file": filename, **counts, "detected": detected}
+            "admin.users_imported",
+            actor,
+            detail={"file": filename, **counts, "unit_warnings": unit_warnings},
         )
         db.session.commit()
     return {
         "dry_run": dry_run,
         "counts": counts,
-        "detected": detected,
+        # Older frontends read it; the Users import no longer proposes structure changes.
+        "detected": 0,
+        "unit_warnings": unit_warnings,
         "rows": [asdict(row) for row in rows],
     }

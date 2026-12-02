@@ -108,8 +108,9 @@ def test_hr_mapping_and_excel_export(client):
     sheet = openpyxl.load_workbook(io.BytesIO(export.data))["Group"]
     assert sheet["C2"].value == "HRG"
     assert sheet["H2"].value == "=1+1" and sheet["H2"].data_type == "s"
+    # The structure is its own data (2026-12-02): a unit stays when its last person leaves.
     make_user(RINA, is_active=False)
-    assert not lookups.org_exists("Bank", "Operations", "HR Group")
+    assert lookups.org_exists("Bank", "Operations", "HR Group")
     sign_in(client, ALAN, roles=("bcm_user",))
     assert client.get(f"{API}/export.xlsx").status_code == 403
 

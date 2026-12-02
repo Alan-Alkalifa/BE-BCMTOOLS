@@ -1003,15 +1003,15 @@ def bianca_seed_config():
 
 @bianca_group.command(
     "seed-org-demo",
-    help="Demo data for Master data > Organization structure, named after the BIA workbook: "
-    "HR users, unit details and history before a reorganisation, and (with --file) the HR export "
-    "after it, to upload in Users > Import from HR file. Not in production.",
+    help="Demo data for Administration > Organization structure, named after the BIA workbook: "
+    "units with HR users, unit details and history before a reorganisation, and (with --file) "
+    "HR's unit list after it, to upload with Import from HR. Not in production.",
 )
 @click.option("--reset", is_flag=True, help="Delete the organization demo data first.")
 @click.option(
     "--by", "by_email", default=None, help="Account shown as having recorded the history."
 )
-@click.option("--file", "file_path", default=None, help="Write the reorganised HR export here.")
+@click.option("--file", "file_path", default=None, help="Write the reorganised HR unit list here.")
 def bianca_seed_org_demo(reset: bool, by_email: str | None, file_path: str | None):
     from .services.auth import users
     from .services.bianca import org_demo
@@ -1030,7 +1030,7 @@ def bianca_seed_org_demo(reset: bool, by_email: str | None, file_path: str | Non
     if file_path:
         with open(file_path, "wb") as out:
             out.write(org_demo.reorganised_file())
-        click.echo(f"Reorganised HR export: {file_path}")
+        click.echo(f"Reorganised HR unit list: {file_path}")
 
 
 @bianca_group.command(
