@@ -19,7 +19,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import OrganizationChange, OrganizationDetected, OrganizationUnit, User
 from ..admin import audit
-from . import org_impact
+from . import org_impact, organization
 from .organization import FIELDS, ensure_units
 
 LEVELS = FIELDS
@@ -194,6 +194,36 @@ def record(
 
         bcp_org_impact.structure_changed(change)
     return change
+
+
+def stale(path) -> OrganizationChange | None:
+    """The latest rename, move or closing that ended `path`, when the structure does not have
+    `path` again: a file still naming it is older than the structure (spec 2025-11-25). The
+    current side is where the unit went (`stale_target`)."""
+    path = clean(path)
+    size = depth(path)
+    if not size or organization.key(path) in organization.available_keys():
+        return None
+    rows = db.session.scalars(
+        db.select(OrganizationChange)
+        .where(OrganizationChange.kind.in_(ENDING), OrganizationChange.level == LEVELS[size - 1])
+        .order_by(OrganizationChange.effective_date.desc(), OrganizationChange.id.desc())
+    )
+    return next((row for row in rows if same(prev_of(row), path)), None)
+
+
+def stale_target(change: OrganizationChange) -> tuple | None:
+    """Where a stale name's unit is now, following later renames and moves; None if closed."""
+    cur = cur_of(change)
+    available = organization.available_keys()
+    for _ in range(20):
+        if not depth(cur) or organization.key(cur) in available:
+            break
+        later = stale(cur)
+        if later is None:
+            break
+        cur = cur_of(later)
+    return cur if depth(cur) else None
 
 
 def prev_of(row) -> tuple:

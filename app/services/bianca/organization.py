@@ -74,10 +74,15 @@ def _available(units: dict) -> set:
     }
 
 
+def available_units() -> dict:
+    """{path: row} of the available units: active and not under an inactive one."""
+    units = {path_of(row): row for row in db.session.scalars(db.select(OrganizationUnit))}
+    return {path: units[path] for path in _available(units)}
+
+
 def available_keys() -> set:
     """`key()` of every available path, for checking names from a file or a person."""
-    units = {path_of(row): row for row in db.session.scalars(db.select(OrganizationUnit))}
-    return {key(path) for path in _available(units)}
+    return {key(path) for path in available_units()}
 
 
 def register():
