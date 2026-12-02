@@ -4820,16 +4820,16 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/dibi:
+  /api/admin/ra-config/dibi:
     get:
       tags: [Administration]
       summary: Past disasters from BNPB's DIBI
       description: |
-        Sites configuration > Past disasters. The scheduled read (on or off, every `every_days`
+        RA configuration > Past disasters. The scheduled read (on or off, every `every_days`
         days, the last `years` years), the last read and error, the rows kept, and every DIBI
         category with the RA hazard it counts for. DIBI (dibi.bnpb.go.id) has no official API.
         It is read the way its dashboard reads it (`flask ra sync-dibi`, and `flask ra
-        run-reminders` when due). Needs `sites.config.view`.
+        run-reminders` when due). Needs `ra.config.view`.
       security:
         - sessionCookie: []
       responses:
@@ -4843,7 +4843,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the DIBI settings and the hazard of each DIBI category
-      description: "Logged as `ra.dibi_settings_updated`. Needs `sites.config.manage`."
+      description: "Logged as `ra.dibi_settings_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -4870,7 +4870,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/dibi/import:
+  /api/admin/ra-config/dibi/import:
     post:
       tags: [Administration]
       summary: Import a DIBI download
@@ -4880,7 +4880,7 @@ paths:
         ("Tanggal / Waktu Kejadian", "Kabupaten", "Jenis Bencana") are read as DIBI's columns. A
         record already kept is replaced by id and nothing else is removed. Rows without an id or a
         date are skipped. Logged as `ra.dibi_imported`. `flask ra sync-dibi --file` does the same.
-        Needs `sites.config.manage`.
+        Needs `ra.config.manage`.
       security:
         - sessionCookie: []
       parameters:
@@ -4911,11 +4911,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/dibi/read:
+  /api/admin/ra-config/dibi/read:
     post:
       tags: [Administration]
       summary: Read DIBI at the scheduler's next run
-      description: "Clears the last read, so the next `flask ra run-reminders` (within 30 minutes) reads DIBI whatever the interval. Needs `sites.config.manage`."
+      description: "Clears the last read, so the next `flask ra run-reminders` (within 30 minutes) reads DIBI whatever the interval. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -4929,15 +4929,15 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/admin/sites-config/outbreaks:
+  /api/admin/ra-config/outbreaks:
     get:
       tags: [Administration]
       summary: Disease outbreak news from WHO
       description: |
-        Sites configuration > Past disasters. WHO's Disease Outbreak News about the country
+        RA configuration > Past disasters. WHO's Disease Outbreak News about the country
         (www.who.int/api/news/diseaseoutbreaknews, `WHO_DON_COUNTRY_ID` or the country's name in
         the title), read daily by `flask ra run-reminders` and counted for one RA hazard (H11 by
-        default). Needs `sites.config.view`.
+        default). Needs `ra.config.view`.
       security:
         - sessionCookie: []
       responses:
@@ -4951,7 +4951,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the WHO settings
-      description: "Logged as `ra.outbreak_settings_updated`. Needs `sites.config.manage`."
+      description: "Logged as `ra.outbreak_settings_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -4976,11 +4976,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/outbreaks/read:
+  /api/admin/ra-config/outbreaks/read:
     post:
       tags: [Administration]
       summary: Read WHO's outbreak news now
-      description: "Reads it right away (`flask ra sync-outbreaks` does the same). A failure keeps what was read before and shows in `error`. Needs `sites.config.manage`."
+      description: "Reads it right away (`flask ra sync-outbreaks` does the same). A failure keeps what was read before and shows in `error`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -4994,16 +4994,16 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/admin/sites-config/air-quality:
+  /api/admin/ra-config/air-quality:
     get:
       tags: [Administration]
       summary: Air quality from OpenAQ
       description: |
-        Sites configuration > Past disasters. PM2.5 at the OpenAQ station nearest to each building
+        RA configuration > Past disasters. PM2.5 at the OpenAQ station nearest to each building
         with coordinates (api.openaq.org v3, needs `OPENAQ_API_KEY`). The days whose average is
         above `threshold` count for one RA hazard (H10 by default). `flask ra run-reminders` reads
         up to `per_run` buildings a run, each again after `every_days` days. Needs
-        `sites.config.view`.
+        `ra.config.view`.
       security:
         - sessionCookie: []
       responses:
@@ -5017,7 +5017,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the OpenAQ settings
-      description: "With a new threshold every building is read again. Logged as `ra.air_quality_settings_updated`. Needs `sites.config.manage`."
+      description: "With a new threshold every building is read again. Logged as `ra.air_quality_settings_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5044,11 +5044,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/air-quality/read:
+  /api/admin/ra-config/air-quality/read:
     post:
       tags: [Administration]
       summary: Read every building again
-      description: "Every building is read again over the scheduler's next runs. Needs `sites.config.manage`."
+      description: "Every building is read again over the scheduler's next runs. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5062,11 +5062,11 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/admin/sites-config/weather:
+  /api/admin/ra-config/weather:
     get:
       tags: [Administration]
       summary: BMKG's weather early warnings
-      description: "Sites configuration > Past disasters. On or off, the RA hazard the history counts for (H06 by default), the last poll and its error, and the warnings kept. Needs `sites.config.view`."
+      description: "RA configuration > Past disasters. On or off, the RA hazard the history counts for (H06 by default), the last poll and its error, and the warnings kept. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5080,7 +5080,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the weather warning settings
-      description: "Logged as `ra.weather_settings_updated`. Needs `sites.config.manage`."
+      description: "Logged as `ra.weather_settings_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5105,11 +5105,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/weather/read:
+  /api/admin/ra-config/weather/read:
     post:
       tags: [Administration]
       summary: Read the weather warnings at the next poll
-      description: "Clears the last poll, so the next `flask ra poll-bmkg` (within 2 minutes) reads them whatever the interval. Needs `sites.config.manage`."
+      description: "Clears the last poll, so the next `flask ra poll-bmkg` (within 2 minutes) reads them whatever the interval. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5123,11 +5123,11 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/admin/sites-config/gdelt:
+  /api/admin/ra-config/gdelt:
     get:
       tags: [Administration]
       summary: GDELT's disaster news
-      description: "Sites configuration > Past disasters. On or off, the radius around a news place on the building map (10 km by default), how often each city's history is read again (1 day), GDELT's themes per hazard (map) and keywords per hazard (history, Indonesian sources), the defaults, the last reads and what is kept. Needs `sites.config.view`."
+      description: "RA configuration > Past disasters. On or off, the radius around a news place on the building map (10 km by default), how often each city's history is read again (1 day), GDELT's themes per hazard (map) and keywords per hazard (history, Indonesian sources), the defaults, the last reads and what is kept. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5141,7 +5141,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the GDELT settings
-      description: "Themes are GDELT GKG theme names (capital letters, digits and _), keywords 3 to 60 letters, digits or spaces, at most 10 per hazard. The keywords also decide which news places show on the map: only places whose article's headline (title or address) names the hazard and the place. A hazard whose keywords change loses its kept counts (read again) and has its map places' titles checked again; one whose themes change loses its map places. Sending the defaults stores null, so later default changes reach it. Logged as `ra.gdelt_settings_updated`. Needs `sites.config.manage`."
+      description: "Themes are GDELT GKG theme names (capital letters, digits and _), keywords 3 to 60 letters, digits or spaces, at most 10 per hazard. The keywords also decide which news places show on the map: only places whose article's headline (title or address) names the hazard and the place. A hazard whose keywords change loses its kept counts (read again) and has its map places' titles checked again; one whose themes change loses its map places. Sending the defaults stores null, so later default changes reach it. Logged as `ra.gdelt_settings_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5169,11 +5169,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/gdelt/read:
+  /api/admin/ra-config/gdelt/read:
     post:
       tags: [Administration]
       summary: Read GDELT again
-      description: "The map at the next `flask ra poll-bmkg` (within 2 minutes) and every city's history again over the next runs of `flask ra run-reminders`. Needs `sites.config.manage`."
+      description: "The map at the next `flask ra poll-bmkg` (within 2 minutes) and every city's history again over the next runs of `flask ra run-reminders`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5218,11 +5218,11 @@ paths:
         "401": { description: No key or a wrong key. }
         "404": { description: SITES_SYNC_KEY isn't set. }
 
-  /api/admin/sites-config/mediacloud:
+  /api/admin/ra-config/mediacloud:
     get:
       tags: [Administration]
       summary: Media Cloud's news archive
-      description: "Sites configuration > Past disasters. On or off (`switched_on`) and whether the server has a key (`configured`; `enabled` is both), how often each incident hazard is read again once its history is in (1 day), the collections searched (none: every source, Indonesian language), the incident hazards searched (each across all of Indonesia), an example of the strict query (the city is found in the headline afterwards, among the 514 regencies and cities and the buildings' cities) and the history's progress. Needs `sites.config.view`."
+      description: "RA configuration > Past disasters. On or off (`switched_on`) and whether the server has a key (`configured`; `enabled` is both), how often each incident hazard is read again once its history is in (1 day), the collections searched (none: every source, Indonesian language), the incident hazards searched (each across all of Indonesia), an example of the strict query (the city is found in the headline afterwards, among the 514 regencies and cities and the buildings' cities) and the history's progress. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5236,7 +5236,761 @@ paths:
     put:
       tags: [Administration]
       summary: Change the Media Cloud settings
-      description: "New collections read every hazard again from 2016. Logged as `ra.mediacloud_settings_updated`. Needs `sites.config.manage`."
+      description: "New collections read every hazard again from 2016. Logged as `ra.mediacloud_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                every_days: { type: integer, minimum: 1, maximum: 30, default: 1 }
+                collections:
+                  type: array
+                  maxItems: 20
+                  description: Media Cloud collections, picked by name from its directory (`GET .../mediacloud/collections`). Empty searches every source (Indonesian language).
+                  items:
+                    type: object
+                    required: [id]
+                    properties:
+                      id: { type: integer, minimum: 1, example: 34412118 }
+                      name: { type: string, nullable: true, example: Indonesia - National }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaMediacloudStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/mediacloud/collections:
+    get:
+      tags: [Administration]
+      summary: Find Media Cloud collections by name
+      description: "Media Cloud's online news collections whose name has `q` (2 letters at least, e.g. Indonesia: Indonesia - National, Indonesia - State & Local), read live from its directory with the server's key. 422 without a key, 502 when Media Cloud fails. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, example: Indonesia } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        name: { type: string, nullable: true }
+                        sources: { type: integer, nullable: true }
+                        description: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "502": { description: Media Cloud failed. }
+
+  /api/admin/ra-config/mediacloud/read:
+    post:
+      tags: [Administration]
+      summary: Read Media Cloud again
+      description: "Every incident hazard again over the next runs of `flask ra run-reminders` (from where each stopped). Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaMediacloudStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/firms:
+    get:
+      tags: [Administration]
+      summary: NASA FIRMS's fire hotspots
+      description: "RA configuration > Past disasters. On or off (`switched_on`) and whether the server has a MAP_KEY (`configured`; `enabled` is both), the radius around a building (5 km by default), the hazard the history counts for (H09), the map's near-real-time sources (the three VIIRS satellites), the lowest confidence kept (nominal), how often each building's history is read again (1 day), the last reads and what is kept. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaFirmsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the FIRMS settings
+      description: "A new radius or confidence drops each building's history (read again from the past year); new sources or confidence drop the map's hotspots (read at the next run). Sending the default sources stores null. Logged as `ra.firms_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                radius_km: { type: number, minimum: 0.5, maximum: 50, default: 5 }
+                hazard_code: { type: string, default: H09 }
+                sources: { type: array, minItems: 1, items: { type: string, enum: [VIIRS_SNPP_NRT, VIIRS_NOAA20_NRT, VIIRS_NOAA21_NRT, MODIS_NRT] } }
+                confidence: { type: string, enum: [low, nominal, high], default: nominal }
+                every_days: { type: integer, minimum: 1, maximum: 30, default: 1 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaFirmsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/firms/read:
+    post:
+      tags: [Administration]
+      summary: Read FIRMS again
+      description: "The map at the next `flask ra poll-bmkg` (within 2 minutes); buildings whose history failed are tried again at the next `flask ra run-reminders`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaFirmsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/gdacs:
+    get:
+      tags: [Administration]
+      summary: GDACS's disaster alerts
+      description: "RA configuration > Past disasters. On or off, the radius around an alert (100 km by default), the RA hazard each GDACS event type counts for (earthquake H03, cyclone H05, flood H01, volcano H08, forest fire H09, drought none), the last reads, the alerts kept and how far back the past year has been read. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdacsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the GDACS settings
+      description: "`types` are the event types shown on the map and the hazard page (one at least; every type is still read and kept). `hazards` maps GDACS event types (EQ, TC, FL, VO, DR, WF) to RA hazards; null or a missing type counts for none. Sending the defaults stores null. Logged as `ra.gdacs_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                radius_km: { type: number, minimum: 5, maximum: 500, default: 100 }
+                types: { type: array, minItems: 1, items: { type: string, enum: [EQ, TC, FL, VO, DR, WF] }, description: The event types shown on the map and the hazard page. All of them stores null. }
+                hazards: { type: object, additionalProperties: { type: string, nullable: true }, example: { EQ: H03, FL: H01, DR: null } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdacsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/gdacs/read:
+    post:
+      tags: [Administration]
+      summary: Read GDACS again
+      description: "The last week at the next `flask ra poll-bmkg` (within 2 minutes). Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdacsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/waqi:
+    get:
+      tags: [Administration]
+      summary: WAQI's air quality stations
+      description: "RA configuration > Past disasters. The area around a WAQI station in km (5.0 by default) and the AQI from which a building inside it is affected (101 by default), and whether the server has a WAQI token. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean, description: "WAQI_TOKEN is set on the server." }
+                  radius_km: { type: number, example: 5.0 }
+                  threshold: { type: integer, example: 101 }
+                  source: { type: string }
+                  source_url: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the WAQI settings
+      description: "Logged as `ra.waqi_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                radius_km: { type: number, minimum: 0.5, maximum: 50, default: 5.0 }
+                threshold: { type: integer, minimum: 1, maximum: 500, default: 101 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean, description: "WAQI_TOKEN is set on the server." }
+                  radius_km: { type: number, example: 5.0 }
+                  threshold: { type: integer, example: 101 }
+                  source: { type: string }
+                  source_url: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/nearby-emergency:
+    get:
+      tags: [Administration]
+      summary: Nearby emergency places
+      description: "RA configuration > Emergency places: the hospitals, police and fire stations around a building, on or off, the radius and the places per kind; read-only, the source in use, whether a Geoapify key is set (never the key) and today's calls against the daily limit. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergencySettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the nearby emergency places settings
+      description: "Logged as `ra.nearby_emergency_settings_updated` with what changed. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                radius_km: { type: number, minimum: 1, maximum: 25, default: 5 }
+                per_kind: { type: integer, minimum: 1, maximum: 10, default: 3 }
+      responses:
+        "200":
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergencySettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # Deprecated aliases of the paths above, from before the move to RA configuration. Remove
+  # them once no deployed frontend calls them.
+  /api/admin/sites-config/dibi:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: Past disasters from BNPB's DIBI
+      description: |
+        Deprecated alias of /api/admin/ra-config/dibi: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header.
+        Past disasters. The scheduled read (on or off, every `every_days`
+        days, the last `years` years), the last read and error, the rows kept, and every DIBI
+        category with the RA hazard it counts for. DIBI (dibi.bnpb.go.id) has no official API.
+        It is read the way its dashboard reads it (`flask ra sync-dibi`, and `flask ra
+        run-reminders` when due). Needs `sites.config.view` or `ra.config.view`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDibiStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the DIBI settings and the hazard of each DIBI category
+      description: "Deprecated alias of /api/admin/ra-config/dibi: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Logged as `ra.dibi_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                every_days: { type: integer, minimum: 1, maximum: 90, default: 7 }
+                years: { type: integer, minimum: 1, maximum: 30, default: 10 }
+                hazards: { type: object, additionalProperties: { type: string, nullable: true }, description: "DIBI category to RA hazard code, null for none." }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDibiStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/dibi/import:
+    post:
+      deprecated: true
+      tags: [Administration]
+      summary: Import a DIBI download
+      description: |
+        Deprecated alias of /api/admin/ra-config/dibi/import: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header.
+        Keeps the records of a DIBI download (the Tabular tab's Excel or CSV from
+        dibi.bnpb.go.id), for when the server can't read DIBI itself. Its display names
+        ("Tanggal / Waktu Kejadian", "Kabupaten", "Jenis Bencana") are read as DIBI's columns. A
+        record already kept is replaced by id and nothing else is removed. Rows without an id or a
+        date are skipped. Logged as `ra.dibi_imported`. `flask ra sync-dibi --file` does the same.
+        Needs `sites.config.manage` or `ra.config.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary, description: "Excel (.xlsx) or CSV." }
+      responses:
+        "200":
+          description: What was kept.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  read: { type: integer }
+                  kept: { type: integer }
+                  skipped: { type: integer }
+                  years: { type: array, items: { type: integer } }
+                  status: { $ref: "#/components/schemas/RaDibiStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/dibi/read:
+    post:
+      deprecated: true
+      tags: [Administration]
+      summary: Read DIBI at the scheduler's next run
+      description: "Deprecated alias of /api/admin/ra-config/dibi/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Clears the last read, so the next `flask ra run-reminders` (within 30 minutes) reads DIBI whatever the interval. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDibiStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/sites-config/outbreaks:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: Disease outbreak news from WHO
+      description: |
+        Deprecated alias of /api/admin/ra-config/outbreaks: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header.
+        Past disasters. WHO's Disease Outbreak News about the country
+        (www.who.int/api/news/diseaseoutbreaknews, `WHO_DON_COUNTRY_ID` or the country's name in
+        the title), read daily by `flask ra run-reminders` and counted for one RA hazard (H11 by
+        default). Needs `sites.config.view` or `ra.config.view`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaOutbreakStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the WHO settings
+      description: "Deprecated alias of /api/admin/ra-config/outbreaks: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Logged as `ra.outbreak_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                hazard_code: { type: string, default: H11, description: The RA hazard the news counts for. }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaOutbreakStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/outbreaks/read:
+    post:
+      deprecated: true
+      tags: [Administration]
+      summary: Read WHO's outbreak news now
+      description: "Deprecated alias of /api/admin/ra-config/outbreaks/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Reads it right away (`flask ra sync-outbreaks` does the same). A failure keeps what was read before and shows in `error`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaOutbreakStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/sites-config/air-quality:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: Air quality from OpenAQ
+      description: |
+        Deprecated alias of /api/admin/ra-config/air-quality: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header.
+        Past disasters. PM2.5 at the OpenAQ station nearest to each building
+        with coordinates (api.openaq.org v3, needs `OPENAQ_API_KEY`). The days whose average is
+        above `threshold` count for one RA hazard (H10 by default). `flask ra run-reminders` reads
+        up to `per_run` buildings a run, each again after `every_days` days. Needs
+        `sites.config.view` or `ra.config.view`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAirQualityStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the OpenAQ settings
+      description: "Deprecated alias of /api/admin/ra-config/air-quality: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. With a new threshold every building is read again. Logged as `ra.air_quality_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                hazard_code: { type: string, default: H10 }
+                threshold: { type: number, minimum: 1, maximum: 500, default: 55.4, description: "Daily PM2.5 average in µg/m³ above which a day counts (ISPU's Tidak sehat)." }
+                every_days: { type: integer, minimum: 1, maximum: 90, default: 7 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAirQualityStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/air-quality/read:
+    post:
+      deprecated: true
+      tags: [Administration]
+      summary: Read every building again
+      description: "Deprecated alias of /api/admin/ra-config/air-quality/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Every building is read again over the scheduler's next runs. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAirQualityStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/sites-config/weather:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: BMKG's weather early warnings
+      description: "Deprecated alias of /api/admin/ra-config/weather: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Past disasters. On or off, the RA hazard the history counts for (H06 by default), the last poll and its error, and the warnings kept. Needs `sites.config.view` or `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWeatherStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the weather warning settings
+      description: "Deprecated alias of /api/admin/ra-config/weather: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Logged as `ra.weather_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                hazard_code: { type: string, default: H06 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWeatherStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/weather/read:
+    post:
+      deprecated: true
+      tags: [Administration]
+      summary: Read the weather warnings at the next poll
+      description: "Deprecated alias of /api/admin/ra-config/weather/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Clears the last poll, so the next `flask ra poll-bmkg` (within 2 minutes) reads them whatever the interval. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWeatherStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/sites-config/gdelt:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: GDELT's disaster news
+      description: "Deprecated alias of /api/admin/ra-config/gdelt: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Past disasters. On or off, the radius around a news place on the building map (10 km by default), how often each city's history is read again (1 day), GDELT's themes per hazard (map) and keywords per hazard (history, Indonesian sources), the defaults, the last reads and what is kept. Needs `sites.config.view` or `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdeltStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the GDELT settings
+      description: "Deprecated alias of /api/admin/ra-config/gdelt: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Themes are GDELT GKG theme names (capital letters, digits and _), keywords 3 to 60 letters, digits or spaces, at most 10 per hazard. The keywords also decide which news places show on the map: only places whose article's headline (title or address) names the hazard and the place. A hazard whose keywords change loses its kept counts (read again) and has its map places' titles checked again; one whose themes change loses its map places. Sending the defaults stores null, so later default changes reach it. Logged as `ra.gdelt_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                incident_radius_km: { type: number, minimum: 0.2, maximum: 50, default: 2, description: The radius around an incident news place (the map has incident news only). }
+                every_days: { type: integer, minimum: 1, maximum: 30, default: 1 }
+                themes: { type: object, additionalProperties: { type: array, items: { type: string } }, example: { H01: [NATURAL_DISASTER_FLOODS] } }
+                keywords: { type: object, additionalProperties: { type: array, items: { type: string } }, example: { H01: [banjir, flood] } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdeltStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/gdelt/read:
+    post:
+      deprecated: true
+      tags: [Administration]
+      summary: Read GDELT again
+      description: "Deprecated alias of /api/admin/ra-config/gdelt/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. The map at the next `flask ra poll-bmkg` (within 2 minutes) and every city's history again over the next runs of `flask ra run-reminders`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdeltStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/integrations/sites/buildings:
+    get:
+      deprecated: true
+      tags: [Integrations]
+      summary: Buildings and hazards for SPAPM's Sites app
+      description: "Deprecated alias of /api/admin/ra-config/gdelt/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Every building (deleted ones with `deleted_at`) with its contacts, occupants, recovery team, call tree and latest RA (id, reference, year, status, highest residual level), the divisions, and the hazards of the active RA and RA Branch configurations by category. For the caller sending `SITES_SYNC_KEY` as `X-Sites-Sync-Key`; no session. 404 while no key is set. Holds phone numbers: HTTPS only."
+      security:
+        - sitesSyncKey: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  format: { type: integer, example: 1 }
+                  generated_at: { type: string, format: date-time }
+                  source: { type: string, description: BCM Tools' PUBLIC_BASE_URL. }
+                  hazards:
+                    type: object
+                    description: Per kind (head_office, branch), the active configuration's code, name and categories with their hazards; null without one.
+                    additionalProperties: { type: object, nullable: true }
+                  divisions: { type: array, items: { type: object } }
+                  buildings:
+                    type: array
+                    items:
+                      type: object
+                      description: The building's fields as in `GET /api/ra/locations/{id}`, plus contacts, occupants, recovery_team, call_tree, latest_ra (id, ref_no, period_year, status, highest_residual_level) and current_ra (the latest approved RA, else the latest, with `ratings` per hazard code (mitigation, action_plan, gross_level, residual_probability, residual_impact, residual_level)).
+        "401": { description: No key or a wrong key. }
+        "404": { description: SITES_SYNC_KEY isn't set. }
+
+  /api/admin/sites-config/mediacloud:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: Media Cloud's news archive
+      description: "Deprecated alias of /api/admin/ra-config/mediacloud: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Past disasters. On or off (`switched_on`) and whether the server has a key (`configured`; `enabled` is both), how often each incident hazard is read again once its history is in (1 day), the collections searched (none: every source, Indonesian language), the incident hazards searched (each across all of Indonesia), an example of the strict query (the city is found in the headline afterwards, among the 514 regencies and cities and the buildings' cities) and the history's progress. Needs `sites.config.view` or `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaMediacloudStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the Media Cloud settings
+      description: "Deprecated alias of /api/admin/ra-config/mediacloud: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. New collections read every hazard again from 2016. Logged as `ra.mediacloud_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5273,9 +6027,10 @@ paths:
 
   /api/admin/sites-config/mediacloud/collections:
     get:
+      deprecated: true
       tags: [Administration]
       summary: Find Media Cloud collections by name
-      description: "Media Cloud's online news collections whose name has `q` (2 letters at least, e.g. Indonesia: Indonesia - National, Indonesia - State & Local), read live from its directory with the server's key. 422 without a key, 502 when Media Cloud fails. Needs `sites.config.view`."
+      description: "Deprecated alias of /api/admin/ra-config/mediacloud/collections: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Media Cloud's online news collections whose name has `q` (2 letters at least, e.g. Indonesia: Indonesia - National, Indonesia - State & Local), read live from its directory with the server's key. 422 without a key, 502 when Media Cloud fails. Needs `sites.config.view` or `ra.config.view`."
       security:
         - sessionCookie: []
       parameters:
@@ -5304,9 +6059,10 @@ paths:
 
   /api/admin/sites-config/mediacloud/read:
     post:
+      deprecated: true
       tags: [Administration]
       summary: Read Media Cloud again
-      description: "Every incident hazard again over the next runs of `flask ra run-reminders` (from where each stopped). Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/mediacloud/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Every incident hazard again over the next runs of `flask ra run-reminders` (from where each stopped). Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5322,9 +6078,10 @@ paths:
 
   /api/admin/sites-config/firms:
     get:
+      deprecated: true
       tags: [Administration]
       summary: NASA FIRMS's fire hotspots
-      description: "Sites configuration > Past disasters. On or off (`switched_on`) and whether the server has a MAP_KEY (`configured`; `enabled` is both), the radius around a building (5 km by default), the hazard the history counts for (H09), the map's near-real-time sources (the three VIIRS satellites), the lowest confidence kept (nominal), how often each building's history is read again (1 day), the last reads and what is kept. Needs `sites.config.view`."
+      description: "Deprecated alias of /api/admin/ra-config/firms: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Past disasters. On or off (`switched_on`) and whether the server has a MAP_KEY (`configured`; `enabled` is both), the radius around a building (5 km by default), the hazard the history counts for (H09), the map's near-real-time sources (the three VIIRS satellites), the lowest confidence kept (nominal), how often each building's history is read again (1 day), the last reads and what is kept. Needs `sites.config.view` or `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5336,9 +6093,10 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
     put:
+      deprecated: true
       tags: [Administration]
       summary: Change the FIRMS settings
-      description: "A new radius or confidence drops each building's history (read again from the past year); new sources or confidence drop the map's hotspots (read at the next run). Sending the default sources stores null. Logged as `ra.firms_settings_updated`. Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/firms: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. A new radius or confidence drops each building's history (read again from the past year); new sources or confidence drop the map's hotspots (read at the next run). Sending the default sources stores null. Logged as `ra.firms_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5369,9 +6127,10 @@ paths:
 
   /api/admin/sites-config/firms/read:
     post:
+      deprecated: true
       tags: [Administration]
       summary: Read FIRMS again
-      description: "The map at the next `flask ra poll-bmkg` (within 2 minutes); buildings whose history failed are tried again at the next `flask ra run-reminders`. Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/firms/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. The map at the next `flask ra poll-bmkg` (within 2 minutes); buildings whose history failed are tried again at the next `flask ra run-reminders`. Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5387,9 +6146,10 @@ paths:
 
   /api/admin/sites-config/gdacs:
     get:
+      deprecated: true
       tags: [Administration]
       summary: GDACS's disaster alerts
-      description: "Sites configuration > Past disasters. On or off, the radius around an alert (100 km by default), the RA hazard each GDACS event type counts for (earthquake H03, cyclone H05, flood H01, volcano H08, forest fire H09, drought none), the last reads, the alerts kept and how far back the past year has been read. Needs `sites.config.view`."
+      description: "Deprecated alias of /api/admin/ra-config/gdacs: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Past disasters. On or off, the radius around an alert (100 km by default), the RA hazard each GDACS event type counts for (earthquake H03, cyclone H05, flood H01, volcano H08, forest fire H09, drought none), the last reads, the alerts kept and how far back the past year has been read. Needs `sites.config.view` or `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5401,9 +6161,10 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
     put:
+      deprecated: true
       tags: [Administration]
       summary: Change the GDACS settings
-      description: "`types` are the event types shown on the map and the hazard page (one at least; every type is still read and kept). `hazards` maps GDACS event types (EQ, TC, FL, VO, DR, WF) to RA hazards; null or a missing type counts for none. Sending the defaults stores null. Logged as `ra.gdacs_settings_updated`. Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/gdacs: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. `types` are the event types shown on the map and the hazard page (one at least; every type is still read and kept). `hazards` maps GDACS event types (EQ, TC, FL, VO, DR, WF) to RA hazards; null or a missing type counts for none. Sending the defaults stores null. Logged as `ra.gdacs_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5432,9 +6193,10 @@ paths:
 
   /api/admin/sites-config/gdacs/read:
     post:
+      deprecated: true
       tags: [Administration]
       summary: Read GDACS again
-      description: "The last week at the next `flask ra poll-bmkg` (within 2 minutes). Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/gdacs/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. The last week at the next `flask ra poll-bmkg` (within 2 minutes). Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5450,9 +6212,10 @@ paths:
 
   /api/admin/sites-config/waqi:
     get:
+      deprecated: true
       tags: [Administration]
       summary: WAQI's air quality stations
-      description: "Sites configuration > Past disasters. The area around a WAQI station in km (5.0 by default) and the AQI from which a building inside it is affected (101 by default), and whether the server has a WAQI token. Needs `sites.config.view`."
+      description: "Deprecated alias of /api/admin/ra-config/waqi: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Past disasters. The area around a WAQI station in km (5.0 by default) and the AQI from which a building inside it is affected (101 by default), and whether the server has a WAQI token. Needs `sites.config.view` or `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5471,9 +6234,10 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
     put:
+      deprecated: true
       tags: [Administration]
       summary: Change the WAQI settings
-      description: "Logged as `ra.waqi_settings_updated`. Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/waqi: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Logged as `ra.waqi_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5507,9 +6271,10 @@ paths:
 
   /api/admin/sites-config/nearby-emergency:
     get:
+      deprecated: true
       tags: [Administration]
       summary: Nearby emergency places
-      description: "Sites configuration > Nearby emergency places: the hospitals, police and fire stations around a building, on or off, the radius and the places per kind; read-only, the source in use, whether a Geoapify key is set (never the key) and today's calls against the daily limit. Needs `sites.config.view`."
+      description: "Deprecated alias of /api/admin/ra-config/nearby-emergency: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Nearby emergency places: the hospitals, police and fire stations around a building, on or off, the radius and the places per kind; read-only, the source in use, whether a Geoapify key is set (never the key) and today's calls against the daily limit. Needs `sites.config.view` or `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5521,9 +6286,10 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
     put:
+      deprecated: true
       tags: [Administration]
       summary: Change the nearby emergency places settings
-      description: "Logged as `ra.nearby_emergency_settings_updated` with what changed. Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/nearby-emergency: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Logged as `ra.nearby_emergency_settings_updated` with what changed. Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -7394,7 +8160,7 @@ paths:
     get:
       tags: [RA locations]
       summary: "Nearby hospitals, police and fire stations of a position"
-      description: "For a building not saved yet: the nearest places within the radius of Sites configuration, per kind, nearest first, from the Geoapify Places API when GEOAPIFY_API_KEY is set (three requests), else the public Overpass API; Overpass also answers when Geoapify fails with a network error, a timeout, 429 or 5xx. Kept 7 days per position (4 decimals); at most NEARBY_DAILY_LIMIT answered calls a day. Show `attribution` with the places. Location read permissions."
+      description: "For a building not saved yet: the nearest places within the radius of RA configuration > Emergency places, per kind, nearest first, from the Geoapify Places API when GEOAPIFY_API_KEY is set (three requests), else the public Overpass API; Overpass also answers when Geoapify fails with a network error, a timeout, 429 or 5xx. Kept 7 days per position (4 decimals); at most NEARBY_DAILY_LIMIT answered calls a day. Show `attribution` with the places. Location read permissions."
       security:
         - sessionCookie: []
       parameters:
@@ -13625,7 +14391,7 @@ components:
     RaNearbyEmergency:
       type: object
       properties:
-        enabled: { type: boolean, description: "False: switched off in Sites configuration (no places)." }
+        enabled: { type: boolean, description: "False: switched off in RA configuration (no places)." }
         source: { type: string, enum: [geoapify, overpass], description: "Who answered; the credit follows it." }
         radius_km: { type: number }
         per_kind: { type: integer }

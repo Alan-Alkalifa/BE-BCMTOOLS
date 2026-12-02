@@ -16,7 +16,7 @@ from tests.ra.ra_seed import seed_ra_formula
 from tests.ra.test_ra_api import create_location
 
 AT = datetime(2026, 11, 23, 4, 0)
-CONFIG = "/api/admin/sites-config/gdelt"
+CONFIG = "/api/admin/ra-config/gdelt"
 # Sudirman, Jakarta Selatan, and a branch in Bandung.
 SUDIRMAN = {"latitude": -6.2088, "longitude": 106.8215}
 BANDUNG = {"latitude": -6.9175, "longitude": 107.6191, "city": "Kota Bandung"}

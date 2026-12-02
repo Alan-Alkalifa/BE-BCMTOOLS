@@ -169,13 +169,11 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "sites.config.view": (
         "sites",
-        "Read the Sites configuration: disaster or incident per hazard, earthquakes, past"
-        " disasters",
+        "Read the Sites configuration: disaster or incident per hazard and earthquakes",
     ),
     "sites.config.manage": (
         "sites",
-        "Change the Sites configuration: disaster or incident per hazard, earthquakes, past"
-        " disasters",
+        "Change the Sites configuration: disaster or incident per hazard and earthquakes",
     ),
     "ra.migrate": (
         "ra",
@@ -183,12 +181,13 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "ra.config.view": (
         "ra",
-        "Read the RA configuration: hazards, guides, sign-off roles, texts, divisions, reminders",
+        "Read the RA configuration: hazards, guides, sign-off roles, texts, divisions, reminders,"
+        " access scope, past disasters, emergency places",
     ),
     "ra.config.manage": (
         "ra",
-        "Edit the draft RA configuration version, the divisions and the reminders; request the"
-        " publish",
+        "Edit the draft RA configuration version, the divisions, the reminders, the past"
+        " disasters and the emergency places; request the publish",
     ),
     "ra.config.publish": (
         "ra",

@@ -31,7 +31,7 @@ TODAY = date(2026, 12, 1)
 LAT, LNG = -6.244700, 106.801400
 JAKARTA = {"lat": -6.2088, "lng": 106.8456}
 URL = "/api/ra/nearby-emergency"
-SETTINGS = "/api/admin/sites-config/nearby-emergency"
+SETTINGS = "/api/admin/ra-config/nearby-emergency"
 AGENT = "BCM Tools (CIMB Niaga) bcm@example.co.id"
 KEY = "test-geoapify-key-0000"
 UNREACHABLE = "Nearby places can't be looked up right now."
@@ -713,7 +713,7 @@ def test_switched_off_nothing_is_asked(ra, keyed):
     assert keyed["geoapify"] == keyed["overpass"] == []
 
 
-def test_the_settings_need_the_sites_configuration_permissions(ra):
+def test_the_settings_need_the_ra_configuration_permissions(ra):
     sign_in(ra, RINA, roles=("viewer",))
     assert ra.get(SETTINGS).status_code == 403
     assert ra.put(SETTINGS, json={"enabled": False}).status_code == 403

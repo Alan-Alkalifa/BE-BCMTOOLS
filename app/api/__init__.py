@@ -35,6 +35,7 @@ from .ra import config as ra_config  # noqa: E402, F401
 from .ra import crisis as ra_crisis  # noqa: E402, F401
 from .ra import imports as ra_imports  # noqa: E402, F401
 from .ra import integrations as ra_integrations  # noqa: E402, F401
+from .ra import live_sources as ra_live_sources  # noqa: E402, F401
 from .ra import locations as ra_locations  # noqa: E402, F401
 from .ra import lookups as ra_lookups  # noqa: E402, F401
 from .ra import sites_config as ra_sites_config  # noqa: E402, F401

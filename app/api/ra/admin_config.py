@@ -1,8 +1,9 @@
 """Administration > RA configuration: versions per kind (hazards and guides, sign-off steps,
 statements and notes), the live default and fixed signers, the division list, the reminder
-and escalation rules, the team charts and the access scope. The Sites settings (disaster or
-incident per hazard, earthquakes, past disasters) are in Sites configuration
-(`api/ra/sites_config.py`)."""
+and escalation rules, the team charts, the access scope, and the live settings of the past
+disasters and the emergency places (`api/ra/live_sources.py`). The Sites settings (disaster or
+incident per hazard, earthquakes) are in Sites configuration (`api/ra/sites_config.py`), which is
+closed to new settings."""
 
 from __future__ import annotations
 

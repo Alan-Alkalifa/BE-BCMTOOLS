@@ -39,6 +39,10 @@ MySQL 8.4 (in-memory SQLite in tests), Redis sessions, gunicorn, Python 3.12. Mo
    edit a lock by hand (`/add-dependency`).
 7. **Small changes, one concern per commit**, on `DEV/<name>`, through a pull request into
    `DEV-BCMTOOLS`. Merge `DEV-BCMTOOLS` into your branch often (`/sync-dev`).
+8. **Sites configuration is closed.** Administration > Sites configuration keeps only Disaster or
+   incident and Earthquakes (`app/api/ra/sites_config.py`: `bmkg` and `hazard-types`; a test fails
+   on another route). Don't add routes or settings to it. New live settings go to RA configuration
+   as a live tab (`app/api/ra/live_sources.py` is the example), or to the page they belong to.
 
 ## Commands (PowerShell, from the repo root, `.venv` active)
 
@@ -67,3 +71,7 @@ with `pip install --require-hashes --no-deps -r requirements-dev.txt`.
 - `security-review`: before a pull request that touches auth, permissions, uploads, imports,
   exports, SQL, secrets or external calls.
 - `graphify`: a map of the code (`graphify-out/`, not in Git) to find what a change touches.
+
+**On every task:** graphify before changing code (`graphify update .`, then query/explain/path);
+security-review on the diff before every commit, fixing confirmed findings. These are a standing
+step of every task, not only of a pull request.
