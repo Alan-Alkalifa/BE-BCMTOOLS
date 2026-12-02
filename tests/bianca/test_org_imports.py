@@ -1,5 +1,6 @@
 """Organization structure: HR and LDAP unit lists, their preview and confirmation."""
 
+import io
 from datetime import date
 
 import pytest
@@ -9,7 +10,7 @@ from app.errors import ValidationFailed
 from app.extensions import db
 from app.models import OrganizationImport, OrganizationImportUnit
 from app.services.bianca import org_changes, org_imports, organization
-from tests.conftest import ALAN, make_user
+from tests.conftest import ALAN, RINA, make_user, sign_in
 
 
 def test_an_import_keeps_its_file_and_units(app):
@@ -186,3 +187,235 @@ def test_the_workbook_demo_file_previews_five_changes(app):
     ]
     org_demo.reset()
     db.session.commit()
+
+
+# --- Confirm, discard and the API ------------------------------------------------------------
+
+API = "/api/masterdata/organization"
+
+
+def _post_file(client, rows, source="hr", **form):
+    data = {
+        "source": source,
+        "file": (io.BytesIO(_file(rows)), "units.csv"),
+        "effective_date": "2026-12-01",
+        "reference": "SK-DIR/2026/040",
+        **form,
+    }
+    return client.post(f"{API}/imports", data=data, content_type="multipart/form-data")
+
+
+def _units(client):
+    return {
+        (r["directorate"], r["sub_directorate"], r["org_group"]): r
+        for r in client.get(API, query_string={"details": 1}).json["items"]
+    }
+
+
+def _history(client):
+    return client.get(f"{API}/changes").json["items"]
+
+
+def _reader():
+    """A role that reads the structure but cannot change it."""
+    from app.models import Permission, Role
+
+    role = Role(code="structure_reader", name="Structure reader")
+    role.permissions = [
+        db.session.scalars(db.select(Permission).filter_by(code="masterdata.access")).one()
+    ]
+    db.session.add(role)
+    db.session.commit()
+
+
+def test_hr_can_upload_preview_and_confirm_a_file(client):
+    _unit("Bank", "Ops", "Net")
+    _unit("Bank", "Ops", "Tax")
+    db.session.commit()
+    sign_in(client, ALAN, roles=("administrator",))
+    uploaded = _post_file(client, [("Bank", "Ops", "Net", ""), ("Bank", "Ops", "Lab", "")])
+    assert uploaded.status_code == 201, uploaded.json
+    assert sorted(row["kind"] for row in uploaded.json["rows"]) == ["closed", "new"]
+    assert uploaded.json["status"] == "preview" and "file" not in uploaded.json
+
+    confirmed = client.post(f"{API}/imports/{uploaded.json['id']}/confirm", json={})
+    assert confirmed.status_code == 200, confirmed.json
+    assert confirmed.json["status"] == "confirmed"
+    assert confirmed.json["confirmed_by"]["name"] == ALAN["name"]
+    units = _units(client)
+    assert units[("Bank", "Ops", "Lab")]["origin"] == "hr"
+    assert units[("Bank", "Ops", "Tax")]["available"] is False
+    history = _history(client)
+    assert {item["source"] for item in history} == {"hr_import"}
+    assert {item["reference"] for item in history} == {"SK-DIR/2026/040"}
+    assert {item["effective_date"] for item in history} == {"2026-12-01"}
+    again = client.post(f"{API}/imports/{uploaded.json['id']}/confirm", json={})
+    assert again.status_code == 409
+    assert client.get(f"{API}/imports/{uploaded.json['id']}").json["rows"] == []
+
+
+def test_an_unchecked_row_is_not_applied(client):
+    _unit("Bank", "Ops", "Net")
+    _unit("Bank", "Ops", "Tax")
+    db.session.commit()
+    sign_in(client, ALAN, roles=("administrator",))
+    imp = _post_file(client, [("Bank", "Ops", "Net", ""), ("Bank", "Ops", "Lab", "")]).json
+    closed = next(row for row in imp["rows"] if row["kind"] == "closed")
+    response = client.post(f"{API}/imports/{imp['id']}/confirm", json={"skip": [closed["key"]]})
+    assert response.status_code == 200, response.json
+    assert _units(client)[("Bank", "Ops", "Tax")]["available"] is True
+    assert [item["kind"] for item in _history(client)] == ["new"]
+
+
+def test_a_pair_turns_a_closed_and_a_new_unit_into_a_rename(client):
+    _unit("Bank", "Ops", "Net")
+    pay = _unit("Bank", "Ops", "Pay")
+    pay.description = "Payroll team"
+    db.session.commit()
+    sign_in(client, ALAN, roles=("administrator",))
+    imp = _post_file(client, [("Bank", "Ops", "Net", ""), ("Bank", "Ops", "Payroll", "")]).json
+    found = {row["kind"]: row for row in imp["rows"]}
+    pair = {"closed": found["closed"]["key"], "new": found["new"]["key"]}
+    assert found["closed"]["suggested_pair"] == pair["new"]
+    response = client.post(f"{API}/imports/{imp['id']}/confirm", json={"pairs": [pair]})
+    assert response.status_code == 200, response.json
+    assert [(i["kind"], i["current"]["org_group"]) for i in _history(client)] == [
+        ("rename", "Payroll")
+    ]
+    assert _units(client)[("Bank", "Ops", "Payroll")]["description"] == "Payroll team"
+
+
+def test_a_pair_must_join_a_closed_and_a_new_row(client):
+    _unit("Bank", "Ops", "Net")
+    db.session.commit()
+    sign_in(client, ALAN, roles=("administrator",))
+    imp = _post_file(client, [("Bank", "Ops", "Lab", "")]).json
+    new = next(row for row in imp["rows"] if row["kind"] == "new")
+    pairs = [{"closed": new["key"], "new": "x"}]
+    bad = client.post(f"{API}/imports/{imp['id']}/confirm", json={"pairs": pairs})
+    assert bad.status_code == 422 and "pairs" in bad.json["details"]
+
+
+def test_a_change_after_the_preview_needs_a_new_upload(client):
+    _unit("Bank", "Ops", "Net")
+    db.session.commit()
+    sign_in(client, ALAN, roles=("administrator",))
+    imp = _post_file(client, [("Bank", "Ops", "Net", ""), ("Bank", "Ops", "Lab", "")]).json
+    made = client.post(f"{API}/changes", json={"current": {"directorate": "Else"}})
+    assert made.status_code == 201
+    stale = client.post(f"{API}/imports/{imp['id']}/confirm", json={})
+    assert stale.status_code == 409
+    assert "Upload the file again" in stale.json["message"]
+    assert client.get(f"{API}/imports/{imp['id']}").json["status"] == "preview"
+
+
+def test_confirming_a_closing_calls_the_bia_hook_once(client, monkeypatch):
+    from app.services.bianca import org_impact
+
+    _unit("Old", "A", "B")
+    _unit("Bank")
+    db.session.commit()
+    calls = []
+    monkeypatch.setattr(org_impact, "structure_changed", lambda change, found: calls.append(change))
+    sign_in(client, ALAN, roles=("administrator",))
+    imp = _post_file(client, [("Bank", "", "", "")]).json
+    assert client.post(f"{API}/imports/{imp['id']}/confirm", json={}).status_code == 200
+    assert [(change.kind, change.level) for change in calls] == [("closed", "directorate")]
+    assert _units(client)[("Old", "A", "B")]["available"] is False
+
+
+def test_a_discarded_import_changes_nothing(client):
+    _unit("Bank", "Ops", "Net")
+    db.session.commit()
+    sign_in(client, ALAN, roles=("administrator",))
+    imp = _post_file(client, [("Bank", "", "", "")]).json
+    response = client.post(f"{API}/imports/{imp['id']}/discard")
+    assert response.status_code == 200 and response.json["status"] == "discarded"
+    assert _units(client)[("Bank", "Ops", "Net")]["available"] is True
+    assert client.post(f"{API}/imports/{imp['id']}/discard").status_code == 409
+    # The next file can come in once the open one is gone.
+    assert _post_file(client, [("Bank", "Ops", "Net", "")]).status_code == 201
+
+
+def test_imports_need_the_right_permission(client):
+    sign_in(client, ALAN, roles=("administrator",))
+    imp = _post_file(client, [("Bank", "", "", "")]).json
+    sign_in(client, RINA)
+    assert client.get(f"{API}/imports").status_code == 403
+    _reader()
+    sign_in(client, RINA, roles=("structure_reader",))
+    assert client.get(f"{API}/imports").status_code == 200
+    assert client.get(f"{API}/imports/{imp['id']}").status_code == 200
+    assert client.get(f"{API}/imports/template.xlsx").status_code == 200
+    assert _post_file(client, [("X", "", "", "")]).status_code == 403
+    assert client.post(f"{API}/imports/{imp['id']}/confirm", json={}).status_code == 403
+    assert client.post(f"{API}/imports/{imp['id']}/discard").status_code == 403
+    assert client.get(f"{API}/imports/{imp['id']}/file").status_code == 403
+
+
+def test_the_original_file_can_be_downloaded(client):
+    sign_in(client, ALAN, roles=("administrator",))
+    imp = _post_file(client, [("Bank", "", "", "")]).json
+    response = client.get(f"{API}/imports/{imp['id']}/file")
+    assert response.status_code == 200
+    assert response.data == _file([("Bank", "", "", "")])
+    assert "units.csv" in response.headers["Content-Disposition"]
+    listed = client.get(f"{API}/imports").json
+    assert listed["total"] == 1 and listed["items"][0]["file_name"] == "units.csv"
+
+
+def test_upload_checks_the_form(client):
+    sign_in(client, ALAN, roles=("administrator",))
+    assert _post_file(client, [("Bank", "", "", "")], source="ldap").status_code == 422
+    no_date = _post_file(client, [("Bank", "", "", "")], effective_date="")
+    assert no_date.status_code == 422 and "effective_date" in no_date.json["details"]
+    bad_line = _post_file(client, [("Bank", "", "Net", "")])
+    assert bad_line.status_code == 422
+    assert bad_line.json["details"]["file"] == "Line 2: Group needs a Sub Directorate."
+
+
+def test_upload_and_confirm_are_audited(client):
+    from app.models import AuditEvent
+
+    sign_in(client, ALAN, roles=("administrator",))
+    first = _post_file(client, [("Bank", "", "", "")]).json
+    client.post(f"{API}/imports/{first['id']}/confirm", json={})
+    second = _post_file(client, [("Bank", "", "", "")]).json
+    client.post(f"{API}/imports/{second['id']}/discard")
+    events = set(db.session.scalars(db.select(AuditEvent.event)))
+    assert {
+        "admin.organization.import_pending",
+        "admin.organization.import_confirmed",
+        "admin.organization.import_discarded",
+    } <= events
+
+
+def test_unchecking_a_new_unit_leaves_out_the_units_under_it(client):
+    _unit("Bank")
+    db.session.commit()
+    sign_in(client, ALAN, roles=("administrator",))
+    imp = _post_file(client, [("Bank", "", "", ""), ("Retail", "Cards", "Debit", "")]).json
+    top = next(row for row in imp["rows"] if row["kind"] == "new" and row["level"] == "directorate")
+    response = client.post(f"{API}/imports/{imp['id']}/confirm", json={"skip": [top["key"]]})
+    assert response.status_code == 200, response.json
+    assert not any(path[0] == "Retail" for path in _units(client))
+    assert response.json["counts"]["applied"] == 0
+
+
+def test_a_pair_compares_the_units_under_it_by_the_new_name(client):
+    _unit("Bank", "Ops", "Net")
+    _unit("Bank", "Ops", "Gone")
+    db.session.commit()
+    sign_in(client, ALAN, roles=("administrator",))
+    imp = _post_file(client, [("Bank", "Operations", "Net", "")]).json
+    found = {(row["kind"], row["level"]): row for row in imp["rows"]}
+    pair = {
+        "closed": found[("closed", "sub_directorate")]["key"],
+        "new": found[("new", "sub_directorate")]["key"],
+    }
+    response = client.post(f"{API}/imports/{imp['id']}/confirm", json={"pairs": [pair]})
+    assert response.status_code == 200, response.json
+    units = _units(client)
+    assert units[("Bank", "Operations", "Net")]["available"] is True
+    assert units[("Bank", "Operations", "Gone")]["available"] is False
+    assert sorted(i["kind"] for i in _history(client)) == ["closed", "rename"]

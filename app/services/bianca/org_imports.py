@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import io
 from collections import defaultdict
-from datetime import date
+from datetime import UTC, date, datetime
 
 from openpyxl import Workbook
 from openpyxl.styles import Font
@@ -31,6 +31,7 @@ from werkzeug.exceptions import Conflict
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import OrganizationChange, OrganizationImport, OrganizationImportUnit, User
+from ..admin import audit
 from ..auth.hr_import import read_table
 from ..sanitize import clean_filename, clean_text
 from . import org_changes, org_events, org_impact, organization
@@ -185,9 +186,15 @@ def _paths(path: tuple) -> dict:
     return dict(zip(organization.FIELDS, path, strict=True))
 
 
-def compare(imp: OrganizationImport) -> tuple[list[dict], dict]:
+def compare(
+    imp: OrganizationImport, pairs: dict[str, str] | None = None, used: set[str] | None = None
+) -> tuple[list[dict], dict]:
     """(rows, counts) of the file against the structure. Each row also carries `_apply`: the
-    path to change once the units above it have changed (confirm applies level by level)."""
+    path to change once the units above it have changed (confirm applies level by level).
+
+    `pairs` ({closed row key: new row key}) joins the two into one rename or move, so the units
+    under it are compared under the new name; the closed keys it joined are added to `used`."""
+    used = used if used is not None else set()
     file: dict[tuple, dict] = {}
     for unit in imp.units:
         path = (unit.directorate, unit.sub_directorate, unit.org_group)
@@ -272,7 +279,24 @@ def compare(imp: OrganizationImport) -> tuple[list[dict], dict]:
             if target is None or target not in only_theirs:
                 continue
             kind = "rename" if key[:-1] == target[:-1] else "move"
-            add(kind, level, path, theirs[target]["path"], to_path)
+            add(kind, level, path, theirs[target]["path"], to_path, code=theirs[target]["code"])
+            renamed[system_key] = (target, theirs[target]["path"])
+            only_ours.remove(key)
+            only_theirs.remove(target)
+
+        # A closed and a new unit a person joined at confirm: one unit renamed or moved.
+        for key in list(only_ours):
+            system_key, path, to_path, row = ours[key]
+            wanted = (pairs or {}).get(_row_key("closed", path, EMPTY))
+            target = next(
+                (k for k in only_theirs if _row_key("new", EMPTY, theirs[k]["path"]) == wanted),
+                None,
+            )
+            if target is None:
+                continue
+            used.add(_row_key("closed", path, EMPTY))
+            kind = "rename" if key[:-1] == target[:-1] else "move"
+            add(kind, level, path, theirs[target]["path"], to_path, code=theirs[target]["code"])
             renamed[system_key] = (target, theirs[target]["path"])
             only_ours.remove(key)
             only_theirs.remove(target)
@@ -346,3 +370,130 @@ def preview(imp: OrganizationImport) -> list[dict]:
     """The changes the file brings, as the page shows them."""
     rows, _ = compare(imp)
     return [{key: value for key, value in row.items() if not key.startswith("_")} for row in rows]
+
+
+# --- Confirming -------------------------------------------------------------------------------
+
+
+def _handled(imp: OrganizationImport) -> None:
+    if imp.status != "preview":
+        raise Conflict("This import was already handled.")
+
+
+def _under_any(key: tuple, roots: set[tuple]) -> bool:
+    return any(key[: len(root)] == root for root in roots)
+
+
+def confirm(
+    imp: OrganizationImport,
+    *,
+    skip: list[str],
+    pairs: list[tuple[str, str]],
+    actor: User | None,
+) -> OrganizationImport:
+    """Apply the checked rows of the preview, level by level. Does not commit.
+
+    A row a person unchecked is not applied, nor the rows under the unit it would have made or
+    renamed (they would bring it back). A stale row is never applied: the structure is newer."""
+    _handled(imp)
+    if _latest_change() != imp.base_change_id:
+        raise Conflict("The structure changed after this preview. Upload the file again.")
+    joined = dict(pairs)
+    used: set[str] = set()
+    rows, counts = compare(imp, joined, used)
+    if len(joined) != len(pairs) or used != set(joined):
+        raise ValidationFailed({"pairs": "Join a closed unit with a new one on the same level."})
+    skipped_roots: set[tuple] = set()
+    skipped_keys = set(skip)
+    applied = 0
+    for row in rows:
+        if row["kind"] == "stale":
+            continue
+        current = tuple(row["current"].values())
+        target = row["_apply"]
+        if row["key"] in skipped_keys or _under_any(_k(target), skipped_roots):
+            if row["kind"] in ("rename", "move", "new"):
+                skipped_roots.add(_k(current))
+            continue
+        if row["kind"] == "code":
+            _set_code(imp, organization.unit_at(target), row["code"], actor)
+        else:
+            org_changes.record(
+                None if row["kind"] == "new" else target,
+                None if row["kind"] == "closed" else current,
+                effective_date=imp.effective_date,
+                reference=imp.reference,
+                source=f"{imp.source}_import",
+                actor=actor,
+                origin=imp.source,
+                import_id=imp.id,
+            )
+            if row["kind"] != "closed" and row["code"]:
+                unit = organization.unit_at(current)
+                if unit is not None:
+                    unit.code = row["code"]
+        applied += 1
+    imp.status = "confirmed"
+    imp.confirmed_by_id = actor.id if actor else None
+    imp.confirmed_at = datetime.now(UTC).replace(tzinfo=None)
+    imp.counts = {**counts, "applied": applied, "skipped": len(rows) - counts["stale"] - applied}
+    db.session.flush()
+    audit.record(
+        "admin.organization.import_confirmed",
+        actor,
+        target=imp,
+        detail={"source": imp.source, "file": imp.file_name, "counts": imp.counts},
+    )
+    return imp
+
+
+def _set_code(imp: OrganizationImport, unit, code: str, actor: User | None) -> None:
+    if unit is None:
+        return
+    audit.record(
+        "admin.organization.code_changed",
+        actor,
+        target=unit,
+        detail={"previous": unit.code, "current": code, "import": imp.id},
+    )
+    unit.code, unit.origin, unit.updated_by_import_id = code, imp.source, imp.id
+
+
+def discard(imp: OrganizationImport, actor: User | None) -> OrganizationImport:
+    """Close the preview without changing the structure. Does not commit."""
+    _handled(imp)
+    imp.status = "discarded"
+    imp.confirmed_by_id = actor.id if actor else None
+    imp.confirmed_at = datetime.now(UTC).replace(tzinfo=None)
+    audit.record(
+        "admin.organization.import_discarded",
+        actor,
+        target=imp,
+        detail={"source": imp.source, "file": imp.file_name},
+    )
+    return imp
+
+
+def _iso(value) -> str | None:
+    return value.isoformat() + "Z" if value else None
+
+
+def _person(user: User | None) -> dict | None:
+    return {"id": user.id, "name": user.display_name or user.username} if user else None
+
+
+def serialize(imp: OrganizationImport) -> dict:
+    """The import as lists and the preview page show it (never the file itself)."""
+    return {
+        "id": imp.id,
+        "source": imp.source,
+        "file_name": imp.file_name,
+        "effective_date": imp.effective_date.isoformat(),
+        "reference": imp.reference,
+        "status": imp.status,
+        "counts": imp.counts or {},
+        "uploaded_by": _person(imp.uploaded_by),
+        "uploaded_at": _iso(imp.uploaded_at),
+        "confirmed_by": _person(imp.confirmed_by),
+        "confirmed_at": _iso(imp.confirmed_at),
+    }

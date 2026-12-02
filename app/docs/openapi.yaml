@@ -431,6 +431,190 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/masterdata/organization/imports:
+    get:
+      tags: [BIANCA]
+      summary: Organization unit list imports
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`. Administration >
+        Organization structure > Imports: every HR (and later LDAP) unit list uploaded, newest
+        first. Never returns the file itself.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [preview, confirmed, discarded] }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: A page of imports.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/OrganizationImport" }
+                  page: { type: integer }
+                  per_page: { type: integer }
+                  total: { type: integer }
+                  pages: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [BIANCA]
+      summary: Upload the HR unit list
+      description: |
+        Needs `masterdata.organization.manage`. The file (.xlsx or .csv, 10 MB at most) has the
+        columns Directorate, Sub Directorate, Group and Code, one row per unit, and is the whole
+        structure: a unit it leaves out is proposed closed. Nothing changes until someone
+        confirms. Only `source=hr` is accepted until the LDAP export arrives (stage 3). 409 when
+        an import from the same source is still waiting.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, effective_date]
+              properties:
+                source: { type: string, enum: [hr], default: hr }
+                file: { type: string, format: binary }
+                effective_date: { type: string, format: date }
+                reference: { type: string, maxLength: 255, description: The SK or memo number. }
+      responses:
+        "201":
+          description: The import, a preview with the changes it brings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationImportPreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/organization/imports/template.xlsx:
+    get:
+      tags: [BIANCA]
+      summary: Download the unit list template
+      description: Needs `masterdata.access` or `masterdata.organization.manage`.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: The template workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/masterdata/organization/imports/{import_id}:
+    get:
+      tags: [BIANCA]
+      summary: One import and its preview
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`. `rows` lists the changes
+        while the import is a preview, and is empty once it is confirmed or discarded.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: import_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The import.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationImportPreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/masterdata/organization/imports/{import_id}/confirm:
+    post:
+      tags: [BIANCA]
+      summary: Confirm an import
+      description: |
+        Needs `masterdata.organization.manage`. Applies the preview's rows level by level, each
+        recorded in the change history with the import's effective date and reference. `skip`
+        lists the keys of rows left unchecked (the units under a skipped new or renamed unit are
+        left out too); `pairs` joins a closed row and a new row into one rename or move. Stale
+        rows are never applied. 409 when the import was already handled, or when a change was
+        recorded after the preview (upload the file again).
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { name: import_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                skip:
+                  type: array
+                  items: { type: string }
+                pairs:
+                  type: array
+                  items:
+                    type: object
+                    required: [closed, new]
+                    properties:
+                      closed: { type: string }
+                      new: { type: string }
+      responses:
+        "200":
+          description: The confirmed import.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationImportPreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/organization/imports/{import_id}/discard:
+    post:
+      tags: [BIANCA]
+      summary: Discard an import
+      description: Needs `masterdata.organization.manage`. The structure does not change.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { name: import_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The discarded import.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationImportPreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/masterdata/organization/imports/{import_id}/file:
+    get:
+      tags: [BIANCA]
+      summary: Download the original file of an import
+      description: Needs `masterdata.organization.manage`. The file exactly as it was uploaded.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: import_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The uploaded file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/masterdata/organization/impact:
     get:
       tags: [BIANCA]
@@ -2570,6 +2754,10 @@ paths:
                       unchanged: { type: integer }
                       skip: { type: integer }
                       error: { type: integer }
+                  detected: { type: integer, description: Always 0 since 2026-12-02. }
+                  unit_warnings:
+                    type: integer
+                    description: Rows whose unit the organization structure does not have.
                   rows:
                     type: array
                     items:
@@ -12000,8 +12188,64 @@ components:
             owner: { $ref: "#/components/schemas/OrganizationOwner" }
             source: { type: string, enum: [hr, bia] }
             current_hr: { type: boolean }
+            origin:
+              type: string
+              enum: [ldap, hr, manual, bia]
+              description: Who last set the unit (an LDAP or HR import, a person, the BIA).
             is_active: { type: boolean }
             available: { type: boolean }
+    OrganizationImport:
+      type: object
+      properties:
+        id: { type: integer }
+        source: { type: string, enum: [hr, ldap] }
+        file_name: { type: string }
+        effective_date: { type: string, format: date }
+        reference: { type: string, nullable: true }
+        status: { type: string, enum: [preview, confirmed, discarded] }
+        counts:
+          type: object
+          description: Rows per kind, `unchanged`, and after confirm `applied` and `skipped`.
+          additionalProperties: { type: integer }
+        uploaded_by: { $ref: "#/components/schemas/OrganizationPerson" }
+        uploaded_at: { type: string, format: date-time, nullable: true }
+        confirmed_by: { $ref: "#/components/schemas/OrganizationPerson" }
+        confirmed_at: { type: string, format: date-time, nullable: true }
+    OrganizationPerson:
+      type: object
+      nullable: true
+      properties:
+        id: { type: integer }
+        name: { type: string }
+    OrganizationImportPreview:
+      allOf:
+        - { $ref: "#/components/schemas/OrganizationImport" }
+        - type: object
+          properties:
+            rows:
+              type: array
+              items: { $ref: "#/components/schemas/OrganizationImportRow" }
+    OrganizationImportRow:
+      type: object
+      properties:
+        key: { type: string, description: Sent back in `skip` and `pairs` at confirm. }
+        kind: { type: string, enum: [rename, move, code, stale, closed, new] }
+        level: { type: string, enum: [directorate, sub_directorate, org_group] }
+        previous: { $ref: "#/components/schemas/OrganizationPath" }
+        current: { $ref: "#/components/schemas/OrganizationPath" }
+        code: { type: string, nullable: true }
+        previous_code: { type: string, nullable: true }
+        stale:
+          type: object
+          nullable: true
+          description: The recorded change that ended this name, and where the unit is now.
+          properties:
+            kind: { type: string, enum: [rename, move, closed] }
+            effective_date: { type: string, format: date }
+            reference: { type: string, nullable: true }
+            system: { $ref: "#/components/schemas/OrganizationPath" }
+        suggested_pair: { type: string, nullable: true, description: The new row this closed one may be. }
+        bia_impact: { type: integer, nullable: true, description: Running BIAs a rename, move or closing reaches. }
     OrganizationOwner:
       type: object
       nullable: true

@@ -39,6 +39,8 @@ class OrganizationImport(db.Model):  # type: ignore[name-defined]  # db.Model is
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    uploaded_by = relationship("User", foreign_keys=[uploaded_by_id])
+    confirmed_by = relationship("User", foreign_keys=[confirmed_by_id])
 
 
 class OrganizationImportUnit(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
