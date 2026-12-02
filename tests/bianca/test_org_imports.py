@@ -8,7 +8,7 @@ from werkzeug.exceptions import Conflict
 
 from app.errors import ValidationFailed
 from app.extensions import db
-from app.models import OrganizationImport, OrganizationImportUnit
+from app.models import OrganizationChange, OrganizationImport, OrganizationImportUnit
 from app.services.bianca import org_changes, org_imports, organization
 from tests.conftest import ALAN, RINA, make_user, sign_in
 
@@ -420,3 +420,133 @@ def test_a_pair_compares_the_units_under_it_by_the_new_name(client):
     assert units[("Bank", "Operations", "Net")]["available"] is True
     assert units[("Bank", "Operations", "Gone")]["available"] is False
     assert sorted(i["kind"] for i in _history(client)) == ["closed", "rename"]
+
+
+def _migration():
+    import importlib.util
+    from pathlib import Path
+
+    path = next(
+        (Path(__file__).resolve().parents[2] / "migrations" / "versions").glob("*d2a6c8e0f4b1*.py")
+    )
+    spec = importlib.util.spec_from_file_location("org_effective_structure", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_backfill_writes_one_row_per_unit_whatever_the_spelling():
+    """MySQL compares names without case or accents (uq_bianca_organization_path): two
+    spellings of one unit would stop the migration halfway."""
+    people = [
+        ("Bank", "Ops", "Tax"),
+        ("BANK", "ops", "TAX "),
+        ("Bank", "Ops", "Tax"),
+        ("Café", "", ""),
+        ("Cafe", "", ""),
+        ("Cafe", "Kitchen", ""),
+    ]
+    existing = [("bank", "", "")]
+    # The structure's own spelling wins; otherwise the one most people use.
+    assert _migration()._paths_to_add(people, existing) == [
+        ("Cafe", "", ""),
+        ("Cafe", "Kitchen", ""),
+        ("bank", "Ops", ""),
+        ("bank", "Ops", "Tax"),
+    ]
+
+
+# --- Final review fixes ----------------------------------------------------------------------
+
+
+def _active(path):
+    row = organization.unit_at(path)
+    return row is not None and row.is_active
+
+
+def test_rows_under_a_stale_parent_apply_to_the_structures_name(app):
+    """HR still calls NewDir by its old name: its units change under NewDir, OldDir stays gone."""
+    _unit("OldDir", "Sub")
+    _unit("OldDir", "Gone")
+    db.session.commit()
+    org_changes.record(("OldDir", "", ""), ("NewDir", "", ""))
+    db.session.commit()
+    imp = _upload([("OldDir", "Sub", "", "C1"), ("OldDir", "Sub2", "", "")])
+    rows = org_imports.preview(imp)
+    new = next(row for row in rows if row["kind"] == "new")
+    assert new["current"] == {"directorate": "NewDir", "sub_directorate": "Sub2", "org_group": ""}
+    org_imports.confirm(imp, skip=[], pairs=[], actor=None)
+    db.session.commit()
+    assert organization.unit_at(("OldDir", "", "")) is None
+    assert _active(("NewDir", "Sub2", ""))
+    assert organization.unit_at(("NewDir", "Sub", "")).code == "C1"
+    assert not _active(("NewDir", "Gone", ""))
+    closed = db.session.scalars(db.select(OrganizationChange).filter_by(kind="closed")).one()
+    assert org_changes.prev_of(closed) == ("NewDir", "Gone", "")
+
+
+def test_a_move_into_an_unchecked_rename_is_left_out_too(app):
+    _unit("A", code="A")
+    _unit("B", code="B")
+    _unit("A", "Sub1", code="S1")
+    db.session.commit()
+    imp = _upload([("A", "", "", "A"), ("B2", "", "", "B"), ("B2", "Sub1", "", "S1")])
+    rename = next(row for row in org_imports.preview(imp) if row["kind"] == "rename")
+    org_imports.confirm(imp, skip=[rename["key"]], pairs=[], actor=None)
+    db.session.commit()
+    assert organization.unit_at(("B2", "", "")) is None
+    assert _active(("A", "Sub1", "")) and _active(("B", "", ""))
+    assert imp.counts["applied"] == 0
+
+
+def test_a_group_keeps_its_code_when_its_directorate_is_dissolved(app):
+    group = _unit("A", "S", "G", code="G")
+    group.description = "Runs G"
+    _unit("B")
+    db.session.commit()
+    imp = _upload([("B", "S2", "G", "G")])
+    assert sorted(_kinds(imp)) == [
+        ("closed", "directorate"),
+        ("move", "org_group"),
+        ("new", "sub_directorate"),
+    ]
+    org_imports.confirm(imp, skip=[], pairs=[], actor=None)
+    db.session.commit()
+    moved = organization.unit_at(("B", "S2", "G"))
+    assert moved.is_active and moved.description == "Runs G" and moved.code == "G"
+    assert not _active(("A", "", "")) and not _active(("A", "S", ""))
+
+
+def test_unchecking_a_paired_closed_row_keeps_both_units_as_they_are(app):
+    _unit("Bank", "Ops")
+    db.session.commit()
+    imp = _upload([("Bank", "Operations", "", "")])
+    rows = {row["kind"]: row for row in org_imports.preview(imp)}
+    closed, new = rows["closed"]["key"], rows["new"]["key"]
+    org_imports.confirm(imp, skip=[closed], pairs=[(closed, new)], actor=None)
+    db.session.commit()
+    assert _active(("Bank", "Ops", ""))
+    assert organization.unit_at(("Bank", "Operations", "")) is None
+
+
+def test_a_pair_shows_what_it_brings_before_confirm(client):
+    _unit("Bank", "Ops", "Net")
+    _unit("Bank", "Ops", "Gone")
+    db.session.commit()
+    sign_in(client, ALAN, roles=("administrator",))
+    imp = _post_file(client, [("Bank", "Operations", "Net", "")]).json
+    found = {(row["kind"], row["level"]): row for row in imp["rows"]}
+    pair = {
+        "closed": found[("closed", "sub_directorate")]["key"],
+        "new": found[("new", "sub_directorate")]["key"],
+    }
+    response = client.post(f"{API}/imports/{imp['id']}/preview", json={"pairs": [pair]})
+    assert response.status_code == 200, response.json
+    rows = {(row["kind"], row["level"]): row for row in response.json["rows"]}
+    assert set(rows) == {("rename", "sub_directorate"), ("closed", "org_group")}
+    assert rows[("rename", "sub_directorate")]["pair"] == pair
+    assert rows[("closed", "org_group")]["previous"]["org_group"] == "Gone"
+    assert rows[("closed", "org_group")]["bia_impact"] == 0
+    bad = client.post(f"{API}/imports/{imp['id']}/preview", json={"pairs": [{**pair, "new": "x"}]})
+    assert bad.status_code == 422

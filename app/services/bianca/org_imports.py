@@ -210,7 +210,8 @@ def compare(
         )
     }
 
-    renamed: dict[tuple, tuple[tuple, tuple]] = {}  # system key -> (file key, file path)
+    # system key -> (the key its units are compared under, the path they are changed under)
+    renamed: dict[tuple, tuple[tuple, tuple]] = {}
     closed: set[tuple] = set()  # translated keys of the units proposed closed
     stale_closed: set[tuple] = set()  # file keys naming a unit that was closed
     rows: list[dict] = []
@@ -237,6 +238,7 @@ def compare(
                 "previous_code": None,
                 "stale": None,
                 "suggested_pair": None,
+                "pair": None,
                 "bia_impact": len(org_impact.affected(previous)) if ending_kind else None,
                 "_apply": apply_to,
                 **extra,
@@ -247,13 +249,14 @@ def compare(
     for size, level in enumerate(organization.FIELDS, start=1):
         theirs = {key: entry for key, entry in file.items() if len(key) == size}
         ours: dict[tuple, tuple] = {}  # translated key -> (system key, path, translated, row)
+        # Under a closed unit: closed with it, unless the file has its code somewhere else.
+        orphans: dict[tuple, tuple] = {}
         for key, (path, row) in system.items():
             if len(key) != size:
                 continue
             to_key, to_path = translate(key, path)
-            if any(to_key[:n] in closed for n in range(1, size)):
-                continue  # closed with the unit above it
-            ours[to_key] = (key, path, to_path, row)
+            under_closed = any(to_key[:n] in closed for n in range(1, size))
+            (orphans if under_closed else ours)[to_key] = (key, path, to_path, row)
 
         for key in ours.keys() & theirs.keys():
             counts["unchanged"] += 1
@@ -273,15 +276,16 @@ def compare(
         by_code = {
             theirs[key]["code"].casefold(): key for key in only_theirs if theirs[key]["code"]
         }
-        for key in list(only_ours):
-            system_key, path, to_path, row = ours[key]
+        for key in [*only_ours, *orphans]:
+            system_key, path, to_path, row = ours[key] if key in ours else orphans[key]
             target = by_code.get((row.code or "").casefold()) if row.code else None
             if target is None or target not in only_theirs:
                 continue
             kind = "rename" if key[:-1] == target[:-1] else "move"
             add(kind, level, path, theirs[target]["path"], to_path, code=theirs[target]["code"])
             renamed[system_key] = (target, theirs[target]["path"])
-            only_ours.remove(key)
+            if key in ours:
+                only_ours.remove(key)
             only_theirs.remove(target)
 
         # A closed and a new unit a person joined at confirm: one unit renamed or moved.
@@ -296,7 +300,15 @@ def compare(
                 continue
             used.add(_row_key("closed", path, EMPTY))
             kind = "rename" if key[:-1] == target[:-1] else "move"
-            add(kind, level, path, theirs[target]["path"], to_path, code=theirs[target]["code"])
+            add(
+                kind,
+                level,
+                path,
+                theirs[target]["path"],
+                to_path,
+                code=theirs[target]["code"],
+                pair={"closed": _row_key("closed", path, EMPTY), "new": wanted},
+            )
             renamed[system_key] = (target, theirs[target]["path"])
             only_ours.remove(key)
             only_theirs.remove(target)
@@ -328,8 +340,13 @@ def compare(
                 (k for k in only_ours if target is not None and ours[k][0] == _k(target)), None
             )
             if match is not None:
-                # Compare the units under it as if the structure still used the file's name.
-                renamed[ours[match][0]] = (key, path)
+                # The units under it are compared under the file's (old) name and changed under
+                # the structure's: the file's rows below it take the structure's name.
+                real = ours[match][2]
+                renamed[ours[match][0]] = (key, real)
+                for below, entry in file.items():
+                    if len(below) > size and below[:size] == key:
+                        entry["path"] = _pad((*real[:size], *entry["path"][size:]))
                 only_ours.remove(match)
             elif target is None:
                 stale_closed.add(key)
@@ -366,9 +383,21 @@ def compare(
     return rows, counts
 
 
-def preview(imp: OrganizationImport) -> list[dict]:
-    """The changes the file brings, as the page shows them."""
-    rows, _ = compare(imp)
+def _paired(imp: OrganizationImport, pairs: list[tuple[str, str]]) -> tuple[list[dict], dict]:
+    """compare() with the pairs a person joined; 422 when one does not join a closed and a new
+    row on the same level."""
+    joined = dict(pairs)
+    used: set[str] = set()
+    rows, counts = compare(imp, joined, used)
+    if len(joined) != len(pairs) or used != set(joined):
+        raise ValidationFailed({"pairs": "Join a closed unit with a new one on the same level."})
+    return rows, counts
+
+
+def preview(imp: OrganizationImport, pairs: list[tuple[str, str]] | None = None) -> list[dict]:
+    """The changes the file brings, as the page shows them; with `pairs`, as confirming them
+    would apply them (the units under a joined unit are compared under its new name)."""
+    rows, _ = _paired(imp, pairs or [])
     return [{key: value for key, value in row.items() if not key.startswith("_")} for row in rows]
 
 
@@ -393,25 +422,27 @@ def confirm(
 ) -> OrganizationImport:
     """Apply the checked rows of the preview, level by level. Does not commit.
 
-    A row a person unchecked is not applied, nor the rows under the unit it would have made or
-    renamed (they would bring it back). A stale row is never applied: the structure is newer."""
+    A row a person unchecked is not applied, nor the rows from or into the unit it would have
+    made or renamed (they would bring it back). Unchecking the closed row of a pair unchecks the
+    pair. A stale row is never applied: the structure is newer. Closings come last, so a unit
+    that moves out of a closed one by its code moves first."""
     _handled(imp)
     if _latest_change() != imp.base_change_id:
         raise Conflict("The structure changed after this preview. Upload the file again.")
-    joined = dict(pairs)
-    used: set[str] = set()
-    rows, counts = compare(imp, joined, used)
-    if len(joined) != len(pairs) or used != set(joined):
-        raise ValidationFailed({"pairs": "Join a closed unit with a new one on the same level."})
+    rows, counts = _paired(imp, pairs)
     skipped_roots: set[tuple] = set()
     skipped_keys = set(skip)
     applied = 0
-    for row in rows:
+    for row in sorted(rows, key=lambda row: row["kind"] == "closed"):
         if row["kind"] == "stale":
             continue
         current = tuple(row["current"].values())
         target = row["_apply"]
-        if row["key"] in skipped_keys or _under_any(_k(target), skipped_roots):
+        unchecked = row["key"] in skipped_keys or (
+            row["pair"] is not None and row["pair"]["closed"] in skipped_keys
+        )
+        into_skipped = row["kind"] != "closed" and _under_any(_k(current), skipped_roots)
+        if unchecked or into_skipped or _under_any(_k(target), skipped_roots):
             if row["kind"] in ("rename", "move", "new"):
                 skipped_roots.add(_k(current))
             continue

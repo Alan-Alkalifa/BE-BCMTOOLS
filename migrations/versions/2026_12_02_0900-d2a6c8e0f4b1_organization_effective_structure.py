@@ -17,6 +17,9 @@ Create Date: 2026-12-02 09:00:00
 MySQL commits DDL immediately, so every step checks what is already there.
 """
 
+import unicodedata
+from collections import Counter, defaultdict
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -125,6 +128,41 @@ def _prefixes(path: tuple[str, str, str]):
             yield (directorate, sub_directorate, org_group)
 
 
+def _same(name: str) -> str:
+    """A name as MySQL's utf8mb4_0900_ai_ci compares it: no case, no accents, no outer spaces."""
+    decomposed = unicodedata.normalize("NFKD", name.strip())
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+def _paths_to_add(people: list, existing: list) -> list[tuple[str, str, str]]:
+    """Every unit the people name that the table lacks, once per unit as MySQL compares names
+    (two spellings would break uq_bianca_organization_path halfway through the migration).
+    Each level takes the table's spelling, else the one most people use."""
+    spelling: dict[tuple, str] = {}
+    for row in existing:
+        parts = tuple((value or "").strip() for value in row)
+        key = tuple(_same(part) for part in parts)
+        size = sum(1 for part in parts if part)
+        if size:
+            spelling.setdefault(key[:size], parts[size - 1])
+    votes: dict[tuple, Counter] = defaultdict(Counter)
+    for row in people:
+        path = tuple((value or "").strip() for value in row)
+        for prefix in _prefixes(path):  # type: ignore[arg-type]
+            size = sum(1 for part in prefix if part)
+            votes[tuple(_same(part) for part in prefix[:size])][prefix[size - 1]] += 1
+    for key, counter in votes.items():
+        spelling.setdefault(key, counter.most_common(1)[0][0])
+    have = {tuple(_same(value or "") for value in row) for row in existing}
+    paths = []
+    for key in votes:
+        names = tuple(spelling[key[:size]] for size in range(1, len(key) + 1))
+        path = (*names, *("",) * (3 - len(names)))
+        if (*key, *("",) * (3 - len(key))) not in have:
+            paths.append(path)
+    return sorted(paths)
+
+
 def _units_from_users() -> None:
     """A row for every unit the active users name, as `register()` used to show them."""
     if "users" not in _tables():
@@ -136,17 +174,9 @@ def _units_from_users() -> None:
             " WHERE is_active AND directorate IS NOT NULL AND directorate <> ''"
         )
     ).all()
-    named = {
-        prefix
-        for row in people
-        for prefix in _prefixes(tuple((value or "").strip() for value in row))  # type: ignore[arg-type]
-    }
-    existing = {
-        tuple(value.casefold() for value in row)
-        for row in conn.execute(
-            sa.text(f"SELECT directorate, sub_directorate, org_group FROM {UNITS}")  # noqa: S608
-        ).all()
-    }
+    existing = conn.execute(
+        sa.text(f"SELECT directorate, sub_directorate, org_group FROM {UNITS}")  # noqa: S608
+    ).all()
     rows = [
         {
             "directorate": d,
@@ -156,8 +186,7 @@ def _units_from_users() -> None:
             "hr_overlay": True,
             "origin": "hr",
         }
-        for d, s, g in sorted(named)
-        if (d.casefold(), s.casefold(), g.casefold()) not in existing
+        for d, s, g in _paths_to_add(people, existing)
     ]
     if rows:
         op.bulk_insert(sa.table(UNITS, *(sa.column(key) for key in rows[0])), rows)

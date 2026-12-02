@@ -533,6 +533,44 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/masterdata/organization/imports/{import_id}/preview:
+    post:
+      tags: [BIANCA]
+      summary: Preview an import with pairs
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`. Changes nothing. The
+        preview as confirming would apply it when `pairs` join closed and new rows: each pair
+        is one rename or move row (with `pair`), and the units under it are compared under the
+        new name. 422 when a pair does not join a closed and a new row on the same level.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { name: import_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pairs:
+                  type: array
+                  items:
+                    type: object
+                    required: [closed, new]
+                    properties:
+                      closed: { type: string }
+                      new: { type: string }
+      responses:
+        "200":
+          description: The import and its rows with the pairs applied.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationImportPreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/masterdata/organization/imports/{import_id}/confirm:
     post:
       tags: [BIANCA]
@@ -541,7 +579,8 @@ paths:
         Needs `masterdata.organization.manage`. Applies the preview's rows level by level, each
         recorded in the change history with the import's effective date and reference. `skip`
         lists the keys of rows left unchecked (the units under a skipped new or renamed unit are
-        left out too); `pairs` joins a closed row and a new row into one rename or move. Stale
+        left out too, and so are moves into them); `pairs` joins a closed row and a new row into
+        one rename or move, and a skipped closed key unchecks its pair. Stale
         rows are never applied. 409 when the import was already handled, or when a change was
         recorded after the preview (upload the file again).
       security: [{ sessionCookie: [] }]
@@ -12245,6 +12284,13 @@ components:
             reference: { type: string, nullable: true }
             system: { $ref: "#/components/schemas/OrganizationPath" }
         suggested_pair: { type: string, nullable: true, description: The new row this closed one may be. }
+        pair:
+          type: object
+          nullable: true
+          description: The closed and new row keys a person joined into this rename or move.
+          properties:
+            closed: { type: string }
+            new: { type: string }
         bia_impact: { type: integer, nullable: true, description: Running BIAs a rename, move or closing reaches. }
     OrganizationOwner:
       type: object

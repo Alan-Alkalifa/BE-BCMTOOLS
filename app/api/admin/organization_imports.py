@@ -39,6 +39,10 @@ class ConfirmIn(Schema):
     pairs: list[PairIn] = Field(default_factory=list, max_length=20_000)
 
 
+class PreviewIn(Schema):
+    pairs: list[PairIn] = Field(default_factory=list, max_length=20_000)
+
+
 def _import(import_id: int) -> OrganizationImport:
     imp = db.session.get(OrganizationImport, import_id)
     if imp is None:
@@ -46,8 +50,8 @@ def _import(import_id: int) -> OrganizationImport:
     return imp
 
 
-def _view(imp: OrganizationImport) -> dict:
-    rows = org_imports.preview(imp) if imp.status == "preview" else []
+def _view(imp: OrganizationImport, pairs: list[tuple[str, str]] | None = None) -> dict:
+    rows = org_imports.preview(imp, pairs) if imp.status == "preview" else []
     return {**org_imports.serialize(imp), "rows": rows}
 
 
@@ -107,6 +111,14 @@ def organization_import_upload():
 @require_permission(*READ)
 def organization_import(import_id: int):
     return jsonify(_view(_import(import_id)))
+
+
+@api_bp.post(f"{BASE}/<int:import_id>/preview")
+@require_permission(*READ)
+def organization_import_preview(import_id: int):
+    """The preview as it would be with these pairs: changes nothing."""
+    data = _body(PreviewIn)
+    return jsonify(_view(_import(import_id), [(pair.closed, pair.new) for pair in data.pairs]))
 
 
 @api_bp.post(f"{BASE}/<int:import_id>/confirm")
