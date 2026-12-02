@@ -21,3 +21,18 @@ Sites configuration is closed to new tabs, and three skills became a standing st
   code (`graphify update .`, then query, explain, path), `modern-web-guidance` before HTML, CSS
   or client-side changes (frontend only), and `security-review` on the diff before every commit,
   fixing confirmed findings.
+
+## DIBI records table (2 Dec 2026)
+
+RA configuration > Past disasters also shows the stored BNPB records by area, under the DIBI
+settings: how many times each area had a disaster, the buildings in service it affects (matched
+by city, as the hazard page's past-disaster suggestion does), search, filters, sort, paging,
+opening an area to its records, and a download. It was copied from the SITES repos (BE-SITES
+`5728084`, FE-SITES `c29bb58`) and adapted: `ra.config.view` instead of `sites.config.view`,
+the `/api/admin/ra-config/dibi/records*` routes (4 read-only routes, no deprecated alias),
+"Disaster or incident" instead of "Master Event", building links to Master building for users
+with `sites.master`. The one new migration, `b4e8c2a6d0f1`, adds the index
+`ix_ra_past_disasters_newest`. City matching moved into `dibi.city_keys()` and
+`dibi.regency_of()`, which keep BCM Tools' extra candidates ("adm", "administrasi", so
+"Kabupaten Kepulauan Seribu" matches DIBI's "Kab. Adm. Kepulauan Seribu").
+

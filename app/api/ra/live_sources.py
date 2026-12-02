@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from functools import wraps
 
-from flask import jsonify, make_response, request
+from flask import jsonify, make_response, request, send_file
 
 from ...auth import current_user, require_permission
 from ...errors import ValidationFailed
@@ -38,6 +38,7 @@ from ...services.ra import (
     air_quality,
     crisis,
     dibi,
+    dibi_records,
     firms,
     gdacs,
     gdelt,
@@ -47,6 +48,7 @@ from ...services.ra import (
     waqi,
     weather,
 )
+from ...services.scca.workdays import LOCAL_OFFSET
 from .. import api_bp
 from .common import body
 
@@ -56,11 +58,12 @@ VIEW, MANAGE = "ra.config.view", "ra.config.manage"
 SITES_VIEW, SITES_MANAGE = "sites.config.view", "sites.config.manage"
 
 
-def live_source(method: str, suffix: str, *, manage: bool = False):
+def live_source(method: str, suffix: str, *, manage: bool = False, alias: bool = True):
     """Serve one handler at `/admin/ra-config/<suffix>` (ra.config.view, or ra.config.manage
     for a change) and at the deprecated `/admin/sites-config/<suffix>` (either the RA or the
     Sites configuration permission). Both go through require_permission, so sign-in, the
-    permission and, for a change, the CSRF check apply to each."""
+    permission and, for a change, the CSRF check apply to each. A new source passes
+    `alias=False`: it never had an old path, so it gets no deprecated one."""
 
     def decorator(view: Callable):
         def deprecated(*args, **kwargs):
@@ -80,12 +83,13 @@ def live_source(method: str, suffix: str, *, manage: bool = False):
             view_func=require_permission(*new_codes)(view),
             methods=[method.upper()],
         )
-        api_bp.add_url_rule(
-            f"{DEPRECATED_BASE}/{suffix}",
-            endpoint=f"{view.__name__}_deprecated",
-            view_func=require_permission(*old_codes)(deprecated),
-            methods=[method.upper()],
-        )
+        if alias:
+            api_bp.add_url_rule(
+                f"{DEPRECATED_BASE}/{suffix}",
+                endpoint=f"{view.__name__}_deprecated",
+                view_func=require_permission(*old_codes)(deprecated),
+                methods=[method.upper()],
+            )
         return view
 
     return decorator
@@ -126,6 +130,42 @@ def ra_live_read_dibi():
     row.dibi_synced_at = row.dibi_tried_at = None
     db.session.commit()
     return jsonify(dibi.status_view(row))
+
+
+@live_source("get", "dibi/records", alias=False)
+def ra_live_dibi_records():
+    """The stored DIBI records by area, one page of the table: `?page=&page_size=`, the search
+    `?q=`, the filters `?event_type=&hazard_type=&hazard=&year=&affected=` and `?sort=&order=`
+    (services/ra/dibi_records.py)."""
+    query = dibi_records.parse(request.args)
+    number, size = dibi_records.page_args(request.args)
+    return jsonify(dibi_records.page(query, number, size))
+
+
+@live_source("get", "dibi/records/area", alias=False)
+def ra_live_dibi_record_area():
+    """What happened in one area (`?area_key=`, under the same search and filters), grouped by
+    hazard and year, and the area's buildings."""
+    query = dibi_records.parse(request.args)
+    return jsonify(dibi_records.area(request.args.get("area_key"), query))
+
+
+@live_source("get", "dibi/records/filters", alias=False)
+def ra_live_dibi_record_filters():
+    """What the table's filters offer: the stored values, as they are."""
+    return jsonify(dibi_records.options())
+
+
+@live_source("get", "dibi/records/export", alias=False)
+def ra_live_export_dibi_records():
+    """Every area the search and filters match, and its records, as Excel."""
+    file = dibi_records.export(dibi_records.parse(request.args))
+    return send_file(
+        file,
+        mimetype=dibi_records.XLSX_MIMETYPE,
+        as_attachment=True,
+        download_name=f"dibi-records-{dibi.now() + LOCAL_OFFSET:%Y-%m-%d}.xlsx",
+    )
 
 
 @live_source("get", "outbreaks")

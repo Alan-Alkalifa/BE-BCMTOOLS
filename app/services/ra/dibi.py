@@ -27,7 +27,7 @@ import logging
 import re
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from http.cookiejar import CookieJar
@@ -545,22 +545,34 @@ def historical_rating(times: int) -> int | None:
     return next((rating for least, rating in HISTORICAL_SCALE if times >= least), None)
 
 
-def match(location: RaLocation) -> str | None:
-    """The DIBI regency (regency_key) the building's city is, or None. "Jakarta Selatan" also
+def city_keys(city: str | None) -> tuple[str, ...]:
+    """The regency_keys a building's city can be, the likeliest first: "Jakarta Selatan" also
     matches DIBI's "Kota Adm. Jakarta Selatan", and "Kabupaten Kepulauan Seribu" (the region
     list's name) DIBI's "Kab. Adm. Kepulauan Seribu"."""
-    key = regency_key(location.city)
+    key = regency_key(city)
     if not key:
+        return ()
+    return (key, f"kota {key}", f"adm {key}", f"administrasi {key}")
+
+
+def regency_of(city: str | None, held: Container[str]) -> str | None:
+    """The regency (regency_key) among `held` that a building's city is, or None."""
+    return next((key for key in city_keys(city) if key in held), None)
+
+
+def match(location: RaLocation) -> str | None:
+    """The DIBI regency (regency_key) the building's city is, or None."""
+    keys = city_keys(location.city)
+    if not keys:
         return None
-    for candidate in (key, f"kota {key}", f"adm {key}", f"administrasi {key}"):
-        found = db.session.scalar(
+    held = set(
+        db.session.scalars(
             db.select(RaPastDisaster.regency_key)
-            .where(RaPastDisaster.regency_key == candidate)
-            .limit(1)
+            .where(RaPastDisaster.regency_key.in_(keys))
+            .distinct()
         )
-        if found:
-            return found
-    return None
+    )
+    return regency_of(location.city, held)
 
 
 def year_range(

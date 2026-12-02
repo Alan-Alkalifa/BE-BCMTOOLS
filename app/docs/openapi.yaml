@@ -4870,6 +4870,163 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/ra-config/dibi/records:
+    get:
+      tags: [Administration]
+      summary: The stored DIBI records by area
+      description: |
+        RA configuration > Past disasters. One page of areas (a regency and province as stored
+        from BNPB, one row per `regency_key`, regency and province), counted, sorted and paged in
+        the database. `times` is the area's records the search and filters match: one record is
+        one occurrence in its regency. `affected_buildings` is the buildings and branches in
+        service whose city is the area's regency, matched as `GET
+        /api/ra/locations/{id}/past-disasters` matches them; the filters don't change it. Equal
+        values are ordered by Area. Needs `ra.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { $ref: "#/components/parameters/DibiSearch" }
+        - { $ref: "#/components/parameters/DibiEventType" }
+        - { $ref: "#/components/parameters/DibiHazardType" }
+        - { $ref: "#/components/parameters/DibiHazard" }
+        - { $ref: "#/components/parameters/DibiYear" }
+        - { $ref: "#/components/parameters/DibiAffected" }
+        - { $ref: "#/components/parameters/DibiSort" }
+        - { $ref: "#/components/parameters/DibiOrder" }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        area_key: { type: string, description: "The area in `.../records/area`." }
+                        area: { type: string, description: "DIBI's Kabupaten, then the province, as stored.", example: "Cianjur, Jawa Barat" }
+                        times: { type: integer, example: 731 }
+                        affected_buildings: { type: integer, example: 0 }
+                  total_areas: { type: integer, description: "The areas the search and filters match." }
+                  total_events: { type: integer, description: "The sum of `times` over them." }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  pages: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/dibi/records/area:
+    get:
+      tags: [Administration]
+      summary: What happened in one area, and its buildings
+      description: |
+        The area's records under the same search and filters, grouped by Type of Hazard, Name of
+        Hazard and Year, the newest year first, and the area's affected buildings (head office
+        buildings first). `event_type` is the type of the hazard the category is mapped to, empty
+        when it is mapped to none. Needs `ra.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: area_key, in: query, required: true, description: "An item's `area_key`.", schema: { type: string } }
+        - { $ref: "#/components/parameters/DibiSearch" }
+        - { $ref: "#/components/parameters/DibiEventType" }
+        - { $ref: "#/components/parameters/DibiHazardType" }
+        - { $ref: "#/components/parameters/DibiHazard" }
+        - { $ref: "#/components/parameters/DibiYear" }
+        - { $ref: "#/components/parameters/DibiAffected" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  area_key: { type: string }
+                  area: { type: string }
+                  times: { type: integer }
+                  records:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        event_type: { type: string, enum: [disaster, incident, ""] }
+                        hazard_type: { type: string, description: "DIBI's Jenis Bencana.", example: Cuaca ekstrem }
+                        hazard: { type: string, description: "DIBI's Nama Kejadian.", example: Puting Beliung }
+                        year: { type: integer }
+                        times: { type: integer }
+                  buildings:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        code: { type: string, nullable: true }
+                        name: { type: string }
+                        kind: { type: string, enum: [head_office, branch] }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/dibi/records/filters:
+    get:
+      tags: [Administration]
+      summary: What the DIBI table's filters offer
+      description: "The stored values, as they are, without the empty one. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_types: { type: array, items: { type: string, enum: [disaster, incident] } }
+                  hazard_types: { type: array, items: { type: string } }
+                  hazards: { type: array, items: { type: string } }
+                  years: { type: array, items: { type: integer } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/dibi/records/export:
+    get:
+      tags: [Administration]
+      summary: Download the DIBI table as Excel
+      description: |
+        Every area the search and filters match (not only one page). Sheet "Areas": Area, Times
+        happened, Affected buildings (a number, empty when none), in the table's order. Sheet
+        "Records": Area, Type of Event, Type of Hazard, Name of Hazard, Year, Times, area by area
+        in the same order. At most 100,000 rows in "Records": more answers 422 with
+        `details.export`. Needs `ra.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { $ref: "#/components/parameters/DibiSearch" }
+        - { $ref: "#/components/parameters/DibiEventType" }
+        - { $ref: "#/components/parameters/DibiHazardType" }
+        - { $ref: "#/components/parameters/DibiHazard" }
+        - { $ref: "#/components/parameters/DibiYear" }
+        - { $ref: "#/components/parameters/DibiAffected" }
+        - { $ref: "#/components/parameters/DibiSort" }
+        - { $ref: "#/components/parameters/DibiOrder" }
+      responses:
+        "200":
+          description: The Excel file.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/ra-config/dibi/import:
     post:
       tags: [Administration]
@@ -15487,6 +15644,14 @@ components:
                   at: { type: string, format: date-time }
 
   parameters:
+    DibiSearch: { name: q, in: query, description: "Searches Area, Name of Hazard and Type of Hazard.", schema: { type: string, maxLength: 200 } }
+    DibiEventType: { name: event_type, in: query, description: Type of Event., schema: { type: string, enum: [disaster, incident] } }
+    DibiHazardType: { name: hazard_type, in: query, description: "Type of Hazard, as stored.", schema: { type: string } }
+    DibiHazard: { name: hazard, in: query, description: "Name of Hazard, as stored.", schema: { type: string } }
+    DibiYear: { name: year, in: query, description: "A year (2025) or a range, both included (2020-2025).", schema: { type: string } }
+    DibiAffected: { name: affected, in: query, description: "Only areas with, or without, affected buildings.", schema: { type: string, enum: [with, without] } }
+    DibiSort: { name: sort, in: query, schema: { type: string, enum: [area, times, affected_buildings], default: times } }
+    DibiOrder: { name: order, in: query, description: "desc by default for times and affected_buildings, asc for area.", schema: { type: string, enum: [asc, desc] } }
     CsrfToken:
       name: X-CSRF-Token
       in: header
