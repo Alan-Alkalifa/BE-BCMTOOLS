@@ -10,8 +10,12 @@ the BCP itself is made in Manage (Emir). Monitoring only reads `bcp_plans`, `bcp
   the current step).
 - Final: Full Approved, Expired (superseded by a newer final), Cancelled, Invalid (the
   organization changed).
-- In Renewal: a final BCP within RENEWAL_HORIZON_DAYS of its review date (REVIEW_MONTHS after it
-  became final): Due in 90 / 60 / 30 days, Overdue.
+- In Renewal: a final BCP within RENEWAL_HORIZON_DAYS of its review date. The BCP follows its
+  BIA: it is due when its source BIA is due for renewal (the BIA configuration's review period);
+  without that BIA, REVIEW_MONTHS after the BCP became final.
+
+A final BCP whose Group has a newer final BIA (with a business critical function) is flagged
+`bia_renewed` (and Needs sync): its BCP must be brought up to the new BIA.
 """
 
 from __future__ import annotations
@@ -26,11 +30,13 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from sqlalchemy.orm import selectinload
 
 from ...extensions import db
-from ...models import BcpPlan, User
+from ...models import BcpPlan, OrganizationUnit, User
+from ..bianca import renewal as bia_renewal
 from ..bianca.renewal import add_months
 from ..sanitize import append_safe
 from ..scca.workdays import local, local_today, now_utc, working_days_between
 from . import config, plans, sync
+from . import settings as bcp_settings
 
 REVIEW_MONTHS = 12
 RENEWAL_HORIZON_DAYS = 90
@@ -156,9 +162,14 @@ def pending_signoff(plan: BcpPlan):
 
 
 def due_date(plan: BcpPlan) -> date | None:
-    """When a final BCP is due for review: REVIEW_MONTHS after the day it became final."""
+    """When a final BCP is due for review: when its source BIA is due for renewal (the BCP
+    follows its BIA); without that BIA, REVIEW_MONTHS after the day the BCP became final."""
     if plan.status != "final":
         return None
+    bia = plans.bia_of(plan)
+    due = bia_renewal.due_date(bia) if bia is not None else None
+    if due is not None:
+        return due
     made = _local_date(plan.finalised_at or plan.updated_at)
     return add_months(made, REVIEW_MONTHS) if made else None
 
@@ -177,10 +188,27 @@ def renewal_bucket(days_left: int | None) -> str | None:
     return "later"
 
 
-def wait_level(days: int) -> str:
-    if days >= ESCALATION_DAYS:
+def escalated_at(plan: BcpPlan, step_code: str | None, since: datetime | None):
+    """When the automatic run escalated this step (an "escalated" event since it became
+    pending), or None."""
+    found = [
+        e.created_at
+        for e in plan.events
+        if e.action == "escalated"
+        and (e.detail or {}).get("step") == step_code
+        and e.created_at is not None
+        and (since is None or e.created_at >= since)
+    ]
+    return max(found) if found else None
+
+
+def wait_level(days: int, rules: dict | None = None) -> str:
+    """ok / reminder / escalated, by the reminder rules (Administration > BCP configuration >
+    Reminders and escalation). The approval board reads it too."""
+    rules = rules or bcp_settings.get()
+    if days >= int(rules.get("escalate_after_days", ESCALATION_DAYS)):
         return "escalated"
-    if days >= REMINDER_DAYS:
+    if days >= int(rules.get("reminder_after_days", REMINDER_DAYS)):
         return "reminder"
     return "ok"
 
@@ -193,7 +221,11 @@ def std_status(plan: BcpPlan, *, now: datetime | None = None) -> tuple[str, str]
     if plan.status == "in_approval":
         signoff = pending_signoff(plan)
         since = (signoff.pending_since if signoff else None) or plan.submitted_at
-        if working_days_between(since, now) >= ESCALATION_DAYS:
+        step_code = signoff.step_code if signoff else None
+        if (
+            escalated_at(plan, step_code, since)
+            or wait_level(working_days_between(since, now)) == "escalated"
+        ):
             return "in_approval", "escalated"
         return "in_approval", "waiting_approval"
     if plan.status == "superseded":
@@ -245,6 +277,18 @@ class _Names:
         return self._cache[user_id]
 
 
+def _org_codes() -> dict[str, str]:
+    """Group name -> its code in Master data > Organization (the Group ID BIA Monitoring shows)."""
+    rows = db.session.execute(
+        db.select(OrganizationUnit.org_group, OrganizationUnit.code).where(
+            OrganizationUnit.org_group != "",
+            OrganizationUnit.code.is_not(None),
+            OrganizationUnit.code != "",
+        )
+    )
+    return {g.strip(): c.strip() for g, c in rows if g and c and c.strip()}
+
+
 def _critical_categories(config_version_id: int | None, cache: dict) -> list[str]:
     if config_version_id not in cache:
         cache[config_version_id] = config.load(config_version_id).payload["scope"][
@@ -253,21 +297,28 @@ def _critical_categories(config_version_id: int | None, cache: dict) -> list[str
     return cache[config_version_id]
 
 
-def _plan_row(plan: BcpPlan, names: _Names, categories: dict, now: datetime) -> dict:
+def _plan_row(plan: BcpPlan, names: _Names, categories: dict, now: datetime, newer=None) -> dict:
+    """One BCP as a Monitoring row. `newer`: its Group's latest final BIA when that is a later
+    one than the BCP's and still needs a BCP (a final BCP then needs an update)."""
     group, detail = std_status(plan, now=now)
     signoff = pending_signoff(plan)
     waiting_since = (signoff.pending_since if signoff else None) or plan.submitted_at
     due = due_date(plan)
     days_left = (due - local_today(now)).days if due else None
     critical = _critical_categories(plan.config_version_id, categories)
-    needs_sync = plan.status in ("draft", "in_approval") and sync.status(plan) is not None
+    bia_renewed = plan.status == "final" and newer is not None
+    needs_sync = bia_renewed or (
+        plan.status in ("draft", "in_approval") and sync.status(plan) is not None
+    )
     last_change = plan.finalised_at or plan.submitted_at or plan.created_at
     submitted = next((e for e in reversed(plan.events) if e.action == "submitted"), None)
     step_code = signoff.step_code if signoff else None
     nudges = [
         e
         for e in plan.events
-        if e.action == "reminded" and (e.detail or {}).get("step") == step_code
+        if e.action == "reminded"
+        and (e.detail or {}).get("step") == step_code
+        and (e.detail or {}).get("sent", True)
     ]
     notices = [e for e in plan.events if e.action == "renewal_notice"]
     return {
@@ -316,6 +367,9 @@ def _plan_row(plan: BcpPlan, names: _Names, categories: dict, now: datetime) -> 
         "renewal_notices": len(notices),
         "last_renewal_notice_at": _iso(max((e.created_at for e in notices), default=None)),
         "needs_sync": needs_sync,
+        "bia_renewed": bia_renewed,
+        "latest_bia_id": newer.id if bia_renewed else None,
+        "latest_bia_ref_no": newer.ref_no if bia_renewed else None,
         "no_longer_required": plan.status not in ("invalid", "cancelled", "superseded")
         and plans.no_longer_required(plan) is not None,
         "date": day.isoformat() if (day := _local_date(last_change)) else None,
@@ -366,6 +420,9 @@ def _waiting_row(bia, critical: int, names: _Names) -> dict:
         "renewal_notices": 0,
         "last_renewal_notice_at": None,
         "needs_sync": False,
+        "bia_renewed": False,
+        "latest_bia_id": None,
+        "latest_bia_ref_no": None,
         "no_longer_required": False,
         "date": day.isoformat() if day else None,
         "updated_at": _iso(bia.finalised_at),
@@ -393,15 +450,26 @@ def load_rows(filters: Filters, now: datetime | None = None) -> list[dict]:
             selectinload(BcpPlan.functions),
         )
     ).all()
-    rows = [_plan_row(plan, names, categories, now) for plan in found]
-    running = {plans.path_of(p) for p in found if p.status in ("draft", "in_approval", "final")}
     required = plans.required_categories()
-    for bia in plans.latest_final_bias():
+    latest = {plans.path_of(bia): bia for bia in plans.latest_final_bias()}
+
+    def newer_bia(plan: BcpPlan):
+        bia = latest.get(plans.path_of(plan))
+        if bia is None or bia.id == plan.bia_assessment_id:
+            return None
+        return bia if plans.critical_count(bia, required) else None
+
+    rows = [_plan_row(plan, names, categories, now, newer_bia(plan)) for plan in found]
+    running = {plans.path_of(p) for p in found if p.status in ("draft", "in_approval", "final")}
+    for bia in latest.values():
         if plans.path_of(bia) in running:
             continue
         critical = plans.critical_count(bia, required)
         if critical:
             rows.append(_waiting_row(bia, critical, names))
+    codes = _org_codes()
+    for row in rows:
+        row["group_code"] = codes.get((row["org_group"] or "").strip())
     return [row for row in rows if _visible(row, filters)]
 
 
@@ -713,6 +781,7 @@ COLUMNS = {
         ("BCP ref. no.", "text", lambda r: r["ref_no"] or "—"),
         ("BCP name", "text", lambda r: r["name"]),
         ("Group", "text", lambda r: r["org_group"]),
+        ("Group ID", "text", lambda r: r["group_code"]),
         ("Directorate", "text", lambda r: r["directorate"]),
         ("Sub directorate", "text", lambda r: r["sub_directorate"]),
         ("Status group", "text", lambda r: r["status_group_label"]),
@@ -729,12 +798,14 @@ COLUMNS = {
     ],
     "renewals": [
         ("Group", "text", lambda r: r["org_group"]),
+        ("Group ID", "text", lambda r: r["group_code"]),
         ("Directorate", "text", lambda r: r["directorate"]),
-        ("BCP ref. no.", "text", lambda r: r["ref_no"]),
         ("Due", "text", lambda r: r["status_detail_label"]),
         ("Days left", "int", lambda r: r["days_left"]),
         ("Review date", "date", lambda r: _day(r["renewal_date"])),
-        ("Final on", "date", lambda r: _day(r["finalised_at"])),
+        ("Last final BCP", "text", lambda r: r["ref_no"]),
+        ("Last final BCP date", "date", lambda r: _day(r["finalised_at"])),
+        ("BIA renewed", "text", lambda r: r["latest_bia_ref_no"] or ""),
         ("BCM Coordinator", "text", lambda r: r["coordinator"]),
         ("Alternate", "text", lambda r: r["alternate"]),
         ("Reminders sent", "int", lambda r: r["renewal_notices"]),
