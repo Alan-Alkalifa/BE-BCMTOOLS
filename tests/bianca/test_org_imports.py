@@ -360,6 +360,7 @@ def test_the_original_file_can_be_downloaded(client):
     assert response.status_code == 200
     assert response.data == _file([("Bank", "", "", "")])
     assert "units.csv" in response.headers["Content-Disposition"]
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
     listed = client.get(f"{API}/imports").json
     assert listed["total"] == 1 and listed["items"][0]["file_name"] == "units.csv"
 
