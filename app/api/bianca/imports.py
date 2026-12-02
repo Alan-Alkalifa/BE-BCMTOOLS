@@ -76,7 +76,8 @@ def bianca_import_create():
         return jsonify(
             error="import_failed", message="The workbook can't be imported.", **result
         ), 422
-    activity.log(bia, "uploaded", current_user())
+    activity.log(bia, "uploaded", current_user(), mirror_audit=False)
+    activity.record("uploaded", bia, current_user(), status_to=bia.status)
     db.session.commit()
     return jsonify(**_detail(bia), import_result=result), 201
 

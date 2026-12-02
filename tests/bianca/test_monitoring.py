@@ -340,6 +340,29 @@ def test_bianca_reminder_settings_get_and_save(client, monitoring_setup):
     assert run_body["escalated"] >= 1
     assert run_body["overdue_notices"] >= 1
 
+    # Automatic escalation & overdue renewal notice must both be recorded in audit_events.
+    from app.extensions import db
+    from app.models import AuditEvent
+
+    esc_audit = db.session.scalar(
+        db.select(AuditEvent).where(
+            AuditEvent.event == "bianca.approval_escalated",
+            AuditEvent.target_id == monitoring_setup["pending_id"],
+        )
+    )
+    assert esc_audit is not None
+    assert esc_audit.detail and esc_audit.detail.get("org_group")
+
+    ren_audit = db.session.scalar(
+        db.select(AuditEvent).where(
+            AuditEvent.event == "bianca.renewal_notice",
+            AuditEvent.target_id == monitoring_setup["final_id"],
+        )
+    )
+    assert ren_audit is not None
+    assert ren_audit.detail and ren_audit.detail.get("kind") == "overdue"
+    assert isinstance(ren_audit.detail.get("days_left"), int) and ren_audit.detail["days_left"] < 0
+
     # Manual approval reminder (Monitoring > Approval)
     manual_app = client.post(
         "/api/bianca/monitoring/bottlenecks/remind",
@@ -1011,6 +1034,12 @@ def test_monitoring_detail_activity_history_and_xlsx_export(client, monitoring_s
     assert wb.sheetnames == ["Summary", "Audit Trail"]
     trail = wb["Audit Trail"]
     assert trail.max_row >= 3
+
+    pdf = client.get(f"/api/bianca/monitoring/assessments/{final_id}/activity.pdf?group=signoff")
+    assert pdf.status_code == 200
+    assert pdf.content_type == "application/pdf"
+    assert pdf.data.startswith(b"%PDF")
+    assert "BIA-2025-0001" in pdf.headers["Content-Disposition"]
 
 
 def test_monitoring_list_directorate_scope_for_bia_user_without_view_all(client, monitoring_setup):

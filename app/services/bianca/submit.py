@@ -66,6 +66,7 @@ def submit(bia: BiancaAssessment, user: User) -> BiancaAssessment:
                 pending_since=now if role == pending_role else None,
             )
         )
+    prev_status = bia.status
     bia.status = "in_approval"
     bia.pending_role = pending_role
     bia.submitted_at = now
@@ -73,7 +74,14 @@ def submit(bia: BiancaAssessment, user: User) -> BiancaAssessment:
     bia.events.append(
         BiancaApprovalEvent(action="submitted", role=cfg.SIGNOFF_ROLES[0], actor_id=user.id)
     )
-    activity.record("submitted", bia, user, role=pending_role)
+    activity.record(
+        "submitted",
+        bia,
+        user,
+        role=pending_role,
+        status_from=prev_status,
+        status_to=bia.status,
+    )
     db.session.flush()
     first = next((s for s in bia.signoffs if s.role == pending_role), None)
     if first is not None:

@@ -133,6 +133,7 @@ def approve(
     step = _check(bia, user)
     cfg = config.load(bia)
     now = now_utc()
+    prev_status = bia.status
     step.status = "approved"
     step.decided_at = now
     step.decision_note = (note or "").strip() or None
@@ -159,9 +160,17 @@ def approve(
         role=step.role,
         note=activity.short(step.decision_note),
         via=via,
+        status=prev_status,
     )
     if bia.status == "final":
-        activity.record("finalised", bia, user, role=step.role)
+        activity.record(
+            "finalised",
+            bia,
+            user,
+            role=step.role,
+            status_from=prev_status,
+            status_to="final",
+        )
     db.session.flush()
     if following is not None:
         notify_turn(bia, following, cfg)
@@ -185,6 +194,7 @@ def reject(
     step = _check(bia, user)
     cfg = config.load(bia)
     now = now_utc()
+    prev_status = bia.status
     step.status = "rejected"
     step.decided_at = now
     step.decision_note = reason
@@ -209,6 +219,8 @@ def reject(
         role=step.role,
         note=activity.short(reason),
         via=via,
+        status_from=prev_status,
+        status_to="draft",
     )
     db.session.flush()
     _notify_owner(
@@ -778,6 +790,7 @@ def approve_on_behalf(
     attachment = attachments.store_evidence(bia, actor, filename, data)
     cfg = config.load(bia)
     now = now_utc()
+    prev_status = bia.status
     approver_id = step.user_id
     approver = db.session.get(User, approver_id) if approver_id else None
     step.status = "approved"
@@ -814,9 +827,17 @@ def approve_on_behalf(
         approver=approver.display_name if approver else None,
         attachment_name=attachment.filename,
         note=activity.short(clean_reason),
+        status=prev_status,
     )
     if bia.status == "final":
-        activity.record("finalised", bia, actor, role=step.role)
+        activity.record(
+            "finalised",
+            bia,
+            actor,
+            role=step.role,
+            status_from=prev_status,
+            status_to="final",
+        )
     db.session.flush()
     title = _step_title(bia, step.role, cfg) or step.role
     if approver and approver.email:
