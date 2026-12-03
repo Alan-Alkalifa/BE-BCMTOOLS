@@ -637,9 +637,9 @@ def _summary(data: ReportData) -> list:
         [[_p("RISK SUMMARY", BOLD)], [_p(data.risk_summary(), TEXT)]], colWidths=[WIDTH]
     )
     summary.setStyle(TableStyle([*BASE_STYLE, ("BACKGROUND", (0, 0), (-1, 0), LIGHT)]))
-    maps = [("RESIDUAL RISK MATRIX", "residual")]
+    maps = [("RESIDUAL RISK ASSESSMENT MATRIX", "residual")]
     if not data.single_risk:
-        maps.insert(0, ("GROSS RISK MATRIX", "gross"))
+        maps.insert(0, ("GROSS RISK ASSESSMENT MATRIX", "gross"))
     width = (WIDTH - 10 * (len(maps) - 1)) / len(maps)
     cells = [_heat_map(data, title, prefix, width) for title, prefix in maps]
     row = Table([cells], colWidths=[width] * len(cells))

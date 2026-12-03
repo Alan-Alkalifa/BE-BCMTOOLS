@@ -138,6 +138,8 @@ def test_recovery_team(ra, location_url):
         "name": "Albert Suhandinata",
         "mobile": "08111216754",
         "home_phone": None,
+        # No BCM Tools user was picked as the name.
+        "user_id": None,
     }
     teams = [row["team"] for row in saved]
     assert teams.count("damage_assessment_team") == 5

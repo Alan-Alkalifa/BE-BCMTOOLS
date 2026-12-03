@@ -1752,7 +1752,11 @@ paths:
     get:
       tags: [Users]
       summary: Search active users for pickers
-      description: Needs `scca.access` or `admin.users.manage`. Matches name, email, ID or department. `permission=scca.access` lists only users who may take part in an SCCA (contributor, sign-off).
+      description: >-
+        Needs one of `scca.access`, `ra.access`, `ra_branch.access`, `bianca.access`,
+        `bianca.config.manage` or `admin.users.manage`.
+        `q` matches name, email, ID, NIP, department or division. `permission`, `levels`
+        and the six filters narrow the result; all of them must match.
       security:
         - sessionCookie: []
       parameters:
@@ -1761,15 +1765,44 @@ paths:
           schema: { type: string }
         - name: permission
           in: query
+          description: "Only users holding this permission (an unknown code is ignored)."
           schema: { type: string, example: scca.access }
+        - name: levels
+          in: query
+          description: "Only these organization levels, comma-separated or repeated."
+          schema: { type: string, example: "D-1,D-2" }
+        - name: directorate
+          in: query
+          description: "Exact match."
+          schema: { type: string }
+        - name: sub_directorate
+          in: query
+          description: "Exact match."
+          schema: { type: string }
+        - name: org_group
+          in: query
+          description: "HR Group. Exact match."
+          schema: { type: string }
+        - name: province
+          in: query
+          description: "Exact match."
+          schema: { type: string }
+        - name: city
+          in: query
+          description: "Town or city. Exact match."
+          schema: { type: string }
+        - name: district
+          in: query
+          description: "Kecamatan. Exact match."
+          schema: { type: string }
       responses:
         "200":
-          description: Up to 20 matching users.
+          description: The first 20 matching users by name, and how many match in all.
           content:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, total]
                 properties:
                   items:
                     type: array
@@ -1782,6 +1815,82 @@ paths:
                         job_title: { type: string, nullable: true }
                         department: { type: string, nullable: true }
                         mobile_phone: { type: string, nullable: true }
+                        division: { type: string, nullable: true }
+                        directorate: { type: string, nullable: true }
+                        org_level: { type: string, nullable: true }
+                        sub_directorate: { type: string, nullable: true }
+                        org_group: { type: string, nullable: true }
+                        province: { type: string, nullable: true }
+                        city: { type: string, nullable: true }
+                        district: { type: string, nullable: true }
+                  total:
+                    type: integer
+                    description: "How many users match, before the limit of 20."
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/users/filter-options:
+    get:
+      tags: [Users]
+      summary: The values of the user search filters
+      description: >-
+        Needs one of `scca.access`, `ra.access`, `ra_branch.access`, `bianca.access`,
+        `bianca.config.manage` or `admin.users.manage`.
+        Each list holds the distinct, sorted, non-empty values, as stored, among the
+        active users who have `permission` and one of `levels` and match every picked
+        filter except that list's own.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: permission
+          in: query
+          description: "Only users holding this permission (an unknown code is ignored)."
+          schema: { type: string, example: scca.access }
+        - name: levels
+          in: query
+          description: "Only these organization levels, comma-separated or repeated."
+          schema: { type: string, example: "D-1,D-2" }
+        - name: directorate
+          in: query
+          description: "Exact match."
+          schema: { type: string }
+        - name: sub_directorate
+          in: query
+          description: "Exact match."
+          schema: { type: string }
+        - name: org_group
+          in: query
+          description: "HR Group. Exact match."
+          schema: { type: string }
+        - name: province
+          in: query
+          description: "Exact match."
+          schema: { type: string }
+        - name: city
+          in: query
+          description: "Town or city. Exact match."
+          schema: { type: string }
+        - name: district
+          in: query
+          description: "Kecamatan. Exact match."
+          schema: { type: string }
+      responses:
+        "200":
+          description: One list per filter.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [directorates, sub_directorates, groups, provinces, cities, districts]
+                properties:
+                  directorates: { type: array, items: { type: string } }
+                  sub_directorates: { type: array, items: { type: string } }
+                  groups: { type: array, items: { type: string } }
+                  provinces: { type: array, items: { type: string } }
+                  cities: { type: array, items: { type: string } }
+                  districts: { type: array, items: { type: string } }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -4619,13 +4728,16 @@ paths:
         "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/ra-config/divisions:
+  /api/admin/ra-config/versions/{code}/divisions:
     get:
       tags: [Administration]
-      summary: Division list
-      description: "Every division, active or not, with how many building units use it. Needs `ra.config.view`."
+      summary: Divisions of a version
+      description: "Every division of the version, active or not, with how many building units of the module use it. `?kind=` picks the module when both have the code. Needs `ra.config.view`."
       security:
         - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       responses:
         "200":
           description: OK.
@@ -4634,14 +4746,18 @@ paths:
               schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDivision" } } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
     post:
       tags: [Administration]
-      summary: Add a division
-      description: "Needs `ra.config.manage`."
+      summary: Add a division to the draft
+      description: "Logged as `ra.config_changed` (part `divisions`); withdraws a publish request. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       requestBody:
         required: true
         content:
@@ -4655,19 +4771,22 @@ paths:
               schema: { $ref: "#/components/schemas/RaDivision" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft." }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/ra-config/divisions/{division_id}:
+  /api/admin/ra-config/versions/{code}/divisions/{division_id}:
     patch:
       tags: [Administration]
-      summary: Change a division
-      description: "Renaming it or changing its MTD updates the building units that use it. Needs `ra.config.manage`."
+      summary: Change a division of the draft
+      description: "Publishing the draft updates the name and MTD of the building units that use it. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string } }
         - { name: division_id, in: path, required: true, schema: { type: integer } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       requestBody:
         required: true
         content:
@@ -4681,24 +4800,186 @@ paths:
               schema: { $ref: "#/components/schemas/RaDivision" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft." }
         "422": { $ref: "#/components/responses/ValidationFailed" }
     delete:
       tags: [Administration]
-      summary: Delete a division
-      description: "Only when no building unit uses it (409 otherwise: make it inactive). Needs `ra.config.manage`."
+      summary: Remove a division from the draft
+      description: "Only when no building unit of the module uses it (409 otherwise: make it inactive). Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: division_id, in: path, required: true, schema: { type: integer } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "204":
+          description: Done.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or buildings use the division." }
+
+  /api/admin/ra-config/versions/{code}/diagrams:
+    get:
+      tags: [Administration]
+      summary: Team diagrams of a version
+      description: "The recovery team structure and location call tree of the version: the uploaded one (`custom`) or the HO workbook's picture. The image is `GET /api/ra/diagrams/{diagram}?kind=&version=`. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDiagram" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/versions/{code}/diagrams/{diagram}:
+    put:
+      tags: [Administration]
+      summary: Replace a team diagram in the draft
+      description: "A PNG or JPEG of 5 MB or less (at most 10,000 pixels a side), as multipart field `file`. Pages and new RAs show it once the draft is published. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { type: object, properties: { file: { type: string, format: binary } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDiagram" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Go back to the workbook's picture in the draft
+      description: "Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDiagram" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft." }
+
+  /api/admin/ra-config/versions/{code}/windows:
+    put:
+      tags: [Administration]
+      summary: Assessment windows of the draft
+      description: "Replaces the draft's windows (all of them) and, when sent, which reasons are Windows only. A window sent with its `key` stays the same campaign. The Annual review cut-off defaults to the end date; windows of one reason can't overlap (a yearly window in every year it runs). 422 names the field (`windows.0.starts_on`, ...). Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RaConfigWindowsIn" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/divisions:
+    get:
+      tags: [Administration]
+      summary: RA HO's divisions (former route)
+      deprecated: true
+      description: "Deprecated, for an older frontend: the divisions of RA HO's active version, active or not, with how many building units use each. Use `versions/{code}/divisions`. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDivision" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Add a division (former route)
+      deprecated: true
+      description: "Deprecated: changed in a draft version now. Always 409. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "409": { description: "This setting is now changed in a draft version." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/divisions/{division_id}:
+    patch:
+      tags: [Administration]
+      summary: Change a division (former route)
+      deprecated: true
+      description: "Deprecated: changed in a draft version now. Always 409. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
         - { name: division_id, in: path, required: true, schema: { type: integer } }
       responses:
-        "204":
-          description: Done.
+        "409": { description: "This setting is now changed in a draft version." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Delete a division (former route)
+      deprecated: true
+      description: "Deprecated: changed in a draft version now. Always 409. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: division_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "409": { description: "This setting is now changed in a draft version." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /api/admin/ra-config/access-rules:
     get:
@@ -4886,16 +5167,16 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/dibi:
+  /api/admin/ra-config/dibi:
     get:
       tags: [Administration]
       summary: Past disasters from BNPB's DIBI
       description: |
-        Sites configuration > Past disasters. The scheduled read (on or off, every `every_days`
+        RA configuration > Past disasters. The scheduled read (on or off, every `every_days`
         days, the last `years` years), the last read and error, the rows kept, and every DIBI
         category with the RA hazard it counts for. DIBI (dibi.bnpb.go.id) has no official API.
         It is read the way its dashboard reads it (`flask ra sync-dibi`, and `flask ra
-        run-reminders` when due). Needs `sites.config.view`.
+        run-reminders` when due). Needs `ra.config.view`.
       security:
         - sessionCookie: []
       responses:
@@ -4909,7 +5190,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the DIBI settings and the hazard of each DIBI category
-      description: "Logged as `ra.dibi_settings_updated`. Needs `sites.config.manage`."
+      description: "Logged as `ra.dibi_settings_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -4936,7 +5217,164 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/dibi/import:
+  /api/admin/ra-config/dibi/records:
+    get:
+      tags: [Administration]
+      summary: The stored DIBI records by area
+      description: |
+        RA configuration > Past disasters. One page of areas (a regency and province as stored
+        from BNPB, one row per `regency_key`, regency and province), counted, sorted and paged in
+        the database. `times` is the area's records the search and filters match: one record is
+        one occurrence in its regency. `affected_buildings` is the buildings and branches in
+        service whose city is the area's regency, matched as `GET
+        /api/ra/locations/{id}/past-disasters` matches them; the filters don't change it. Equal
+        values are ordered by Area. Needs `ra.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { $ref: "#/components/parameters/DibiSearch" }
+        - { $ref: "#/components/parameters/DibiEventType" }
+        - { $ref: "#/components/parameters/DibiHazardType" }
+        - { $ref: "#/components/parameters/DibiHazard" }
+        - { $ref: "#/components/parameters/DibiYear" }
+        - { $ref: "#/components/parameters/DibiAffected" }
+        - { $ref: "#/components/parameters/DibiSort" }
+        - { $ref: "#/components/parameters/DibiOrder" }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        area_key: { type: string, description: "The area in `.../records/area`." }
+                        area: { type: string, description: "DIBI's Kabupaten, then the province, as stored.", example: "Cianjur, Jawa Barat" }
+                        times: { type: integer, example: 731 }
+                        affected_buildings: { type: integer, example: 0 }
+                  total_areas: { type: integer, description: "The areas the search and filters match." }
+                  total_events: { type: integer, description: "The sum of `times` over them." }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  pages: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/dibi/records/area:
+    get:
+      tags: [Administration]
+      summary: What happened in one area, and its buildings
+      description: |
+        The area's records under the same search and filters, grouped by Type of Hazard, Name of
+        Hazard and Year, the newest year first, and the area's affected buildings (head office
+        buildings first). `event_type` is the type of the hazard the category is mapped to, empty
+        when it is mapped to none. Needs `ra.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: area_key, in: query, required: true, description: "An item's `area_key`.", schema: { type: string } }
+        - { $ref: "#/components/parameters/DibiSearch" }
+        - { $ref: "#/components/parameters/DibiEventType" }
+        - { $ref: "#/components/parameters/DibiHazardType" }
+        - { $ref: "#/components/parameters/DibiHazard" }
+        - { $ref: "#/components/parameters/DibiYear" }
+        - { $ref: "#/components/parameters/DibiAffected" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  area_key: { type: string }
+                  area: { type: string }
+                  times: { type: integer }
+                  records:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        event_type: { type: string, enum: [disaster, incident, ""] }
+                        hazard_type: { type: string, description: "DIBI's Jenis Bencana.", example: Cuaca ekstrem }
+                        hazard: { type: string, description: "DIBI's Nama Kejadian.", example: Puting Beliung }
+                        year: { type: integer }
+                        times: { type: integer }
+                  buildings:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        code: { type: string, nullable: true }
+                        name: { type: string }
+                        kind: { type: string, enum: [head_office, branch] }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/dibi/records/filters:
+    get:
+      tags: [Administration]
+      summary: What the DIBI table's filters offer
+      description: "The stored values, as they are, without the empty one. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_types: { type: array, items: { type: string, enum: [disaster, incident] } }
+                  hazard_types: { type: array, items: { type: string } }
+                  hazards: { type: array, items: { type: string } }
+                  years: { type: array, items: { type: integer } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/dibi/records/export:
+    get:
+      tags: [Administration]
+      summary: Download the DIBI table as Excel
+      description: |
+        Every area the search and filters match (not only one page). Sheet "Areas": Area, Times
+        happened, Affected buildings (a number, empty when none), in the table's order. Sheet
+        "Records": Area, Type of Event, Type of Hazard, Name of Hazard, Year, Times, area by area
+        in the same order. At most 100,000 rows in "Records": more answers 422 with
+        `details.export`. Needs `ra.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { $ref: "#/components/parameters/DibiSearch" }
+        - { $ref: "#/components/parameters/DibiEventType" }
+        - { $ref: "#/components/parameters/DibiHazardType" }
+        - { $ref: "#/components/parameters/DibiHazard" }
+        - { $ref: "#/components/parameters/DibiYear" }
+        - { $ref: "#/components/parameters/DibiAffected" }
+        - { $ref: "#/components/parameters/DibiSort" }
+        - { $ref: "#/components/parameters/DibiOrder" }
+      responses:
+        "200":
+          description: The Excel file.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/dibi/import:
     post:
       tags: [Administration]
       summary: Import a DIBI download
@@ -4946,7 +5384,7 @@ paths:
         ("Tanggal / Waktu Kejadian", "Kabupaten", "Jenis Bencana") are read as DIBI's columns. A
         record already kept is replaced by id and nothing else is removed. Rows without an id or a
         date are skipped. Logged as `ra.dibi_imported`. `flask ra sync-dibi --file` does the same.
-        Needs `sites.config.manage`.
+        Needs `ra.config.manage`.
       security:
         - sessionCookie: []
       parameters:
@@ -4977,11 +5415,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/dibi/read:
+  /api/admin/ra-config/dibi/read:
     post:
       tags: [Administration]
       summary: Read DIBI at the scheduler's next run
-      description: "Clears the last read, so the next `flask ra run-reminders` (within 30 minutes) reads DIBI whatever the interval. Needs `sites.config.manage`."
+      description: "Clears the last read, so the next `flask ra run-reminders` (within 30 minutes) reads DIBI whatever the interval. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -4995,15 +5433,15 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/admin/sites-config/outbreaks:
+  /api/admin/ra-config/outbreaks:
     get:
       tags: [Administration]
       summary: Disease outbreak news from WHO
       description: |
-        Sites configuration > Past disasters. WHO's Disease Outbreak News about the country
+        RA configuration > Past disasters. WHO's Disease Outbreak News about the country
         (www.who.int/api/news/diseaseoutbreaknews, `WHO_DON_COUNTRY_ID` or the country's name in
         the title), read daily by `flask ra run-reminders` and counted for one RA hazard (H11 by
-        default). Needs `sites.config.view`.
+        default). Needs `ra.config.view`.
       security:
         - sessionCookie: []
       responses:
@@ -5017,7 +5455,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the WHO settings
-      description: "Logged as `ra.outbreak_settings_updated`. Needs `sites.config.manage`."
+      description: "Logged as `ra.outbreak_settings_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5042,11 +5480,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/outbreaks/read:
+  /api/admin/ra-config/outbreaks/read:
     post:
       tags: [Administration]
       summary: Read WHO's outbreak news now
-      description: "Reads it right away (`flask ra sync-outbreaks` does the same). A failure keeps what was read before and shows in `error`. Needs `sites.config.manage`."
+      description: "Reads it right away (`flask ra sync-outbreaks` does the same). A failure keeps what was read before and shows in `error`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5060,16 +5498,16 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/admin/sites-config/air-quality:
+  /api/admin/ra-config/air-quality:
     get:
       tags: [Administration]
       summary: Air quality from OpenAQ
       description: |
-        Sites configuration > Past disasters. PM2.5 at the OpenAQ station nearest to each building
+        RA configuration > Past disasters. PM2.5 at the OpenAQ station nearest to each building
         with coordinates (api.openaq.org v3, needs `OPENAQ_API_KEY`). The days whose average is
         above `threshold` count for one RA hazard (H10 by default). `flask ra run-reminders` reads
         up to `per_run` buildings a run, each again after `every_days` days. Needs
-        `sites.config.view`.
+        `ra.config.view`.
       security:
         - sessionCookie: []
       responses:
@@ -5083,7 +5521,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the OpenAQ settings
-      description: "With a new threshold every building is read again. Logged as `ra.air_quality_settings_updated`. Needs `sites.config.manage`."
+      description: "With a new threshold every building is read again. Logged as `ra.air_quality_settings_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5110,11 +5548,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/air-quality/read:
+  /api/admin/ra-config/air-quality/read:
     post:
       tags: [Administration]
       summary: Read every building again
-      description: "Every building is read again over the scheduler's next runs. Needs `sites.config.manage`."
+      description: "Every building is read again over the scheduler's next runs. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5128,11 +5566,11 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/admin/sites-config/weather:
+  /api/admin/ra-config/weather:
     get:
       tags: [Administration]
       summary: BMKG's weather early warnings
-      description: "Sites configuration > Past disasters. On or off, the RA hazard the history counts for (H06 by default), the last poll and its error, and the warnings kept. Needs `sites.config.view`."
+      description: "RA configuration > Past disasters. On or off, the RA hazard the history counts for (H06 by default), the last poll and its error, and the warnings kept. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5146,7 +5584,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the weather warning settings
-      description: "Logged as `ra.weather_settings_updated`. Needs `sites.config.manage`."
+      description: "Logged as `ra.weather_settings_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5171,11 +5609,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/weather/read:
+  /api/admin/ra-config/weather/read:
     post:
       tags: [Administration]
       summary: Read the weather warnings at the next poll
-      description: "Clears the last poll, so the next `flask ra poll-bmkg` (within 2 minutes) reads them whatever the interval. Needs `sites.config.manage`."
+      description: "Clears the last poll, so the next `flask ra poll-bmkg` (within 2 minutes) reads them whatever the interval. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5189,11 +5627,11 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/admin/sites-config/gdelt:
+  /api/admin/ra-config/gdelt:
     get:
       tags: [Administration]
       summary: GDELT's disaster news
-      description: "Sites configuration > Past disasters. On or off, the radius around a news place on the building map (10 km by default), how often each city's history is read again (1 day), GDELT's themes per hazard (map) and keywords per hazard (history, Indonesian sources), the defaults, the last reads and what is kept. Needs `sites.config.view`."
+      description: "RA configuration > Past disasters. On or off, the radius around a news place on the building map (10 km by default), how often each city's history is read again (1 day), GDELT's themes per hazard (map) and keywords per hazard (history, Indonesian sources), the defaults, the last reads and what is kept. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5207,7 +5645,7 @@ paths:
     put:
       tags: [Administration]
       summary: Change the GDELT settings
-      description: "Themes are GDELT GKG theme names (capital letters, digits and _), keywords 3 to 60 letters, digits or spaces, at most 10 per hazard. The keywords also decide which news places show on the map: only places whose article's headline (title or address) names the hazard and the place. A hazard whose keywords change loses its kept counts (read again) and has its map places' titles checked again; one whose themes change loses its map places. Sending the defaults stores null, so later default changes reach it. Logged as `ra.gdelt_settings_updated`. Needs `sites.config.manage`."
+      description: "Themes are GDELT GKG theme names (capital letters, digits and _), keywords 3 to 60 letters, digits or spaces, at most 10 per hazard. The keywords also decide which news places show on the map: only places whose article's headline (title or address) names the hazard and the place. A hazard whose keywords change loses its kept counts (read again) and has its map places' titles checked again; one whose themes change loses its map places. Sending the defaults stores null, so later default changes reach it. Logged as `ra.gdelt_settings_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5235,11 +5673,11 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/sites-config/gdelt/read:
+  /api/admin/ra-config/gdelt/read:
     post:
       tags: [Administration]
       summary: Read GDELT again
-      description: "The map at the next `flask ra poll-bmkg` (within 2 minutes) and every city's history again over the next runs of `flask ra run-reminders`. Needs `sites.config.manage`."
+      description: "The map at the next `flask ra poll-bmkg` (within 2 minutes) and every city's history again over the next runs of `flask ra run-reminders`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5284,11 +5722,11 @@ paths:
         "401": { description: No key or a wrong key. }
         "404": { description: SITES_SYNC_KEY isn't set. }
 
-  /api/admin/sites-config/mediacloud:
+  /api/admin/ra-config/mediacloud:
     get:
       tags: [Administration]
       summary: Media Cloud's news archive
-      description: "Sites configuration > Past disasters. On or off (`switched_on`) and whether the server has a key (`configured`; `enabled` is both), how often each incident hazard is read again once its history is in (1 day), the collections searched (none: every source, Indonesian language), the incident hazards searched (each across all of Indonesia), an example of the strict query (the city is found in the headline afterwards, among the 514 regencies and cities and the buildings' cities) and the history's progress. Needs `sites.config.view`."
+      description: "RA configuration > Past disasters. On or off (`switched_on`) and whether the server has a key (`configured`; `enabled` is both), how often each incident hazard is read again once its history is in (1 day), the collections searched (none: every source, Indonesian language), the incident hazards searched (each across all of Indonesia), an example of the strict query (the city is found in the headline afterwards, among the 514 regencies and cities and the buildings' cities) and the history's progress. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5302,7 +5740,761 @@ paths:
     put:
       tags: [Administration]
       summary: Change the Media Cloud settings
-      description: "New collections read every hazard again from 2016. Logged as `ra.mediacloud_settings_updated`. Needs `sites.config.manage`."
+      description: "New collections read every hazard again from 2016. Logged as `ra.mediacloud_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                every_days: { type: integer, minimum: 1, maximum: 30, default: 1 }
+                collections:
+                  type: array
+                  maxItems: 20
+                  description: Media Cloud collections, picked by name from its directory (`GET .../mediacloud/collections`). Empty searches every source (Indonesian language).
+                  items:
+                    type: object
+                    required: [id]
+                    properties:
+                      id: { type: integer, minimum: 1, example: 34412118 }
+                      name: { type: string, nullable: true, example: Indonesia - National }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaMediacloudStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/mediacloud/collections:
+    get:
+      tags: [Administration]
+      summary: Find Media Cloud collections by name
+      description: "Media Cloud's online news collections whose name has `q` (2 letters at least, e.g. Indonesia: Indonesia - National, Indonesia - State & Local), read live from its directory with the server's key. 422 without a key, 502 when Media Cloud fails. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, example: Indonesia } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        name: { type: string, nullable: true }
+                        sources: { type: integer, nullable: true }
+                        description: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "502": { description: Media Cloud failed. }
+
+  /api/admin/ra-config/mediacloud/read:
+    post:
+      tags: [Administration]
+      summary: Read Media Cloud again
+      description: "Every incident hazard again over the next runs of `flask ra run-reminders` (from where each stopped). Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaMediacloudStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/firms:
+    get:
+      tags: [Administration]
+      summary: NASA FIRMS's fire hotspots
+      description: "RA configuration > Past disasters. On or off (`switched_on`) and whether the server has a MAP_KEY (`configured`; `enabled` is both), the radius around a building (5 km by default), the hazard the history counts for (H09), the map's near-real-time sources (the three VIIRS satellites), the lowest confidence kept (nominal), how often each building's history is read again (1 day), the last reads and what is kept. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaFirmsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the FIRMS settings
+      description: "A new radius or confidence drops each building's history (read again from the past year); new sources or confidence drop the map's hotspots (read at the next run). Sending the default sources stores null. Logged as `ra.firms_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                radius_km: { type: number, minimum: 0.5, maximum: 50, default: 5 }
+                hazard_code: { type: string, default: H09 }
+                sources: { type: array, minItems: 1, items: { type: string, enum: [VIIRS_SNPP_NRT, VIIRS_NOAA20_NRT, VIIRS_NOAA21_NRT, MODIS_NRT] } }
+                confidence: { type: string, enum: [low, nominal, high], default: nominal }
+                every_days: { type: integer, minimum: 1, maximum: 30, default: 1 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaFirmsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/firms/read:
+    post:
+      tags: [Administration]
+      summary: Read FIRMS again
+      description: "The map at the next `flask ra poll-bmkg` (within 2 minutes); buildings whose history failed are tried again at the next `flask ra run-reminders`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaFirmsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/gdacs:
+    get:
+      tags: [Administration]
+      summary: GDACS's disaster alerts
+      description: "RA configuration > Past disasters. On or off, the radius around an alert (100 km by default), the RA hazard each GDACS event type counts for (earthquake H03, cyclone H05, flood H01, volcano H08, forest fire H09, drought none), the last reads, the alerts kept and how far back the past year has been read. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdacsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the GDACS settings
+      description: "`types` are the event types shown on the map and the hazard page (one at least; every type is still read and kept). `hazards` maps GDACS event types (EQ, TC, FL, VO, DR, WF) to RA hazards; null or a missing type counts for none. Sending the defaults stores null. Logged as `ra.gdacs_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                radius_km: { type: number, minimum: 5, maximum: 500, default: 100 }
+                types: { type: array, minItems: 1, items: { type: string, enum: [EQ, TC, FL, VO, DR, WF] }, description: The event types shown on the map and the hazard page. All of them stores null. }
+                hazards: { type: object, additionalProperties: { type: string, nullable: true }, example: { EQ: H03, FL: H01, DR: null } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdacsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/gdacs/read:
+    post:
+      tags: [Administration]
+      summary: Read GDACS again
+      description: "The last week at the next `flask ra poll-bmkg` (within 2 minutes). Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdacsStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/waqi:
+    get:
+      tags: [Administration]
+      summary: WAQI's air quality stations
+      description: "RA configuration > Past disasters. The area around a WAQI station in km (5.0 by default) and the AQI from which a building inside it is affected (101 by default), and whether the server has a WAQI token. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean, description: "WAQI_TOKEN is set on the server." }
+                  radius_km: { type: number, example: 5.0 }
+                  threshold: { type: integer, example: 101 }
+                  source: { type: string }
+                  source_url: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the WAQI settings
+      description: "Logged as `ra.waqi_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                radius_km: { type: number, minimum: 0.5, maximum: 50, default: 5.0 }
+                threshold: { type: integer, minimum: 1, maximum: 500, default: 101 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean, description: "WAQI_TOKEN is set on the server." }
+                  radius_km: { type: number, example: 5.0 }
+                  threshold: { type: integer, example: 101 }
+                  source: { type: string }
+                  source_url: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/nearby-emergency:
+    get:
+      tags: [Administration]
+      summary: Nearby emergency places
+      description: "RA configuration > Emergency places: the hospitals, police and fire stations around a building, on or off, the radius and the places per kind; read-only, the source in use, whether a Geoapify key is set (never the key) and today's calls against the daily limit. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergencySettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the nearby emergency places settings
+      description: "Logged as `ra.nearby_emergency_settings_updated` with what changed. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                radius_km: { type: number, minimum: 1, maximum: 25, default: 5 }
+                per_kind: { type: integer, minimum: 1, maximum: 10, default: 3 }
+      responses:
+        "200":
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergencySettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # Deprecated aliases of the paths above, from before the move to RA configuration. Remove
+  # them once no deployed frontend calls them.
+  /api/admin/sites-config/dibi:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: Past disasters from BNPB's DIBI
+      description: |
+        Deprecated alias of /api/admin/ra-config/dibi: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header.
+        Past disasters. The scheduled read (on or off, every `every_days`
+        days, the last `years` years), the last read and error, the rows kept, and every DIBI
+        category with the RA hazard it counts for. DIBI (dibi.bnpb.go.id) has no official API.
+        It is read the way its dashboard reads it (`flask ra sync-dibi`, and `flask ra
+        run-reminders` when due). Needs `sites.config.view` or `ra.config.view`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDibiStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the DIBI settings and the hazard of each DIBI category
+      description: "Deprecated alias of /api/admin/ra-config/dibi: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Logged as `ra.dibi_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                every_days: { type: integer, minimum: 1, maximum: 90, default: 7 }
+                years: { type: integer, minimum: 1, maximum: 30, default: 10 }
+                hazards: { type: object, additionalProperties: { type: string, nullable: true }, description: "DIBI category to RA hazard code, null for none." }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDibiStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/dibi/import:
+    post:
+      deprecated: true
+      tags: [Administration]
+      summary: Import a DIBI download
+      description: |
+        Deprecated alias of /api/admin/ra-config/dibi/import: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header.
+        Keeps the records of a DIBI download (the Tabular tab's Excel or CSV from
+        dibi.bnpb.go.id), for when the server can't read DIBI itself. Its display names
+        ("Tanggal / Waktu Kejadian", "Kabupaten", "Jenis Bencana") are read as DIBI's columns. A
+        record already kept is replaced by id and nothing else is removed. Rows without an id or a
+        date are skipped. Logged as `ra.dibi_imported`. `flask ra sync-dibi --file` does the same.
+        Needs `sites.config.manage` or `ra.config.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary, description: "Excel (.xlsx) or CSV." }
+      responses:
+        "200":
+          description: What was kept.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  read: { type: integer }
+                  kept: { type: integer }
+                  skipped: { type: integer }
+                  years: { type: array, items: { type: integer } }
+                  status: { $ref: "#/components/schemas/RaDibiStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/dibi/read:
+    post:
+      deprecated: true
+      tags: [Administration]
+      summary: Read DIBI at the scheduler's next run
+      description: "Deprecated alias of /api/admin/ra-config/dibi/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Clears the last read, so the next `flask ra run-reminders` (within 30 minutes) reads DIBI whatever the interval. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDibiStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/sites-config/outbreaks:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: Disease outbreak news from WHO
+      description: |
+        Deprecated alias of /api/admin/ra-config/outbreaks: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header.
+        Past disasters. WHO's Disease Outbreak News about the country
+        (www.who.int/api/news/diseaseoutbreaknews, `WHO_DON_COUNTRY_ID` or the country's name in
+        the title), read daily by `flask ra run-reminders` and counted for one RA hazard (H11 by
+        default). Needs `sites.config.view` or `ra.config.view`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaOutbreakStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the WHO settings
+      description: "Deprecated alias of /api/admin/ra-config/outbreaks: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Logged as `ra.outbreak_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                hazard_code: { type: string, default: H11, description: The RA hazard the news counts for. }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaOutbreakStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/outbreaks/read:
+    post:
+      deprecated: true
+      tags: [Administration]
+      summary: Read WHO's outbreak news now
+      description: "Deprecated alias of /api/admin/ra-config/outbreaks/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Reads it right away (`flask ra sync-outbreaks` does the same). A failure keeps what was read before and shows in `error`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaOutbreakStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/sites-config/air-quality:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: Air quality from OpenAQ
+      description: |
+        Deprecated alias of /api/admin/ra-config/air-quality: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header.
+        Past disasters. PM2.5 at the OpenAQ station nearest to each building
+        with coordinates (api.openaq.org v3, needs `OPENAQ_API_KEY`). The days whose average is
+        above `threshold` count for one RA hazard (H10 by default). `flask ra run-reminders` reads
+        up to `per_run` buildings a run, each again after `every_days` days. Needs
+        `sites.config.view` or `ra.config.view`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAirQualityStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the OpenAQ settings
+      description: "Deprecated alias of /api/admin/ra-config/air-quality: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. With a new threshold every building is read again. Logged as `ra.air_quality_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                hazard_code: { type: string, default: H10 }
+                threshold: { type: number, minimum: 1, maximum: 500, default: 55.4, description: "Daily PM2.5 average in µg/m³ above which a day counts (ISPU's Tidak sehat)." }
+                every_days: { type: integer, minimum: 1, maximum: 90, default: 7 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAirQualityStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/air-quality/read:
+    post:
+      deprecated: true
+      tags: [Administration]
+      summary: Read every building again
+      description: "Deprecated alias of /api/admin/ra-config/air-quality/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Every building is read again over the scheduler's next runs. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAirQualityStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/sites-config/weather:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: BMKG's weather early warnings
+      description: "Deprecated alias of /api/admin/ra-config/weather: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Past disasters. On or off, the RA hazard the history counts for (H06 by default), the last poll and its error, and the warnings kept. Needs `sites.config.view` or `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWeatherStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the weather warning settings
+      description: "Deprecated alias of /api/admin/ra-config/weather: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Logged as `ra.weather_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                hazard_code: { type: string, default: H06 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWeatherStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/weather/read:
+    post:
+      deprecated: true
+      tags: [Administration]
+      summary: Read the weather warnings at the next poll
+      description: "Deprecated alias of /api/admin/ra-config/weather/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Clears the last poll, so the next `flask ra poll-bmkg` (within 2 minutes) reads them whatever the interval. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWeatherStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/sites-config/gdelt:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: GDELT's disaster news
+      description: "Deprecated alias of /api/admin/ra-config/gdelt: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Past disasters. On or off, the radius around a news place on the building map (10 km by default), how often each city's history is read again (1 day), GDELT's themes per hazard (map) and keywords per hazard (history, Indonesian sources), the defaults, the last reads and what is kept. Needs `sites.config.view` or `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdeltStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the GDELT settings
+      description: "Deprecated alias of /api/admin/ra-config/gdelt: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Themes are GDELT GKG theme names (capital letters, digits and _), keywords 3 to 60 letters, digits or spaces, at most 10 per hazard. The keywords also decide which news places show on the map: only places whose article's headline (title or address) names the hazard and the place. A hazard whose keywords change loses its kept counts (read again) and has its map places' titles checked again; one whose themes change loses its map places. Sending the defaults stores null, so later default changes reach it. Logged as `ra.gdelt_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                incident_radius_km: { type: number, minimum: 0.2, maximum: 50, default: 2, description: The radius around an incident news place (the map has incident news only). }
+                every_days: { type: integer, minimum: 1, maximum: 30, default: 1 }
+                themes: { type: object, additionalProperties: { type: array, items: { type: string } }, example: { H01: [NATURAL_DISASTER_FLOODS] } }
+                keywords: { type: object, additionalProperties: { type: array, items: { type: string } }, example: { H01: [banjir, flood] } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdeltStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/gdelt/read:
+    post:
+      deprecated: true
+      tags: [Administration]
+      summary: Read GDELT again
+      description: "Deprecated alias of /api/admin/ra-config/gdelt/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. The map at the next `flask ra poll-bmkg` (within 2 minutes) and every city's history again over the next runs of `flask ra run-reminders`. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaGdeltStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/integrations/sites/buildings:
+    get:
+      deprecated: true
+      tags: [Integrations]
+      summary: Buildings and hazards for SPAPM's Sites app
+      description: "Deprecated alias of /api/admin/ra-config/gdelt/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Every building (deleted ones with `deleted_at`) with its contacts, occupants, recovery team, call tree and latest RA (id, reference, year, status, highest residual level), the divisions, and the hazards of the active RA and RA Branch configurations by category. For the caller sending `SITES_SYNC_KEY` as `X-Sites-Sync-Key`; no session. 404 while no key is set. Holds phone numbers: HTTPS only."
+      security:
+        - sitesSyncKey: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  format: { type: integer, example: 1 }
+                  generated_at: { type: string, format: date-time }
+                  source: { type: string, description: BCM Tools' PUBLIC_BASE_URL. }
+                  hazards:
+                    type: object
+                    description: Per kind (head_office, branch), the active configuration's code, name and categories with their hazards; null without one.
+                    additionalProperties: { type: object, nullable: true }
+                  divisions: { type: array, items: { type: object } }
+                  buildings:
+                    type: array
+                    items:
+                      type: object
+                      description: The building's fields as in `GET /api/ra/locations/{id}`, plus contacts, occupants, recovery_team, call_tree, latest_ra (id, ref_no, period_year, status, highest_residual_level) and current_ra (the latest approved RA, else the latest, with `ratings` per hazard code (mitigation, action_plan, gross_level, residual_probability, residual_impact, residual_level)).
+        "401": { description: No key or a wrong key. }
+        "404": { description: SITES_SYNC_KEY isn't set. }
+
+  /api/admin/sites-config/mediacloud:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: Media Cloud's news archive
+      description: "Deprecated alias of /api/admin/ra-config/mediacloud: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Past disasters. On or off (`switched_on`) and whether the server has a key (`configured`; `enabled` is both), how often each incident hazard is read again once its history is in (1 day), the collections searched (none: every source, Indonesian language), the incident hazards searched (each across all of Indonesia), an example of the strict query (the city is found in the headline afterwards, among the 514 regencies and cities and the buildings' cities) and the history's progress. Needs `sites.config.view` or `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaMediacloudStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the Media Cloud settings
+      description: "Deprecated alias of /api/admin/ra-config/mediacloud: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. New collections read every hazard again from 2016. Logged as `ra.mediacloud_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5339,9 +6531,10 @@ paths:
 
   /api/admin/sites-config/mediacloud/collections:
     get:
+      deprecated: true
       tags: [Administration]
       summary: Find Media Cloud collections by name
-      description: "Media Cloud's online news collections whose name has `q` (2 letters at least, e.g. Indonesia: Indonesia - National, Indonesia - State & Local), read live from its directory with the server's key. 422 without a key, 502 when Media Cloud fails. Needs `sites.config.view`."
+      description: "Deprecated alias of /api/admin/ra-config/mediacloud/collections: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Media Cloud's online news collections whose name has `q` (2 letters at least, e.g. Indonesia: Indonesia - National, Indonesia - State & Local), read live from its directory with the server's key. 422 without a key, 502 when Media Cloud fails. Needs `sites.config.view` or `ra.config.view`."
       security:
         - sessionCookie: []
       parameters:
@@ -5370,9 +6563,10 @@ paths:
 
   /api/admin/sites-config/mediacloud/read:
     post:
+      deprecated: true
       tags: [Administration]
       summary: Read Media Cloud again
-      description: "Every incident hazard again over the next runs of `flask ra run-reminders` (from where each stopped). Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/mediacloud/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Every incident hazard again over the next runs of `flask ra run-reminders` (from where each stopped). Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5388,9 +6582,10 @@ paths:
 
   /api/admin/sites-config/firms:
     get:
+      deprecated: true
       tags: [Administration]
       summary: NASA FIRMS's fire hotspots
-      description: "Sites configuration > Past disasters. On or off (`switched_on`) and whether the server has a MAP_KEY (`configured`; `enabled` is both), the radius around a building (5 km by default), the hazard the history counts for (H09), the map's near-real-time sources (the three VIIRS satellites), the lowest confidence kept (nominal), how often each building's history is read again (1 day), the last reads and what is kept. Needs `sites.config.view`."
+      description: "Deprecated alias of /api/admin/ra-config/firms: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Past disasters. On or off (`switched_on`) and whether the server has a MAP_KEY (`configured`; `enabled` is both), the radius around a building (5 km by default), the hazard the history counts for (H09), the map's near-real-time sources (the three VIIRS satellites), the lowest confidence kept (nominal), how often each building's history is read again (1 day), the last reads and what is kept. Needs `sites.config.view` or `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5402,9 +6597,10 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
     put:
+      deprecated: true
       tags: [Administration]
       summary: Change the FIRMS settings
-      description: "A new radius or confidence drops each building's history (read again from the past year); new sources or confidence drop the map's hotspots (read at the next run). Sending the default sources stores null. Logged as `ra.firms_settings_updated`. Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/firms: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. A new radius or confidence drops each building's history (read again from the past year); new sources or confidence drop the map's hotspots (read at the next run). Sending the default sources stores null. Logged as `ra.firms_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5435,9 +6631,10 @@ paths:
 
   /api/admin/sites-config/firms/read:
     post:
+      deprecated: true
       tags: [Administration]
       summary: Read FIRMS again
-      description: "The map at the next `flask ra poll-bmkg` (within 2 minutes); buildings whose history failed are tried again at the next `flask ra run-reminders`. Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/firms/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. The map at the next `flask ra poll-bmkg` (within 2 minutes); buildings whose history failed are tried again at the next `flask ra run-reminders`. Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5453,9 +6650,10 @@ paths:
 
   /api/admin/sites-config/gdacs:
     get:
+      deprecated: true
       tags: [Administration]
       summary: GDACS's disaster alerts
-      description: "Sites configuration > Past disasters. On or off, the radius around an alert (100 km by default), the RA hazard each GDACS event type counts for (earthquake H03, cyclone H05, flood H01, volcano H08, forest fire H09, drought none), the last reads, the alerts kept and how far back the past year has been read. Needs `sites.config.view`."
+      description: "Deprecated alias of /api/admin/ra-config/gdacs: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Past disasters. On or off, the radius around an alert (100 km by default), the RA hazard each GDACS event type counts for (earthquake H03, cyclone H05, flood H01, volcano H08, forest fire H09, drought none), the last reads, the alerts kept and how far back the past year has been read. Needs `sites.config.view` or `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5467,9 +6665,10 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
     put:
+      deprecated: true
       tags: [Administration]
       summary: Change the GDACS settings
-      description: "`types` are the event types shown on the map and the hazard page (one at least; every type is still read and kept). `hazards` maps GDACS event types (EQ, TC, FL, VO, DR, WF) to RA hazards; null or a missing type counts for none. Sending the defaults stores null. Logged as `ra.gdacs_settings_updated`. Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/gdacs: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. `types` are the event types shown on the map and the hazard page (one at least; every type is still read and kept). `hazards` maps GDACS event types (EQ, TC, FL, VO, DR, WF) to RA hazards; null or a missing type counts for none. Sending the defaults stores null. Logged as `ra.gdacs_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5498,9 +6697,10 @@ paths:
 
   /api/admin/sites-config/gdacs/read:
     post:
+      deprecated: true
       tags: [Administration]
       summary: Read GDACS again
-      description: "The last week at the next `flask ra poll-bmkg` (within 2 minutes). Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/gdacs/read: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. The last week at the next `flask ra poll-bmkg` (within 2 minutes). Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5516,9 +6716,10 @@ paths:
 
   /api/admin/sites-config/waqi:
     get:
+      deprecated: true
       tags: [Administration]
       summary: WAQI's air quality stations
-      description: "Sites configuration > Past disasters. The area around a WAQI station in km (5.0 by default) and the AQI from which a building inside it is affected (101 by default), and whether the server has a WAQI token. Needs `sites.config.view`."
+      description: "Deprecated alias of /api/admin/ra-config/waqi: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Past disasters. The area around a WAQI station in km (5.0 by default) and the AQI from which a building inside it is affected (101 by default), and whether the server has a WAQI token. Needs `sites.config.view` or `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5537,9 +6738,10 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
     put:
+      deprecated: true
       tags: [Administration]
       summary: Change the WAQI settings
-      description: "Logged as `ra.waqi_settings_updated`. Needs `sites.config.manage`."
+      description: "Deprecated alias of /api/admin/ra-config/waqi: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Logged as `ra.waqi_settings_updated`. Needs `sites.config.manage` or `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5567,6 +6769,52 @@ paths:
                   threshold: { type: integer, example: 101 }
                   source: { type: string }
                   source_url: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/sites-config/nearby-emergency:
+    get:
+      deprecated: true
+      tags: [Administration]
+      summary: Nearby emergency places
+      description: "Deprecated alias of /api/admin/ra-config/nearby-emergency: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Nearby emergency places: the hospitals, police and fire stations around a building, on or off, the radius and the places per kind; read-only, the source in use, whether a Geoapify key is set (never the key) and today's calls against the daily limit. Needs `sites.config.view` or `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergencySettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      deprecated: true
+      tags: [Administration]
+      summary: Change the nearby emergency places settings
+      description: "Deprecated alias of /api/admin/ra-config/nearby-emergency: use that path. This one accepts sites.config.* or ra.config.* and answers with a Deprecation header. Logged as `ra.nearby_emergency_settings_updated` with what changed. Needs `sites.config.manage` or `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean, default: true }
+                radius_km: { type: number, minimum: 1, maximum: 25, default: 5 }
+                per_kind: { type: integer, minimum: 1, maximum: 10, default: 3 }
+      responses:
+        "200":
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergencySettings" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -5614,76 +6862,54 @@ paths:
   /api/admin/ra-config/diagrams:
     get:
       tags: [Administration]
-      summary: RA team diagrams of a kind
-      description: |
-        The recovery team structure and the location call tree charts of `kind`: the uploaded
-        one (`custom`) or the HO workbook's picture. The image itself is `GET /api/ra/diagrams/{diagram}`;
-        `version` changes with the image. Needs `ra.config.view`.
+      summary: Team diagrams of a module's active version (former route)
+      deprecated: true
+      description: "Deprecated, for an older frontend: both charts of the active version of `kind`. Use `versions/{code}/diagrams`. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       parameters:
         - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       responses:
         "200":
-          description: Both charts.
+          description: OK.
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/RaDiagram" }
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDiagram" } } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/admin/ra-config/diagrams/{diagram}:
-    parameters:
-      - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
-      - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
     put:
       tags: [Administration]
-      summary: Replace a team diagram
-      description: |
-        A PNG or JPEG of 5 MB or less (at most 10,000 pixels a side), as multipart field `file`.
-        The location pages and the Excel and PDF downloads use it from then on. Logged as
-        `ra.config_diagram_updated`. Needs `ra.config.manage`.
+      summary: Replace a team diagram (former route)
+      deprecated: true
+      description: "Deprecated: changed in a draft version now. Always 409. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              properties:
-                file: { type: string, format: binary }
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       responses:
-        "200":
-          description: Saved.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RaDiagram" }
+        "409": { description: "This setting is now changed in a draft version." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
     delete:
       tags: [Administration]
-      summary: Go back to the workbook's picture
-      description: "Logged as `ra.config_diagram_reset`. Needs `ra.config.manage`."
+      summary: Go back to the workbook's picture (former route)
+      deprecated: true
+      description: "Deprecated: changed in a draft version now. Always 409. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       responses:
-        "200":
-          description: The chart, now the workbook's.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RaDiagram" }
+        "409": { description: "This setting is now changed in a draft version." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/admin/scca-config/versions:
     get:
@@ -6205,47 +7431,33 @@ paths:
     get:
       tags: [RA]
       summary: Divisions a building's units are picked from
-      description: The active divisions with their MTD band and critical rating, by name.
+      description: "The active divisions of the module's active version (`kind`), with their MTD band and critical rating, by name."
       security:
         - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       responses:
         "200":
-          description: The divisions.
+          description: OK.
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/RaDivision" }
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDivision" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
     post:
       tags: [RA]
-      summary: Add a division
-      description: While adding a unit to a building. Its MTD and critical rating are set here once; BCM changes them in RA configuration. Needs `ra.edit`.
+      summary: Add a division (former route)
+      deprecated: true
+      description: "Deprecated: a division is added in a draft of RA configuration. Always 409. Needs `ra.edit` (or `ra_branch.edit`)."
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/RaDivisionInput" }
       responses:
-        "201":
-          description: The division.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RaDivision" }
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "422":
-          $ref: "#/components/responses/ValidationFailed"
+        "409": { description: "This setting is now changed in a draft version." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /api/ra/calculate:
     post:
@@ -6322,14 +7534,16 @@ paths:
       tags: [RA]
       summary: Recovery team structure or call tree chart
       description: |
-        The chart of `kind` as an image: the one RA configuration uploaded, else the picture of
-        the HO workbook's LCP sheet. Sent with an `ETag` and `Cache-Control private, no-cache`, so
+        The chart of `kind` as an image: the one its active version uploaded (or `version`'s: an
+        RA's own, or a draft for `ra.config.view`), else the picture of the HO workbook's LCP
+        sheet. Sent with an `ETag` and `Cache-Control private, no-cache`, so
         browsers revalidate with `304`. Needs `sites.access`, `ra.access` or `ra_branch.access`.
       security:
         - sessionCookie: []
       parameters:
         - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
         - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+        - { name: version, in: query, description: "A configuration version code of `kind`.", schema: { type: string } }
       responses:
         "200":
           description: The image.
@@ -7056,9 +8270,12 @@ paths:
       tags: [RA]
       summary: Import a building and its RA from an RA workbook
       description: |
+        While the assessment period (RA configuration > Assessment period) is closed, a New building or an Annual review is refused with 409 and the next opening date; a Structural change never is.
         The same `file` and `options` (JSON): `location_id` to use a registered location of the
         workbook's kind, or `location` to create one (province, city, district and postal code
-        are required; name, address and region default to the workbook's) — a new building waits
+        are required; name, address and region default to the workbook's; a head office building
+        also needs `sub_directorate` and `org_group`, as on the building form: `422` on
+        `location.sub_directorate`, `location.org_group`) — a new building waits
         for approval as usual. Its profile is saved from the workbook (an existing one only with
         `replace_profile`; only the parts the workbook has). With `assessment` (period, date,
         reason, LICOM user, phones, and `due_date` for a Structural change: required, at most a
@@ -7095,6 +8312,7 @@ paths:
                   ratings: { type: integer }
                   warnings: { type: array, items: { type: object } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
@@ -7113,10 +8331,12 @@ paths:
         SCCA with `scca.monitor` or `scca.approval.manage`, RA HO with `ra.manage`, RA Branch
         with `ra_branch.manage`, BIA with `bianca.monitor` or `bianca.approval.manage`, Sites
         for its approvers) sees every task of it, and whoever approves sees every building,
-        disaster and incident waiting; everyone else what waits for them (`mine`: the SCCA and
-        BIA approvals and RA sign-off steps they sign), what they started that is in approval
-        (`involved`: an SCCA or BIA they created, an RA where they are the LIC, the LICOM or its
-        creator) and the renewals of those records. Disasters and incidents first, then stuck
+        disaster and incident waiting; everyone else what waits for them now (`mine`: the SCCA
+        and BIA approvals and RA sign-off steps whose waiting step is theirs), every other record
+        in approval they are part of (`involved`: they sign any step that isn't skipped, or they
+        created or submitted it; for an RA also its LIC and LICOM) and the renewals of what they
+        created (for an RA, of what they are the LIC, LICOM or creator). A sign-off whose waiting
+        step has no user has level `escalated` and counts as stuck. Disasters and incidents first, then stuck
         steps and overdue renewals, then the longest waiting. `counts` are the module's per type
         before the filters plus the cards, the same as on Home (`GET /api/tasks/summary`):
         `mine` (Waiting for me) and `in_approval` (In approval) for everyone, and for BCM the
@@ -7304,6 +8524,184 @@ paths:
             application/json:
               schema: { type: object, additionalProperties: { type: array, items: { type: string } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /api/ra/org-options:
+    get:
+      tags: [RA locations]
+      summary: "A head office building's Region and Group options"
+      description: "Every Sub Directorate of the organization structure (as GET /api/masterdata/organization) and, with `sub_directorate`, the Directorates it belongs to and its Groups. Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: sub_directorate, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { sub_directorates: { type: array, items: { type: string } }, directorates: { type: array, items: { type: string } }, groups: { type: array, items: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/wilayah/provinces:
+    get:
+      tags: [RA locations]
+      summary: "Indonesia's provinces"
+      description: "Sorted by name. Read by the server from emsifa's API Wilayah Indonesia and kept 30 days (an older copy answers while the source is down). Location read permissions."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaRegionList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: "The region list can't be reached right now (`message`), and nothing is cached." }
+
+  /api/wilayah/regencies/{province_id}:
+    get:
+      tags: [RA locations]
+      summary: "A province's cities and regencies"
+      description: "By the province's code. Read by the server from emsifa's API Wilayah Indonesia and kept 30 days (an older copy answers while the source is down). Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: province_id, in: path, required: true, schema: { type: string }, example: "31" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaRegionList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: "The region list can't be reached right now (`message`), and nothing is cached." }
+
+  /api/wilayah/districts/{regency_id}:
+    get:
+      tags: [RA locations]
+      summary: "A city's districts"
+      description: "By the city or regency's code. Read by the server from emsifa's API Wilayah Indonesia and kept 30 days (an older copy answers while the source is down). Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: regency_id, in: path, required: true, schema: { type: string }, example: "31.74" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaRegionList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: "The region list can't be reached right now (`message`), and nothing is cached." }
+
+  /api/wilayah/villages/{district_id}:
+    get:
+      tags: [RA locations]
+      summary: "A district's villages"
+      description: "Each with its postal code and coordinates. Read by the server from emsifa's API Wilayah Indonesia and kept 30 days (an older copy answers while the source is down). Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: district_id, in: path, required: true, schema: { type: string }, example: "31.74.07" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaVillage" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: "The region list can't be reached right now (`message`), and nothing is cached." }
+
+  /api/wilayah/postal-codes/{code}:
+    get:
+      tags: [RA locations]
+      summary: "The villages sharing a postal code"
+      description: "Each with its province, city and district; none for a code nothing uses. A code can span several districts. Read by the server from emsifa's API Wilayah Indonesia and kept 30 days (an older copy answers while the source is down). Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string }, example: "12160" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaPostalVillage" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: "The region list can't be reached right now (`message`), and nothing is cached." }
+
+  /api/wilayah/paths/{region_id}:
+    get:
+      tags: [RA locations]
+      summary: "A region's boundary"
+      description: "A province's, city's, district's or village's outline as rings of [latitude, longitude] points. Read by the server from emsifa's API Wilayah Indonesia and kept 30 days (an older copy answers while the source is down). Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: region_id, in: path, required: true, schema: { type: string }, example: "31.74.07.1001" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaRegionBoundary" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: "The region list can't be reached right now (`message`), and nothing is cached." }
+
+  /api/ra/nearby-emergency:
+    get:
+      tags: [RA locations]
+      summary: "Nearby hospitals, police and fire stations of a position"
+      description: "For a building not saved yet: the nearest places within the radius of RA configuration > Emergency places, per kind, nearest first, from the Geoapify Places API when GEOAPIFY_API_KEY is set (three requests), else the public Overpass API; Overpass also answers when Geoapify fails with a network error, a timeout, 429 or 5xx. Kept 7 days per position (4 decimals); at most NEARBY_DAILY_LIMIT answered calls a day. Show `attribution` with the places. Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: lat, in: query, required: true, schema: { type: number, minimum: -90, maximum: 90 } }
+        - { name: lng, in: query, required: true, schema: { type: number, minimum: -180, maximum: 180 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergency" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { description: "Nearby places can't be looked up again today (`message`): the daily limit is used up and nothing is cached for the position." }
+        "503": { description: "Nearby places can't be looked up right now (`message`): no provider answered, or Geoapify refused the key." }
+
+  /api/ra/locations/{location_id}/nearby-emergency:
+    get:
+      tags: [RA locations]
+      summary: "Nearby hospitals, police and fire stations of a building"
+      description: "As GET /api/ra/nearby-emergency, around the building's pin. 422 on `latitude` without a pin. Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: location_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergency" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { description: "Nearby places can't be looked up again today (`message`): the daily limit is used up and nothing is cached for the position." }
+        "503": { description: "Nearby places can't be looked up right now (`message`): no provider answered, or Geoapify refused the key." }
 
   /api/ra/locations/scope:
     get:
@@ -7927,6 +9325,138 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationFailed"
 
+  /api/ra/windows/current:
+    get:
+      tags: [RA]
+      summary: Assessment windows open today
+      description: "Per reason of the module's active version: `availability` (all_year or windows), whether it can be started today (`open`), the open `window` and the `next_window`. Needs `ra.access` (RA Branch: `ra_branch.access`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { $ref: "#/components/parameters/RaKind" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWindowsCurrent" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/window-exceptions:
+    get:
+      tags: [RA]
+      summary: Window exceptions of a module
+      description: "Exceptions that open one building or branch for one reason outside the assessment windows (at most 500, latest end date first), and the reasons one can be granted for. Needs `ra.window.exception` (RA Branch: `ra_branch.window.exception`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { $ref: "#/components/parameters/RaKind" }
+        - { name: status, in: query, schema: { type: string, enum: [active, ended, revoked, all], default: active } }
+        - { name: reason, in: query, schema: { type: string } }
+        - { name: q, in: query, description: "Part of the building ID or name, or of the note.", schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaWindowException" } }, reasons: { type: array, items: { type: object, properties: { code: { type: string }, label: { type: string }, availability: { type: string } } } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      tags: [RA]
+      summary: Grant a window exception
+      description: "One building or branch, one reason (a Windows-only reason, or Structural change for an overdue building), until `ends_on` (no maximum), with a note. A New building not registered yet is named by `location_name`. Logged as `ra.window_exception_granted`. Needs `ra.window.exception` (RA Branch: `ra_branch.window.exception`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { $ref: "#/components/parameters/RaKind" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RaWindowExceptionIn" }
+      responses:
+        "201":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWindowException" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "There is already an active exception for this building and reason." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/window-exceptions/{exception_id}:
+    put:
+      tags: [RA]
+      summary: Change a window exception
+      description: "A new end date (today or later) or note. Logged as `ra.window_exception_changed`. Needs `ra.window.exception` (RA Branch: `ra_branch.window.exception`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: exception_id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/RaKind" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, properties: { ends_on: { type: string, format: date }, note: { type: string, maxLength: 2000 } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWindowException" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: The exception was revoked. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [RA]
+      summary: Revoke a window exception
+      description: "Ends it now. RAs started under it keep their edit-until date. Logged as `ra.window_exception_revoked`. Needs `ra.window.exception` (RA Branch: `ra_branch.window.exception`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: exception_id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/RaKind" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWindowException" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/ra/assessment-period:
+    get:
+      tags: [RA]
+      summary: The assessment windows as the former assessment period
+      deprecated: true
+      description: "Deprecated, for an older frontend: use `/api/ra/windows/current`. `limited` (some reason is Windows only), `open` (every Windows-only reason has an open window today), `limited_reasons` (the ones without), `until`, `next_opens`, `next_until`, `upcoming`, `line`, `message` and `reason_note`. Needs `ra.access` (RA Branch: `ra_branch.access`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessmentPeriodState" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/ra/assessments:
     get:
       tags: [RA]
@@ -8001,6 +9531,7 @@ paths:
       tags: [RA]
       summary: Create an assessment
       description: |
+        While the assessment period (RA configuration > Assessment period) is closed, a New building or an Annual review is refused with 409 and the next opening date; a Structural change never is.
         One assessment per location and period (a Structural change may follow in the same
         period once every RA of that period is final), on the active formula of the location's kind. The
         reference number is `RA-<period>-NNNN` (`RAB-<period>-NNNN` for branches) and the
@@ -8040,6 +9571,7 @@ paths:
               schema: { $ref: "#/components/schemas/RaAssessment" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "409": { $ref: "#/components/responses/Conflict" }
         "422":
           $ref: "#/components/responses/ValidationFailed"
         "503":
@@ -8050,6 +9582,7 @@ paths:
       tags: [RA]
       summary: Create an assessment with its new building
       description: |
+        While the assessment period (RA configuration > Assessment period) is closed, a New building or an Annual review is refused with 409 and the next opening date; a Structural change never is.
         RA › Manage › New with the reason New building: the building is entered on the same
         page, not picked. The building (waiting for approval, as `POST /api/ra/locations`), its
         map pin, emergency contacts, occupants, recovery team and call tree, and the assessment
@@ -8092,6 +9625,7 @@ paths:
               schema: { $ref: "#/components/schemas/RaAssessment" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "409": { $ref: "#/components/responses/Conflict" }
         "403":
           $ref: "#/components/responses/Forbidden"
         "422":
@@ -8137,6 +9671,31 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/ra/assessments/{assessment_id}/signoff-history.xlsx:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    get:
+      tags: [RA]
+      summary: Download the sign-off history as Excel
+      description: |
+        One sheet: a title, a header block (RA ref. no., building or branch with its code, RA
+        period, reason, status, "Exported on <date and time WIB> by <name>"), then one row per
+        event, oldest first: Date and time (WIB), Action, Step, On behalf of, By, Comment,
+        Attachment (the file name only). Action and Step use the labels of the Sign-off history
+        card. Text that starts like a formula is kept as text. For anyone who can open the
+        assessment (the same check as GET /api/ra/assessments/{id}; RA and RA Branch alike).
+        Needs `ra.access` (RA Branch: `ra_branch.access`).
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The workbook, sent as an attachment named `<ref no> sign-off history.xlsx`.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/ra/assessments/{assessment_id}/move-version:
     post:
       tags: [RA]
@@ -8191,7 +9750,7 @@ paths:
     put:
       tags: [RA]
       summary: Update the header, LIC/LICOM and sign-off signers
-      description: Only the fields sent are changed. `signoffs` assign the signer of the roles sent and keep the others; the designation is the signer's job title from the user directory. Prepared by and Reviewed by follow `lic_user_id` and `licom_user_id` and can't be assigned here (422). Draft only (422 with `details.status` otherwise).
+      description: Changing the reason to New building or Annual review is refused with 409 while the assessment period is closed; a draft that already has the reason is not affected. Only the fields sent are changed. `signoffs` assign the signer of the roles sent and keep the others; the designation is the signer's job title from the user directory. Prepared by and Reviewed by follow `lic_user_id` and `licom_user_id` and can't be assigned here (422). Draft only (422 with `details.status` otherwise).
       security:
         - sessionCookie: []
       parameters:
@@ -8211,6 +9770,7 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409": { $ref: "#/components/responses/Conflict" }
         "422":
           $ref: "#/components/responses/ValidationFailed"
     delete:
@@ -8567,9 +10127,11 @@ paths:
         with `ra.monitor` / `ra.manage` (RA Branch: the ra_branch ones) every location of the
         side; otherwise the locations of the RAs the user makes, is the LIC or LICOM of or
         signs, and those their access scope opens for an Annual review. Each row has
-        `renewal_status` (the open RA's status, or `not_started`), `can_generate` and
+        `renewal_status` (the open RA's status, or `not_started`), `can_generate`,
+        `window_problem` (why the Annual review window stops it, else null) and
         `licom_user_id` (the last final's LICOM, suggested by Generate). The response also has
-        `contributor_levels`, the levels a generated annual review's LICOM may have.
+        `contributor_levels`, the levels a generated annual review's LICOM may have, and `window`,
+        the Annual review's availability and window today.
       security:
         - sessionCookie: []
       parameters:
@@ -8769,6 +10331,7 @@ paths:
       tags: [RA monitoring and approval]
       summary: Generate annual review (one or many last final RAs)
       description: |
+        While the assessment period (RA configuration > Assessment period) is closed, a New building or an Annual review is refused with 409 and the next opening date; a Structural change never is.
         Needs `ra.edit` (RA Branch: `ra_branch.edit`). For each last final RA, a new Annual
         review draft copying it (details and signers, not the ratings, which an annual review
         rates from scratch), dated today. The caller is its
@@ -8801,6 +10364,7 @@ paths:
             application/json:
               schema: { type: object, additionalProperties: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
@@ -12632,6 +14196,7 @@ components:
         org_level: { type: string, nullable: true, example: D-2 }
         city: { type: string, nullable: true, description: Town or city }
         province: { type: string, nullable: true }
+        district: { type: string, nullable: true, description: Kecamatan }
         supervisor_nip: { type: string, nullable: true, description: DS NIP }
         supervisor_name: { type: string, nullable: true, description: DS name }
         supervisor_email: { type: string, nullable: true, description: Email DS }
@@ -12732,6 +14297,7 @@ components:
         org_level: { type: string, nullable: true, description: "Organization level, e.g. D-1, D-2, D-4." }
         city: { type: string, nullable: true }
         province: { type: string, nullable: true }
+        district: { type: string, nullable: true, description: "Kecamatan." }
         supervisor_nip: { type: string, nullable: true, description: "Direct supervisor's NIP (DS NIP); links `supervisor` when that user exists." }
         supervisor_name: { type: string, nullable: true }
         supervisor_email: { type: string, nullable: true }
@@ -12968,7 +14534,7 @@ components:
         escalated: { type: boolean }
         level: { type: string, enum: [ok, reminder, escalated, overdue, due_30, due_90] }
         mine: { type: boolean, description: "It waits for the user (Waiting for me)." }
-        involved: { type: boolean, description: "The user started it or is responsible for it (an SCCA or BIA they created, an RA where they are the LIC, the LICOM or its creator)." }
+        involved: { type: boolean, description: "The user is part of it: a signer of any of its steps, or its creator or submitter (an RA also its LIC or LICOM)." }
         own: { type: boolean, description: "A building or disaster the user asked for (someone else decides)." }
         url: { type: string, description: "Where it is acted on." }
     RaSignoffStep:
@@ -13631,11 +15197,120 @@ components:
               area: { type: string }
               example: { type: string }
 
+    RaRegionList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, description: The Kemendagri code., example: "31.74" }
+              name: { type: string, example: Kota Jakarta Selatan }
+
+    RaVillage:
+      type: object
+      properties:
+        id: { type: string, example: "31.74.07.1001" }
+        name: { type: string, example: Melawai }
+        postal_code: { type: string, nullable: true, example: "12160" }
+        lat: { type: number, nullable: true }
+        lng: { type: number, nullable: true }
+
+    RaPostalVillage:
+      type: object
+      properties:
+        id: { type: string, example: "31.74.07.1001" }
+        name: { type: string, example: Melawai }
+        postal_code: { type: string, nullable: true, example: "12160" }
+        province:
+          type: object
+          properties: { id: { type: string }, name: { type: string } }
+        regency:
+          type: object
+          properties: { id: { type: string }, name: { type: string } }
+        district:
+          type: object
+          properties: { id: { type: string }, name: { type: string } }
+
+    RaRegionBoundary:
+      type: object
+      properties:
+        id: { type: string, example: "31.74.07.1001" }
+        polygons:
+          type: array
+          description: Rings of [latitude, longitude] points, one or more.
+          items: { type: array, items: { type: array, items: { type: number }, minItems: 2, maxItems: 2 } }
+
+    RaNearbyPlace:
+      type: object
+      properties:
+        name: { type: string }
+        phone: { type: string, description: "Empty when the source has none." }
+        address: { type: string, description: "As the source gives it, without the place's name in front; empty when there is none." }
+        latitude: { type: number }
+        longitude: { type: number }
+        distance_km: { type: number, description: "Straight line from the position, to 0.1 km." }
+        osm_type: { type: string, nullable: true, enum: [node, way, relation] }
+        osm_id: { type: integer, nullable: true }
+        osm_ref: { type: string, example: "osm:node/123", description: "To keep with a contact (`osm_ref`): `osm:<type>/<id>`, else `geoapify:<place_id>`." }
+        also_refs: { type: array, items: { type: string }, description: "The references of other records of the same place merged into this one (same kind and name, within 250 m)." }
+        url: { type: string, nullable: true, example: "https://www.openstreetmap.org/node/123", description: "Null when the OpenStreetMap element isn't known." }
+
+    RaNearbyEmergency:
+      type: object
+      properties:
+        enabled: { type: boolean, description: "False: switched off in RA configuration (no places)." }
+        source: { type: string, enum: [geoapify, overpass], description: "Who answered; the credit follows it." }
+        radius_km: { type: number }
+        per_kind: { type: integer }
+        fetched_at: { type: string, format: date-time, nullable: true }
+        cached: { type: boolean }
+        kinds:
+          type: object
+          properties:
+            hospital: { type: array, items: { $ref: "#/components/schemas/RaNearbyPlace" } }
+            police: { type: array, items: { $ref: "#/components/schemas/RaNearbyPlace" } }
+            fire_brigade: { type: array, items: { $ref: "#/components/schemas/RaNearbyPlace" } }
+        attribution:
+          type: object
+          properties: { text: { type: string }, licence: { type: string }, url: { type: string }, provider: { type: string, description: "Geoapify only: Powered by Geoapify." }, provider_url: { type: string } }
+
+    RaAssessmentPeriodState:
+      type: object
+      description: Whether New building and Annual review RAs can be started in a module now.
+      properties:
+        kind: { type: string, enum: [head_office, branch] }
+        limited: { type: boolean, description: "False: no limit applies (the default)." }
+        open: { type: boolean }
+        until: { type: string, format: date, nullable: true, description: "The last open day of the period it is in (null without an end)." }
+        next_opens: { type: string, format: date, nullable: true }
+        next_until: { type: string, format: date, nullable: true }
+        upcoming: { type: array, items: { type: object, properties: { start: { type: string, format: date }, end: { type: string, format: date } } }, description: "The next three open periods that have not ended." }
+        line: { type: string, nullable: true, example: "The assessment period is open until 31 Dec 2026." }
+        message: { type: string, nullable: true, example: "The assessment period for New building and Annual review is closed. It opens on 1 Oct 2026." }
+        reason_note: { type: string, nullable: true, example: "Opens on 1 Oct 2026" }
+        limited_reasons: { type: array, items: { type: string }, example: [new_building, annual_review] }
+    RaNearbyEmergencySettings:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        radius_km: { type: number, example: 5 }
+        per_kind: { type: integer, example: 3 }
+        daily_limit: { type: integer, example: 1000, description: "NEARBY_DAILY_LIMIT on the server." }
+        calls_today: { type: integer }
+        source: { type: string, enum: ["Geoapify", "OpenStreetMap Overpass (no Geoapify key)"] }
+        key_set: { type: boolean, description: "GEOAPIFY_API_KEY is set (the key is never sent)." }
+        source_url: { type: string }
+
     RaLocationInput:
       type: object
       description: |
         Building Data Entry. On create the name and the full address (address, province, city,
         district, zip code) are required; an update can't clear them. The region is optional.
+        A head office building also needs `sub_directorate` and `org_group` (no group for a Sub
+        Directorate the organization structure gives none): on create, and on an update that
+        sends either (422 names the field).
       required: [name, address, province, city, district, zip_code]
       properties:
         kind:
@@ -13648,19 +15323,22 @@ components:
         city: { type: string, minLength: 1 }
         district: { type: string, minLength: 1 }
         zip_code: { type: string, minLength: 1, maxLength: 10 }
-        onsite_capacity: { type: integer, nullable: true, minimum: 0, maximum: 100000, description: "How many people the building can hold on site (Buildings: On-site Capacity)." }
+        province_code: { type: string, nullable: true, example: "31", description: "The codes of the province, city and district picked from GET /api/wilayah/*. Null for typed names; a name changed without its code clears the code." }
+        regency_code: { type: string, nullable: true, example: "31.74" }
+        district_code: { type: string, nullable: true, example: "31.74.07" }
+        onsite_capacity: { type: integer, nullable: true, minimum: 0, maximum: 100000, default: 0, description: "How many people the building can hold on site (Buildings: On-site Capacity). 0 when left out or sent as null: it is never empty." }
         hyspace_available: { type: boolean, default: false, description: "Building details: Hyspace Available? With true, hyspace_floor and hyspace_capacity are required (422 on each, \"Enter the Hyspace floor.\", \"Enter the Hyspace capacity, 1 or more.\"). With false both are cleared." }
-        hyspace_floor: { type: string, nullable: true, maxLength: 32, example: Lantai 12 }
+        hyspace_floor: { type: string, nullable: true, maxLength: 32, example: Lantai 12, description: "Stored as \"Lantai 12\" (at most 32 characters in all): \"12\", \"B1\" and \"lantai12\" are accepted and stored the same way; empty with a Hyspace is a 422." }
         hyspace_capacity: { type: integer, nullable: true, minimum: 1, maximum: 100000 }
         region: { type: string, nullable: true, description: "A branch's region (Sub Directorate) from GET /api/ra/regions; required for a new branch once the directory has regions, free text while it is empty." }
-        directorate: { type: string, nullable: true, description: "The organization the location belongs to (GET /api/ra/org-values). A branch's Directorate and Sub Directorate follow its region." }
+        directorate: { type: string, nullable: true, description: "The organization the location belongs to (GET /api/ra/org-values). A branch's Directorate and Sub Directorate follow its region. A head office building sent a `sub_directorate` without one gets the Directorate that has it, when only one does (GET /api/ra/org-options)." }
         sub_directorate: { type: string, nullable: true }
         org_group: { type: string, nullable: true, description: "A branch's Group follows its area. While the region directory is empty, a branch's region and area follow its Sub Directorate and Group instead." }
         org_level: { type: string, nullable: true, description: "The location's Organisation level (as the user master's `org_level`)." }
         division: { type: string, nullable: true }
         department: { type: string, nullable: true }
         area: { type: string, nullable: true, description: "A branch's area (Group) of that region; required when the region has areas." }
-        region_description: { type: string, nullable: true, maxLength: 255, description: "A branch's own description of its region (free text, below its name on the form)." }
+        region_description: { type: string, nullable: true, maxLength: 255, description: "The building's own description of its region (free text, below its name on the form)." }
         latitude: { type: number, nullable: true, minimum: -90, maximum: 90, description: "Map pin (WGS 84), stored to six decimals. Set with longitude, or clear both." }
         longitude: { type: number, nullable: true, minimum: -180, maximum: 180 }
         is_active: { type: boolean, default: true }
@@ -13696,7 +15374,10 @@ components:
         city: { type: string, nullable: true }
         district: { type: string, nullable: true }
         zip_code: { type: string, nullable: true, maxLength: 10 }
-        onsite_capacity: { type: integer, nullable: true, description: "How many people the building can hold on site." }
+        province_code: { type: string, nullable: true }
+        regency_code: { type: string, nullable: true }
+        district_code: { type: string, nullable: true }
+        onsite_capacity: { type: integer, nullable: true, description: "How many people the building can hold on site (0 until someone says)." }
         hyspace_available: { type: boolean, description: "The building has a Hyspace." }
         hyspace_floor: { type: string, nullable: true, description: "Its floor, with a Hyspace." }
         hyspace_capacity: { type: integer, nullable: true, description: "How many people it holds, with a Hyspace." }
@@ -13709,7 +15390,7 @@ components:
         department: { type: string, nullable: true }
         region: { type: string, nullable: true }
         area: { type: string, nullable: true }
-        region_description: { type: string, nullable: true, description: "A branch's own description of its region (free text)." }
+        region_description: { type: string, nullable: true, description: "The building's own description of its region (free text)." }
         latitude: { type: number, nullable: true }
         longitude: { type: number, nullable: true }
         is_active: { type: boolean, description: "The building's own switch." }
@@ -13863,6 +15544,7 @@ components:
         group_name: { type: string, nullable: true }
         floor: { type: string, nullable: true }
         address: { type: string, nullable: true }
+        osm_ref: { type: string, nullable: true, maxLength: 255, example: "osm:node/123", description: "The nearby place the contact came from (GET /api/ra/nearby-emergency): `osm:<type>/<id>`, `geoapify:<place_id>`, or `<type>/<id>` as saved before Geoapify." }
 
     RaSignoff:
       type: object
@@ -13981,6 +15663,80 @@ components:
         alternate_site: { type: boolean, nullable: true, description: "Section F: an alternate work location is available." }
         remarks: { type: string, nullable: true }
 
+    RaConfigWindow:
+      type: object
+      required: [name, reasons, starts_on, ends_on]
+      properties:
+        key: { type: string, nullable: true, description: "Sent back for an existing window; none for a new one." }
+        name: { type: string, maxLength: 120 }
+        reasons: { type: array, items: { type: string, enum: [annual_review, new_building, structural_change] } }
+        starts_on: { type: string, format: date }
+        ends_on: { type: string, format: date }
+        grace_days: { type: integer, minimum: 0, maximum: 90, default: 0 }
+        reminder_days: { type: array, items: { type: integer, minimum: 1, maximum: 365 }, default: [30, 14, 3] }
+        due_by: { type: string, format: date, nullable: true }
+        repeat_yearly: { type: boolean, default: false, description: "Runs every year on the same days, from its first year on; the cut-off moves along. Shorter than a year." }
+    RaConfigWindowsIn:
+      type: object
+      required: [windows]
+      properties:
+        windows: { type: array, items: { $ref: "#/components/schemas/RaConfigWindow" } }
+        availability: { type: object, nullable: true, additionalProperties: { type: string, enum: [all_year, windows] }, description: "A reason left out is open all year; not sent: unchanged." }
+    RaWindowsCurrent:
+      type: object
+      properties:
+        today: { type: string, format: date }
+        kind: { type: string, enum: [head_office, branch] }
+        reasons: { type: array, items: { $ref: "#/components/schemas/RaReasonWindow" } }
+    RaReasonWindow:
+      type: object
+      properties:
+        code: { type: string }
+        label: { type: string }
+        availability: { type: string, enum: [all_year, windows] }
+        open: { type: boolean }
+        window: { $ref: "#/components/schemas/SccaWindow" }
+        next_window: { $ref: "#/components/schemas/SccaWindow" }
+    RaAssessmentWindowState:
+      type: object
+      nullable: true
+      description: "What the RA was started under; null without a limit."
+      properties:
+        edit_until: { type: string, format: date, nullable: true, description: "Last day the draft can be changed and submitted." }
+        phase: { type: string, nullable: true, enum: [open, grace, closed] }
+        message: { type: string, nullable: true, description: "Why a closed draft is read-only." }
+        window: { $ref: "#/components/schemas/SccaWindow" }
+        exception: { $ref: "#/components/schemas/RaWindowException" }
+    RaWindowException:
+      type: object
+      nullable: true
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [head_office, branch] }
+        reason: { type: string }
+        reason_label: { type: string }
+        location_id: { type: integer, nullable: true }
+        location_code: { type: string, nullable: true }
+        location_name: { type: string, nullable: true }
+        ends_on: { type: string, format: date }
+        note: { type: string }
+        granted_by: { type: string, nullable: true }
+        granted_at: { type: string, format: date-time }
+        updated_by: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+        revoked_by: { type: string, nullable: true }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        active: { type: boolean }
+    RaWindowExceptionIn:
+      type: object
+      additionalProperties: false
+      required: [reason, ends_on, note]
+      properties:
+        reason: { type: string, enum: [annual_review, new_building, structural_change] }
+        location_id: { type: integer, nullable: true }
+        location_name: { type: string, nullable: true, description: "A New building not registered yet." }
+        ends_on: { type: string, format: date }
+        note: { type: string, maxLength: 2000 }
     RaDivisionInput:
       type: object
       required: [name, mtd, critical_rating]
@@ -14014,6 +15770,9 @@ components:
             published_by: { type: string, nullable: true }
             published_at: { type: string, format: date-time, nullable: true }
             used_by: { type: integer, description: Assessments created on this version. }
+            reasons: { type: array, items: { type: object, properties: { code: { type: string }, label: { type: string } } }, description: The reasons for assessment. }
+            availability: { type: object, additionalProperties: { type: string, enum: [all_year, windows] }, description: When each reason can be started. }
+            windows: { type: array, items: { $ref: "#/components/schemas/RaConfigWindow" } }
             stored_texts: { type: object, additionalProperties: { type: string, nullable: true }, description: The texts as stored (null uses the default). }
             default_texts: { type: object, additionalProperties: { type: string } }
             default_steps: { type: array, items: { $ref: "#/components/schemas/RaSignoffStep" } }
@@ -14031,6 +15790,7 @@ components:
       type: object
       description: A team chart of RA configuration (the image is `GET /api/ra/diagrams/{diagram}?kind=`).
       properties:
+        version_code: { type: string, nullable: true, description: The configuration version it belongs to. }
         diagram: { type: string, enum: [recovery_team, call_tree] }
         label: { type: string, example: Recovery team structure }
         kind: { type: string, enum: [head_office, branch] }
@@ -14079,6 +15839,7 @@ components:
         name: { type: string, maxLength: 255, description: A person or a note, e.g. "(Sesuai Shift)". }
         mobile: { type: string, maxLength: 255, description: Any text, a number or a note such as "Sesuai dokumen BCP masing-masing". }
         home_phone: { type: string, nullable: true }
+        user_id: { type: integer, nullable: true, description: "The BCM Tools user (users.id) picked as the name, if any; 422 for one that doesn't exist. Null once the user is deleted. The Excel import leaves it empty." }
 
     RaRecoveryTeamInput:
       type: object
@@ -14098,6 +15859,7 @@ components:
         division: { type: string, nullable: true, description: Optional, any text, e.g. "(Jika ada)". }
         mobile: { type: string, maxLength: 255, description: Any text, a number or a note such as "Sesuai dokumen BCP masing-masing". }
         home_phone: { type: string, nullable: true }
+        user_id: { type: integer, nullable: true, description: "The BCM Tools user (users.id) picked as the contact, if any, as for the recovery team." }
 
     RaCallTreeInput:
       type: object
@@ -14193,6 +15955,7 @@ components:
             can_approve: { type: boolean, description: The current user may approve the current step. }
             can_return: { type: boolean }
             can_act_for_signer: { type: boolean, description: "BCM (`ra.manage`) may change the signer of the waiting step or approve it on the signer's behalf. False for the RA's assessor (its creator), as SCCA's." }
+            window: { $ref: "#/components/schemas/RaAssessmentWindowState" }
             submitted_at: { type: string, format: date-time, nullable: true }
             submitted_by: { type: string, nullable: true }
             approved_at: { type: string, format: date-time, nullable: true }
@@ -14690,6 +16453,14 @@ components:
                   at: { type: string, format: date-time }
 
   parameters:
+    DibiSearch: { name: q, in: query, description: "Searches Area, Name of Hazard and Type of Hazard.", schema: { type: string, maxLength: 200 } }
+    DibiEventType: { name: event_type, in: query, description: Type of Event., schema: { type: string, enum: [disaster, incident] } }
+    DibiHazardType: { name: hazard_type, in: query, description: "Type of Hazard, as stored.", schema: { type: string } }
+    DibiHazard: { name: hazard, in: query, description: "Name of Hazard, as stored.", schema: { type: string } }
+    DibiYear: { name: year, in: query, description: "A year (2025) or a range, both included (2020-2025).", schema: { type: string } }
+    DibiAffected: { name: affected, in: query, description: "Only areas with, or without, affected buildings.", schema: { type: string, enum: [with, without] } }
+    DibiSort: { name: sort, in: query, schema: { type: string, enum: [area, times, affected_buildings], default: times } }
+    DibiOrder: { name: order, in: query, description: "desc by default for times and affected_buildings, asc for area.", schema: { type: string, enum: [asc, desc] } }
     CsrfToken:
       name: X-CSRF-Token
       in: header

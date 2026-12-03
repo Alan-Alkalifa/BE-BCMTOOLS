@@ -3,8 +3,9 @@ location call tree, one of each per kind (RA and RA Branch).
 
 By default both kinds show the pictures of the HO workbook's LCP sheets ("LCP-Recovery Team
 Structure" and "LCP-Call Tree"), kept in `diagrams/`. BCM can replace a picture in
-Administration > RA configuration > Team diagrams, and go back to the workbook's. The chart is
-live (not part of a configuration version), and the Excel and PDF downloads use it too.
+Administration > RA configuration > Team diagrams, and go back to the workbook's. The charts
+belong to a configuration version: changed in the draft, live once it is published. An RA's
+pages and downloads show the charts of its own version.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import struct
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 
@@ -20,9 +21,9 @@ from werkzeug.exceptions import NotFound
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaDiagram, User
+from ...models import RaFormulaVersion, RaVersionDiagram, User
 from ...models.ra import KINDS
-from ..admin import audit
+from .formula import active_version
 
 DEFAULTS = Path(__file__).parent / "diagrams"
 DIAGRAMS = {
@@ -101,14 +102,17 @@ def _default(diagram: str) -> Picture:
     )
 
 
-def _row(kind: str, diagram: str) -> RaDiagram | None:
-    return db.session.scalars(db.select(RaDiagram).filter_by(kind=kind, diagram=diagram)).first()
+def _row(version: RaFormulaVersion | None, diagram: str) -> RaVersionDiagram | None:
+    if version is None:
+        return None
+    return next((row for row in version.diagrams if row.diagram == diagram), None)
 
 
-def picture(kind: str, diagram: str) -> Picture:
-    """The chart a kind shows: the uploaded one, else the workbook's."""
+def picture(kind: str, diagram: str, version: RaFormulaVersion | None = None) -> Picture:
+    """The chart of a version (default: the module's active one): the uploaded one, else the
+    workbook's."""
     check(kind, diagram)
-    row = _row(kind, diagram)
+    row = _row(version or active_version(kind), diagram)
     if row is None:
         return _default(diagram)
     return Picture(
@@ -124,11 +128,17 @@ def picture(kind: str, diagram: str) -> Picture:
     )
 
 
-def view(kind: str, diagram: str) -> dict:
+def view(kind: str, diagram: str, version: RaFormulaVersion | None = None) -> dict:
     """What RA configuration shows of a chart (without the image itself)."""
     check(kind, diagram)
-    row = _row(kind, diagram)
-    base = {"diagram": diagram, "label": DIAGRAMS[diagram], "kind": kind}
+    version = version or active_version(kind)
+    row = _row(version, diagram)
+    base = {
+        "diagram": diagram,
+        "label": DIAGRAMS[diagram],
+        "kind": kind,
+        "version_code": version.code if version else None,
+    }
     if row is None:
         default = _default(diagram)
         return {
@@ -157,13 +167,14 @@ def view(kind: str, diagram: str) -> dict:
     }
 
 
-def views(kind: str) -> list[dict]:
-    return [view(kind, diagram) for diagram in DIAGRAMS]
+def views(kind: str, version: RaFormulaVersion | None = None) -> list[dict]:
+    return [view(kind, diagram, version) for diagram in DIAGRAMS]
 
 
-def upload(kind: str, diagram: str, file, actor: User | None) -> dict:
-    """Replace a kind's chart with a PNG or JPEG of 5 MB or less."""
-    check(kind, diagram)
+def put(version: RaFormulaVersion, diagram: str, file, actor: User | None) -> dict:
+    """Replace a version's chart with a PNG or JPEG of 5 MB or less; returns what was stored
+    (no draft check, audit or commit: the configuration service does those)."""
+    check(version.kind, diagram)
     if file is None:
         raise ValidationFailed({"file": "Choose an image."})
     data = file.read(MAX_BYTES + 1)
@@ -177,7 +188,10 @@ def upload(kind: str, diagram: str, file, actor: User | None) -> dict:
         raise ValidationFailed({"file": f"Use an image of at most {MAX_SIDE} pixels a side."})
     filename = (file.filename or f"{diagram}.{TYPES[content_type]}").replace("\\", "/")
     filename = filename.rsplit("/", 1)[-1][:255]
-    row = _row(kind, diagram) or RaDiagram(kind=kind, diagram=diagram)
+    row = _row(version, diagram)
+    if row is None:
+        row = RaVersionDiagram(diagram=diagram)
+        version.diagrams.append(row)
     row.filename = filename
     row.content_type = content_type
     row.width, row.height = width, height
@@ -185,29 +199,18 @@ def upload(kind: str, diagram: str, file, actor: User | None) -> dict:
     row.sha256 = hashlib.sha256(data).hexdigest()
     row.data = data
     row.updated_by = actor
-    db.session.add(row)
+    row.updated_at = datetime.now(UTC).replace(tzinfo=None)
     db.session.flush()
-    audit.record(
-        "ra.config_diagram_updated",
-        actor,
-        target=row,
-        detail={"kind": kind, "diagram": diagram, "filename": filename, "size": len(data)},
-    )
-    db.session.commit()
-    return view(kind, diagram)
+    return {"diagram": diagram, "filename": filename, "size": len(data)}
 
 
-def reset(kind: str, diagram: str, actor: User | None) -> dict:
-    """Go back to the workbook's picture."""
-    check(kind, diagram)
-    row = _row(kind, diagram)
-    if row is not None:
-        audit.record(
-            "ra.config_diagram_reset",
-            actor,
-            target=row,
-            detail={"kind": kind, "diagram": diagram, "filename": row.filename},
-        )
-        db.session.delete(row)
-        db.session.commit()
-    return view(kind, diagram)
+def clear(version: RaFormulaVersion, diagram: str) -> str | None:
+    """Go back to the workbook's picture in a version; returns the removed file's name."""
+    check(version.kind, diagram)
+    row = _row(version, diagram)
+    if row is None:
+        return None
+    filename = row.filename
+    version.diagrams.remove(row)
+    db.session.flush()
+    return filename

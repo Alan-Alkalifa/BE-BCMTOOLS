@@ -1,3 +1,4 @@
+import re
 from collections import Counter
 from datetime import UTC, datetime
 
@@ -25,8 +26,9 @@ from ...schemas.ra import (
     RecoveryTeamMemberIn,
 )
 from ..common import blank
-from . import activity, approvals, divisions, regions
+from . import activity, approvals, divisions, organization, regions
 from .access import APPROVE, is_manager
+from .formula import active_version
 
 
 class LocationInUse(Exception):
@@ -155,16 +157,26 @@ def next_code(kind: str) -> str:
 
 
 def create(
-    data: LocationCreate, user: User | None, notify: bool = True, commit: bool = True
+    data: LocationCreate,
+    user: User | None,
+    notify: bool = True,
+    commit: bool = True,
+    require_organization: bool = True,
 ) -> RaLocation:
     """`notify=False`: no email to the approvers (seeded dummy data, approved right away).
-    `commit=False`: only flushed, and no email (the caller commits, then notifies)."""
+    `commit=False`: only flushed, and no email (the caller commits, then notifies).
+    `require_organization=False`: a head office building brought in from a signed historical
+    workbook, which names no Sub Directorate or Group (they are asked on its next save)."""
     _check_name(data.kind, data.name)
     _check_pin(data.latitude, data.longitude)
     location = RaLocation(**data.model_dump(), created_by=user, updated_by=user)
+    _check_capacity(location)
     _check_hyspace(location)
     # A branch's region and area come from the region directory (regions.py).
     regions.apply(location, data.model_fields_set, required=True)
+    organization.apply(location, data.model_fields_set)
+    if require_organization:
+        organization.require(location)
     location.code = next_code(data.kind)
     # A new building waits for someone else's approval (four-eyes).
     _request(location, "register", user)
@@ -179,15 +191,54 @@ def create(
     return location
 
 
-def _check_hyspace(location: RaLocation) -> None:
-    """With a Hyspace its floor and capacity are required; without one they are cleared."""
+# Each place name and the code that goes with it.
+PLACE_CODES = {"province": "province_code", "city": "regency_code", "district": "district_code"}
+
+
+def _stale_codes(location: RaLocation, data: LocationUpdate, fields: set[str]) -> list[str]:
+    """The codes a change leaves wrong: a province, city or district renamed without its code
+    (an import, an older client) no longer is the place the code names."""
+    return [
+        code
+        for name, code in PLACE_CODES.items()
+        if name in fields and code not in fields and getattr(data, name) != getattr(location, name)
+    ]
+
+
+FLOOR_WORD = "Lantai"
+FLOOR_LIMIT = 32
+_FLOOR_PREFIX = re.compile(rf"^{FLOOR_WORD}\s*", re.IGNORECASE)
+
+
+def normalise_floor(value: str | None) -> str | None:
+    """A Hyspace floor as it is stored: "Lantai 12". The text the user types is the floor ("12",
+    "B1"); "Lantai", in any case and with or without a space ("lantai12"), is taken off the
+    front and put back once. Empty stays empty (None)."""
+    floor = _FLOOR_PREFIX.sub("", (value or "").strip(), count=1).strip()
+    return f"{FLOOR_WORD} {floor}" if floor else None
+
+
+def _check_capacity(location: RaLocation) -> None:
+    """The on-site capacity is never empty: 0 until someone says (an older client sends null)."""
+    if location.onsite_capacity is None:
+        location.onsite_capacity = 0
+
+
+def _check_hyspace(location: RaLocation, floor_sent: bool = True) -> None:
+    """With a Hyspace its floor and capacity are required; without one they are cleared. A floor
+    that was sent is stored as "Lantai 12" (normalise_floor), at most 32 characters in all; one
+    that was not (an update of other fields) is left as it was saved."""
     if not location.hyspace_available:
         location.hyspace_available = False
         location.hyspace_floor = location.hyspace_capacity = None
         return
     errors = {}
+    if floor_sent:
+        location.hyspace_floor = normalise_floor(location.hyspace_floor)
     if not (location.hyspace_floor or "").strip():
         errors["hyspace_floor"] = "Enter the Hyspace floor."
+    elif len(location.hyspace_floor or "") > FLOOR_LIMIT:
+        errors["hyspace_floor"] = f'At most {FLOOR_LIMIT} characters, "{FLOOR_WORD} " included.'
     if not location.hyspace_capacity:
         errors["hyspace_capacity"] = "Enter the Hyspace capacity, 1 or more."
     if errors:
@@ -203,6 +254,8 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
             raise ValidationFailed({"latitude": "Send latitude and longitude together."})
         _check_pin(data.latitude, data.longitude)
     fields = set(data.model_fields_set)
+    stale = _stale_codes(location, data, fields)
+    org_before = (location.sub_directorate, location.directorate)
     before = {field: getattr(location, field) for field in fields}
     requested = False
     if (
@@ -223,8 +276,16 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
         _audit(location, "ra.building_approval_withdrawn", user, action="deactivate")
     for field in fields:
         setattr(location, field, getattr(data, field))
-    _check_hyspace(location)
+    for field in stale:
+        setattr(location, field, None)
+    _check_capacity(location)
+    _check_hyspace(location, "hyspace_floor" in fields or "hyspace_available" in fields)
     regions.apply(location, fields, required=False)
+    organization.apply(location, fields, org_before)
+    # Only a request that gives them: a map pin or another single field still saves on a
+    # building from before they were required.
+    if fields & {"sub_directorate", "org_group"}:
+        organization.require(location)
     after = {field: getattr(location, field) for field in before}
     if edited := activity.changed(before, after):
         activity.record("building_updated", user, location, fields=edited)
@@ -397,16 +458,21 @@ def set_occupants(
 ):
     errors = {}
     used = {row.division_id for row in location.occupants if row.division_id}
+    live = active_version(location.kind)
     rows = []
     for index, item in enumerate(items):
         values = item.model_dump()
         if item.division_id is not None:
             # The unit is a division from the list: its name and MTD follow the division.
             field = f"occupants.{index}.division_id"
-            division = divisions.resolve(item.division_id, field)
-            if not division.is_active and division.id not in used:
-                errors[field] = "This division is no longer used. Pick another one."
-            values["unit_name"], values["mtd"] = division.name, division.mtd
+            division = divisions.find(live, item.division_id)
+            if division is None:
+                errors[field] = "No such division. Pick one from the list."
+            else:
+                if not division.is_active and division.ref not in used:
+                    errors[field] = "This division is no longer used. Pick another one."
+                values["unit_name"], values["mtd"] = division.name, division.mtd
+                values["legacy_division_id"] = divisions.legacy_id(division.ref)
         elif blank(item.unit_name):
             errors[f"occupants.{index}.unit_name"] = "Pick the division."
         rows.append(RaOccupantUnit(seq=index + 1, **values))
@@ -438,6 +504,7 @@ def _filled(values: dict) -> dict:
 def set_recovery_team(
     location: RaLocation, items: list[RecoveryTeamMemberIn], user: User | None, commit: bool = True
 ):
+    _check_users(items, "members")
     rows = [
         RaRecoveryTeamMember(seq=index + 1, **_filled(item.model_dump()))
         for index, item in enumerate(items)
@@ -450,6 +517,7 @@ def set_recovery_team(
 def set_call_tree(
     location: RaLocation, items: list[CallTreeEntryIn], user: User | None, commit: bool = True
 ):
+    _check_users(items, "entries")
     seq = Counter()
     rows = []
     for item in items:
@@ -460,15 +528,32 @@ def set_call_tree(
     return _save(location, user, commit)
 
 
+def _check_users(items, name: str) -> None:
+    """A row's `user_id` must be a BCM Tools user (422 on that row)."""
+    asked = {item.user_id for item in items if item.user_id is not None}
+    if not asked:
+        return
+    known = set(db.session.scalars(db.select(User.id).where(User.id.in_(asked))))
+    errors = {
+        f"{name}.{index}.user_id": "This user is no longer in BCM Tools. Pick them again."
+        for index, item in enumerate(items)
+        if item.user_id is not None and item.user_id not in known
+    }
+    if errors:
+        raise ValidationFailed(errors)
+
+
 PROFILE_FIELDS = {
-    "contacts": ("kind", "name", "phone", "group_name", "floor", "address"),
+    "contacts": ("kind", "name", "phone", "group_name", "floor", "address", "osm_ref"),
     "occupants": (
         "division_id", "floor", "directorate", "unit_name", "company", "employee_count",
         "disabled_count", "pregnant_count", "pregnant_due_dates", "shift_work", "shift_times",
         "mtd", "has_bcp", "alternate_site", "remarks",
     ),
-    "recovery_team": ("team", "role", "name", "mobile", "home_phone"),
-    "call_tree": ("level", "caller", "contact_name", "division", "mobile", "home_phone"),
+    "recovery_team": ("team", "role", "name", "mobile", "home_phone", "user_id"),
+    "call_tree": (
+        "level", "caller", "contact_name", "division", "mobile", "home_phone", "user_id",
+    ),
 }  # fmt: skip
 
 

@@ -14,6 +14,8 @@ Scheduler).
   working day, from the working day after the return, until they accept it.
 - Buildings and disasters waiting for approval remind their approvers (approvals.py, Task
   Management): buildings like a sign-off step, disasters every few hours at any hour.
+- Annual review assessment windows: an email when a window opens and on its reminder days
+  (window_notices.py).
 - Emails go out on weekdays inside the sending window (WIB), except disaster reminders. Every
   send is recorded (on the sign-off step or the waiting record, or as an `ra_notices` row), so
   running the command twice sends nothing new.
@@ -29,7 +31,7 @@ from ...models import EmailOutbox, RaAssessment, RaNotice, RaSignoff, User
 from ...models.ra import KINDS
 from ..admin import rbac
 from ..scca.workdays import in_window, local, local_today, now_utc, working_days_between
-from . import approvals, monitoring, notifications, signoff
+from . import approvals, monitoring, notifications, signoff, window_notices
 from .admin_config import settings
 
 
@@ -42,6 +44,7 @@ class RunResult:
     revision_reminders: int = 0
     renewal_notices: int = 0
     overdue_notices: int = 0
+    window_notices: int = 0
     skipped: str | None = None
 
     def as_dict(self) -> dict:
@@ -76,6 +79,7 @@ def run(now: datetime | None = None, *, ignore_window: bool = False) -> RunResul
         _approvals(kind, now, config, bcm, result)
         _renewals(kind, now, config, result)
     _revisions(now, result)
+    result.window_notices = window_notices.run(now)
     db.session.commit()
     return result
 

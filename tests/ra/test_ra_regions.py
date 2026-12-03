@@ -7,14 +7,14 @@ import pytest
 from app.extensions import db
 from app.models import RaLocation, RaNetworkUnit
 from app.services.ra import regions
-from tests.ra.ra_seed import ADDRESS
+from tests.ra.ra_seed import ADDRESS, BRANCH_ADDRESS
 from tests.ra.test_ra_api import ra  # noqa: F401  (fixture)
 
 LOCATIONS = "/api/ra/locations"
 JABAR = "Network - Jabar & Jateng Region"
 JABAR_I = "Network - Jabar & Jateng Region - Jabar Area I"
 JAKARTA_I = "Jakarta Region Area I"
-BRANCH = {**ADDRESS, "kind": "branch", "name": "KC Bandung Asia Afrika"}
+BRANCH = {**BRANCH_ADDRESS, "kind": "branch", "name": "KC Bandung Asia Afrika"}
 
 
 def data_region_workbook(path):

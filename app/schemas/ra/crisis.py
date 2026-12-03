@@ -182,6 +182,15 @@ class GdacsSettingsIn(Schema):
     hazards: dict[str, str | None] = Field(default_factory=dict, max_length=10)
 
 
+class NearbyEmergencySettingsIn(Schema):
+    """Sites configuration > Nearby emergency places: the OpenStreetMap lookup on or off, how
+    far from a building's pin it looks (km) and how many places of each kind it gives."""
+
+    enabled: bool = True
+    radius_km: float = Field(5.0, ge=1, le=25)
+    per_kind: int = Field(3, ge=1, le=10)
+
+
 class WeatherSettingsIn(Schema):
     """Sites configuration > Past disasters: BMKG's weather warnings read or not, and the RA hazard
     their history counts for."""

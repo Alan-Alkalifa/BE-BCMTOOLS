@@ -15,7 +15,7 @@ from tests.ra.test_ra_api import create_location
 
 DATA = Path(__file__).parent / "data" / "weather"
 AT = datetime(2026, 11, 18, 4, 0)  # 11:00 WIB, both warnings active
-CONFIG = "/api/admin/sites-config/weather"
+CONFIG = "/api/admin/ra-config/weather"
 BANTUL = {"latitude": -7.93, "longitude": 110.29}
 
 

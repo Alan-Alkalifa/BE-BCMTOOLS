@@ -15,7 +15,7 @@ from tests.ra.test_ra_api import create_location
 
 AT = datetime(2026, 11, 23, 4, 0)
 KEY = "abcdef0123456789abcdef0123456789"
-CONFIG = "/api/admin/sites-config/firms"
+CONFIG = "/api/admin/ra-config/firms"
 # A building in Pekanbaru (Riau), and one in Jakarta far from any fire.
 PEKANBARU = {"latitude": 0.5071, "longitude": 101.4478, "city": "Kota Pekanbaru"}
 SUDIRMAN = {"latitude": -6.2088, "longitude": 106.8215}

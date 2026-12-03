@@ -1,10 +1,16 @@
 """Administration > RA configuration: versions per kind (RA and RA Branch), the draft, the
 four-eyes publish and the changes against the version it was copied from.
 
+A version holds the hazards and guides, the sign-off steps, the statements and notes, the
+renewal settings, the divisions, the team diagrams and the assessment windows (with the
+availability of each reason for assessment). The reminder and escalation rules, the access
+scope, the past disasters and the emergency places are live and not part of a version.
+
 - Per kind one version is active, at most one is a draft, the others are retired.
 - A draft starts as a full copy of the active version of its kind: hazard groups and hazards,
-  rating guides, mitigation examples, risk matrix, sign-off steps and the texts. Only the
-  draft can be edited; any edit withdraws a publish request.
+  rating guides, mitigation examples, risk matrix, sign-off steps, the texts, the divisions
+  (same numbers), the team diagrams and the assessment windows (same keys). Only the draft can
+  be edited; any edit withdraws a publish request.
 - Publishing takes two people: one with `ra.config.manage` requests it, another with
   `ra.config.publish` approves it. The active version of the kind then retires.
 - Assessments keep the version they were created on; new ones use the active version.
@@ -31,6 +37,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import (
     RaAssessment,
+    RaAssessmentWindow,
     RaFormulaVersion,
     RaHazard,
     RaHazardCategory,
@@ -38,11 +45,21 @@ from ...models import (
     RaRatingGuide,
     RaRiskMatrix,
     RaSettings,
+    RaVersionDiagram,
+    RaVersionDivision,
     Role,
     User,
 )
-from ...models.ra import GUIDE_SCALES, REPORT_BOXES, TEAM_SIGNER_MODES
+from ...models.ra import (
+    GUIDE_SCALES,
+    REASONS,
+    RENEWAL_REASON,
+    REPORT_BOXES,
+    TEAM_SIGNER_MODES,
+)
 from ...schemas.ra import (
+    DivisionIn,
+    DivisionUpdate,
     GuidesIn,
     HazardsIn,
     MitigationExamplesIn,
@@ -51,8 +68,10 @@ from ...schemas.ra import (
     TextsIn,
     VersionUpdate,
 )
+from ...schemas.ra.window import RaWindowsIn
 from ..admin import audit
-from . import signers, texts
+from ..assessment_windows import ALL_YEAR, WINDOWS, window_errors
+from . import diagrams, divisions, signers, texts
 from .formula import active_version
 
 KIND_TITLES = {"head_office": "RA", "branch": "RA Branch"}
@@ -244,6 +263,7 @@ def copy_version(source: RaFormulaVersion, code: str, name: str) -> RaFormulaVer
         based_on=source,
         renewal_months=source.renewal_months,
         signoff_steps=[dict(row) for row in source.signoff_steps] if source.signoff_steps else None,
+        availability=dict(source.availability) if source.availability else None,
         **{field: getattr(source, field) for field in texts.TEXT_FIELDS},
     )
     categories = {}
@@ -276,6 +296,47 @@ def copy_version(source: RaFormulaVersion, code: str, name: str) -> RaFormulaVer
     draft.mitigation_examples = [
         RaMitigationExample(sort_order=e.sort_order, area=e.area, example=e.example)
         for e in source.mitigation_examples
+    ]
+    draft.divisions = [
+        RaVersionDivision(
+            ref=d.ref,
+            name=d.name,
+            mtd=d.mtd,
+            critical_rating=d.critical_rating,
+            is_active=d.is_active,
+        )
+        for d in source.divisions
+    ]
+    draft.diagrams = [
+        RaVersionDiagram(
+            diagram=d.diagram,
+            filename=d.filename,
+            content_type=d.content_type,
+            width=d.width,
+            height=d.height,
+            size=d.size,
+            sha256=d.sha256,
+            data=d.data,
+            updated_by_id=d.updated_by_id,
+            updated_at=d.updated_at,
+        )
+        for d in source.diagrams
+    ]
+    # The same key keeps a window the same campaign across versions (its emails go once).
+    draft.windows = [
+        RaAssessmentWindow(
+            key=w.key,
+            name=w.name,
+            reasons=list(w.reasons),
+            starts_on=w.starts_on,
+            ends_on=w.ends_on,
+            grace_days=w.grace_days,
+            reminder_days=list(w.reminder_days or []),
+            due_by=w.due_by,
+            repeat_yearly=w.repeat_yearly,
+            sort_order=w.sort_order,
+        )
+        for w in source.windows
     ]
     return draft
 
@@ -523,6 +584,137 @@ def set_texts(version: RaFormulaVersion, data: TextsIn, actor: User | None):
     return version
 
 
+# --- divisions and team diagrams -------------------------------------------------------------
+
+
+def create_division(version: RaFormulaVersion, data: DivisionIn, actor: User | None):
+    _editable(version)
+    division = divisions.add(version, data)
+    _changed(version, actor, "divisions", added=division.name)
+    db.session.commit()
+    return division
+
+
+def update_division(version: RaFormulaVersion, ref: int, data: DivisionUpdate, actor: User | None):
+    _editable(version)
+    changes = divisions.change(version, ref, data)
+    if changes:
+        _changed(
+            version, actor, "divisions", changed=divisions.get(version, ref).name, changes=changes
+        )
+    db.session.commit()
+    return divisions.get(version, ref)
+
+
+def delete_division(version: RaFormulaVersion, ref: int, actor: User | None) -> None:
+    _editable(version)
+    name = divisions.remove(version, ref)
+    _changed(version, actor, "divisions", removed=name)
+    db.session.commit()
+
+
+def upload_diagram(version: RaFormulaVersion, diagram: str, file, actor: User | None) -> dict:
+    _editable(version)
+    stored = diagrams.put(version, diagram, file, actor)
+    _changed(version, actor, "diagrams", **stored)
+    db.session.commit()
+    return diagrams.view(version.kind, diagram, version)
+
+
+def reset_diagram(version: RaFormulaVersion, diagram: str, actor: User | None) -> dict:
+    """Go back to the workbook's picture in the draft."""
+    _editable(version)
+    removed = diagrams.clear(version, diagram)
+    if removed is not None:
+        _changed(version, actor, "diagrams", diagram=diagram, removed=removed)
+    db.session.commit()
+    return diagrams.view(version.kind, diagram, version)
+
+
+# --- assessment windows ----------------------------------------------------------------------
+
+
+def window_payload(row) -> dict:
+    return {
+        "key": row.key,
+        "name": row.name,
+        "reasons": list(row.reasons),
+        "starts_on": row.starts_on.isoformat(),
+        "ends_on": row.ends_on.isoformat(),
+        "grace_days": row.grace_days,
+        "reminder_days": list(row.reminder_days or []),
+        "due_by": row.due_by.isoformat() if row.due_by else None,
+        "repeat_yearly": row.repeat_yearly,
+    }
+
+
+def availability_view(version: RaFormulaVersion) -> dict[str, str]:
+    """Each reason for assessment with when it can be started."""
+    stored = version.availability or {}
+    return {reason: WINDOWS if stored.get(reason) == WINDOWS else ALL_YEAR for reason in REASONS}
+
+
+def windows_view(version: RaFormulaVersion) -> dict:
+    return {
+        "reasons": [{"code": code, "label": label} for code, label in REASONS.items()],
+        "availability": availability_view(version),
+        "windows": [window_payload(row) for row in version.windows],
+    }
+
+
+def set_windows(version: RaFormulaVersion, data: RaWindowsIn, actor: User | None):
+    """Replace the assessment windows of the draft (and the reasons' availability, when sent).
+    A window sent with its key stays the same campaign; the Annual review cut-off defaults to
+    the window's end date."""
+    _editable(version)
+    sent = [window.model_copy() for window in data.windows]
+    for window in sent:
+        if RENEWAL_REASON in window.reasons and window.due_by is None:
+            window.due_by = window.ends_on
+        window.reminder_days = sorted(set(window.reminder_days), reverse=True)
+    errors = window_errors(sent, REASONS, RENEWAL_REASON)
+    keys = [window.key for window in sent if window.key]
+    if len(set(keys)) != len(keys):
+        errors["windows"] = "Each window once."
+    if errors:
+        raise ValidationFailed(errors)
+    before = windows_view(version)
+    if data.availability is not None:
+        version.availability = {
+            reason: mode for reason, mode in data.availability.items() if mode == WINDOWS
+        } or None
+    version.windows = []
+    db.session.flush()
+    ordered = sorted(enumerate(sent), key=lambda pair: (pair[1].starts_on, pair[0]))
+    for sort_order, (_index, window) in enumerate(ordered):
+        row = RaAssessmentWindow(
+            name=window.name,
+            reasons=list(window.reasons),
+            starts_on=window.starts_on,
+            ends_on=window.ends_on,
+            grace_days=window.grace_days,
+            reminder_days=list(window.reminder_days),
+            due_by=window.due_by,
+            repeat_yearly=window.repeat_yearly,
+            sort_order=sort_order,
+        )
+        if window.key:
+            row.key = window.key
+        version.windows.append(row)
+    db.session.flush()
+    after = windows_view(version)
+    if before != after:
+        _changed(
+            version,
+            actor,
+            "windows",
+            before={k: before[k] for k in ("availability", "windows")},
+            after={k: after[k] for k in ("availability", "windows")},
+        )
+    db.session.commit()
+    return version
+
+
 def problems(version: RaFormulaVersion) -> list[str]:
     found = []
     if not version.hazards:
@@ -531,6 +723,18 @@ def problems(version: RaFormulaVersion) -> list[str]:
         ratings = sorted(g.rating for g in version.guides if g.scale == scale)
         if ratings != [1, 2, 3, 4, 5]:
             found.append(f"The {scale} guide needs ratings 1 to 5.")
+    # A division removed from the draft that a building has picked from the active version since.
+    live = active_version(version.kind)
+    if live is not None and live.id != version.id:
+        used = divisions.usage(version.kind)
+        for row in live.divisions:
+            if used.get(row.ref) and divisions.find(version, row.ref) is None:
+                found.append(
+                    f"Buildings list the division {row.name}, which this version doesn't have."
+                    " Discard the draft and make it inactive instead."
+                )
+    for message in window_errors(list(version.windows), REASONS, RENEWAL_REASON).values():
+        found.append(f"Assessment windows: {message}")
     return found
 
 
@@ -571,7 +775,52 @@ def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None
         item = str(example.sort_order)
         values[("Mitigation examples", item, "Area")] = example.area
         values[("Mitigation examples", item, "Example")] = example.example
+    # Divisions and windows are matched by their number and key, so a rename shows as one
+    # change; diff() shows their names.
+    for division in version.divisions:
+        item = f"#{division.ref}"
+        values[("Divisions", item, "Name")] = division.name
+        values[("Divisions", item, "MTD")] = division.mtd
+        values[("Divisions", item, "Critical rating")] = division.critical_rating
+        values[("Divisions", item, "In use")] = "Yes" if division.is_active else "No"
+    own = {row.diagram: row for row in version.diagrams}
+    for code, label in diagrams.DIAGRAMS.items():
+        picture = own.get(code)
+        values[("Team diagrams", label, "Picture")] = (
+            f"{picture.filename} ({picture.sha256[:8]})" if picture else "The workbook's picture"
+        )
+    for reason, mode in availability_view(version).items():
+        values[("Availability", REASONS[reason], "Can be started")] = (
+            "Windows only" if mode == WINDOWS else "All year"
+        )
+    for window in version.windows:
+        item = f"@{window.key}"
+        values[("Assessment windows", item, "Name")] = window.name
+        values[("Assessment windows", item, "Reasons")] = ", ".join(
+            REASONS.get(code, code) for code in window.reasons
+        )
+        values[("Assessment windows", item, "Opens on")] = window.starts_on.isoformat()
+        values[("Assessment windows", item, "Closes on")] = window.ends_on.isoformat()
+        values[("Assessment windows", item, "Grace days")] = str(window.grace_days)
+        values[("Assessment windows", item, "Repeats every year")] = (
+            "Yes" if window.repeat_yearly else "No"
+        )
+        values[("Assessment windows", item, "Renewals due by")] = (
+            window.due_by.isoformat() if window.due_by else None
+        )
+        values[("Assessment windows", item, "Reminder days")] = (
+            ", ".join(str(day) for day in window.reminder_days or []) or None
+        )
     return values
+
+
+def _item_names(*versions_: RaFormulaVersion) -> dict[str, str]:
+    """The names of the divisions and windows the changes are keyed by (later versions win)."""
+    names: dict[str, str] = {}
+    for version in versions_:
+        names.update({f"#{row.ref}": row.name for row in version.divisions})
+        names.update({f"@{row.key}": row.name for row in version.windows})
+    return names
 
 
 def diff(version: RaFormulaVersion, other: RaFormulaVersion | None = None) -> dict:
@@ -580,13 +829,20 @@ def diff(version: RaFormulaVersion, other: RaFormulaVersion | None = None) -> di
     if other is None or other.id == version.id:
         return {"against": None, "changes": []}
     mine, theirs = _flatten(version), _flatten(other)
+    names = _item_names(other, version)
     changes = []
     for key in sorted(set(mine) | set(theirs), key=lambda k: (k[0], k[1], k[2])):
         before, after = theirs.get(key), mine.get(key)
         if before != after:
             part, item, field = key
             changes.append(
-                {"part": part, "item": item, "field": field, "from": before, "to": after}
+                {
+                    "part": part,
+                    "item": names.get(item, item),
+                    "field": field,
+                    "from": before,
+                    "to": after,
+                }
             )
     return {"against": other.code, "changes": changes}
 
@@ -641,6 +897,7 @@ def publish(version: RaFormulaVersion, actor: User | None) -> RaFormulaVersion:
     version.status, version.is_active = "active", True
     version.published_by, version.published_at = actor, _now()
     db.session.flush()
+    divisions.follow(version)
     audit.record(
         "ra.config_published",
         actor,
