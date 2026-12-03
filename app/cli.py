@@ -247,7 +247,34 @@ def scca_run_reminders(now_text: str | None, ignore_window: bool):
         return
     click.echo(
         f"{result.reminded} reminders, {result.escalated} escalations, "
-        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
+        f"{result.window_notices} window emails."
+    )
+
+
+@scca_group.command(
+    "window-transition",
+    help="Rollout of the assessment windows: drafts of a Windows-only reason that were started "
+    "before the windows (no edit-until date) can be changed and submitted until --until. Run it "
+    "once when the version that marks the reasons Windows only is published (or as a draft).",
+)
+@click.option("--until", "until_text", required=True, help="Last day to edit, like 2027-01-31.")
+def scca_window_transition(until_text: str):
+    from datetime import date
+
+    from .services.scca import windows
+
+    try:
+        until = date.fromisoformat(until_text)
+    except ValueError as error:
+        raise click.ClickException("Use a date like 2027-01-31.") from error
+    result = windows.transition(until)
+    if not result["reasons"]:
+        click.echo("No reason is Windows only yet: nothing changed.")
+        return
+    click.echo(
+        f"{result['drafts']} drafts ({', '.join(result['reasons'])}) can be edited until "
+        f"{until.isoformat()}."
     )
 
 
@@ -488,7 +515,8 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         return
     click.echo(
         f"{result.reminded} reminders, {result.escalated} escalations, {waiting}, "
-        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
+        f"{result.window_notices} window emails."
     )
 
 
@@ -946,7 +974,8 @@ def bcp_run_reminders(now_text: str | None, ignore_window: bool):
         return
     click.echo(
         f"{result.reminded} reminders, {result.escalated} escalations, "
-        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
+        f"{result.window_notices} window emails."
     )
 
 
@@ -1027,7 +1056,8 @@ def bianca_run_reminders(now_text: str | None, ignore_window: bool):
         return
     click.echo(
         f"{result.reminded} reminders, {result.escalated} escalations, "
-        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
+        f"{result.window_notices} window emails."
     )
 
 

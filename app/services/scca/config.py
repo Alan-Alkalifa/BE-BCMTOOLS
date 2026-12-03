@@ -32,7 +32,12 @@ LIST_LABELS = {
 }
 # Which rule attributes each list's items may carry (validated by the admin service).
 LIST_ATTRS = {
-    "assessment_reason": {"renewal": bool, "custom_due_date": bool, "lookup": bool},
+    "assessment_reason": {
+        "renewal": bool,
+        "custom_due_date": bool,
+        "lookup": bool,
+        "availability": str,
+    },
     "category": {"rank": int, "a3_rating": int, "color": str},
     "hours": {"hours": float},
     "rpo": {"rank": int},
@@ -239,6 +244,20 @@ def _num(value):
     return None if value is None else float(value)
 
 
+def window_payload(window) -> dict:
+    """An assessment window as the configuration shows and the admin API takes it."""
+    return {
+        "key": window.key,
+        "name": window.name,
+        "reasons": list(window.reasons or []),
+        "starts_on": window.starts_on.isoformat(),
+        "ends_on": window.ends_on.isoformat(),
+        "grace_days": window.grace_days or 0,
+        "reminder_days": list(window.reminder_days or []),
+        "due_by": window.due_by.isoformat() if window.due_by else None,
+    }
+
+
 def payload(version: SccaFormulaVersion) -> dict:
     """Everything the forms need to show and check an SCCA of `version`: the questions and
     guides, the formula, the recovery standards, the choice lists, the sign-off steps and the
@@ -328,4 +347,5 @@ def payload(version: SccaFormulaVersion) -> dict:
         ],
         "rating_notes": cfg.notes,
         "dr": dr.config_of(version),
+        "windows": [window_payload(w) for w in version.windows],
     }

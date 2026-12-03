@@ -28,6 +28,7 @@ from ...extensions import db
 from ...models import (
     Role,
     SccaAssessment,
+    SccaAssessmentWindow,
     SccaCategoryMatrix,
     SccaFormulaVersion,
     SccaLevelThreshold,
@@ -40,7 +41,7 @@ from ...models import (
     SccaWeight,
     User,
 )
-from ...models.scca import CATEGORIES, LIST_CODES
+from ...models.scca import AVAILABILITY, CATEGORIES, LIST_CODES
 from ...schemas.scca.config import (
     DrIn,
     FormulaIn,
@@ -49,6 +50,7 @@ from ...schemas.scca.config import (
     QuestionsIn,
     StepsIn,
     VersionUpdate,
+    WindowsIn,
 )
 from ..admin import audit
 from . import config as scca_config
@@ -266,6 +268,20 @@ def copy_version(source: SccaFormulaVersion, code: str, name: str) -> SccaFormul
         for n in source.rating_notes
     ]
     draft.dr_config = dr.config_of(source)
+    draft.windows = [
+        SccaAssessmentWindow(
+            key=w.key,
+            name=w.name,
+            reasons=list(w.reasons or []),
+            starts_on=w.starts_on,
+            ends_on=w.ends_on,
+            grace_days=w.grace_days or 0,
+            reminder_days=list(w.reminder_days or []),
+            due_by=w.due_by,
+            sort_order=w.sort_order,
+        )
+        for w in source.windows
+    ]
     return draft
 
 
@@ -356,6 +372,10 @@ def set_list(version: SccaFormulaVersion, name: str, data: ListIn, actor: User |
         renewal = [item.code for _i, item, attrs in items if attrs.get("renewal") and item.active]
         if len(renewal) != 1:
             errors["items"] = "Mark exactly one active reason as the renewal reason."
+        for index, _item, attrs in items:
+            mode = attrs.get("availability")
+            if mode is not None and mode not in AVAILABILITY:
+                errors[f"items.{index}.attrs.availability"] = "All year or Windows only."
     if errors:
         raise ValidationFailed(errors)
 
@@ -492,6 +512,86 @@ def _step_view(row: SccaSignoffStep) -> dict:
         "excel_box": row.excel_box,
         "comments_all_tabs": bool(row.comments_all_tabs),
     }
+
+
+def _window_errors(windows, reasons: dict[str, str], annual: str | None) -> dict[str, str]:
+    """Checks of a list of windows (`WindowIn` or rows): known reasons, dates, cut-off, names,
+    and no two windows of the same reason on the same day."""
+    errors: dict[str, str] = {}
+    names = [w.name.strip().casefold() for w in windows]
+    for index, window in enumerate(windows):
+        prefix = f"windows.{index}"
+        unknown = [code for code in window.reasons if code not in reasons]
+        if unknown:
+            errors[f"{prefix}.reasons"] = "Unknown reasons: " + ", ".join(unknown) + "."
+        if len(set(window.reasons)) != len(window.reasons):
+            errors[f"{prefix}.reasons"] = "Each reason once."
+        if window.ends_on < window.starts_on:
+            errors[f"{prefix}.ends_on"] = "The end date is on or after the start date."
+        if names.count(names[index]) > 1:
+            errors[f"{prefix}.name"] = "Each window name once."
+        if any(day < 1 or day > 365 for day in window.reminder_days or []):
+            errors[f"{prefix}.reminder_days"] = "Days before the end: 1 to 365."
+        if annual and annual in window.reasons and window.due_by is None:
+            errors[f"{prefix}.due_by"] = "An Annual review window needs the due-by cut-off."
+        for other_index in range(index):
+            other = windows[other_index]
+            shared = [code for code in window.reasons if code in other.reasons]
+            if shared and window.starts_on <= other.ends_on and other.starts_on <= window.ends_on:
+                labels = ", ".join(reasons.get(code, code) for code in shared)
+                errors[f"{prefix}.starts_on"] = (
+                    f"Overlaps {other.name} for {labels}. Windows of the same reason can't overlap."
+                )
+    return errors
+
+
+def _reason_labels(version: SccaFormulaVersion) -> tuple[dict[str, str], str | None]:
+    cfg = scca_config.Config(version)
+    items = cfg.items("assessment_reason", active_only=False)
+    annual = next((i.code for i in items if i.attrs.get("renewal")), None)
+    return {i.code: i.label for i in items}, annual
+
+
+def set_windows(version: SccaFormulaVersion, data: WindowsIn, actor: User | None):
+    """Replace the assessment windows of the draft. A window sent with its key stays the same
+    campaign; the Annual review cut-off defaults to the window's end date."""
+    _editable(version)
+    windows = [w.model_copy() for w in data.windows]
+    reasons, annual = _reason_labels(version)
+    for window in windows:
+        if annual and annual in window.reasons and window.due_by is None:
+            window.due_by = window.ends_on
+        window.reminder_days = sorted(set(window.reminder_days), reverse=True)
+    errors = _window_errors(windows, reasons, annual)
+    keys = [w.key for w in windows if w.key]
+    if len(set(keys)) != len(keys):
+        errors["windows"] = "Each window once."
+    if errors:
+        raise ValidationFailed(errors)
+    before = [scca_config.window_payload(row) for row in version.windows]
+    version.windows = []
+    db.session.flush()
+    ordered = sorted(enumerate(windows), key=lambda pair: (pair[1].starts_on, pair[0]))
+    for sort_order, (_index, window) in enumerate(ordered):
+        row = SccaAssessmentWindow(
+            name=window.name,
+            reasons=list(window.reasons),
+            starts_on=window.starts_on,
+            ends_on=window.ends_on,
+            grace_days=window.grace_days,
+            reminder_days=list(window.reminder_days),
+            due_by=window.due_by,
+            sort_order=sort_order,
+        )
+        if window.key:
+            row.key = window.key
+        version.windows.append(row)
+    db.session.flush()
+    after = [scca_config.window_payload(row) for row in version.windows]
+    if before != after:
+        _changed(version, actor, "windows", before=before, after=after)
+    db.session.commit()
+    return version
 
 
 def set_formula(version: SccaFormulaVersion, data: FormulaIn, actor: User | None):
@@ -743,6 +843,9 @@ def problems(version: SccaFormulaVersion) -> list[str]:
         dr.config_of(version), cfg.codes("category", active_only=False)
     ).values():
         found.append(f"DR decision: {message}")
+    reasons, annual = _reason_labels(version)
+    for message in _window_errors(list(version.windows), reasons, annual).values():
+        found.append(f"Assessment windows: {message}")
     if not cfg.steps:
         found.append("Sign-off steps: add at least one step.")
     elif not cfg.steps[-1].mandatory:
@@ -858,6 +961,10 @@ def _flatten(data: dict) -> dict[tuple[str, str], object]:
         flat[("System characteristics", category)] = texts
     for index, note in enumerate(data["rating_notes"]):
         flat[("Rating notes", f"{index + 1}. {note['kind']}")] = note["params"]
+    for window in data.get("windows") or []:
+        flat[("Assessment windows", window["name"])] = {
+            k: v for k, v in window.items() if k not in {"key", "name"}
+        }
     return flat
 
 

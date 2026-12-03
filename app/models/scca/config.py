@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     JSON,
@@ -20,6 +21,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ...extensions import db
 from .constants import Score
+
+if TYPE_CHECKING:
+    from .window import SccaAssessmentWindow
 
 
 class SccaFormulaVersion(db.Model):
@@ -61,6 +65,11 @@ class SccaFormulaVersion(db.Model):
     )
     rating_notes: Mapped[list["SccaRatingNote"]] = relationship(
         order_by="SccaRatingNote.sort_order", cascade="all, delete-orphan"
+    )
+    windows: Mapped[list["SccaAssessmentWindow"]] = relationship(
+        "SccaAssessmentWindow",
+        order_by="[SccaAssessmentWindow.starts_on, SccaAssessmentWindow.sort_order]",
+        cascade="all, delete-orphan",
     )
 
     @property

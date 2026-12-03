@@ -1,5 +1,6 @@
 """Bodies of the SCCA configuration admin API (Administration > SCCA configuration)."""
 
+from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
@@ -76,6 +77,24 @@ class StepIn(Schema):
 
 class StepsIn(Schema):
     steps: list[StepIn] = Field(min_length=1, max_length=20)
+
+
+class WindowIn(Schema):
+    """An assessment window. `key` is sent back for a window that already exists (it keeps the
+    campaign the same across versions); a new window has none."""
+
+    key: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    reasons: list[Code] = Field(min_length=1, max_length=20)
+    starts_on: date
+    ends_on: date
+    grace_days: int = Field(default=0, ge=0, le=90)
+    reminder_days: list[int] = Field(default_factory=lambda: [30, 14, 3], max_length=10)
+    due_by: date | None = None
+
+
+class WindowsIn(Schema):
+    windows: list[WindowIn] = Field(max_length=50)
 
 
 class WeightIn(Schema):

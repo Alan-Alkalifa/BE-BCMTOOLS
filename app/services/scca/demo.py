@@ -587,6 +587,9 @@ def _header(
         "business_days": "Mon-Fri",
         "business_hours": "08-18",
     }
+    if reason == "new_application":
+        # Required before Submit and never in the past (assessment windows PRD).
+        values["planned_go_live"] = local_today() + timedelta(days=90)
     if short in ctx.apps and reason != "new_application":
         values["application_id"] = ctx.apps[short].id
         values["application_name"] = ctx.apps[short].application_name
@@ -622,6 +625,7 @@ def _create(ctx: Context, header: dict, **children) -> SccaAssessment:
         [*_perms(assessor), "scca.view_all"],
         check_date=False,
         require_final_links=False,
+        check_window=False,
     )
     if row.application is not None and row.application.application_code.startswith(PREFIX):
         short = row.application.application_code.removeprefix(PREFIX)
@@ -1083,7 +1087,12 @@ def seed(signer_email: str, password: str | None = None, fill_users: bool = Fals
         ):
             actor = ctx.users[by]
             result = renewals.generate(
-                [source.id], ctx.users[contributor].id, actor, _perms(actor), version
+                [source.id],
+                ctx.users[contributor].id,
+                actor,
+                _perms(actor),
+                version,
+                check_window=False,
             )
             if not result["created"]:
                 problem = (result["refused"] or result["skipped"] or [{}])[0].get("reason")

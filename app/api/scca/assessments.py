@@ -1,3 +1,4 @@
+import dataclasses
 from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
@@ -20,7 +21,17 @@ from ...schemas.scca.assessment import (
     InterdependenciesIn,
 )
 from ...services.admin import applications
-from ...services.scca import access, activity, approval, assessments, dr, reports, scope, signers
+from ...services.scca import (
+    access,
+    activity,
+    approval,
+    assessments,
+    dr,
+    reports,
+    scope,
+    signers,
+    windows,
+)
 from ...services.scca import config as scca_config
 from ...services.scca.calculator import Result, calculate, missing_codes, validate_ratings
 from ...services.scca.formula import active_version, load_config, version_by_code
@@ -47,6 +58,7 @@ HEADER_FIELDS = (
     "business_days",
     "business_hours",
     "due_date",
+    "planned_go_live",
     "override_type",
     "override_category",
     "justification",
@@ -160,6 +172,7 @@ def _get_editable(assessment_id: int) -> SccaAssessment:
         abort(403)
     if assessment.status != "draft":
         raise Conflict("The assessment is in approval or final and can't be changed.")
+    windows.ensure_editable(assessment)
     return assessment
 
 
@@ -353,6 +366,10 @@ def _next_step(assessment: SccaAssessment) -> str | None:
 def _detail(assessment: SccaAssessment) -> dict:
     answers = sorted(assessment.answers, key=lambda row: row.question.sort_order)
     permissions = access.permissions(assessment, _current_user(), _roles())
+    window = windows.state(assessment)
+    if window is not None and window["phase"] == "closed":
+        # Past its window and grace: read-only until a new window or an exception.
+        permissions = dataclasses.replace(permissions, can_edit=False, can_submit=False)
     cfg = scca_config.for_assessment(assessment)
     order = {code: index for index, code in enumerate(cfg.step_codes)}
     latest = active_version()
@@ -371,6 +388,7 @@ def _detail(assessment: SccaAssessment) -> dict:
         **_pick(assessment, HEADER_FIELDS),
         **_pick(assessment, APPROVAL_FIELDS),
         "dr_decision": dr.current(assessment),
+        "window": window,
         "in_revision": assessment.in_revision,
         "migrated": _migrated(assessment),
         "assessor_user": _person(assessment.created_by),
@@ -658,11 +676,14 @@ def scca_search_applications():
     own_id = request.args.get("assessment_id", type=int)
     rows = assessments.search_applications(request.args.get("q", "").strip() or None, ids=ids)
     states = scope.app_states([row.id for row, _ in rows]) if scoped else {}
+    excepted = windows.exception_application_ids(reason) if kind == "change" else set()
     items = []
     for application, last in rows:
         header = _pick(last, assessments.APPLICATION_FIELDS) if last else {}
         state = states.get(application.id)
-        problem = scope.reason_problem(kind, state, own_id) if state else None
+        problem = (
+            scope.reason_problem(kind, state, own_id, application.id in excepted) if state else None
+        )
         items.append(
             {
                 **header,
