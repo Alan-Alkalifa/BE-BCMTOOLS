@@ -5,7 +5,7 @@ Sites configuration is closed to new tabs, and three skills became a standing st
 
 | | |
 |---|---|
-| Where they are now | RA configuration, live tabs after Access scope and before Changes: **Past disasters** (`?tab=past-disasters`) and **Emergency places** (`?tab=emergency-places`). The same for RA and RA Branch, so no module or version picker |
+| Where they are now | RA configuration, live tabs after Access scope and before Changes: **Past disasters** (`?tab=past-disasters`) and **Emergency places** (`?tab=emergency-places`). One copy for RA and RA Branch. Since 3 Dec 2026 every tab shows the module picker and the version bar; live tabs say they are not part of a version |
 | API | `GET/PUT/POST /api/admin/ra-config/<source>` (30 routes, `app/api/ra/live_sources.py`): `dibi` (`/import`, `/read`), `outbreaks`, `air-quality`, `weather`, `waqi`, `gdelt`, `mediacloud` (`/collections`), `firms`, `gdacs` (each with `/read`), `nearby-emergency` |
 | Permissions | Read with `ra.config.view`, change with `ra.config.manage`. The default roles that held `sites.config.*` (BCM Admin, BCM Management, Administrator) hold `ra.config.*` too. A custom role that holds `sites.config.*` but not `ra.config.*` loses the two tabs: list them before the release |
 | Old paths | `/api/admin/sites-config/<source>` are deprecated aliases of the same handlers (either permission set, `Deprecation` header, OpenAPI `deprecated`). Remove them once no deployed frontend calls them. Old tab links (`/admin/sites-config?tab=past-disasters`, `?tab=emergency-places`) open RA configuration with the rest of the query |

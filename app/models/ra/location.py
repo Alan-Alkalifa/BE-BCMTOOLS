@@ -217,8 +217,8 @@ class RaNetworkUnit(db.Model):
 
 
 class RaDivision(db.Model):
-    """A division (unit) that works in buildings, kept in RA configuration with its MTD band and
-    critical rating. The occupants of a building pick one; its MTD and rating follow it."""
+    """The division list from before configuration versions held it (RaVersionDivision). Read
+    only, kept until a later release so an older one still runs after a rollback."""
 
     __tablename__ = "ra_divisions"
 
@@ -245,8 +245,12 @@ class RaOccupantUnit(db.Model):
         ForeignKey("ra_locations.id", ondelete="CASCADE"), index=True
     )
     seq: Mapped[int] = mapped_column(Integer)
-    division_id: Mapped[int | None] = mapped_column(
-        ForeignKey("ra_divisions.id", ondelete="SET NULL"), index=True
+    # The division picked: RaVersionDivision.ref (column `division_ref`).
+    division_id: Mapped[int | None] = mapped_column("division_ref", Integer, index=True)
+    # The old division list's id (column `division_id`), written only while the old table has
+    # the division, so an older release still finds it after a rollback.
+    legacy_division_id: Mapped[int | None] = mapped_column(
+        "division_id", ForeignKey("ra_divisions.id", ondelete="SET NULL"), index=True
     )
     floor: Mapped[str | None] = mapped_column(String(64))
     directorate: Mapped[str | None] = mapped_column(String(255))
@@ -262,8 +266,6 @@ class RaOccupantUnit(db.Model):
     has_bcp: Mapped[bool | None] = mapped_column(Boolean)
     alternate_site: Mapped[bool | None] = mapped_column(Boolean)
     remarks: Mapped[str | None] = mapped_column(Text)
-
-    division: Mapped[RaDivision | None] = relationship()
 
 
 class RaRecoveryTeamMember(db.Model):

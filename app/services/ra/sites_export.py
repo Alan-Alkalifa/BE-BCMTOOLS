@@ -26,8 +26,9 @@ from decimal import Decimal
 from flask import current_app
 
 from ...extensions import db
-from ...models import RaAssessment, RaDivision, RaLocation
+from ...models import RaAssessment, RaLocation
 from ...models.ra import KINDS
+from . import divisions
 from .formula import active_version
 
 FORMAT = 1
@@ -97,6 +98,16 @@ RATING_FIELDS = (
     "residual_impact",
     "residual_level",
 )
+
+
+def _divisions() -> list[dict]:
+    """The divisions of the active versions, by number: RA HO's, then those only RA Branch
+    has."""
+    found: dict[int, dict] = {}
+    for kind in KINDS:
+        for row in divisions.list_divisions(kind, active=None):
+            found.setdefault(row.ref, _pick(divisions.view(row), DIVISION_FIELDS))
+    return [found[ref] for ref in sorted(found)]
 
 
 def sync_key() -> str:
@@ -197,9 +208,6 @@ def snapshot(at: datetime | None = None) -> dict:
         "generated_at": _value(at),
         "source": current_app.config.get("PUBLIC_BASE_URL"),
         "hazards": _hazards(),
-        "divisions": [
-            _pick(row, DIVISION_FIELDS)
-            for row in db.session.scalars(db.select(RaDivision).order_by(RaDivision.id))
-        ],
+        "divisions": _divisions(),
         "buildings": buildings,
     }

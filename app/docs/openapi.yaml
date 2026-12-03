@@ -4728,13 +4728,16 @@ paths:
         "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/ra-config/divisions:
+  /api/admin/ra-config/versions/{code}/divisions:
     get:
       tags: [Administration]
-      summary: Division list
-      description: "Every division, active or not, with how many building units use it. Needs `ra.config.view`."
+      summary: Divisions of a version
+      description: "Every division of the version, active or not, with how many building units of the module use it. `?kind=` picks the module when both have the code. Needs `ra.config.view`."
       security:
         - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       responses:
         "200":
           description: OK.
@@ -4743,14 +4746,18 @@ paths:
               schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDivision" } } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
     post:
       tags: [Administration]
-      summary: Add a division
-      description: "Needs `ra.config.manage`."
+      summary: Add a division to the draft
+      description: "Logged as `ra.config_changed` (part `divisions`); withdraws a publish request. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       requestBody:
         required: true
         content:
@@ -4764,19 +4771,22 @@ paths:
               schema: { $ref: "#/components/schemas/RaDivision" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft." }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/ra-config/divisions/{division_id}:
+  /api/admin/ra-config/versions/{code}/divisions/{division_id}:
     patch:
       tags: [Administration]
-      summary: Change a division
-      description: "Renaming it or changing its MTD updates the building units that use it. Needs `ra.config.manage`."
+      summary: Change a division of the draft
+      description: "Publishing the draft updates the name and MTD of the building units that use it. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string } }
         - { name: division_id, in: path, required: true, schema: { type: integer } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       requestBody:
         required: true
         content:
@@ -4790,24 +4800,186 @@ paths:
               schema: { $ref: "#/components/schemas/RaDivision" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft." }
         "422": { $ref: "#/components/responses/ValidationFailed" }
     delete:
       tags: [Administration]
-      summary: Delete a division
-      description: "Only when no building unit uses it (409 otherwise: make it inactive). Needs `ra.config.manage`."
+      summary: Remove a division from the draft
+      description: "Only when no building unit of the module uses it (409 otherwise: make it inactive). Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: division_id, in: path, required: true, schema: { type: integer } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "204":
+          description: Done.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or buildings use the division." }
+
+  /api/admin/ra-config/versions/{code}/diagrams:
+    get:
+      tags: [Administration]
+      summary: Team diagrams of a version
+      description: "The recovery team structure and location call tree of the version: the uploaded one (`custom`) or the HO workbook's picture. The image is `GET /api/ra/diagrams/{diagram}?kind=&version=`. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDiagram" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/versions/{code}/diagrams/{diagram}:
+    put:
+      tags: [Administration]
+      summary: Replace a team diagram in the draft
+      description: "A PNG or JPEG of 5 MB or less (at most 10,000 pixels a side), as multipart field `file`. Pages and new RAs show it once the draft is published. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { type: object, properties: { file: { type: string, format: binary } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDiagram" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Go back to the workbook's picture in the draft
+      description: "Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaDiagram" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft." }
+
+  /api/admin/ra-config/versions/{code}/windows:
+    put:
+      tags: [Administration]
+      summary: Assessment windows of the draft
+      description: "Replaces the draft's windows (all of them) and, when sent, which reasons are Windows only. A window sent with its `key` stays the same campaign. The Annual review cut-off defaults to the end date; windows of one reason can't overlap (a yearly window in every year it runs). 422 names the field (`windows.0.starts_on`, ...). Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RaConfigWindowsIn" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/divisions:
+    get:
+      tags: [Administration]
+      summary: RA HO's divisions (former route)
+      deprecated: true
+      description: "Deprecated, for an older frontend: the divisions of RA HO's active version, active or not, with how many building units use each. Use `versions/{code}/divisions`. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDivision" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Administration]
+      summary: Add a division (former route)
+      deprecated: true
+      description: "Deprecated: changed in a draft version now. Always 409. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "409": { description: "This setting is now changed in a draft version." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/divisions/{division_id}:
+    patch:
+      tags: [Administration]
+      summary: Change a division (former route)
+      deprecated: true
+      description: "Deprecated: changed in a draft version now. Always 409. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
         - { name: division_id, in: path, required: true, schema: { type: integer } }
       responses:
-        "204":
-          description: Done.
+        "409": { description: "This setting is now changed in a draft version." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Administration]
+      summary: Delete a division (former route)
+      deprecated: true
+      description: "Deprecated: changed in a draft version now. Always 409. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: division_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "409": { description: "This setting is now changed in a draft version." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /api/admin/ra-config/access-rules:
     get:
@@ -4912,107 +5084,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-
-  /api/admin/ra-config/assessment-period:
-    get:
-      tags: [Administration]
-      summary: When New building and Annual review RAs can be started (one module)
-      description: |
-        RA configuration > Assessment period (live, not part of a version). `?kind=head_office|branch`.
-        Returns what is saved (`limit`, `mode` dates or quarters, `periods`, each with
-        `start_date` and `end_date`; `start_date` and `end_date` repeating the first one;
-        `repeat_yearly`, `quarters`; RA Branch also `same_as_head_office`), `effective_kind` (the
-        module whose setting applies: a branch that follows the head office answers
-        `head_office`) and a `preview` computed by the server: `text` ("Open now until 31 Dec 2026"
-        or "Closed now. Opens on 1 Oct 2027 (until 31 Dec 2027)"), `open`, `until`, `next_opens`,
-        `next_until` and `upcoming` (the next three open periods that have not ended). Dates are
-        WIB calendar days, first and last day included. Needs `ra.config.view`.
-      security:
-        - sessionCookie: []
-      parameters:
-        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
-      responses:
-        "200":
-          description: OK.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RaAssessmentPeriodSettings" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
-    put:
-      tags: [Administration]
-      summary: Change when New building and Annual review RAs can be started (one module)
-      description: |
-        Off (the default) means no limit. With `mode` `dates`: 1 to 12 `periods`, each a first
-        and a last day, the last not before the first (periods that touch or overlap are one);
-        `repeat_yearly` true counts only day and month (1 Dec to 31 Jan works), false counts
-        those exact dates once. Without `periods`, `start_date` and `end_date` are the one
-        period. With `quarters`: one or more of 1 to 4 (Q1
-        Jan to Mar, Q2 Apr to Jun, Q3 Jul to Sep, Q4 Oct to Dec), every year. RA Branch can send
-        `same_as_head_office` true to follow the head office. 422 names the field: `mode`,
-        `periods`, `periods.0.start_date`, `periods.0.end_date` (`start_date`, `end_date` when
-        `periods` isn't sent), `quarters`. Logged as `ra.assessment_period_updated` with the
-        old and new values. Needs `ra.config.manage`.
-      security:
-        - sessionCookie: []
-      parameters:
-        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
-        - $ref: "#/components/parameters/CsrfToken"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              properties:
-                limit: { type: boolean, default: false }
-                mode: { type: string, enum: [dates, quarters], default: dates }
-                periods: { type: array, maxItems: 12, items: { $ref: "#/components/schemas/RaAssessmentPeriodDates" } }
-                start_date: { type: string, format: date, nullable: true, description: Only without periods. }
-                end_date: { type: string, format: date, nullable: true, description: Only without periods. }
-                repeat_yearly: { type: boolean, default: true }
-                quarters: { type: array, items: { type: integer, minimum: 1, maximum: 4 }, default: [1, 2, 3, 4] }
-                same_as_head_office: { type: boolean, nullable: true, description: "RA Branch only." }
-      responses:
-        "200":
-          description: The setting after the change.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RaAssessmentPeriodSettings" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
-
-  /api/admin/ra-config/assessment-period/preview:
-    post:
-      tags: [Administration]
-      summary: Preview an assessment period that is being typed
-      description: |
-        What the setting in the body (the same as PUT) would say today for the module
-        (`?kind=head_office|branch`), with nothing saved: `text`, `limited`, `open`, `until`,
-        `next_opens`, `next_until` and `upcoming`. The same checks as a save (422 with a message per
-        field). Needs `ra.config.view`.
-      security:
-        - sessionCookie: []
-      parameters:
-        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
-        - $ref: "#/components/parameters/CsrfToken"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object }
-      responses:
-        "200":
-          description: OK.
-          content:
-            application/json:
-              schema: { type: object, properties: { text: { type: string }, limited: { type: boolean }, open: { type: boolean }, until: { type: string, format: date, nullable: true }, next_opens: { type: string, format: date, nullable: true }, next_until: { type: string, format: date, nullable: true }, upcoming: { type: array, items: { type: object } } } }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/admin/ra-config/settings:
     get:
@@ -6791,76 +6862,54 @@ paths:
   /api/admin/ra-config/diagrams:
     get:
       tags: [Administration]
-      summary: RA team diagrams of a kind
-      description: |
-        The recovery team structure and the location call tree charts of `kind`: the uploaded
-        one (`custom`) or the HO workbook's picture. The image itself is `GET /api/ra/diagrams/{diagram}`;
-        `version` changes with the image. Needs `ra.config.view`.
+      summary: Team diagrams of a module's active version (former route)
+      deprecated: true
+      description: "Deprecated, for an older frontend: both charts of the active version of `kind`. Use `versions/{code}/diagrams`. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       parameters:
         - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       responses:
         "200":
-          description: Both charts.
+          description: OK.
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/RaDiagram" }
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDiagram" } } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/admin/ra-config/diagrams/{diagram}:
-    parameters:
-      - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
-      - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
     put:
       tags: [Administration]
-      summary: Replace a team diagram
-      description: |
-        A PNG or JPEG of 5 MB or less (at most 10,000 pixels a side), as multipart field `file`.
-        The location pages and the Excel and PDF downloads use it from then on. Logged as
-        `ra.config_diagram_updated`. Needs `ra.config.manage`.
+      summary: Replace a team diagram (former route)
+      deprecated: true
+      description: "Deprecated: changed in a draft version now. Always 409. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              properties:
-                file: { type: string, format: binary }
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       responses:
-        "200":
-          description: Saved.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RaDiagram" }
+        "409": { description: "This setting is now changed in a draft version." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
     delete:
       tags: [Administration]
-      summary: Go back to the workbook's picture
-      description: "Logged as `ra.config_diagram_reset`. Needs `ra.config.manage`."
+      summary: Go back to the workbook's picture (former route)
+      deprecated: true
+      description: "Deprecated: changed in a draft version now. Always 409. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       responses:
-        "200":
-          description: The chart, now the workbook's.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RaDiagram" }
+        "409": { description: "This setting is now changed in a draft version." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/admin/scca-config/versions:
     get:
@@ -7382,47 +7431,33 @@ paths:
     get:
       tags: [RA]
       summary: Divisions a building's units are picked from
-      description: The active divisions with their MTD band and critical rating, by name.
+      description: "The active divisions of the module's active version (`kind`), with their MTD band and critical rating, by name."
       security:
         - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
       responses:
         "200":
-          description: The divisions.
+          description: OK.
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/RaDivision" }
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDivision" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
     post:
       tags: [RA]
-      summary: Add a division
-      description: While adding a unit to a building. Its MTD and critical rating are set here once; BCM changes them in RA configuration. Needs `ra.edit`.
+      summary: Add a division (former route)
+      deprecated: true
+      description: "Deprecated: a division is added in a draft of RA configuration. Always 409. Needs `ra.edit` (or `ra_branch.edit`)."
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/RaDivisionInput" }
       responses:
-        "201":
-          description: The division.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RaDivision" }
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "422":
-          $ref: "#/components/responses/ValidationFailed"
+        "409": { description: "This setting is now changed in a draft version." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /api/ra/calculate:
     post:
@@ -7499,14 +7534,16 @@ paths:
       tags: [RA]
       summary: Recovery team structure or call tree chart
       description: |
-        The chart of `kind` as an image: the one RA configuration uploaded, else the picture of
-        the HO workbook's LCP sheet. Sent with an `ETag` and `Cache-Control private, no-cache`, so
+        The chart of `kind` as an image: the one its active version uploaded (or `version`'s: an
+        RA's own, or a draft for `ra.config.view`), else the picture of the HO workbook's LCP
+        sheet. Sent with an `ETag` and `Cache-Control private, no-cache`, so
         browsers revalidate with `304`. Needs `sites.access`, `ra.access` or `ra_branch.access`.
       security:
         - sessionCookie: []
       parameters:
         - { name: diagram, in: path, required: true, schema: { type: string, enum: [recovery_team, call_tree] } }
         - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+        - { name: version, in: query, description: "A configuration version code of `kind`.", schema: { type: string } }
       responses:
         "200":
           description: The image.
@@ -9288,16 +9325,124 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationFailed"
 
+  /api/ra/windows/current:
+    get:
+      tags: [RA]
+      summary: Assessment windows open today
+      description: "Per reason of the module's active version: `availability` (all_year or windows), whether it can be started today (`open`), the open `window` and the `next_window`. Needs `ra.access` (RA Branch: `ra_branch.access`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { $ref: "#/components/parameters/RaKind" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWindowsCurrent" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/window-exceptions:
+    get:
+      tags: [RA]
+      summary: Window exceptions of a module
+      description: "Exceptions that open one building or branch for one reason outside the assessment windows (at most 500, latest end date first), and the reasons one can be granted for. Needs `ra.window.exception` (RA Branch: `ra_branch.window.exception`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { $ref: "#/components/parameters/RaKind" }
+        - { name: status, in: query, schema: { type: string, enum: [active, ended, revoked, all], default: active } }
+        - { name: reason, in: query, schema: { type: string } }
+        - { name: q, in: query, description: "Part of the building ID or name, or of the note.", schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaWindowException" } }, reasons: { type: array, items: { type: object, properties: { code: { type: string }, label: { type: string }, availability: { type: string } } } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      tags: [RA]
+      summary: Grant a window exception
+      description: "One building or branch, one reason (a Windows-only reason, or Structural change for an overdue building), until `ends_on` (no maximum), with a note. A New building not registered yet is named by `location_name`. Logged as `ra.window_exception_granted`. Needs `ra.window.exception` (RA Branch: `ra_branch.window.exception`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { $ref: "#/components/parameters/RaKind" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RaWindowExceptionIn" }
+      responses:
+        "201":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWindowException" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "There is already an active exception for this building and reason." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/window-exceptions/{exception_id}:
+    put:
+      tags: [RA]
+      summary: Change a window exception
+      description: "A new end date (today or later) or note. Logged as `ra.window_exception_changed`. Needs `ra.window.exception` (RA Branch: `ra_branch.window.exception`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: exception_id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/RaKind" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, properties: { ends_on: { type: string, format: date }, note: { type: string, maxLength: 2000 } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWindowException" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: The exception was revoked. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [RA]
+      summary: Revoke a window exception
+      description: "Ends it now. RAs started under it keep their edit-until date. Logged as `ra.window_exception_revoked`. Needs `ra.window.exception` (RA Branch: `ra_branch.window.exception`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: exception_id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/RaKind" }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaWindowException" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/ra/assessment-period:
     get:
       tags: [RA]
-      summary: Whether New building and Annual review RAs can be started now
-      description: |
-        For the pages of a module (`?kind=head_office|branch`): `limited` (false when there is no
-        limit), `open`, `until`, `next_opens`, `next_until`, `upcoming`, `line` (the sentence above
-        the Manage list, null without a limit), `message` and `reason_note` (what a disabled New
-        building or Annual review says: "Opens on 1 Oct 2026"; null while open) and
-        `limited_reasons`. Needs `ra.access` (RA Branch: `ra_branch.access`).
+      summary: The assessment windows as the former assessment period
+      deprecated: true
+      description: "Deprecated, for an older frontend: use `/api/ra/windows/current`. `limited` (some reason is Windows only), `open` (every Windows-only reason has an open window today), `limited_reasons` (the ones without), `until`, `next_opens`, `next_until`, `upcoming`, `line`, `message` and `reason_note`. Needs `ra.access` (RA Branch: `ra_branch.access`)."
       security:
         - sessionCookie: []
       parameters:
@@ -9982,9 +10127,11 @@ paths:
         with `ra.monitor` / `ra.manage` (RA Branch: the ra_branch ones) every location of the
         side; otherwise the locations of the RAs the user makes, is the LIC or LICOM of or
         signs, and those their access scope opens for an Annual review. Each row has
-        `renewal_status` (the open RA's status, or `not_started`), `can_generate` and
+        `renewal_status` (the open RA's status, or `not_started`), `can_generate`,
+        `window_problem` (why the Annual review window stops it, else null) and
         `licom_user_id` (the last final's LICOM, suggested by Generate). The response also has
-        `contributor_levels`, the levels a generated annual review's LICOM may have.
+        `contributor_levels`, the levels a generated annual review's LICOM may have, and `window`,
+        the Annual review's availability and window today.
       security:
         - sessionCookie: []
       parameters:
@@ -15144,37 +15291,6 @@ components:
         message: { type: string, nullable: true, example: "The assessment period for New building and Annual review is closed. It opens on 1 Oct 2026." }
         reason_note: { type: string, nullable: true, example: "Opens on 1 Oct 2026" }
         limited_reasons: { type: array, items: { type: string }, example: [new_building, annual_review] }
-    RaAssessmentPeriodDates:
-      type: object
-      description: One period of the Dates setting, first and last day included (WIB).
-      properties:
-        start_date: { type: string, format: date, nullable: true }
-        end_date: { type: string, format: date, nullable: true }
-    RaAssessmentPeriodSettings:
-      type: object
-      properties:
-        kind: { type: string, enum: [head_office, branch] }
-        limit: { type: boolean }
-        mode: { type: string, enum: [dates, quarters] }
-        periods: { type: array, items: { $ref: "#/components/schemas/RaAssessmentPeriodDates" } }
-        start_date: { type: string, format: date, nullable: true, description: The first period's. }
-        end_date: { type: string, format: date, nullable: true, description: The first period's. }
-        repeat_yearly: { type: boolean }
-        quarters: { type: array, items: { type: integer, minimum: 1, maximum: 4 } }
-        same_as_head_office: { type: boolean, description: "RA Branch only." }
-        effective_kind: { type: string, enum: [head_office, branch], description: "The module whose setting applies." }
-        preview:
-          type: object
-          properties:
-            text: { type: string, example: "Open now until 31 Dec 2026" }
-            limited: { type: boolean }
-            open: { type: boolean }
-            until: { type: string, format: date, nullable: true }
-            next_opens: { type: string, format: date, nullable: true }
-            next_until: { type: string, format: date, nullable: true }
-            upcoming: { type: array, items: { type: object, properties: { start: { type: string, format: date }, end: { type: string, format: date } } } }
-        updated_at: { type: string, format: date-time, nullable: true }
-        updated_by: { type: string, nullable: true }
     RaNearbyEmergencySettings:
       type: object
       properties:
@@ -15547,6 +15663,80 @@ components:
         alternate_site: { type: boolean, nullable: true, description: "Section F: an alternate work location is available." }
         remarks: { type: string, nullable: true }
 
+    RaConfigWindow:
+      type: object
+      required: [name, reasons, starts_on, ends_on]
+      properties:
+        key: { type: string, nullable: true, description: "Sent back for an existing window; none for a new one." }
+        name: { type: string, maxLength: 120 }
+        reasons: { type: array, items: { type: string, enum: [annual_review, new_building, structural_change] } }
+        starts_on: { type: string, format: date }
+        ends_on: { type: string, format: date }
+        grace_days: { type: integer, minimum: 0, maximum: 90, default: 0 }
+        reminder_days: { type: array, items: { type: integer, minimum: 1, maximum: 365 }, default: [30, 14, 3] }
+        due_by: { type: string, format: date, nullable: true }
+        repeat_yearly: { type: boolean, default: false, description: "Runs every year on the same days, from its first year on; the cut-off moves along. Shorter than a year." }
+    RaConfigWindowsIn:
+      type: object
+      required: [windows]
+      properties:
+        windows: { type: array, items: { $ref: "#/components/schemas/RaConfigWindow" } }
+        availability: { type: object, nullable: true, additionalProperties: { type: string, enum: [all_year, windows] }, description: "A reason left out is open all year; not sent: unchanged." }
+    RaWindowsCurrent:
+      type: object
+      properties:
+        today: { type: string, format: date }
+        kind: { type: string, enum: [head_office, branch] }
+        reasons: { type: array, items: { $ref: "#/components/schemas/RaReasonWindow" } }
+    RaReasonWindow:
+      type: object
+      properties:
+        code: { type: string }
+        label: { type: string }
+        availability: { type: string, enum: [all_year, windows] }
+        open: { type: boolean }
+        window: { $ref: "#/components/schemas/SccaWindow" }
+        next_window: { $ref: "#/components/schemas/SccaWindow" }
+    RaAssessmentWindowState:
+      type: object
+      nullable: true
+      description: "What the RA was started under; null without a limit."
+      properties:
+        edit_until: { type: string, format: date, nullable: true, description: "Last day the draft can be changed and submitted." }
+        phase: { type: string, nullable: true, enum: [open, grace, closed] }
+        message: { type: string, nullable: true, description: "Why a closed draft is read-only." }
+        window: { $ref: "#/components/schemas/SccaWindow" }
+        exception: { $ref: "#/components/schemas/RaWindowException" }
+    RaWindowException:
+      type: object
+      nullable: true
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [head_office, branch] }
+        reason: { type: string }
+        reason_label: { type: string }
+        location_id: { type: integer, nullable: true }
+        location_code: { type: string, nullable: true }
+        location_name: { type: string, nullable: true }
+        ends_on: { type: string, format: date }
+        note: { type: string }
+        granted_by: { type: string, nullable: true }
+        granted_at: { type: string, format: date-time }
+        updated_by: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+        revoked_by: { type: string, nullable: true }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        active: { type: boolean }
+    RaWindowExceptionIn:
+      type: object
+      additionalProperties: false
+      required: [reason, ends_on, note]
+      properties:
+        reason: { type: string, enum: [annual_review, new_building, structural_change] }
+        location_id: { type: integer, nullable: true }
+        location_name: { type: string, nullable: true, description: "A New building not registered yet." }
+        ends_on: { type: string, format: date }
+        note: { type: string, maxLength: 2000 }
     RaDivisionInput:
       type: object
       required: [name, mtd, critical_rating]
@@ -15580,6 +15770,9 @@ components:
             published_by: { type: string, nullable: true }
             published_at: { type: string, format: date-time, nullable: true }
             used_by: { type: integer, description: Assessments created on this version. }
+            reasons: { type: array, items: { type: object, properties: { code: { type: string }, label: { type: string } } }, description: The reasons for assessment. }
+            availability: { type: object, additionalProperties: { type: string, enum: [all_year, windows] }, description: When each reason can be started. }
+            windows: { type: array, items: { $ref: "#/components/schemas/RaConfigWindow" } }
             stored_texts: { type: object, additionalProperties: { type: string, nullable: true }, description: The texts as stored (null uses the default). }
             default_texts: { type: object, additionalProperties: { type: string } }
             default_steps: { type: array, items: { $ref: "#/components/schemas/RaSignoffStep" } }
@@ -15597,6 +15790,7 @@ components:
       type: object
       description: A team chart of RA configuration (the image is `GET /api/ra/diagrams/{diagram}?kind=`).
       properties:
+        version_code: { type: string, nullable: true, description: The configuration version it belongs to. }
         diagram: { type: string, enum: [recovery_team, call_tree] }
         label: { type: string, example: Recovery team structure }
         kind: { type: string, enum: [head_office, branch] }
@@ -15761,6 +15955,7 @@ components:
             can_approve: { type: boolean, description: The current user may approve the current step. }
             can_return: { type: boolean }
             can_act_for_signer: { type: boolean, description: "BCM (`ra.manage`) may change the signer of the waiting step or approve it on the signer's behalf. False for the RA's assessor (its creator), as SCCA's." }
+            window: { $ref: "#/components/schemas/RaAssessmentWindowState" }
             submitted_at: { type: string, format: date-time, nullable: true }
             submitted_by: { type: string, nullable: true }
             approved_at: { type: string, format: date-time, nullable: true }

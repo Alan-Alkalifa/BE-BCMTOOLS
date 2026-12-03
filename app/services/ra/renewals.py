@@ -17,7 +17,7 @@ from ...models import RaAssessment, User
 from ...schemas.ra import AssessmentCreate
 from ...schemas.ra.types import phone_problem
 from ..scca.workdays import local_today
-from . import access, activity, assessment_period, assessments, notifications, scope
+from . import access, activity, assessments, notifications, scope
 from .formula import active_version
 from .texts import team_name
 
@@ -68,9 +68,6 @@ def generate(
     licom = db.session.get(User, licom_user_id) if licom_user_id else None
     sources = [db.session.get(RaAssessment, source_id) for source_id in source_ids]
     kinds = {source.location.kind for source in sources if source is not None}
-    # An Annual review is started: 409 (nothing is generated) while the period is closed.
-    for kind in sorted(kinds):
-        assessment_period.ensure_open(kind, "annual_review")
     for kind in sorted(kinds):
         _check_licom(licom, actor, kind, rules)
     if not kinds:

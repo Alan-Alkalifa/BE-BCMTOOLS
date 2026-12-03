@@ -28,6 +28,7 @@ from ...schemas.ra import (
 from ..common import blank
 from . import activity, approvals, divisions, organization, regions
 from .access import APPROVE, is_manager
+from .formula import active_version
 
 
 class LocationInUse(Exception):
@@ -457,16 +458,21 @@ def set_occupants(
 ):
     errors = {}
     used = {row.division_id for row in location.occupants if row.division_id}
+    live = active_version(location.kind)
     rows = []
     for index, item in enumerate(items):
         values = item.model_dump()
         if item.division_id is not None:
             # The unit is a division from the list: its name and MTD follow the division.
             field = f"occupants.{index}.division_id"
-            division = divisions.resolve(item.division_id, field)
-            if not division.is_active and division.id not in used:
-                errors[field] = "This division is no longer used. Pick another one."
-            values["unit_name"], values["mtd"] = division.name, division.mtd
+            division = divisions.find(live, item.division_id)
+            if division is None:
+                errors[field] = "No such division. Pick one from the list."
+            else:
+                if not division.is_active and division.ref not in used:
+                    errors[field] = "This division is no longer used. Pick another one."
+                values["unit_name"], values["mtd"] = division.name, division.mtd
+                values["legacy_division_id"] = divisions.legacy_id(division.ref)
         elif blank(item.unit_name):
             errors[f"occupants.{index}.unit_name"] = "Pick the division."
         rows.append(RaOccupantUnit(seq=index + 1, **values))

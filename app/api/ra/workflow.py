@@ -13,11 +13,11 @@ from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaAssessment, RaLocation, User
-from ...models.ra import LEVELS, REASONS
+from ...models.ra import LEVELS, REASONS, RENEWAL_REASON
 from ...schemas.ra import BulkNudgeIn, GenerateIn
 from ...services.admin import audit
 from ...services.auth import users as user_service
-from ...services.ra import access, monitoring, reminders, renewals, scope, signoff
+from ...services.ra import access, monitoring, reminders, renewals, scope, signoff, windows
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE
 from ...services.ra.texts import role_short, role_title, step_codes
 from ...services.scca.workdays import local_today
@@ -285,17 +285,38 @@ def ra_monitoring_renewals():
     rules = scope.active_rules()
     permissions, user = current_permissions(), current_user()
 
+    kind = require_kind(kind_arg())
+    live = windows.live_windows(kind)
+
     def serialise(row: monitoring.LocationRow) -> dict:
         state = scope.LocationState(row.location, row.approved, row.open)
+        allowed = renewals.can_generate(state, user, permissions, rules)
+        # Annual review marked "Windows only": only in its window, for what is due by the
+        # cut-off (or under a BCM window exception).
+        problem = (
+            windows.start_problem(
+                kind,
+                RENEWAL_REASON,
+                row.location.id,
+                row.location.name,
+                state.due_date,
+                windows=live,
+            )
+            if allowed
+            else None
+        )
         return {
             **_location(row),
             # As SCCA's: the renewal's status, and whether this user may generate it.
             "renewal_status": row.open.status if row.open else "not_started",
-            "can_generate": renewals.can_generate(state, user, permissions, rules),
+            "can_generate": allowed and problem is None,
+            "window_problem": problem,
         }
 
     return jsonify(
         counts=counts,
+        # The Annual review's availability and window today (the Renewals window bar).
+        window=windows.reason_state(kind, RENEWAL_REASON, windows=live),
         contributor_levels=scope.contributor_levels(rules),
         **_page(rows, serialise, keys=RENEWAL_SORT),
     )

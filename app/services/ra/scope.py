@@ -181,11 +181,15 @@ def scoped_location_ids(
 
 
 def reason_problem(
-    reason: str | None, state: LocationState, own_id: int | None = None
+    reason: str | None,
+    state: LocationState,
+    own_id: int | None = None,
+    overdue_ok: bool = False,
 ) -> str | None:
     """Why the location can't be picked for the reason, or None (as SCCA's reason_problem).
     An Annual review or a Structural change follows the location's final RA while no other RA
-    of it is open; a Structural change can't replace an overdue renewal."""
+    of it is open; a Structural change can't replace an overdue renewal, unless BCM granted a
+    window exception for it (`overdue_ok`)."""
     if reason not in SCOPED_REASONS:
         return None
     name = state.location.name
@@ -193,7 +197,7 @@ def reason_problem(
         return f"{name} has no final RA yet."
     if state.open is not None and state.open.id != own_id:
         return f"{state.open.ref_no or 'An RA'} is already open for {name}."
-    if reason == "structural_change" and state.status == "overdue":
+    if reason == "structural_change" and state.status == "overdue" and not overdue_ok:
         return (
             f"{name}'s renewal is overdue: start an Annual review instead of a Structural change."
         )
@@ -204,11 +208,21 @@ def reason_problems(kind: str, reason: str | None, own_id: int | None = None) ->
     """New assessment's building picker: why each location of the side can't be picked."""
     if reason not in SCOPED_REASONS:
         return {}
+    excepted = _overdue_exceptions(kind, reason)
     return {
         location_id: problem
         for location_id, state in location_states(kind=kind).items()
-        if (problem := reason_problem(reason, state, own_id))
+        if (problem := reason_problem(reason, state, own_id, location_id in excepted))
     }
+
+
+def _overdue_exceptions(kind: str, reason: str) -> set[int]:
+    """The buildings whose overdue renewal an exception lets take a Structural change."""
+    if reason != "structural_change":
+        return set()
+    from .windows import exception_location_ids
+
+    return exception_location_ids(kind, reason)
 
 
 def check_pick(
@@ -226,7 +240,8 @@ def check_pick(
     state = location_states([location.id]).get(location.id)
     if state is None:
         return
-    problem = reason_problem(reason, state, own_id)
+    overdue_ok = location.id in _overdue_exceptions(location.kind, reason)
+    problem = reason_problem(reason, state, own_id, overdue_ok)
     if problem:
         raise ValidationFailed({"location_id": problem})
     if not allowed(user, permissions, state, reason):

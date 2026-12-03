@@ -5,8 +5,9 @@ from datetime import date
 import pytest
 
 from app.extensions import db
-from app.models import RaLocation
-from app.services.ra import demo
+from app.models import RaAssessment, RaLocation, RaWindowException
+from app.services.ra import demo, windows
+from app.services.ra.formula import active_version
 from tests.conftest import ALAN, assert_search_filters_filled, sign_in
 from tests.ra.ra_seed import seed_playbook, seed_ra_formula
 
@@ -25,7 +26,28 @@ def ra(signed_in):
 def test_seed_makes_every_case_and_reset_removes_it(ra):
     result = demo.seed(ALAN["email"], "Demo-Check-2026-x")
     assert result["locations"] == 10
-    assert set(result["cases"]) == {f"D{n:02d}" for n in range(1, 11)} | {"signer", "scope"}
+    assert set(result["cases"]) == (
+        {f"D{n:02d}" for n in range(1, 11)} | {f"W{n}" for n in range(1, 5)} | {"signer", "scope"}
+    )
+
+    # Assessment windows: the drafts show an open window, grace days and a closed window.
+    phases = {}
+    for row in db.session.scalars(db.select(RaAssessment).where(RaAssessment.status == "draft")):
+        state = windows.state(row)
+        if state:
+            phases[row.location.name] = state["phase"]
+    assert phases == {
+        "DEMO Wisma Kuningan": "open",
+        "DEMO Menara Cikini": "grace",
+        "DEMO KC Bandung Asia Afrika": "closed",
+    }
+    assert windows.current("head_office")["reasons"]
+    exceptions = ra.get("/api/ra/window-exceptions?status=all").json["items"]
+    assert sorted((row["reason"], row["active"]) for row in exceptions) == [
+        ("annual_review", False),
+        ("new_building", True),
+        ("structural_change", True),
+    ]
 
     # Monitoring (RA): renewals overdue, due in 30 and in 31-90 days.
     renewals = ra.get(f"{MONITORING}/renewals").json["counts"]
@@ -73,6 +95,10 @@ def test_seed_makes_every_case_and_reset_removes_it(ra):
     assert not db.session.scalars(
         db.select(RaLocation).where(RaLocation.name.like("DEMO %"))
     ).first()
+    for kind in ("head_office", "branch"):
+        version = active_version(kind)
+        assert (list(version.windows), version.availability) == ([], None)
+    assert db.session.query(RaWindowException).count() == 0
     # The demo can be made again.
     assert demo.seed(ALAN["email"])["locations"] == 10
 

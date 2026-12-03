@@ -58,6 +58,15 @@ class RaAssessment(db.Model):
     status: Mapped[str] = mapped_column(
         String(16), default="draft", server_default="draft", index=True
     )
+    # Assessment windows (services/ra/windows.py), as SCCA's: the window or exception the RA
+    # was started under, and its last day to change and submit.
+    window_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ra_assessment_windows.id", ondelete="SET NULL"), index=True
+    )
+    window_exception_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ra_window_exceptions.id", ondelete="SET NULL"), index=True
+    )
+    edit_until: Mapped[date | None] = mapped_column(Date)
     # The role whose signer is up next while in sign-off.
     current_signoff_role: Mapped[str | None] = mapped_column(String(32))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -102,6 +111,8 @@ class RaAssessment(db.Model):
     )
 
     formula_version: Mapped[RaFormulaVersion] = relationship()
+    window = relationship("RaAssessmentWindow", foreign_keys=[window_id])
+    window_exception = relationship("RaWindowException", foreign_keys=[window_exception_id])
     location: Mapped[RaLocation] = relationship(back_populates="assessments")
     created_by = relationship("User", foreign_keys=[created_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])
@@ -280,8 +291,8 @@ class RaSettings(db.Model):
     # BCM is told after M hours, at any hour (buildings follow the sign-off rules above).
     incident_reminder_hours: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     incident_escalate_hours: Mapped[int] = mapped_column(Integer, default=4, server_default="4")
-    # When New building and Annual review RAs can be started, per module (services/ra/
-    # assessment_period.py, RA configuration > Assessment period). Null: no limit.
+    # The former assessment period per module, converted into assessment windows (migration);
+    # read only, kept until a later release so an older one still runs after a rollback.
     assessment_period: Mapped[dict | None] = mapped_column(JSON)
     # BMKG earthquakes (services/ra/bmkg.py, Sites configuration > Earthquakes): kept from this
     # magnitude, or when felt; BCM is emailed when a building or branch is within the radius.
