@@ -134,6 +134,13 @@ class DivisionUpdate(Schema):
     is_active: bool = None
 
 
+class AssessmentPeriodDates(Schema):
+    """One period of the Dates setting: its first and last day, both included."""
+
+    start_date: date | None = None
+    end_date: date | None = None
+
+
 class AssessmentPeriodIn(Schema):
     """RA configuration > Assessment period of one module: when New building and Annual review
     RAs can be started (services/ra/assessment_period.py). The mode and the fields it needs are
@@ -141,6 +148,8 @@ class AssessmentPeriodIn(Schema):
 
     limit: bool = False
     mode: str = "dates"
+    periods: list[AssessmentPeriodDates] | None = None
+    # The one period of a frontend that doesn't send `periods`.
     start_date: date | None = None
     end_date: date | None = None
     repeat_yearly: bool = True

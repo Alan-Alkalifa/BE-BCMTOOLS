@@ -6,15 +6,17 @@ from datetime import date
 import pytest
 
 from app.extensions import db
-from app.models import Menu, RaAssessment
+from app.models import Menu, RaAssessment, RaSignoff, SccaSignoff
 from app.services.ra import notifications as ra_notifications
+from app.services.ra.texts import BUILDING_PENDING_STEP
 from app.services.scca import notifications as scca_notifications
-from tests.conftest import ALAN, sign_in
-from tests.ra.ra_seed import seed_ra_formula
-from tests.ra.test_ra_signoff import act, assign, complete_assessment, ho_signers
+from tests.conftest import ALAN, RINA, make_user, sign_in
+from tests.ra.ra_seed import ADDRESS, approve_location, seed_ra_formula
+from tests.ra.test_ra_signoff import BUDI, DEWI, act, assign, complete_assessment, ho_signers
 from tests.scca.test_scca_approval import as_signer, ready, url
 
 TASKS = "/api/tasks"
+EKO = {"email": "eko@example.co.id", "name": "Eko Elsewhere"}
 
 
 @pytest.fixture
@@ -149,6 +151,170 @@ def test_an_ra_sign_off_and_renewal_are_tasks(signed_in, quiet):
         row for row in signed_in.get(f"{TASKS}/summary").json["modules"] if row["module"] == "ra"
     )
     assert glance["oversees"] is True and glance["overdue_renewals"] >= 1
+
+
+def counts(client, module: str, key: str) -> tuple[bool, bool, tuple[int, int]]:
+    """(listed in Waiting for me, listed in In approval, the cards' two numbers). Home's
+    overview and the tab must give the same numbers."""
+    page = client.get(TASKS, query_string={"module": module}).json
+    cards = (page["counts"]["mine"], page["counts"]["in_approval"])
+    glance = next(
+        row for row in client.get(f"{TASKS}/summary").json["modules"] if row["module"] == module
+    )
+    assert (glance["mine"], glance["in_approval"]) == cards
+    waiting = keys(client, module=module, view="mine")
+    approval = keys(client, module=module, view="approval")
+    assert (len(waiting), len(approval)) == cards
+    return key in waiting, key in approval, cards
+
+
+NOTHING = (False, False, (0, 0))
+FOLLOWS = (False, True, (0, 1))
+WAITS = (True, True, (1, 1))
+
+
+def test_every_scca_signer_sees_it_in_approval_and_only_the_current_one_waiting(signed_in, quiet):
+    """As reported: someone who signs a later step, or has already signed, and neither created
+    nor oversees the SCCA, saw In approval stay at 0."""
+    draft = ready(signed_in)
+    assert signed_in.post(url(draft, "submit")).json["status"] == "in_approval"
+    key = f"scca_signoff-{draft['id']}"
+    assert counts(signed_in, "scca", key) == FOLLOWS  # the creator
+
+    as_signer(signed_in, "app_owner_d2")  # signs much later
+    assert counts(signed_in, "scca", key) == FOLLOWS
+    row = signed_in.get(TASKS, query_string={"module": "scca"}).json["items"][0]
+    assert row["url"] == f"/scca/{draft['id']}"
+    assert signed_in.get(url(draft)).status_code == 200  # and may open it
+
+    as_signer(signed_in, "system_user_lead")  # signs now
+    assert counts(signed_in, "scca", key) == WAITS
+    assert signed_in.post(url(draft, "approve")).status_code == 200
+    assert counts(signed_in, "scca", key) == FOLLOWS  # already approved
+
+    sign_in(signed_in, EKO)
+    assert counts(signed_in, "scca", key) == NOTHING
+    sign_in(signed_in, EKO, roles=["bcm_admin"])
+    assert counts(signed_in, "scca", key) == FOLLOWS
+
+
+def test_a_skipped_scca_step_does_not_count_and_a_step_without_a_user_is_stuck(signed_in, quiet):
+    draft = ready(signed_in)
+    assert signed_in.post(url(draft, "submit")).json["status"] == "in_approval"
+    key = f"scca_signoff-{draft['id']}"
+    steps = {
+        row.role: row
+        for row in db.session.scalars(
+            db.select(SccaSignoff).where(SccaSignoff.assessment_id == draft["id"])
+        )
+    }
+    steps["app_owner_d2"].skipped = True
+    db.session.commit()
+    as_signer(signed_in, "app_owner_d2")
+    assert counts(signed_in, "scca", key) == NOTHING
+
+    sign_in(signed_in, EKO, roles=["bcm_admin"])
+    assert key not in keys(signed_in, module="scca", level="stuck")
+    steps["system_user_lead"].user_id = None
+    db.session.commit()
+    assert key in keys(signed_in, module="scca", level="stuck")
+    page = signed_in.get(TASKS, query_string={"module": "scca"}).json
+    task = next(row for row in page["items"] if row["key"] == key)
+    assert (task["assignee"], task["level"], page["counts"]["stuck"]) == (
+        "No user picked",
+        "escalated",
+        1,
+    )
+
+
+def submitted_ra(client, kind: str) -> tuple[dict, str, dict]:
+    """A submitted RA of `kind` with Alan as its creator and LIC, and who signs each step."""
+    seed_ra_formula(kind)
+    sign_in(client, ALAN, roles=["bcm_admin"])
+    fields = {}
+    if kind == "branch":
+        location = client.post(
+            "/api/ra/locations",
+            json={**ADDRESS, "kind": "branch", "name": "KCP Bogor", "region": "Jabar"},
+        ).json
+        fields["location_id"] = approve_location(location)["id"]
+    assessment = complete_assessment(client, **fields) if kind == "head_office" else None
+    if kind == "branch":
+        from tests.ra.test_ra_api import create
+
+        assessment = create(client, **fields)
+        inputs = ("historical", "probability", "residual_monetary", "residual_human",
+                  "residual_reputation", "residual_infrastructure")  # fmt: skip
+        ratings = [{"code": f"H{n:02d}", **dict.fromkeys(inputs, "N/A")} for n in range(1, 34)]
+        saved = client.put(
+            f"/api/ra/assessments/{assessment['id']}/ratings", json={"ratings": ratings}
+        )
+        assert saved.json["is_complete"] is True, saved.json
+        people = [make_user(person).id for person in (ALAN, RINA, BUDI)]
+        signers = dict(zip(("prepared_by", "approved_by", "reviewed_by"), people, strict=True))
+        make_user(ALAN, roles=("bcm_admin",))
+    else:
+        for person in (RINA, BUDI, DEWI):
+            make_user(person)
+        signers = ho_signers()
+    assign(client, assessment, signers)
+    submitted = act(client, assessment, "submit")
+    assert submitted.status_code == 200, submitted.json
+    order = list(signers)
+    return assessment, f"ra_signoff-{assessment['id']}", {role: i for i, role in enumerate(order)}
+
+
+@pytest.mark.parametrize(
+    ("kind", "module", "second", "later", "manager"),
+    [
+        ("head_office", "ra", RINA, DEWI, "bcm_admin"),
+        # Rina approves second; Budi (the branch LICOM) signs last.
+        ("branch", "ra_branch", RINA, BUDI, "bcm_admin"),
+    ],
+)
+def test_every_ra_signer_sees_it_in_approval_and_only_the_current_one_waiting(
+    signed_in, quiet, kind, module, second, later, manager
+):
+    assessment, key, _order = submitted_ra(signed_in, kind)
+    sign_in(signed_in, later)
+    assert counts(signed_in, module, key) == FOLLOWS  # signs later
+    sign_in(signed_in, second)
+    assert counts(signed_in, module, key) == FOLLOWS  # signs next
+    sign_in(signed_in, ALAN, roles=["bcm_user"])  # the LIC signs now
+    assert counts(signed_in, module, key) == WAITS
+    assert act(signed_in, assessment, "approve").status_code == 200
+    assert counts(signed_in, module, key) == FOLLOWS  # approved, and its LIC and creator
+
+    sign_in(signed_in, second)
+    assert counts(signed_in, module, key) == WAITS
+    assert act(signed_in, assessment, "approve").status_code == 200
+    assert counts(signed_in, module, key) == FOLLOWS  # already approved
+
+    sign_in(signed_in, EKO)
+    assert counts(signed_in, module, key) == NOTHING
+    # A signer on a step this RA doesn't go through (no new building waits) doesn't count.
+    eko = make_user(EKO)
+    db.session.add(
+        RaSignoff(assessment_id=assessment["id"], role=BUILDING_PENDING_STEP, signer_id=eko.id)
+    )
+    db.session.commit()
+    row = db.session.get(RaAssessment, assessment["id"])
+    row.building_pending = False
+    db.session.commit()
+    assert counts(signed_in, module, key) == NOTHING
+    sign_in(signed_in, EKO, roles=[manager])
+    assert counts(signed_in, module, key) == FOLLOWS
+
+    # The waiting step without a user is stuck for the module's BCM.
+    assert key not in keys(signed_in, module=module, level="stuck")
+    waiting = db.session.scalars(
+        db.select(RaSignoff).where(
+            RaSignoff.assessment_id == assessment["id"], RaSignoff.role == row.current_signoff_role
+        )
+    ).one()
+    waiting.signer_id = None
+    db.session.commit()
+    assert key in keys(signed_in, module=module, level="stuck")
 
 
 def test_task_management_needs_sign_in(client):

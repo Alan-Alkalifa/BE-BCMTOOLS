@@ -11,7 +11,7 @@ import pytest
 
 from app.extensions import db
 from app.models import AuditEvent, Permission, RaAssessment, RaLocation, Role
-from app.services.ra import assessment_period
+from app.services.ra import admin_config, assessment_period
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import ADDRESS, seed_ra_formula
 from tests.ra.test_ra_api import ASSESSMENTS, create_location, team
@@ -24,13 +24,19 @@ from tests.ra.test_ra_workflow import approve_all
 URL = "/api/admin/ra-config/assessment-period"
 PAGE_URL = "/api/ra/assessment-period"
 MONITORING = "/api/ra/monitoring"
-OCTOBER_TO_DECEMBER = {
-    "limit": True,
-    "mode": "dates",
-    "start_date": "2026-10-01",
-    "end_date": "2026-12-31",
-    "repeat_yearly": True,
-}
+
+
+def dates(*periods: tuple[str | None, str | None], repeat: bool = True) -> dict:
+    """The Dates setting with these (first day, last day) periods."""
+    return {
+        "limit": True,
+        "mode": "dates",
+        "periods": [{"start_date": start, "end_date": end} for start, end in periods],
+        "repeat_yearly": repeat,
+    }
+
+
+OCTOBER_TO_DECEMBER = dates(("2026-10-01", "2026-12-31"))
 CLOSED = date(2026, 9, 15)
 OPEN = date(2026, 10, 15)
 CLOSED_MESSAGE = (
@@ -110,7 +116,7 @@ def test_dates_that_repeat_every_year(ra, day, is_open, until, next_opens, next_
     ],
 )
 def test_a_period_across_the_new_year(ra, day, is_open, until, next_opens, next_until):
-    body = {**OCTOBER_TO_DECEMBER, "start_date": "2026-12-01", "end_date": "2027-01-31"}
+    body = dates(("2026-12-01", "2027-01-31"))
     assert configure(ra, **body).status_code == 200
     answer = state(day)
     assert answer["open"] is is_open
@@ -131,7 +137,7 @@ def test_dates_that_do_not_repeat_count_once(ra):
 
 
 def test_29_february_is_28_february_in_a_year_without_one(ra):
-    body = {**OCTOBER_TO_DECEMBER, "start_date": "2028-02-29", "end_date": "2028-03-31"}
+    body = dates(("2028-02-29", "2028-03-31"))
     assert configure(ra, **body).status_code == 200
     assert span(state("2027-02-28"))[0] == "2027-03-31"
     assert state("2027-02-27")["open"] is False
@@ -182,10 +188,20 @@ def test_the_settings_are_checked_field_by_field(ra):
     sign_in(ra, ALAN, roles=("bcm_admin",))
     start = {"limit": True, "mode": "dates"}
     cases = [
-        ({"limit": True, "mode": "dates", "start_date": "2026-12-31", "end_date": "2026-10-01"},
-         {"end_date": "The last day can't be before the first day."}),
+        (
+            dates(("2026-12-31", "2026-10-01")),
+            {"periods.0.end_date": "The last day can't be before the first day."},
+        ),
+        (
+            dates(("2026-10-01", "2026-12-31"), (None, "2027-03-31")),
+            {"periods.1.start_date": "Pick the first day."},
+        ),
+        (dates(("2026-10-01", None)), {"periods.0.end_date": "Pick the last day."}),
+        (dates(), {"periods": "Add at least one period."}),
+        (dates(*[("2026-10-01", "2026-10-02")] * 13), {"periods": "At most 12 periods."}),
+        # A frontend that knows only one period: the error names its own fields.
         ({**start, "end_date": "2026-12-31"}, {"start_date": "Pick the first day."}),
-        ({**start, "start_date": "2026-10-01"}, {"end_date": "Pick the last day."}),
+        (start, {"start_date": "Pick the first day.", "end_date": "Pick the last day."}),
         (
             {"limit": True, "mode": "quarters", "quarters": []},
             {"quarters": "Tick at least one quarter."},
@@ -248,7 +264,7 @@ def test_the_pages_read_it_with_their_module_s_access_permission(ra):
 def test_a_change_is_audited_with_the_old_and_new_values(ra):
     configure(ra, **OCTOBER_TO_DECEMBER)
     configure(ra, **OCTOBER_TO_DECEMBER)  # nothing changed: nothing logged
-    configure(ra, **{**OCTOBER_TO_DECEMBER, "end_date": "2026-11-30"})
+    configure(ra, **dates(("2026-10-01", "2026-11-30")))
     events = db.session.scalars(
         db.select(AuditEvent)
         .filter_by(event="ra.assessment_period_updated")
@@ -257,14 +273,72 @@ def test_a_change_is_audited_with_the_old_and_new_values(ra):
     assert len(events) == 2
     assert events[0].detail["kind"] == "head_office"
     assert events[0].detail["changed"]["limit"] == {"from": False, "to": True}
-    assert events[1].detail["changed"] == {"end_date": {"from": "2026-12-31", "to": "2026-11-30"}}
+    assert events[1].detail["changed"] == {
+        "periods": {
+            "from": [{"start_date": "2026-10-01", "end_date": "2026-12-31"}],
+            "to": [{"start_date": "2026-10-01", "end_date": "2026-11-30"}],
+        }
+    }
     sign_in(ra, ALAN, roles=("bcm_admin",))
     shown = ra.get(URL).json
-    assert (shown["limit"], shown["start_date"], shown["end_date"]) == (
+    assert (shown["limit"], shown["periods"]) == (
         True,
-        "2026-10-01",
-        "2026-11-30",
+        [{"start_date": "2026-10-01", "end_date": "2026-11-30"}],
     )
+
+
+def test_several_periods_are_each_open_and_touching_ones_are_one(ra):
+    body = dates(
+        ("2026-03-01", "2026-03-31"),
+        ("2026-10-01", "2026-10-31"),
+        ("2026-11-01", "2026-11-15"),
+    )
+    assert configure(ra, **body).status_code == 200
+    for day, open_ in (
+        (date(2026, 3, 15), True),
+        (date(2026, 4, 1), False),
+        (date(2026, 11, 10), True),
+        (date(2026, 11, 16), False),
+        (date(2027, 3, 1), True),  # repeats every year
+    ):
+        assert assessment_period.status("head_office", day)["open"] is open_, day
+    joined = assessment_period.status("head_office", date(2026, 10, 5))
+    assert (joined["until"], joined["next_opens"]) == (date(2026, 11, 15), date(2027, 3, 1))
+
+
+def test_periods_that_happen_once_close_after_the_last_one(ra):
+    body = dates(("2026-10-01", "2026-10-31"), ("2027-02-01", "2027-02-28"), repeat=False)
+    assert configure(ra, **body).status_code == 200
+    between = assessment_period.status("head_office", date(2026, 12, 1))
+    assert (between["open"], between["next_opens"]) == (False, date(2027, 2, 1))
+    after = assessment_period.status("head_office", date(2027, 3, 1))
+    assert (after["open"], after["next_opens"]) == (False, None)
+
+
+def test_a_period_ending_on_the_last_possible_day_can_be_followed_by_another(ra):
+    body = dates(("2026-10-01", "9999-12-31"), ("2027-01-01", "2027-01-31"), repeat=False)
+    assert configure(ra, **body).status_code == 200
+    assert assessment_period.status("head_office", date(2027, 6, 1))["open"] is True
+
+
+def test_a_single_period_saved_or_sent_the_old_way_still_works(ra):
+    old = {"limit": True, "mode": "dates", "start_date": "2026-10-01", "end_date": "2026-12-31"}
+    one = [{"start_date": "2026-10-01", "end_date": "2026-12-31"}]
+    # Saved before there could be several periods.
+    admin_config.settings().assessment_period = {"head_office": old}
+    db.session.commit()
+    sign_in(ra, ALAN, roles=("bcm_admin",))
+    shown = ra.get(f"{URL}?kind=head_office").json
+    assert (shown["periods"], shown["start_date"], shown["end_date"]) == (
+        one,
+        "2026-10-01",
+        "2026-12-31",
+    )
+    assert assessment_period.status("head_office", date(2026, 11, 1))["open"] is True
+    # Sent by a frontend that doesn't know `periods`.
+    saved = configure(ra, **{**old, "end_date": "2026-11-30"})
+    assert saved.status_code == 200
+    assert saved.json["periods"] == [{"start_date": "2026-10-01", "end_date": "2026-11-30"}]
 
 
 def test_the_branch_follows_the_head_office_or_has_its_own(ra):
@@ -491,8 +565,8 @@ def test_the_preview_of_what_is_typed_saves_nothing(ra, monkeypatch):
     off = ra.post(url, json={"limit": False}).json
     assert (off["limited"], off["text"]) == (False, "No limit: RAs can be started at any time.")
     # The same checks as a save, and nothing was saved.
-    bad = ra.post(url, json={**OCTOBER_TO_DECEMBER, "end_date": "2026-09-01"})
-    assert bad.status_code == 422 and "end_date" in bad.json["details"]
+    bad = ra.post(url, json=dates(("2026-10-01", "2026-09-01")))
+    assert bad.status_code == 422 and "periods.0.end_date" in bad.json["details"]
     assert ra.get(f"{URL}?kind=head_office").json["limit"] is False
     # A branch that follows the head office previews the head office's period.
     configure(ra, **OCTOBER_TO_DECEMBER)

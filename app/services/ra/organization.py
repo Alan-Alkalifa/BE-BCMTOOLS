@@ -8,6 +8,7 @@ instead (regions.py).
 
 from __future__ import annotations
 
+from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaLocation
 from ..bianca.lookups import organization_paths
@@ -32,6 +33,24 @@ def options(sub_directorate: str | None = None) -> dict:
         out["directorates"] = _values(paths.directorate, under)
         out["groups"] = _values(paths.org_group, under)
     return out
+
+
+def require(location: RaLocation) -> None:
+    """A head office building says its Sub Directorate (its Region) and its Group. Only a Sub
+    Directorate that the organization structure gives no Group needs none. A branch's come from
+    the region directory (regions.py)."""
+    if location.kind != "head_office":
+        return
+    errors = {}
+    sub_directorate = (location.sub_directorate or "").strip()
+    if not sub_directorate:
+        errors["sub_directorate"] = "Choose the Sub Directorate."
+    if not (location.org_group or "").strip():
+        has_structure = bool(options()["sub_directorates"])
+        if not (has_structure and sub_directorate and not options(sub_directorate)["groups"]):
+            errors["org_group"] = "Choose the group."
+    if errors:
+        raise ValidationFailed(errors)
 
 
 def apply(

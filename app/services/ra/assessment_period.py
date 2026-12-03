@@ -6,9 +6,10 @@ change can always be started, RAs already started (drafts, returned, in sign-off
 the renewal due date does not change. Per module (RA head office, RA Branch); the branch can use
 the head office's setting. Off by default, so nothing changes until an administrator turns it on.
 
-A period is one of:
-- Dates: a start and an end date (included), the same every year ("repeat every year": only day
-  and month count, so 1 Dec to 31 Jan works) or exactly those dates, once.
+The open time is set one of two ways:
+- Dates: one or more periods, each a first and a last day (included), the same every year
+  ("repeat every year": only day and month count, so 1 Dec to 31 Jan works) or exactly those
+  dates, once. Periods that touch or overlap are one.
 - Quarters: Q1 (Jan to Mar), Q2 (Apr to Jun), Q3 (Jul to Sep), Q4 (Oct to Dec), every year.
 Dates are WIB calendar days.
 
@@ -20,7 +21,7 @@ import, Start renewal and Generate annual review).
 from __future__ import annotations
 
 import calendar
-from datetime import date, timedelta
+from datetime import date
 
 from werkzeug.exceptions import Conflict
 
@@ -51,6 +52,7 @@ QUARTER_LABELS = {
 # How many years ahead the next open periods are looked for.
 HORIZON_YEARS = 5
 UPCOMING = 3
+MAX_PERIODS = 12
 
 
 def today() -> date:
@@ -75,6 +77,28 @@ def _day(value) -> date | None:
         return None
 
 
+def _periods(raw: dict) -> list[dict]:
+    """The saved date periods. A setting saved while there could be only one has `start_date` and
+    `end_date` of its own: it is read as one period."""
+    saved = raw.get("periods")
+    if saved is None:
+        saved = [raw] if raw.get("start_date") or raw.get("end_date") else []
+    return [
+        {"start_date": _day(item.get("start_date")), "end_date": _day(item.get("end_date"))}
+        for item in saved
+        if isinstance(item, dict)
+    ]
+
+
+def _dated(periods: list[dict]) -> list[tuple[date, date]]:
+    """The periods that say both days."""
+    return [
+        (item["start_date"], item["end_date"])
+        for item in periods
+        if item["start_date"] is not None and item["end_date"] is not None
+    ]
+
+
 def _rule(raw: dict | None) -> dict:
     """One module's setting with its defaults: off, Dates, repeating every year, all quarters."""
     raw = raw or {}
@@ -82,8 +106,7 @@ def _rule(raw: dict | None) -> dict:
     return {
         "limit": bool(raw.get("limit")),
         "mode": raw.get("mode") if raw.get("mode") in MODES else "dates",
-        "start_date": _day(raw.get("start_date")),
-        "end_date": _day(raw.get("end_date")),
+        "periods": _periods(raw),
         "repeat_yearly": raw.get("repeat_yearly", True) is not False,
         "quarters": quarters,
     }
@@ -115,7 +138,7 @@ def _complete(rule: dict) -> bool:
         return False
     if rule["mode"] == "quarters":
         return bool(rule["quarters"])
-    return rule["start_date"] is not None and rule["end_date"] is not None
+    return bool(_dated(rule["periods"]))
 
 
 # --- when it is open ---------------------------------------------------------------------------
@@ -130,7 +153,8 @@ def _merge(spans: list[tuple[date, date]]) -> list[tuple[date, date]]:
     """Periods that touch are one (Q4 then Q1 is one period, 1 Oct to 31 Mar)."""
     merged: list[tuple[date, date]] = []
     for start, end in sorted(spans):
-        if merged and start <= merged[-1][1] + timedelta(days=1):
+        # A difference of days: a last day of 31 Dec 9999 has no day after it.
+        if merged and (start - merged[-1][1]).days <= 1:
             merged[-1] = (merged[-1][0], max(merged[-1][1], end))
         else:
             merged.append((start, end))
@@ -146,18 +170,18 @@ def windows(rule: dict, first_year: int, last_year: int) -> list[tuple[date, dat
                 (start_month, start_day), (end_month, end_day) = QUARTERS[quarter]
                 spans.append((date(year, start_month, start_day), date(year, end_month, end_day)))
     elif rule["repeat_yearly"]:
-        start, end = rule["start_date"], rule["end_date"]
-        # Only day and month count; an end before the start is in the next year.
-        crosses = (end.month, end.day) < (start.month, start.day)
-        for year in range(first_year, last_year + 1):
-            spans.append(
-                (
-                    _clamp(year, start.month, start.day),
-                    _clamp(year + 1 if crosses else year, end.month, end.day),
+        for start, end in _dated(rule["periods"]):
+            # Only day and month count; an end before the start is in the next year.
+            crosses = (end.month, end.day) < (start.month, start.day)
+            for year in range(first_year, last_year + 1):
+                spans.append(
+                    (
+                        _clamp(year, start.month, start.day),
+                        _clamp(year + 1 if crosses else year, end.month, end.day),
+                    )
                 )
-            )
     else:
-        spans.append((rule["start_date"], rule["end_date"]))
+        spans.extend(_dated(rule["periods"]))
     return _merge(spans)
 
 
@@ -291,12 +315,18 @@ def _iso(value: date | None) -> str | None:
     return value.isoformat() if value else None
 
 
+def _periods_view(periods: list[dict]) -> list[dict]:
+    return [
+        {"start_date": _iso(item["start_date"]), "end_date": _iso(item["end_date"])}
+        for item in periods
+    ]
+
+
 def _stored_view(rule: dict) -> dict:
     return {
         "limit": rule["limit"],
         "mode": rule["mode"],
-        "start_date": _iso(rule["start_date"]),
-        "end_date": _iso(rule["end_date"]),
+        "periods": _periods_view(rule["periods"]),
         "repeat_yearly": rule["repeat_yearly"],
         "quarters": rule["quarters"],
     }
@@ -308,9 +338,13 @@ def settings_view(kind: str) -> dict:
     own = stored(kind)
     source, _rule_in_use = effective(kind)
     row = admin_config.settings()
+    first = _periods_view(own["periods"][:1])
     view = {
         "kind": kind,
         **_stored_view(own),
+        # The first period on its own, for a frontend that knows only one.
+        "start_date": first[0]["start_date"] if first else None,
+        "end_date": first[0]["end_date"] if first else None,
         "effective_kind": source,
         "preview": {**_state_view(status(kind)), "text": sentence(status(kind))},
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
@@ -329,6 +363,13 @@ def validate(values: dict, kind: str) -> dict:
     if mode not in MODES:
         errors["mode"] = "Choose Dates or Quarters."
     quarters = sorted({q for q in values.get("quarters") or []})
+    # A frontend that knows only one period sends `start_date` and `end_date` instead.
+    single = values.get("periods") is None
+    periods = values.get("periods") or []
+    if single and (values.get("start_date") or values.get("end_date")):
+        periods = [{"start_date": values.get("start_date"), "end_date": values.get("end_date")}]
+    if len(periods) > MAX_PERIODS:
+        errors["periods"] = f"At most {MAX_PERIODS} periods."
     if any(q not in QUARTERS for q in quarters):
         errors["quarters"] = "Use quarters 1 to 4."
     follows = kind == "branch" and values.get("same_as_head_office") is not False
@@ -336,20 +377,31 @@ def validate(values: dict, kind: str) -> dict:
         if mode == "quarters" and not quarters:
             errors["quarters"] = "Tick at least one quarter."
         if mode == "dates":
-            start, end = values.get("start_date"), values.get("end_date")
-            if start is None:
-                errors["start_date"] = "Pick the first day."
-            if end is None:
-                errors["end_date"] = "Pick the last day."
-            if start is not None and end is not None and end < start:
-                errors["end_date"] = "The last day can't be before the first day."
+            if not periods and not single:
+                errors["periods"] = "Add at least one period."
+            for index, item in enumerate(periods or ([{}] if single else [])):
+                # The error names the field that was sent.
+                prefix = "" if single else f"periods.{index}."
+                start, end = item.get("start_date"), item.get("end_date")
+                if start is None:
+                    errors[f"{prefix}start_date"] = "Pick the first day."
+                if end is None:
+                    errors[f"{prefix}end_date"] = "Pick the last day."
+                if start is not None and end is not None and end < start:
+                    errors[f"{prefix}end_date"] = "The last day can't be before the first day."
     if errors:
         raise ValidationFailed(errors)
     saved = {
         "limit": bool(values.get("limit")),
         "mode": mode,
-        "start_date": _iso(values.get("start_date")),
-        "end_date": _iso(values.get("end_date")),
+        # An untouched row (no day picked) is not kept.
+        "periods": _periods_view(
+            [
+                {"start_date": item.get("start_date"), "end_date": item.get("end_date")}
+                for item in periods
+                if item.get("start_date") or item.get("end_date")
+            ]
+        ),
         "repeat_yearly": values.get("repeat_yearly") is not False,
         "quarters": quarters or list(QUARTERS),
     }

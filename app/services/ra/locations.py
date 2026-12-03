@@ -156,10 +156,16 @@ def next_code(kind: str) -> str:
 
 
 def create(
-    data: LocationCreate, user: User | None, notify: bool = True, commit: bool = True
+    data: LocationCreate,
+    user: User | None,
+    notify: bool = True,
+    commit: bool = True,
+    require_organization: bool = True,
 ) -> RaLocation:
     """`notify=False`: no email to the approvers (seeded dummy data, approved right away).
-    `commit=False`: only flushed, and no email (the caller commits, then notifies)."""
+    `commit=False`: only flushed, and no email (the caller commits, then notifies).
+    `require_organization=False`: a head office building brought in from a signed historical
+    workbook, which names no Sub Directorate or Group (they are asked on its next save)."""
     _check_name(data.kind, data.name)
     _check_pin(data.latitude, data.longitude)
     location = RaLocation(**data.model_dump(), created_by=user, updated_by=user)
@@ -168,6 +174,8 @@ def create(
     # A branch's region and area come from the region directory (regions.py).
     regions.apply(location, data.model_fields_set, required=True)
     organization.apply(location, data.model_fields_set)
+    if require_organization:
+        organization.require(location)
     location.code = next_code(data.kind)
     # A new building waits for someone else's approval (four-eyes).
     _request(location, "register", user)
@@ -273,6 +281,10 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
     _check_hyspace(location, "hyspace_floor" in fields or "hyspace_available" in fields)
     regions.apply(location, fields, required=False)
     organization.apply(location, fields, org_before)
+    # Only a request that gives them: a map pin or another single field still saves on a
+    # building from before they were required.
+    if fields & {"sub_directorate", "org_group"}:
+        organization.require(location)
     after = {field: getattr(location, field) for field in before}
     if edited := activity.changed(before, after):
         activity.record("building_updated", user, location, fields=edited)

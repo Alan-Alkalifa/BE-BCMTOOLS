@@ -4744,7 +4744,8 @@ paths:
       summary: When New building and Annual review RAs can be started (one module)
       description: |
         RA configuration > Assessment period (live, not part of a version). `?kind=head_office|branch`.
-        Returns what is saved (`limit`, `mode` dates or quarters, `start_date`, `end_date`,
+        Returns what is saved (`limit`, `mode` dates or quarters, `periods`, each with
+        `start_date` and `end_date`; `start_date` and `end_date` repeating the first one;
         `repeat_yearly`, `quarters`; RA Branch also `same_as_head_office`), `effective_kind` (the
         module whose setting applies: a branch that follows the head office answers
         `head_office`) and a `preview` computed by the server: `text` ("Open now until 31 Dec 2026"
@@ -4768,12 +4769,15 @@ paths:
       tags: [Administration]
       summary: Change when New building and Annual review RAs can be started (one module)
       description: |
-        Off (the default) means no limit. With `mode` `dates`: a first and a last day, the last
-        not before the first; `repeat_yearly` true counts only day and month (1 Dec to 31 Jan
-        works), false counts those exact dates once. With `quarters`: one or more of 1 to 4 (Q1
+        Off (the default) means no limit. With `mode` `dates`: 1 to 12 `periods`, each a first
+        and a last day, the last not before the first (periods that touch or overlap are one);
+        `repeat_yearly` true counts only day and month (1 Dec to 31 Jan works), false counts
+        those exact dates once. Without `periods`, `start_date` and `end_date` are the one
+        period. With `quarters`: one or more of 1 to 4 (Q1
         Jan to Mar, Q2 Apr to Jun, Q3 Jul to Sep, Q4 Oct to Dec), every year. RA Branch can send
         `same_as_head_office` true to follow the head office. 422 names the field: `mode`,
-        `start_date`, `end_date`, `quarters`. Logged as `ra.assessment_period_updated` with the
+        `periods`, `periods.0.start_date`, `periods.0.end_date` (`start_date`, `end_date` when
+        `periods` isn't sent), `quarters`. Logged as `ra.assessment_period_updated` with the
         old and new values. Needs `ra.config.manage`.
       security:
         - sessionCookie: []
@@ -4790,8 +4794,9 @@ paths:
               properties:
                 limit: { type: boolean, default: false }
                 mode: { type: string, enum: [dates, quarters], default: dates }
-                start_date: { type: string, format: date, nullable: true }
-                end_date: { type: string, format: date, nullable: true }
+                periods: { type: array, maxItems: 12, items: { $ref: "#/components/schemas/RaAssessmentPeriodDates" } }
+                start_date: { type: string, format: date, nullable: true, description: Only without periods. }
+                end_date: { type: string, format: date, nullable: true, description: Only without periods. }
                 repeat_yearly: { type: boolean, default: true }
                 quarters: { type: array, items: { type: integer, minimum: 1, maximum: 4 }, default: [1, 2, 3, 4] }
                 same_as_head_office: { type: boolean, nullable: true, description: "RA Branch only." }
@@ -8029,7 +8034,9 @@ paths:
         While the assessment period (RA configuration > Assessment period) is closed, a New building or an Annual review is refused with 409 and the next opening date; a Structural change never is.
         The same `file` and `options` (JSON): `location_id` to use a registered location of the
         workbook's kind, or `location` to create one (province, city, district and postal code
-        are required; name, address and region default to the workbook's) — a new building waits
+        are required; name, address and region default to the workbook's; a head office building
+        also needs `sub_directorate` and `org_group`, as on the building form: `422` on
+        `location.sub_directorate`, `location.org_group`) — a new building waits
         for approval as usual. Its profile is saved from the workbook (an existing one only with
         `replace_profile`; only the parts the workbook has). With `assessment` (period, date,
         reason, LICOM user, phones, and `due_date` for a Structural change: required, at most a
@@ -8085,10 +8092,12 @@ paths:
         SCCA with `scca.monitor` or `scca.approval.manage`, RA HO with `ra.manage`, RA Branch
         with `ra_branch.manage`, BIA with `bianca.monitor` or `bianca.approval.manage`, Sites
         for its approvers) sees every task of it, and whoever approves sees every building,
-        disaster and incident waiting; everyone else what waits for them (`mine`: the SCCA and
-        BIA approvals and RA sign-off steps they sign), what they started that is in approval
-        (`involved`: an SCCA or BIA they created, an RA where they are the LIC, the LICOM or its
-        creator) and the renewals of those records. Disasters and incidents first, then stuck
+        disaster and incident waiting; everyone else what waits for them now (`mine`: the SCCA
+        and BIA approvals and RA sign-off steps whose waiting step is theirs), every other record
+        in approval they are part of (`involved`: they sign any step that isn't skipped, or they
+        created or submitted it; for an RA also its LIC and LICOM) and the renewals of what they
+        created (for an RA, of what they are the LIC, LICOM or creator). A sign-off whose waiting
+        step has no user has level `escalated` and counts as stuck. Disasters and incidents first, then stuck
         steps and overdue renewals, then the longest waiting. `counts` are the module's per type
         before the filters plus the cards, the same as on Home (`GET /api/tasks/summary`):
         `mine` (Waiting for me) and `in_approval` (In approval) for everyone, and for BCM the
@@ -13988,7 +13997,7 @@ components:
         escalated: { type: boolean }
         level: { type: string, enum: [ok, reminder, escalated, overdue, due_30, due_90] }
         mine: { type: boolean, description: "It waits for the user (Waiting for me)." }
-        involved: { type: boolean, description: "The user started it or is responsible for it (an SCCA or BIA they created, an RA where they are the LIC, the LICOM or its creator)." }
+        involved: { type: boolean, description: "The user is part of it: a signer of any of its steps, or its creator or submitter (an RA also its LIC or LICOM)." }
         own: { type: boolean, description: "A building or disaster the user asked for (someone else decides)." }
         url: { type: string, description: "Where it is acted on." }
     RaSignoffStep:
@@ -14733,14 +14742,21 @@ components:
         message: { type: string, nullable: true, example: "The assessment period for New building and Annual review is closed. It opens on 1 Oct 2026." }
         reason_note: { type: string, nullable: true, example: "Opens on 1 Oct 2026" }
         limited_reasons: { type: array, items: { type: string }, example: [new_building, annual_review] }
+    RaAssessmentPeriodDates:
+      type: object
+      description: One period of the Dates setting, first and last day included (WIB).
+      properties:
+        start_date: { type: string, format: date, nullable: true }
+        end_date: { type: string, format: date, nullable: true }
     RaAssessmentPeriodSettings:
       type: object
       properties:
         kind: { type: string, enum: [head_office, branch] }
         limit: { type: boolean }
         mode: { type: string, enum: [dates, quarters] }
-        start_date: { type: string, format: date, nullable: true }
-        end_date: { type: string, format: date, nullable: true }
+        periods: { type: array, items: { $ref: "#/components/schemas/RaAssessmentPeriodDates" } }
+        start_date: { type: string, format: date, nullable: true, description: The first period's. }
+        end_date: { type: string, format: date, nullable: true, description: The first period's. }
         repeat_yearly: { type: boolean }
         quarters: { type: array, items: { type: integer, minimum: 1, maximum: 4 } }
         same_as_head_office: { type: boolean, description: "RA Branch only." }
@@ -14774,6 +14790,9 @@ components:
       description: |
         Building Data Entry. On create the name and the full address (address, province, city,
         district, zip code) are required; an update can't clear them. The region is optional.
+        A head office building also needs `sub_directorate` and `org_group` (no group for a Sub
+        Directorate the organization structure gives none): on create, and on an update that
+        sends either (422 names the field).
       required: [name, address, province, city, district, zip_code]
       properties:
         kind:
