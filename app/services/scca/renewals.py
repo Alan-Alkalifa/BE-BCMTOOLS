@@ -21,7 +21,10 @@ def generate(
     actor: User | None,
     permissions,
     version: SccaFormulaVersion,
+    *,
+    check_window: bool = True,
 ) -> dict:
+    """Generate annual review drafts. `check_window=False`: the demo seed only."""
     from ...errors import ValidationFailed
 
     # The contributor is optional: the drafts can be given one later, in Manage.
@@ -63,7 +66,12 @@ def generate(
             continue
         try:
             draft = assessments.renew(
-                source, version, actor, contributor=contributor, generated=True
+                source,
+                version,
+                actor,
+                contributor=contributor,
+                generated=True,
+                check_window=check_window,
             )
         except ValidationFailed as error:
             # The last final's header no longer passes (e.g. a list value retired since).

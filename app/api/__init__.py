@@ -39,6 +39,6 @@ from .ra import integrations as ra_integrations  # noqa: E402, F401
 from .ra import locations as ra_locations  # noqa: E402, F401
 from .ra import sites_config as ra_sites_config  # noqa: E402, F401
 from .ra import workflow as ra_workflow  # noqa: E402, F401
-from .scca import access, assessments, config, workflow  # noqa: E402, F401
+from .scca import access, assessments, config, windows, workflow  # noqa: E402, F401
 from .scca import imports as scca_imports  # noqa: E402, F401
 from .tasks import tasks  # noqa: E402, F401

@@ -6,6 +6,9 @@ ERROR_CODES = {401: "unauthenticated", 403: "forbidden", 409: "conflict", 429: "
 
 
 class ValidationFailed(Exception):
+    # The `error` the API answers with; a subclass can name its own (e.g. window_closed).
+    code = "validation_failed"
+
     def __init__(self, details: dict[str, str]):
         super().__init__(details)
         self.details = details
@@ -30,7 +33,7 @@ def _email_action_error(error):
 
 
 def _validation_failed(error: ValidationFailed):
-    return jsonify(error="validation_failed", details=error.details), 422
+    return jsonify(error=error.code, details=error.details), 422
 
 
 def _pydantic_error(error: ValidationError):
