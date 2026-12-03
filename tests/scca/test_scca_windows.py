@@ -498,3 +498,80 @@ def test_a_draft_on_an_older_version_follows_the_live_availability(signed_in):
         url(created), json=header(assessment_reason="annual_review", application_id=app.id)
     )
     assert moved.status_code == 422 and moved.json["error"] == "window_closed", moved.json
+
+
+def test_manage_rows_say_when_a_draft_is_closed(signed_in, monkeypatch):
+    windowed("new_application")
+    add_window(["new_application"], TODAY - timedelta(days=5), TODAY)
+    created = new_app(signed_in).json
+    row = signed_in.get("/api/scca/assessments?mine=1&status=draft").json["items"][0]
+    assert (row["window_phase"], row["edit_until"]) == ("open", TODAY.isoformat())
+    later(monkeypatch, 2)
+    row = signed_in.get("/api/scca/assessments?mine=1&status=draft").json["items"][0]
+    assert row["id"] == created["id"] and row["window_phase"] == "closed"
+
+
+# --- windows that repeat every year ------------------------------------------------------------
+
+
+def _years_ago(day, years):
+    return windows._shift(day, -years)
+
+
+def test_a_yearly_window_opens_again_every_year(signed_in):
+    windowed("new_application")
+    row = add_window(
+        ["new_application"],
+        _years_ago(TODAY - timedelta(days=3), 2),
+        _years_ago(TODAY + timedelta(days=3), 2),
+        grace_days=2,
+        name="New applications yearly",
+    )
+    row.repeat_yearly = True
+    db.session.commit()
+    created = new_app(signed_in)
+    assert created.status_code == 201, created.json
+    state = created.json["window"]
+    assert state["edit_until"] == (TODAY + timedelta(days=5)).isoformat()
+    assert state["window"]["starts_on"] == (TODAY - timedelta(days=3)).isoformat()
+    assert state["window"]["name"].endswith(str((TODAY - timedelta(days=3)).year))
+    assert state["window"]["repeat_yearly"] is True
+
+    current = {r["code"]: r for r in signed_in.get("/api/scca/windows/current").json["reasons"]}
+    assert current["new_application"]["open"] is True
+    # Each year's run has its own email key.
+    runs = windows.occurrences(row, TODAY)
+    assert len({run.notice_key for run in runs}) == len(runs)
+
+
+def test_a_yearly_window_is_the_next_one_before_its_first_year(signed_in):
+    windowed("new_application")
+    row = add_window(["new_application"], TODAY + timedelta(days=400), TODAY + timedelta(days=430))
+    row.repeat_yearly = True
+    db.session.commit()
+    assert new_app(signed_in).status_code == 422
+    nxt = windows.next_window("new_application")
+    assert nxt is not None and nxt.starts_on == TODAY + timedelta(days=400)
+
+
+def test_yearly_windows_are_checked_in_every_year(signed_in):
+    start_draft(signed_in)
+    q1 = {
+        "name": "Q1 every year",
+        "reasons": ["annual_review"],
+        "starts_on": "2027-01-01",
+        "ends_on": "2027-03-31",
+        "repeat_yearly": True,
+    }
+    clash = {**q1, "name": "Q1 2029", "starts_on": "2029-02-01", "ends_on": "2029-02-28",
+             "repeat_yearly": False}  # fmt: skip
+    refused = signed_in.put(f"{BASE}/V4.3/windows", json={"windows": [q1, clash]})
+    assert refused.status_code == 422, (refused.status_code, refused.json)
+    assert "Overlaps Q1 every year" in refused.json["details"]["windows.1.starts_on"]
+    too_long = {**q1, "ends_on": "2028-01-01"}  # would overlap its own next run
+    refused = signed_in.put(f"{BASE}/V4.3/windows", json={"windows": [too_long]})
+    assert "shorter than a year" in refused.json["details"]["windows.0.ends_on"]
+    q3 = {**q1, "name": "Q3 every year", "starts_on": "2027-07-01", "ends_on": "2027-09-30"}
+    saved = signed_in.put(f"{BASE}/V4.3/windows", json={"windows": [q1, q3]})
+    assert saved.status_code == 200, saved.json
+    assert [w["repeat_yearly"] for w in saved.json["windows"]] == [True, True]

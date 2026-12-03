@@ -97,3 +97,16 @@ days ago, 7 grace days) and next.
 `flask scca reset-demo` removes the demo windows, exceptions and their emails. A reason left
 Windows only with no window goes back to All year. `--no-windows` seeds the old cases only and
 leaves the configuration alone.
+
+## Quarters and yearly windows (added 3 Dec 2026)
+
+- **Period:** each window on the Assessment windows tab is a quarter (pick the year and Q1-Q4)
+  or custom dates.
+- **Repeat every year:** the window runs on the same days every year from its first year on,
+  and the Annual review cut-off moves along with it. A yearly window must be shorter than a
+  year.
+- **Overlaps:** checked against every year a yearly window runs.
+- **Names:** each run's name ends with its year ("Annual review Q1 2027").
+- **Emails:** each year's run sends its own open email and reminders.
+- **Migration** `e4a6c8e0f2b5` adds `scca_assessment_windows.repeat_yearly`. Run
+  `flask db upgrade`.

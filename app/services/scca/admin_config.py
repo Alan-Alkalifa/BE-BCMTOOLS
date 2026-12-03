@@ -278,6 +278,7 @@ def copy_version(source: SccaFormulaVersion, code: str, name: str) -> SccaFormul
             grace_days=w.grace_days or 0,
             reminder_days=list(w.reminder_days or []),
             due_by=w.due_by,
+            repeat_yearly=bool(w.repeat_yearly),
             sort_order=w.sort_order,
         )
         for w in source.windows
@@ -516,9 +517,14 @@ def _step_view(row: SccaSignoffStep) -> dict:
 
 def _window_errors(windows, reasons: dict[str, str], annual: str | None) -> dict[str, str]:
     """Checks of a list of windows (`WindowIn` or rows): known reasons, dates, cut-off, names,
-    and no two windows of the same reason on the same day."""
+    and no two windows of the same reason on the same day (a yearly window counted in every
+    year it runs)."""
+    from .windows import spans
+
     errors: dict[str, str] = {}
     names = [w.name.strip().casefold() for w in windows]
+    years = [w.starts_on.year for w in windows] + [w.ends_on.year for w in windows]
+    first, last = (min(years), max(years) + 1) if years else (0, 0)
     for index, window in enumerate(windows):
         prefix = f"windows.{index}"
         unknown = [code for code in window.reasons if code not in reasons]
@@ -528,16 +534,25 @@ def _window_errors(windows, reasons: dict[str, str], annual: str | None) -> dict
             errors[f"{prefix}.reasons"] = "Each reason once."
         if window.ends_on < window.starts_on:
             errors[f"{prefix}.ends_on"] = "The end date is on or after the start date."
+        elif getattr(window, "repeat_yearly", False) and (
+            (window.ends_on - window.starts_on).days >= 365
+        ):
+            errors[f"{prefix}.ends_on"] = "A window that repeats every year is shorter than a year."
         if names.count(names[index]) > 1:
             errors[f"{prefix}.name"] = "Each window name once."
         if any(day < 1 or day > 365 for day in window.reminder_days or []):
             errors[f"{prefix}.reminder_days"] = "Days before the end: 1 to 365."
         if annual and annual in window.reasons and window.due_by is None:
             errors[f"{prefix}.due_by"] = "An Annual review window needs the due-by cut-off."
+        mine = spans(window, first, last)
         for other_index in range(index):
             other = windows[other_index]
             shared = [code for code in window.reasons if code in other.reasons]
-            if shared and window.starts_on <= other.ends_on and other.starts_on <= window.ends_on:
+            if shared and any(
+                start <= other_end and other_start <= end
+                for start, end in mine
+                for other_start, other_end in spans(other, first, last)
+            ):
                 labels = ", ".join(reasons.get(code, code) for code in shared)
                 errors[f"{prefix}.starts_on"] = (
                     f"Overlaps {other.name} for {labels}. Windows of the same reason can't overlap."
@@ -581,6 +596,7 @@ def set_windows(version: SccaFormulaVersion, data: WindowsIn, actor: User | None
             grace_days=window.grace_days,
             reminder_days=list(window.reminder_days),
             due_by=window.due_by,
+            repeat_yearly=window.repeat_yearly,
             sort_order=sort_order,
         )
         if window.key:

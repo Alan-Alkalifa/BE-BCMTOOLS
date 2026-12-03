@@ -12859,6 +12859,7 @@ components:
         grace_days: { type: integer, minimum: 0, maximum: 90, default: 0 }
         reminder_days: { type: array, items: { type: integer, minimum: 1, maximum: 365 }, default: [30, 14, 3] }
         due_by: { type: string, format: date, nullable: true }
+        repeat_yearly: { type: boolean, default: false, description: "Runs every year on the same days (a quarter, say), from its first year on; the cut-off moves along. Shorter than a year." }
     SccaConfigWindowsIn:
       type: object
       required: [windows]
@@ -12878,6 +12879,7 @@ components:
         grace_ends_on: { type: string, format: date }
         reminder_days: { type: array, items: { type: integer } }
         due_by: { type: string, format: date, nullable: true }
+        repeat_yearly: { type: boolean, description: "A yearly window: the dates are this run's, the name ends with its year." }
     SccaWindowsCurrent:
       type: object
       properties:
@@ -13414,6 +13416,8 @@ components:
       type: object
       properties:
         id: { type: integer }
+        edit_until: { type: string, format: date, nullable: true, description: "Assessment windows: a draft's last day to change and submit." }
+        window_phase: { type: string, nullable: true, enum: [open, grace, closed, null], description: "Assessment windows: closed means the draft is read-only until the next window or a BCM window exception." }
         ref_no: { type: string, nullable: true, example: SCCA-2026-0001 }
         application_code: { type: string, nullable: true }
         application_name: { type: string }

@@ -8,7 +8,8 @@ the Annual review windows (a New application window sends none).
   started in the window.
 
 Each email is recorded as an `scca_window_notices` row (window key, kind, day, user), so it
-goes out once, also after a new configuration version is published.
+goes out once, also after a new configuration version is published. A yearly window has a key
+per year, so each year's run sends its own.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ def _sent(window, kind: str, day: int) -> set[int]:
     return set(
         db.session.scalars(
             db.select(SccaWindowNotice.user_id).where(
-                SccaWindowNotice.window_key == window.key,
+                SccaWindowNotice.window_key == window.notice_key,
                 SccaWindowNotice.kind == kind,
                 SccaWindowNotice.days_before == day,
             )
@@ -40,7 +41,7 @@ def _sent(window, kind: str, day: int) -> set[int]:
 def _record(window, kind: str, day: int, user: User, now: datetime) -> None:
     db.session.add(
         SccaWindowNotice(
-            window_key=window.key, kind=kind, days_before=day, user_id=user.id, sent_at=now
+            window_key=window.notice_key, kind=kind, days_before=day, user_id=user.id, sent_at=now
         )
     )
 
@@ -97,11 +98,14 @@ def run(now: datetime) -> int:
     label = cfg.label("assessment_reason", annual)
     today = local_today(now)
     sent = 0
-    for window in version.windows:
-        if annual not in (window.reasons or []) or not (
-            window.starts_on <= today <= window.ends_on
-        ):
-            continue
+    runs = [
+        run
+        for row in version.windows
+        if annual in (row.reasons or [])
+        for run in windows.occurrences(row, today)
+        if run.starts_on <= today <= run.ends_on
+    ]
+    for window in runs:
         days_left = (window.ends_on - today).days
         due = _due_by_user(window, annual, today)
         users = {user.id: user for user in _creators() if user.id in due}

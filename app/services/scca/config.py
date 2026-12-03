@@ -255,6 +255,7 @@ def window_payload(window) -> dict:
         "grace_days": window.grace_days or 0,
         "reminder_days": list(window.reminder_days or []),
         "due_by": window.due_by.isoformat() if window.due_by else None,
+        "repeat_yearly": bool(window.repeat_yearly),
     }
 
 

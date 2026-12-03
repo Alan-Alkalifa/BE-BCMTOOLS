@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     Date,
     DateTime,
     ForeignKey,
@@ -34,6 +35,7 @@ class SccaAssessmentWindow(db.Model):  # type: ignore[name-defined]  # db.Model 
     """One campaign window of a configuration version: its reasons can be started from
     `starts_on` to `ends_on` (both inclusive). Drafts started in it can still be changed for
     `grace_days` after the end. `due_by`: an Annual review covers applications due by then.
+    With `repeat_yearly` it runs every year on the same days, from `starts_on`'s year on.
     `key` stays the same when a version is copied, so the same window in the next version is
     still the same campaign (its emails go out once, its drafts stay its drafts)."""
 
@@ -51,6 +53,8 @@ class SccaAssessmentWindow(db.Model):  # type: ignore[name-defined]  # db.Model 
     grace_days: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
     reminder_days: Mapped[list] = mapped_column(JSON, default=lambda: list(DEFAULT_REMINDER_DAYS))
     due_by: Mapped[date | None] = mapped_column(Date)
+    # Every year on the same days (and the cut-off moves along), from the first year on.
+    repeat_yearly: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 

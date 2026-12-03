@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -103,31 +104,144 @@ def live_windows() -> list[SccaAssessmentWindow]:
     return list(version.windows) if version is not None else []
 
 
-def open_window(reason: str, today: date | None = None, windows=None):
+def _shift(day: date, years: int) -> date:
+    """The same day `years` later (29 Feb becomes 28 Feb)."""
+    try:
+        return day.replace(year=day.year + years)
+    except ValueError:
+        return day.replace(year=day.year + years, day=28)
+
+
+@dataclass(frozen=True)
+class Occurrence:
+    """One run of a window: the window itself, or for a yearly window its run in one year
+    (dates and cut-off moved by whole years). Reads like a window everywhere."""
+
+    window: SccaAssessmentWindow
+    starts_on: date
+    ends_on: date
+    due_by: date | None
+
+    @property
+    def id(self) -> int:
+        return self.window.id
+
+    @property
+    def key(self) -> str:
+        return self.window.key
+
+    @property
+    def name(self) -> str:
+        if self.window.repeat_yearly:
+            return f"{self.window.name} {self.starts_on.year}"
+        return self.window.name
+
+    @property
+    def reasons(self) -> list[str]:
+        return list(self.window.reasons or [])
+
+    @property
+    def grace_days(self) -> int:
+        return self.window.grace_days or 0
+
+    @property
+    def reminder_days(self) -> list[int]:
+        return list(self.window.reminder_days or [])
+
+    @property
+    def repeat_yearly(self) -> bool:
+        return bool(self.window.repeat_yearly)
+
+    @property
+    def notice_key(self) -> str:
+        """The window emails' key: the window's, or for a yearly window one per year (so each
+        year's open email and reminders go out once)."""
+        if not self.window.repeat_yearly:
+            return self.window.key
+        return hashlib.md5(  # noqa: S324 (a key, not security)
+            f"{self.window.key}:{self.starts_on.year}".encode()
+        ).hexdigest()
+
+
+def spans(window, first_year: int, last_year: int) -> list[tuple[date, date]]:
+    """(start, end) of each run of a window (a row or a WindowIn) that starts from
+    `first_year` to `last_year`; a one-off window has its own dates only."""
+    if not getattr(window, "repeat_yearly", False):
+        return [(window.starts_on, window.ends_on)]
+    base = window.starts_on.year
+    return [
+        (_shift(window.starts_on, offset), _shift(window.ends_on, offset))
+        for offset in range(max(0, first_year - base), last_year - base + 1)
+    ]
+
+
+def occurrences(window: SccaAssessmentWindow, around: date) -> list[Occurrence]:
+    """The window's runs that can matter on `around`: the year before, that year and the
+    next (or the window itself when it doesn't repeat)."""
+    if not window.repeat_yearly:
+        return [Occurrence(window, window.starts_on, window.ends_on, window.due_by)]
+    found = []
+    years = around.year - window.starts_on.year
+    # The first run always counts (a window that starts in a later year is the next one).
+    for offset in sorted({0} | {o for o in range(years - 1, years + 2) if o >= 0}):
+        found.append(
+            Occurrence(
+                window,
+                _shift(window.starts_on, offset),
+                _shift(window.ends_on, offset),
+                _shift(window.due_by, offset) if window.due_by else None,
+            )
+        )
+    return found
+
+
+def open_window(reason: str, today: date | None = None, windows=None) -> Occurrence | None:
     today = today or local_today()
     for window in windows if windows is not None else live_windows():
-        if reason in (window.reasons or []) and window.starts_on <= today <= window.ends_on:
-            return window
+        if reason not in (window.reasons or []):
+            continue
+        for run in occurrences(window, today):
+            if run.starts_on <= today <= run.ends_on:
+                return run
     return None
 
 
-def next_window(reason: str, today: date | None = None, windows=None):
+def next_window(reason: str, today: date | None = None, windows=None) -> Occurrence | None:
     today = today or local_today()
     later = [
-        window
+        run
         for window in (windows if windows is not None else live_windows())
-        if reason in (window.reasons or []) and window.starts_on > today
+        if reason in (window.reasons or [])
+        for run in occurrences(window, today)
+        if run.starts_on > today
     ]
-    return min(later, key=lambda w: w.starts_on) if later else None
+    return min(later, key=lambda run: run.starts_on) if later else None
 
 
-def grace_end(window: SccaAssessmentWindow) -> date:
+def grace_end(window) -> date:
+    """A window's (or a run's) last day to change and submit a draft started in it."""
     return window.ends_on + timedelta(days=window.grace_days or 0)
 
 
-def window_view(window: SccaAssessmentWindow | None) -> dict | None:
+def occurrence_of(assessment: SccaAssessment) -> Occurrence | None:
+    """The run of its window the SCCA was started in (from its edit-until date)."""
+    window = assessment.window
     if window is None:
         return None
+    if not window.repeat_yearly or assessment.edit_until is None:
+        return Occurrence(window, window.starts_on, window.ends_on, window.due_by)
+    ends = assessment.edit_until - timedelta(days=window.grace_days or 0)
+    for run in occurrences(window, ends):
+        if run.ends_on == ends:
+            return run
+    return Occurrence(window, window.starts_on, window.ends_on, window.due_by)
+
+
+def window_view(window) -> dict | None:
+    if window is None:
+        return None
+    if isinstance(window, SccaAssessmentWindow):
+        window = Occurrence(window, window.starts_on, window.ends_on, window.due_by)
     return {
         "id": window.id,
         "key": window.key,
@@ -139,6 +253,7 @@ def window_view(window: SccaAssessmentWindow | None) -> dict | None:
         "grace_ends_on": grace_end(window).isoformat(),
         "reminder_days": list(window.reminder_days or []),
         "due_by": window.due_by.isoformat() if window.due_by else None,
+        "repeat_yearly": window.repeat_yearly,
     }
 
 
@@ -288,7 +403,7 @@ def check_start(cfg, assessment: SccaAssessment, today: date | None = None) -> S
                     )
                 }
             )
-    return Start(window=window, edit_until=grace_end(window))
+    return Start(window=window.window, edit_until=grace_end(window))
 
 
 def start_problem(
@@ -339,10 +454,10 @@ def _reopen(assessment: SccaAssessment, today: date) -> bool:
         assessment.window_exception = exception
         assessment.edit_until = exception.ends_on
         return True
-    window = open_window(reason, today)
-    if window is not None:
-        assessment.window = window
-        assessment.edit_until = grace_end(window)
+    run = open_window(reason, today)
+    if run is not None:
+        assessment.window = run.window
+        assessment.edit_until = grace_end(run)
         return True
     return False
 
@@ -394,7 +509,7 @@ def state(assessment: SccaAssessment, today: date | None = None) -> dict | None:
     ):
         return None
     today = today or local_today()
-    window, exception = assessment.window, assessment.window_exception
+    window, exception = occurrence_of(assessment), assessment.window_exception
     if (
         assessment.status != "draft"
         or assessment.edit_until is None
@@ -446,29 +561,23 @@ def current(cfg, today: date | None = None) -> dict:
     return {"today": today.isoformat(), "reasons": reasons}
 
 
-def windows_ending(today: date, days: int, windows=None) -> list[SccaAssessmentWindow]:
-    """Live windows that end exactly `days` from today (the reminder job)."""
-    return [
-        w
-        for w in (windows if windows is not None else live_windows())
-        if (w.ends_on - today).days == days
-    ]
-
-
 def _same_campaign(window: SccaAssessmentWindow):
     """The ids of this window in every configuration version (same key)."""
     return db.select(SccaAssessmentWindow.id).where(SccaAssessmentWindow.key == window.key)
 
 
-def drafts_started_in(window: SccaAssessmentWindow) -> list[SccaAssessment]:
-    return list(
-        db.session.scalars(
-            db.select(SccaAssessment).where(
-                SccaAssessment.window_id.in_(_same_campaign(window)),
-                SccaAssessment.status == "draft",
-            )
-        )
+def drafts_started_in(window) -> list[SccaAssessment]:
+    """Open drafts started in the window (in any version); for a run of a yearly window, the
+    ones started in that run."""
+    run = window if isinstance(window, Occurrence) else None
+    row = run.window if run is not None else window
+    query = db.select(SccaAssessment).where(
+        SccaAssessment.window_id.in_(_same_campaign(row)),
+        SccaAssessment.status == "draft",
     )
+    if run is not None and row.repeat_yearly:
+        query = query.where(SccaAssessment.edit_until == grace_end(run))
+    return list(db.session.scalars(query))
 
 
 def count_started(window: SccaAssessmentWindow) -> int:

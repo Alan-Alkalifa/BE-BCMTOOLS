@@ -230,7 +230,17 @@ def _summary(assessment: SccaAssessment) -> dict:
         "my_role": _my_role(assessment, directorate=True),
         "next_step": _next_step(assessment),
         "renewal_of": _ref(assessment.renewal_of),
+        # Assessment windows: a draft's last day to change and submit, and its phase (open,
+        # grace or closed: read-only). Null when nothing limits it.
+        "edit_until": _json(assessment.edit_until),
+        "window_phase": _window_phase(assessment),
     }
+
+
+def _window_phase(assessment: SccaAssessment) -> str | None:
+    if assessment.status != "draft" or assessment.edit_until is None:
+        return None
+    return (windows.state(assessment) or {}).get("phase")
 
 
 def _interdependency_source(row) -> dict:

@@ -91,6 +91,8 @@ class WindowIn(Schema):
     grace_days: int = Field(default=0, ge=0, le=90)
     reminder_days: list[int] = Field(default_factory=lambda: [30, 14, 3], max_length=10)
     due_by: date | None = None
+    # Every year on the same days (Q1 each year, say), from this year on.
+    repeat_yearly: bool = False
 
 
 class WindowsIn(Schema):
