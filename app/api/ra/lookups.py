@@ -30,8 +30,11 @@ def _region(lookup, *args):
     message while the source is down and nothing is cached."""
     try:
         found = lookup(*args)
-    except wilayah.Unavailable as error:
-        return jsonify(error="service_unavailable", message=str(error)), 503
+    except wilayah.Unavailable:
+        return jsonify(
+            error="service_unavailable",
+            message="Region service temporarily unavailable.",
+        ), 503
     if found is None:
         abort(404)
     return jsonify(found if isinstance(found, dict) else {"items": found})
