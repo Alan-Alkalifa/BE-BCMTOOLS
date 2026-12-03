@@ -26,7 +26,7 @@ from ...schemas.scca.assessment import (
     SignoffIn,
 )
 from ..admin import applications
-from . import access, activity, dr, signers
+from . import access, activity, dr, signers, windows
 from . import config as scca_config
 from .calculator import FormulaConfig, calculate, validate_ratings
 from .formula import load_config
@@ -234,12 +234,14 @@ def create(
     require_final_links: bool = True,
     migrate_to: Application | None = None,
     commit: bool = True,
+    check_window: bool = True,
 ) -> SccaAssessment:
     """`check_date=False` for seeded SCCAs, whose dates go back years on purpose;
     `require_final_links=False` for seeded links to applications seeded without a final SCCA.
     `migrate_to` (Administration > SCCA migration): the SCCA of a signed workbook goes
     straight to this application, without the reason, access scope and required-header rules
-    (the workbook is a record of what was signed, as it was)."""
+    (the workbook is a record of what was signed, as it was), nor the assessment windows.
+    `check_window=False`: seeded demo SCCAs, which are history."""
     assessment = SccaAssessment(formula_version=version, created_by=user, updated_by=user)
     config = load_config(version)
     cfg = scca_config.for_version(version)
@@ -262,6 +264,8 @@ def create(
             applications.link(assessment, data.application_id, cfg, user)
             _check_and_link_previous(assessment, cfg, user, permissions, own_id=None)
         _apply_due_date(assessment, required=True, cfg=cfg)
+        if check_window:
+            windows.stamp(assessment, windows.check_start(cfg, assessment))
     assessment.ref_no = _next_ref_no(assessment.assessment_date or local_today())
     _upsert_answers(assessment, data.answers, config)
     validate_interdependencies(data.interdependencies, cfg)
@@ -281,6 +285,7 @@ def create(
         user,
         reason=assessment.assessment_reason,
         category_to=assessment.final_category,
+        **_window_detail(assessment),
     )
     if commit:
         db.session.commit()
@@ -315,6 +320,8 @@ def update(
         linked = assessment.application.id if assessment.application else None
         if (linked, assessment.assessment_reason) != picked:
             _check_and_link_previous(assessment, cfg, user, roles, own_id=assessment.id)
+            # A new reason or application is checked like a new start (assessment windows).
+            windows.stamp(assessment, windows.check_start(cfg, assessment))
     if "application_name" in sent:
         _apply_due_date(assessment, required=True, cfg=cfg)
     elif DUE_DATE_FIELDS & sent:
@@ -512,6 +519,17 @@ class RenewalExists(Conflict):
         self.open_ref_no = open_assessment.ref_no
 
 
+def _window_detail(assessment: SccaAssessment) -> dict:
+    """The SCCA's history says what it started under (assessment windows)."""
+    exception = assessment.window_exception
+    return {
+        "window": assessment.window.name if assessment.window else None,
+        "window_exception_id": exception.id if exception else None,
+        "window_exception_note": exception.note if exception else None,
+        "edit_until": assessment.edit_until.isoformat() if assessment.edit_until else None,
+    }
+
+
 def renewal_opens_on(assessment: SccaAssessment) -> date | None:
     if assessment.due_date is None:
         return None
@@ -525,10 +543,11 @@ def renew(
     *,
     contributor: User | None = None,
     generated: bool = False,
+    check_window: bool = True,
 ) -> SccaAssessment:
     """Start the next SCCA of an application from its final one: a new Annual review draft with
     the same application tab, ratings, interdependencies, recovery values and signers. An annual
-    review can start at any time, not only near the renewal date.
+    review can start at any time, unless the reason is "Windows only" (assessment windows).
 
     *Start renewal* (the SCCA's assessor or contributor) keeps the other editor as contributor.
     *Generate annual review* (Monitoring > Renewals, `generated`) makes the user who generates it
@@ -555,6 +574,9 @@ def renew(
     assessment.application_owner_user_id = source.application_owner_user_id
     assessment.assessment_reason = renewal_reason(cfg)
     assessment.assessment_date = local_today()
+    # An Annual review marked "Windows only" starts in a window or under an exception.
+    if check_window:
+        windows.stamp(assessment, windows.check_start(cfg, assessment))
     _assign_creator(assessment, user)
     if generated:
         other = contributor
@@ -631,6 +653,7 @@ def renew(
         renewal_of=source.ref_no,
         renewal_of_id=source.id,
         category_to=assessment.final_category,
+        **_window_detail(assessment),
     )
     db.session.commit()
     return assessment

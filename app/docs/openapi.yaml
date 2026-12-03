@@ -604,6 +604,66 @@ paths:
               schema: { type: string, format: binary }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/bcp/settings:
+    get:
+      tags: [BCP]
+      summary: BCP reminder, escalation and renewal-notice rules
+      description: Needs bcp.reminders.manage. The live rules of Administration > BCP configuration > Reminders and escalation (the latest saved, or the defaults), with who changed them last. Monitoring's and the approval board's wait levels read the same numbers.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: The rules.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [BCP]
+      summary: Save the BCP reminder rules
+      description: Needs bcp.reminders.manage. Saved as an audit event (bcp.settings_updated) with what changed; applies from the next run.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reminders_enabled: { type: boolean }
+                reminder_after_days: { type: integer, minimum: 1, maximum: 60 }
+                reminder_every_days: { type: integer, minimum: 1, maximum: 30 }
+                escalate_after_days: { type: integer, minimum: 1, maximum: 90 }
+                escalate_to_supervisor: { type: boolean }
+                extra_escalation_emails: { type: array, items: { type: string } }
+                renewal_notice_days: { type: array, items: { type: integer, minimum: 0, maximum: 365 } }
+                overdue_repeat_days: { type: integer, minimum: 1, maximum: 365 }
+                window_start_hour: { type: integer, minimum: 0, maximum: 23 }
+                window_end_hour: { type: integer, minimum: 1, maximum: 24 }
+      responses:
+        "200":
+          description: The saved rules.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/bcp/settings/run-reminders:
+    post:
+      tags: [BCP]
+      summary: Run the BCP reminders now
+      description: Needs bcp.reminders.manage. Sends what is due now, outside the sending window too (as flask bcp run-reminders --ignore-window). Nothing is sent twice.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      responses:
+        "200":
+          description: How many reminders, escalations and notices went out, or why none.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/bcp/monitoring/org-values:
     get:
       tags: [BCP]
@@ -3456,7 +3516,7 @@ paths:
     get:
       tags: [SCCA monitoring]
       summary: Renewals due within 90 days or overdue
-      description: "One row per application whose latest final SCCA is due within 90 days (renewal date = assessment date + 2 years) or overdue; `bucket` is overdue, due_30 or due_90; `counts` per bucket."
+      description: "One row per application whose latest final SCCA is due within 90 days (renewal date = assessment date + 2 years) or overdue; `bucket` is overdue, due_30 or due_90; `counts` per bucket. Each row's `can_generate` also follows the assessment windows when Annual review is Windows only (`window_problem` says why not); `window` is the Annual review's availability and window today (as in /api/scca/windows/current)."
       security:
         - sessionCookie: []
       parameters:
@@ -3711,6 +3771,121 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: "Not final, too early, or the application already has an open SCCA (`open_id`, `open_ref_no`)."
+
+  /api/scca/windows/current:
+    get:
+      tags: [SCCA]
+      summary: Assessment windows open today
+      description: "Per reason of the active configuration: `availability` (all_year or windows), `kind` (annual, change or new), whether it can be started today (`open`), the open `window` and the `next_window`. Needs `scca.access`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Today and the reasons.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaWindowsCurrent" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: There is no active SCCA configuration version. }
+
+  /api/scca/window-exceptions:
+    get:
+      tags: [SCCA]
+      summary: Window exceptions
+      description: "Exceptions that open one application for one reason outside the assessment windows (at most 500, latest end date first), and the reasons one can be granted for. Needs `scca.window.exception`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [active, ended, revoked, all], default: active } }
+        - { name: reason, in: query, schema: { type: string } }
+        - { name: q, in: query, description: "Part of the application code or name, or of the note.", schema: { type: string } }
+      responses:
+        "200":
+          description: The exceptions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/SccaWindowException" } }
+                  reasons: { type: array, items: { type: object, properties: { code: { type: string }, label: { type: string }, kind: { type: string }, availability: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      tags: [SCCA]
+      summary: Grant a window exception
+      description: "One application, one reason (a Windows-only reason, or System change for an overdue application), until `ends_on` (no maximum), with a note. Annual review and System change name an application of the list; a New application may be named by code and name. Logged as `scca.window_exception_granted`. Needs `scca.window.exception`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SccaWindowExceptionIn" }
+      responses:
+        "201":
+          description: The exception.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaWindowException" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "The application already has an active exception for this reason, or there is no active configuration." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/scca/window-exceptions/{exception_id}:
+    parameters:
+      - { name: exception_id, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [SCCA]
+      summary: Change a window exception
+      description: "A new end date (today or later) or note. Logged as `scca.window_exception_changed`. Needs `scca.window.exception`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                ends_on: { type: string, format: date }
+                note: { type: string, maxLength: 2000 }
+      responses:
+        "200":
+          description: The exception.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaWindowException" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: The exception was revoked. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [SCCA]
+      summary: Revoke a window exception
+      description: "Ends the exception now. SCCAs started under it keep their edit-until date. Logged as `scca.window_exception_revoked`. Needs `scca.window.exception`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The revoked exception.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaWindowException" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/scca/approvals/inbox:
     get:
@@ -6860,6 +7035,33 @@ paths:
       responses:
         "200":
           description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SccaConfigVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/scca-config/versions/{code}/windows:
+    put:
+      tags: [Administration]
+      summary: Assessment windows of the draft
+      description: "Replaces every assessment window of the draft: name, reasons, start and end date (inclusive), grace days (0-90), reminder days before the end and, for an Annual review window, the due-by cut-off (default: the end date). Windows of the same reason can't overlap. A window sent with its `key` stays the same campaign across versions. Only reasons marked Windows only (Reason for assessment > Availability) are limited by them. Needs `scca.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SccaConfigWindowsIn" }
+      responses:
+        "200":
+          description: The version (its `windows`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SccaConfigVersion" }
@@ -12688,6 +12890,71 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/bcp/plans/{plan_id}/approval-summary.pdf:
+    get:
+      tags: [BCP]
+      summary: Download a single-record BCP Approval Summary PDF
+      description: Needs `bcp.access` and access to the BCP.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The BCP Approval Summary PDF.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bcp/plans/{plan_id}/comments:
+    get:
+      tags: [BCP]
+      summary: List per-tab review comments on a BCP
+      description: Needs `bcp.access` and access to the BCP.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Review comments recorded during approval, and whether the current user may comment.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [BCP]
+      summary: Add a per-tab review comment during BCP approval
+      description: Needs `bcp.access` and active reviewer/board commenter rights while the BCP is in approval.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tab, body]
+              properties:
+                tab: { type: string }
+                body: { type: string }
+      responses:
+        "201":
+          description: The recorded comment and updated comment list.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/bianca/approvals/email-action:
     get:
       tags: [BIANCA]
@@ -12765,6 +13032,52 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/monitoring/assessments/{bia_id}/activity:
+    get:
+      tags: [BIANCA]
+      summary: List a BIA's audit/activity trail
+      description: Needs `bianca.access` and visibility to the BIA within monitoring scope.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: bia_id, in: path, required: true, schema: { type: integer } }
+        - { name: group, in: query, schema: { type: string } }
+        - { name: event, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        "200":
+          description: Paginated BIANCA activity events for the BIA.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/monitoring/assessments/{bia_id}/activity.xlsx:
+    get:
+      tags: [BIANCA]
+      summary: Export a BIA's filtered audit/activity trail as Excel
+      description: Needs `bianca.access` and visibility to the BIA within monitoring scope.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: bia_id, in: path, required: true, schema: { type: integer } }
+        - { name: group, in: query, schema: { type: string } }
+        - { name: event, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The activity trail workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/admin/audit/events.xlsx:
     get:
       tags: [Administration]
@@ -13953,6 +14266,83 @@ components:
       required: [steps]
       properties:
         steps: { type: array, items: { $ref: "#/components/schemas/SccaConfigStep" } }
+    SccaConfigWindow:
+      type: object
+      required: [name, reasons, starts_on, ends_on]
+      properties:
+        key: { type: string, nullable: true, description: "Sent back for an existing window; none for a new one." }
+        name: { type: string, maxLength: 120 }
+        reasons: { type: array, items: { type: string } }
+        starts_on: { type: string, format: date }
+        ends_on: { type: string, format: date }
+        grace_days: { type: integer, minimum: 0, maximum: 90, default: 0 }
+        reminder_days: { type: array, items: { type: integer, minimum: 1, maximum: 365 }, default: [30, 14, 3] }
+        due_by: { type: string, format: date, nullable: true }
+        repeat_yearly: { type: boolean, default: false, description: "Runs every year on the same days (a quarter, say), from its first year on; the cut-off moves along. Shorter than a year." }
+    SccaConfigWindowsIn:
+      type: object
+      required: [windows]
+      properties:
+        windows: { type: array, items: { $ref: "#/components/schemas/SccaConfigWindow" } }
+    SccaWindow:
+      type: object
+      nullable: true
+      properties:
+        id: { type: integer }
+        key: { type: string }
+        name: { type: string }
+        reasons: { type: array, items: { type: string } }
+        starts_on: { type: string, format: date }
+        ends_on: { type: string, format: date }
+        grace_days: { type: integer }
+        grace_ends_on: { type: string, format: date }
+        reminder_days: { type: array, items: { type: integer } }
+        due_by: { type: string, format: date, nullable: true }
+        repeat_yearly: { type: boolean, description: "A yearly window: the dates are this run's, the name ends with its year." }
+    SccaWindowsCurrent:
+      type: object
+      properties:
+        today: { type: string, format: date }
+        reasons:
+          type: array
+          items:
+            type: object
+            properties:
+              code: { type: string }
+              label: { type: string }
+              availability: { type: string, enum: [all_year, windows] }
+              kind: { type: string, nullable: true, enum: [annual, change, new] }
+              open: { type: boolean }
+              window: { $ref: "#/components/schemas/SccaWindow" }
+              next_window: { $ref: "#/components/schemas/SccaWindow" }
+    SccaWindowException:
+      type: object
+      properties:
+        id: { type: integer }
+        reason: { type: string }
+        application_id: { type: integer, nullable: true }
+        application_code: { type: string, nullable: true }
+        application_name: { type: string, nullable: true }
+        ends_on: { type: string, format: date }
+        note: { type: string }
+        granted_by: { type: string, nullable: true }
+        granted_at: { type: string, format: date-time }
+        updated_by: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+        revoked_by: { type: string, nullable: true }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        active: { type: boolean }
+    SccaWindowExceptionIn:
+      type: object
+      additionalProperties: false
+      required: [reason, ends_on, note]
+      properties:
+        reason: { type: string }
+        application_id: { type: integer, nullable: true }
+        application_code: { type: string, nullable: true, description: "New application not in the list yet." }
+        application_name: { type: string, nullable: true }
+        ends_on: { type: string, format: date }
+        note: { type: string, maxLength: 2000 }
     SccaConfigFormulaIn:
       type: object
       additionalProperties: false
@@ -14313,6 +14703,7 @@ components:
         ref_no: { type: string, readOnly: true, example: SCCA-2026-0001 }
         application_code: { type: string, example: CCOMNI }
         application_name: { type: string, example: CC Omni Channel }
+        planned_go_live: { type: string, format: date, nullable: true, description: "New application: required to submit, and not in the past." }
         assessment_reason:
           type: string
           example: new_application
@@ -14444,6 +14835,8 @@ components:
       type: object
       properties:
         id: { type: integer }
+        edit_until: { type: string, format: date, nullable: true, description: "Assessment windows: a draft's last day to change and submit." }
+        window_phase: { type: string, nullable: true, enum: [open, grace, closed, null], description: "Assessment windows: closed means the draft is read-only until the next window or a BCM window exception." }
         ref_no: { type: string, nullable: true, example: SCCA-2026-0001 }
         application_code: { type: string, nullable: true }
         application_name: { type: string }
@@ -14485,6 +14878,15 @@ components:
                   items: { type: string, enum: [details, rating, interdependencies, recovery, result] }
                   description: Tabs this user may comment on now (all for the BCM reviewer at their step, otherwise `result`; none outside approval, and none for the assessor or contributor, who only read the comments).
             status: { type: string, enum: [draft, in_approval, final] }
+            window:
+              type: object
+              nullable: true
+              description: "What the SCCA started under when its reason is Windows only, or under a window exception: the edit-until date and the phase of the draft (open, grace or closed: read-only, `can_edit` and `can_submit` false). Null when nothing limits it."
+              properties:
+                edit_until: { type: string, format: date, nullable: true }
+                phase: { type: string, nullable: true, enum: [open, grace, closed, null] }
+                window: { $ref: "#/components/schemas/SccaWindow" }
+                exception: { allOf: [{ $ref: "#/components/schemas/SccaWindowException" }], nullable: true }
             pending_role: { type: string, nullable: true }
             submitted_at: { type: string, format: date-time, nullable: true }
             finalised_at: { type: string, format: date-time, nullable: true }

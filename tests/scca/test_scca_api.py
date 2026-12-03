@@ -1,7 +1,10 @@
+from datetime import timedelta
+
 import pytest
 
 from app.extensions import db
 from app.models import SccaAssessment, SccaInterdependency
+from app.services.scca.workdays import local_today
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.scca.scca_seed import (
     SAMPLE_RATINGS,
@@ -23,6 +26,7 @@ APPLICATION = {
     "application_name": "CC Omni",
     "assessment_reason": "new_application",
     "assessment_date": "2026-03-01",
+    "planned_go_live": (local_today() + timedelta(days=180)).isoformat(),
     "application_owner": "Cards",
     "it_support": "IT Support",
     "business_stakeholders": "Retail",

@@ -90,7 +90,7 @@ services:
       - .:/app
     init: true
     # BMKG earthquakes every 2 minutes; the reminders every 15th run (30 minutes).
-    command: ["sh", "-c", "i=0; while true; do flask ra poll-bmkg || true; if [ $$((i % 15)) -eq 0 ]; then flask scca run-reminders || true; flask ra run-reminders || true; flask bianca run-reminders || true; fi; i=$$((i + 1)); sleep 120; done"]
+    command: ["sh", "-c", "i=0; while true; do flask ra poll-bmkg || true; if [ $$((i % 15)) -eq 0 ]; then flask scca run-reminders || true; flask ra run-reminders || true; flask bianca run-reminders || true; flask bcp run-reminders || true; fi; i=$$((i + 1)); sleep 120; done"]
     depends_on:
       backend:
         condition: service_healthy

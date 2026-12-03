@@ -20,6 +20,7 @@ from ...schemas.scca.config import (
     StepCommentsIn,
     StepsIn,
     VersionUpdate,
+    WindowsIn,
 )
 from ...services.scca import admin_config
 from ...services.scca import config as scca_config
@@ -118,6 +119,13 @@ def scca_config_set_questions(code: str):
 @require_permission("scca.config.manage")
 def scca_config_set_steps(code: str):
     version = admin_config.set_steps(admin_config.get(code), _body(StepsIn), current_user())
+    return jsonify(_view(version))
+
+
+@api_bp.put(f"{BASE}/<code>/windows")
+@require_permission("scca.config.manage")
+def scca_config_set_windows(code: str):
+    version = admin_config.set_windows(admin_config.get(code), _body(WindowsIn), current_user())
     return jsonify(_view(version))
 
 

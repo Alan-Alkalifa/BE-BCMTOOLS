@@ -102,7 +102,29 @@ class Filters:
 def _can_monitor_all(permissions: list[str] | None) -> bool:
     if permissions is None:
         return True
-    return "bianca.monitor" in permissions or "bianca.view_all" in permissions
+    return "bianca.view_all" in permissions
+
+
+def _can_monitor_directorate(permissions: list[str] | None) -> bool:
+    return (
+        permissions is not None
+        and "bianca.monitor" in permissions
+        and "bianca.view_all" not in permissions
+    )
+
+
+def can_view_assessment(
+    bia: BiancaAssessment, user: User | None, permissions: list[str] | None
+) -> bool:
+    """Whether `user` may open `bia` detail/export from Monitoring."""
+    if _can_monitor_all(permissions):
+        return True
+    return assessments.can_view(
+        bia,
+        user,
+        permissions or [],
+        include_directorate=_can_monitor_directorate(permissions),
+    )
 
 
 def _group_id(name: str) -> int:
@@ -478,9 +500,17 @@ def _directorate_users_for(
 
 def _load_group_rows(filters: Filters) -> list[dict]:
     """Read visible BIAs and active user groups, grouping them into one monitoring row per Group."""
+    can_all = _can_monitor_all(filters.permissions)
+    can_dir = _can_monitor_directorate(filters.permissions)
+    user_dir = (filters.user.directorate or "").strip() if filters.user else ""
     query = db.select(BiancaAssessment)
-    if not _can_monitor_all(filters.permissions):
-        query = assessments.visible_to(query, filters.user, filters.permissions or [])
+    if not can_all:
+        query = assessments.visible_to(
+            query,
+            filters.user,
+            filters.permissions or [],
+            include_directorate=can_dir,
+        )
     bias = db.session.scalars(
         query.order_by(BiancaAssessment.created_at.desc(), BiancaAssessment.id.desc())
     ).all()
@@ -496,16 +526,18 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                 (bia.sub_directorate or "—").strip(),
             )
 
-    # Include active user groups that have no BIA yet when the user can monitor all.
-    if _can_monitor_all(filters.permissions):
+    # Include active user groups that have no BIA yet when monitoring all or one's own directorate.
+    if can_all or (can_dir and user_dir):
         paths = lookups.organization_paths()
         for d_name, s_name, g_name in db.session.execute(db.select(paths)):
+            clean_d = (d_name or "").strip()
+            if not can_all and clean_d != user_dir:
+                continue
             clean_g = (g_name or "").strip()
             if clean_g and clean_g not in by_group:
                 by_group[clean_g] = []
-                org_meta[clean_g] = ((d_name or "—").strip(), (s_name or "—").strip())
+                org_meta[clean_g] = (clean_d or "—", (s_name or "—").strip())
 
-    can_all = _can_monitor_all(filters.permissions)
     users_by_org, dir_leaders, sub_leaders = _load_user_directory()
     org_codes = _load_org_codes()
     allowed_org_users = None if can_all else set(by_group.keys())
@@ -2240,9 +2272,14 @@ def step_averages(filters: Filters) -> dict:
         by_role[b["step"]].append(b["working_days_waiting"])
 
     # Also include completed signoff durations from approved signoffs on visible BIAs.
-    signoff_rows = db.session.scalars(
-        db.select(BiancaSignoff).where(BiancaSignoff.status == "approved")
-    ).all()
+    signoff_stmt = db.select(BiancaSignoff).where(BiancaSignoff.status == "approved")
+    if not _can_monitor_all(filters.permissions):
+        visible_bia_ids = {h["id"] for r in all_rows for h in r["history"] if h.get("id")}
+        if visible_bia_ids:
+            signoff_stmt = signoff_stmt.where(BiancaSignoff.assessment_id.in_(visible_bia_ids))
+        else:
+            signoff_stmt = signoff_stmt.where(db.false())
+    signoff_rows = db.session.scalars(signoff_stmt).all()
     for s in signoff_rows:
         if s.pending_since and s.decided_at:
             days = max(0, working_days_between(s.pending_since, s.decided_at))

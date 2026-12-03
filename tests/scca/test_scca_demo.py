@@ -3,8 +3,17 @@
 import pytest
 
 from app.extensions import db
-from app.models import Application, SccaAccessRule, SccaAssessment, User
+from app.models import (
+    Application,
+    SccaAccessRule,
+    SccaAssessment,
+    SccaAssessmentWindow,
+    SccaWindowException,
+    User,
+)
+from app.services.scca import config as scca_config
 from app.services.scca import demo
+from app.services.scca.formula import active_version
 from app.services.scca.workdays import now_utc
 from tests.conftest import ALAN, assert_search_filters_filled, sign_in
 
@@ -15,7 +24,7 @@ def demo_user(key: str) -> dict:
 
 def test_seed_makes_every_case_and_reset_removes_it(signed_in, app):
     result = demo.seed(ALAN["email"], "Demo-Check-2026-x")
-    assert result["applications"] == 17
+    assert result["applications"] == 20
     assert result["sccas"]["M2"] == "SCCA-2026-0009"  # CBS's early annual review
     assert result["signer_profile"].endswith("D-2")
     assert {f"F{n}" for n in range(1, 7)} | {"A1", "A2", "A3", "A4", "M1", "M2", "M3"} | {
@@ -80,6 +89,33 @@ def test_seed_makes_every_case_and_reset_removes_it(signed_in, app):
     assert [row["application_code"] for row in annual if row["available"]] == ["DEMO-LOS"]
     assert signed_in.get("/api/scca/applications?reason=system_change").json["scope_message"]
 
+    # Assessment windows: Annual review open now, New application closed (next one later).
+    sign_in(signed_in, ALAN, roles=["bcm_admin"])
+    current = {row["code"]: row for row in signed_in.get("/api/scca/windows/current").json[
+        "reasons"]}  # fmt: skip
+    assert current["annual_review"]["open"] and current["annual_review"]["window"]
+    assert not current["new_application"]["open"] and current["new_application"]["next_window"]
+    assert current["system_change"]["availability"] == "all_year"
+
+    def window_of(case):
+        ref = result["sccas"][case]
+        row = db.session.scalars(db.select(SccaAssessment).filter_by(ref_no=ref)).one()
+        return signed_in.get(f"/api/scca/assessments/{row.id}").json
+
+    assert window_of("M1")["window"]["phase"] == "grace"  # last window closed 3 days ago
+    w1 = window_of("W1")
+    assert w1["window"]["phase"] == "closed" and not w1["permissions"]["can_edit"]
+    assert window_of("W2")["window"]["phase"] == "open"
+    for case in ("W3", "W4", "W5"):
+        assert window_of(case)["window"]["exception"], case
+    assert window_of("A3")["window"]["window"]  # submitted in the last window
+    exceptions = signed_in.get("/api/scca/window-exceptions?status=all").json["items"]
+    states = sorted(
+        "revoked" if row["revoked_at"] else "active" if row["active"] else "ended"
+        for row in exceptions
+    )
+    assert states == ["active", "active", "active", "ended", "revoked"]
+
     # Nothing is dated in the future.
     now = now_utc()
     for row in db.session.scalars(db.select(SccaAssessment)):
@@ -89,7 +125,7 @@ def test_seed_makes_every_case_and_reset_removes_it(signed_in, app):
     with pytest.raises(demo.DemoError):
         demo.seed(ALAN["email"])
     removed = demo.reset()
-    assert removed == {"sccas": len(result["sccas"]), "applications": 17}
+    assert removed == {"sccas": len(result["sccas"]), "applications": 20}
     assert not db.session.scalars(
         db.select(SccaAssessment).where(SccaAssessment.application_code.like("DEMO-%"))
     ).first()
@@ -97,6 +133,21 @@ def test_seed_makes_every_case_and_reset_removes_it(signed_in, app):
         db.select(Application).where(Application.application_code.like("DEMO-%"))
     ).first()
     assert not db.session.scalars(db.select(SccaAccessRule).filter_by(name=demo.D3_RULE)).first()
+    # The windows, the exceptions and Windows only are gone again.
+    assert not db.session.scalars(db.select(SccaAssessmentWindow)).first()
+    assert not db.session.scalars(db.select(SccaWindowException)).first()
+    cfg = scca_config.for_version(active_version())
+    assert not {
+        item.code for item in cfg.items("assessment_reason") if item.attrs.get("availability")
+        == "windows"
+    }  # fmt: skip
+
+
+def test_seed_without_windows_leaves_the_configuration(signed_in, app):
+    result = demo.seed(ALAN["email"], "Demo-Check-2026-x", with_windows=False)
+    assert result["applications"] == 17 and result["windows"] == []
+    assert not {"W1", "W2", "FX"} & set(result["sccas"])
+    assert not db.session.scalars(db.select(SccaAssessmentWindow)).first()
 
 
 def test_seed_keeps_fixed_signers(signed_in, app):

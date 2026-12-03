@@ -110,6 +110,17 @@ class SccaAssessment(db.Model):
     )
     approved_outside_on: Mapped[date | None] = mapped_column(Date)
     record_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Assessment windows: the window or BCM exception a "Windows only" reason started under,
+    # and the last day the draft can be changed and submitted (None: no limit).
+    window_id: Mapped[int | None] = mapped_column(
+        ForeignKey("scca_assessment_windows.id", ondelete="SET NULL")
+    )
+    exception_id: Mapped[int | None] = mapped_column(
+        ForeignKey("scca_window_exceptions.id", ondelete="SET NULL")
+    )
+    edit_until: Mapped[date | None] = mapped_column(Date)
+    # New application: the planned go-live date (required before Submit, not in the past).
+    planned_go_live: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
@@ -122,6 +133,8 @@ class SccaAssessment(db.Model):
     created_by = relationship("User", foreign_keys=[created_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])
     contributor = relationship("User", foreign_keys=[contributor_id])
+    window = relationship("SccaAssessmentWindow", foreign_keys=[window_id])
+    window_exception = relationship("SccaWindowException", foreign_keys=[exception_id])
     answers: Mapped[list["SccaAnswer"]] = relationship(cascade="all, delete-orphan")
     interdependencies: Mapped[list["SccaInterdependency"]] = relationship(
         foreign_keys="SccaInterdependency.assessment_id",

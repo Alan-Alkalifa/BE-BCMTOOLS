@@ -94,6 +94,7 @@ from .scca import (
     SccaAnswer,
     SccaApprovalEvent,
     SccaAssessment,
+    SccaAssessmentWindow,
     SccaAttachment,
     SccaCategoryMatrix,
     SccaComment,
@@ -113,6 +114,8 @@ from .scca import (
     SccaSignoffStep,
     SccaStepSigner,
     SccaWeight,
+    SccaWindowException,
+    SccaWindowNotice,
 )
 
 __all__ = [
@@ -227,5 +230,8 @@ __all__ = [
     "SccaSignoffStep",
     "SccaStepSigner",
     "SccaWeight",
+    "SccaAssessmentWindow",
+    "SccaWindowException",
+    "SccaWindowNotice",
     "User",
 ]

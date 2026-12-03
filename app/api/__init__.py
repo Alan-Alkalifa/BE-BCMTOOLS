@@ -22,6 +22,7 @@ from .bcp import config as bcp_config  # noqa: E402, F401
 from .bcp import monitoring as bcp_monitoring  # noqa: E402, F401
 from .bcp import plans as bcp_plans  # noqa: E402, F401
 from .bcp import scenario_master as bcp_scenario_master  # noqa: E402, F401
+from .bcp import settings as bcp_settings  # noqa: E402, F401
 from .bianca import assessments as bianca_assessments  # noqa: E402, F401
 from .bianca import bcm_roles as bianca_bcm_roles  # noqa: E402, F401
 from .bianca import config as bianca_config  # noqa: E402, F401
@@ -41,6 +42,6 @@ from .ra import lookups as ra_lookups  # noqa: E402, F401
 from .ra import period as ra_period  # noqa: E402, F401
 from .ra import sites_config as ra_sites_config  # noqa: E402, F401
 from .ra import workflow as ra_workflow  # noqa: E402, F401
-from .scca import access, assessments, config, workflow  # noqa: E402, F401
+from .scca import access, assessments, config, windows, workflow  # noqa: E402, F401
 from .scca import imports as scca_imports  # noqa: E402, F401
 from .tasks import tasks  # noqa: E402, F401
