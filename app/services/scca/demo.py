@@ -1,12 +1,13 @@
 """Demo applications and SCCAs for every case in Manage, Approval and Monitoring
 (`flask scca seed-demo`). Never in production.
 
-Everything it makes is marked: application codes start with DEMO-, users are demo.*@example.com.
-`reset()` removes exactly that. Dates are relative to the day it runs, so the renewal buckets
-and the waiting times stay right:
+Everything it makes is marked: application codes start with DEMO-, users are demo.*@example.com,
+window names and window exception notes end with "(demo)". `reset()` removes exactly that.
+Dates are relative to the day it runs, so the renewal buckets and the waiting times stay right:
 
-- Manage (drafts the signer contributes to): M1 a half-filled new application, M2 a complete
-  annual review with gaps, M3 a system change returned by Enterprise Architecture.
+- Manage (drafts the signer contributes to): M1 a half-filled new application (in its window's
+  grace days when the windows are on), M2 a complete annual review with gaps, M3 a system
+  change returned by Enterprise Architecture.
 - Approval: the signer's inbox (A1 at step 1, A2 at the BCM reviewer step and escalated),
   Coming up (A3, the signer signs step 6), the BCM board (A4, reminder due, one step
   reassigned), and the signer's history (F4 approved steps, F5 approved on their behalf, A4
@@ -20,6 +21,16 @@ and the waiting times stay right:
   31-90 days, an Active final application free for a System change (KYC, PL), and an annual
   review its D-2 generated (G1 TRS, G2 MRT). The example D-3 rule opens OTAAI's overdue and
   due-in-30 Normal/Important applications for an Annual review (LOS).
+- Assessment windows (W-cases): the active configuration version gets Annual review and New
+  application "Windows only" and three windows marked "(demo)": an Annual review window open
+  now (applications due within 90 days), a New application window that closed 3 days ago (its
+  grace days still run: M1 and A3 started in it) and the next one. W1 is a New application draft
+  from an earlier window, read-only now; W2 an Annual review started in the open window (CC);
+  W3 an early Annual review under a BCM window exception (FX, not due by the cut-off); W4 a
+  System change on an overdue application under an exception (SAV); W5 a New application not
+  in the list yet, opened by an exception by code, whose planned go-live date has passed.
+  Window exceptions also include a revoked and an ended one. `--no-windows` leaves the
+  configuration as it is (no W-cases).
 - Every Annual review and System change renews an earlier final SCCA (B-cases: the base finals,
   dated 2023-2025 so the 2026 numbers stay as before: SCCA-2026-0009 is CBS's early annual
   review). The history predates the access scope, so it is seeded as BCM would.
@@ -41,7 +52,10 @@ from ...models import (
     SccaAccessRule,
     SccaApprovalEvent,
     SccaAssessment,
+    SccaAssessmentWindow,
     SccaSignoff,
+    SccaWindowException,
+    SccaWindowNotice,
     User,
 )
 from ...schemas.scca.assessment import (
@@ -54,7 +68,7 @@ from ...schemas.scca.assessment import (
 )
 from ..admin import rbac
 from ..auth import users as user_service
-from . import approval, assessments, dr, notifications, renewals
+from . import approval, assessments, dr, notifications, renewals, windows
 from . import config as scca_config
 from . import signers as signer_rules
 from .assessments import _add_months
@@ -63,6 +77,7 @@ from .formula import active_version, load_config
 from .workdays import local, local_today, now_utc
 
 PREFIX = "DEMO-"
+TAG = "(demo)"  # ends the name of each demo window and the note of each demo exception
 EMAIL_DOMAIN = "example.com"
 EVIDENCE = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
 
@@ -114,7 +129,8 @@ HEADS = {
 APP_DIRECTORATE = {
     **dict.fromkeys(("CBS", "PAY", "LOS", "TRS", "RPT", "ATM", "MOB", "DMS", "WALLET"), OTAAI),
     **dict.fromkeys(("KYC", "HRIS", "LEGACY"), OTAAI),
-    **dict.fromkeys(("CRM", "SAV", "CC", "MRT", "PL"), CEBB),
+    **dict.fromkeys(("CRM", "SAV", "CC", "MRT", "PL", "FX", "FAX"), CEBB),
+    "QRIS": OTAAI,
 }
 NAMES = {
     "CBS": "Core Banking System",
@@ -128,6 +144,10 @@ NAMES = {
     "CC": "Credit Card Platform",
     "MRT": "Mortgage Origination",
     "PL": "Personal Loan",
+    "FX": "Foreign Exchange Dealing",
+    "FAX": "eFax Gateway",
+    "QRIS": "QRIS Merchant Hub",
+    "PILOT": "Branch Pilot Kiosk",
 }
 D3_RULE = "D-3 overdue annual reviews (demo)"
 # Who signs each step unless a case says otherwise.
@@ -244,6 +264,8 @@ def reset(all_sccas: bool = False) -> dict[str, int]:
         for row in db.session.scalars(db.select(SccaAssessment).where(SccaAssessment.id.in_(ids))):
             db.session.delete(row)
         db.session.flush()
+    # Before the applications: the demo exceptions point at them.
+    _reset_windows()
     apps = list(
         db.session.scalars(
             db.select(Application).where(Application.application_code.like(f"{PREFIX}%"))
@@ -263,6 +285,47 @@ def reset(all_sccas: bool = False) -> dict[str, int]:
         db.session.delete(rule)
     db.session.commit()
     return removed
+
+
+def _demo_windows() -> list[SccaAssessmentWindow]:
+    return list(
+        db.session.scalars(
+            db.select(SccaAssessmentWindow).where(SccaAssessmentWindow.name.like(f"%{TAG}"))
+        )
+    )
+
+
+def _reset_windows() -> None:
+    """Remove the demo windows, their emails and the demo window exceptions. A reason left
+    "Windows only" with no window at all could never be started: it goes back to All year."""
+    db.session.execute(
+        db.delete(SccaWindowException).where(
+            db.or_(
+                SccaWindowException.note.like(f"%{TAG}"),
+                SccaWindowException.application_code.like(f"{PREFIX}%"),
+            )
+        )
+    )
+    found = _demo_windows()
+    keys = [row.key for row in found]
+    if keys:
+        db.session.execute(db.delete(SccaWindowNotice).where(SccaWindowNotice.window_key.in_(keys)))
+    for row in found:
+        db.session.delete(row)
+    db.session.flush()
+    version = active_version()
+    if version is None or not found:
+        return
+    covered = {code_ for row in version.windows for code_ in (row.reasons or [])}
+    for item in version.list_items:
+        attrs = item.attrs or {}
+        if (
+            item.list == "assessment_reason"
+            and attrs.get("availability") == windows.WINDOWS
+            and item.code not in covered
+        ):
+            item.attrs = {**attrs, "availability": windows.ALL_YEAR}
+    scca_config.forget()
 
 
 # --- users and applications ------------------------------------------------------------------
@@ -611,7 +674,9 @@ def _assessor(ctx: Context, short: str) -> User:
     return ctx.users[HEADS[APP_DIRECTORATE[short]]["assessor"]]
 
 
-def _create(ctx: Context, header: dict, **children) -> SccaAssessment:
+def _create(ctx: Context, header: dict, check_window: bool = False, **children) -> SccaAssessment:
+    """`check_window`: the W-cases start like a user would (window or exception); the other
+    cases are history from before the windows."""
     version = active_version()
     header = dict(header)
     assessor = _assessor(ctx, header.pop("_short"))
@@ -625,7 +690,7 @@ def _create(ctx: Context, header: dict, **children) -> SccaAssessment:
         [*_perms(assessor), "scca.view_all"],
         check_date=False,
         require_final_links=False,
-        check_window=False,
+        check_window=check_window,
     )
     if row.application is not None and row.application.application_code.startswith(PREFIX):
         short = row.application.application_code.removeprefix(PREFIX)
@@ -780,16 +845,110 @@ def _retime(row: SccaAssessment, start: datetime, waiting: float | None = None) 
     db.session.commit()
 
 
+# --- assessment windows ------------------------------------------------------------------------
+
+
+def _windows_on(version, today: date) -> dict[str, SccaAssessmentWindow]:
+    """Annual review and New application "Windows only" in the active version, and the demo
+    windows: Annual review open now (due within 90 days), New application earlier (closed
+    long ago), past (closed 3 days ago, 7 grace days) and next."""
+    from .scope import reason_kind
+
+    cfg = scca_config.for_version(version)
+    kinds = {item.code: reason_kind(cfg, item.code) for item in cfg.items("assessment_reason")}
+    annual = next((code_ for code_, kind in kinds.items() if kind == "annual"), None)
+    new = next((code_ for code_, kind in kinds.items() if kind == "new"), None)
+    if not annual or not new:
+        raise DemoError("The active version needs an Annual review and a New application reason.")
+    plan = {
+        "annual": ("Annual review now", [annual], -20, 25, 5, today + timedelta(days=90)),
+        "new_earlier": ("New applications earlier", [new], -100, -70, 0, None),
+        "new_past": ("New applications last", [new], -40, -3, 7, None),
+        "new_next": ("New applications next", [new], 30, 60, 0, None),
+    }
+    made = {}
+    for key, (name, reasons, start, end, grace, due_by) in plan.items():
+        starts_on, ends_on = today + timedelta(days=start), today + timedelta(days=end)
+        for row in version.windows:
+            if set(row.reasons or []) & set(reasons) and (
+                row.starts_on <= ends_on and starts_on <= row.ends_on
+            ):
+                raise DemoError(
+                    f"The active version's window {row.name} overlaps the demo windows. Run"
+                    " with --no-windows."
+                )
+        made[key] = SccaAssessmentWindow(
+            name=f"{name} {TAG}",
+            reasons=reasons,
+            starts_on=starts_on,
+            ends_on=ends_on,
+            grace_days=grace,
+            reminder_days=[30, 14, 3] if key == "annual" else [],
+            due_by=due_by,
+            sort_order=len(version.windows) + len(made),
+        )
+    for item in version.list_items:
+        if item.list == "assessment_reason" and item.code in {annual, new}:
+            item.attrs = {**(item.attrs or {}), "availability": windows.WINDOWS}
+    version.windows.extend(made.values())
+    db.session.commit()
+    scca_config.forget()
+    return made
+
+
+def _started_in(row: SccaAssessment, window: SccaAssessmentWindow) -> None:
+    """Record that a seeded SCCA was started in a window (as if it was, back then)."""
+    windows.stamp(row, windows.Start(window=window, edit_until=windows.grace_end(window)))
+    db.session.commit()
+
+
+def _exception(
+    ctx: Context,
+    reason: str,
+    ends_on: date,
+    note: str,
+    *,
+    app: Application | None = None,
+    short: str | None = None,
+    granted_days_ago: int = 3,
+    revoked: bool = False,
+) -> SccaWindowException:
+    bcm = ctx.users["bcm"]
+    row = SccaWindowException(
+        reason=reason,
+        application=app,
+        application_code=None if app else code(short or ""),
+        application_name=None if app else NAMES.get(short or "", short),
+        ends_on=ends_on,
+        note=f"{note} {TAG}",
+        granted_by=bcm,
+        granted_at=now_utc() - timedelta(days=granted_days_ago),
+    )
+    if revoked:
+        row.revoked_by = bcm
+        row.revoked_at = now_utc() - timedelta(hours=6)
+    db.session.add(row)
+    db.session.commit()
+    return row
+
+
 # --- the cases ---------------------------------------------------------------------------------
 
 
-def seed(signer_email: str, password: str | None = None, fill_users: bool = False) -> dict:
-    """Create the demo data. `signer_email` is the user who sees the Approval cases."""
+def seed(
+    signer_email: str,
+    password: str | None = None,
+    fill_users: bool = False,
+    with_windows: bool = True,
+) -> dict:
+    """Create the demo data. `signer_email` is the user who sees the Approval cases.
+    `with_windows`: turn on the assessment windows in the active version (W-cases)."""
     if (
         demo_assessment_ids()
         or db.session.scalars(
             db.select(Application).where(Application.application_code.like(f"{PREFIX}%"))
         ).first()
+        or _demo_windows()
     ):
         raise DemoError("Demo data already exists. Run with --reset to make it again.")
     signer = user_service.get_by_username(signer_email)
@@ -816,6 +975,7 @@ def seed(signer_email: str, password: str | None = None, fill_users: bool = Fals
         filled = fill_dummy_profiles(ctx) if fill_users else 0
         _rules()
         _master(ctx)
+        wins = _windows_on(version, today) if with_windows else {}
         ratings = _ratings_by_category(version)
         missing = [name for name in CHARACTERISTICS if name not in ratings]
         if missing:
@@ -991,6 +1151,8 @@ def seed(signer_email: str, password: str | None = None, fill_users: bool = Fals
             links=[_link(ctx, "upstream", "HRIS", dependency="No", workaround=None)],
             signers={"app_owner_d2": "signer"},
         )
+        if wins:
+            _started_in(a3, wins["new_past"])  # submitted in the last window; approval goes on
         # A4: MOB system change at step 8, 5 working days; step 4 was the signer's and was
         # handed to Enterprise Architecture.
         a4 = in_approval(
@@ -1012,14 +1174,23 @@ def seed(signer_email: str, password: str | None = None, fill_users: bool = Fals
             enterprise_architecture=("reassign", "ea"),
         )
 
-        # M1: WALLET, a new application, half filled.
+        # M1: WALLET, a new application, half filled. With the windows: started in the New
+        # application window that closed 3 days ago, so it is in its grace days.
         m1 = _create(
             ctx,
-            _header(ctx, "new_application", today, short="WALLET", name="Digital Wallet"),
+            _header(
+                ctx,
+                "new_application",
+                today - timedelta(days=5) if wins else today,
+                short="WALLET",
+                name="Digital Wallet",
+            ),
             answers=_answers(ratings["Very Important"], only=6),
             recovery_values=_recovery("Very Important", partial=True),
         )
         _contributor(ctx, m1)
+        if wins:
+            _started_in(m1, wins["new_past"])
 
         # M2: CBS annual review, complete, with gaps: an upstream application slower than
         # this one, IT RTO longer than the business RTO, and an A3 rating that doesn't follow
@@ -1099,13 +1270,15 @@ def seed(signer_email: str, password: str | None = None, fill_users: bool = Fals
                 raise DemoError(f"Couldn't generate {case} from {source.ref_no}: {problem}")
             generated[case] = db.session.get(SccaAssessment, result["created"][0]["id"])
             ctx.made.append(generated[case].ref_no)
+
+        window_cases = _window_cases(ctx, wins, ratings, new_final, cc, sav) if wins else {}
         _no_future()
 
     cases = {
         **{f"B-{short}": row for short, row in base.items()},
         "F6": f6, "F1": f1, "F2": f2, "F3": f3, "F4": f4, "F5": f5,
         "A1": a1, "A2": a2, "A3": a3, "A4": a4, "M1": m1, "M2": m2, "M3": m3,
-        "KYC": kyc, "SAV": sav, "CC": cc, "MRT": mrt, "PL": pl, **generated,
+        "KYC": kyc, "SAV": sav, "CC": cc, "MRT": mrt, "PL": pl, **generated, **window_cases,
     }  # fmt: skip
     return {
         "applications": len(ctx.apps),
@@ -1114,7 +1287,95 @@ def seed(signer_email: str, password: str | None = None, fill_users: bool = Fals
         "fixed_steps": sorted(ctx.kept_fixed),
         "signer_profile": ctx.signer_profile,
         "users_filled": filled,
+        "windows": [
+            f"{row.name}: {row.starts_on.isoformat()} to {row.ends_on.isoformat()}"
+            for row in wins.values()
+        ],
     }
+
+
+def _window_cases(ctx: Context, wins, ratings, new_final, cc, sav) -> dict[str, SccaAssessment]:
+    """FX's final, W1-W5 (see the module docstring) and two more window exceptions (revoked,
+    ended)."""
+    today = local_today()
+
+    def draft(header, category, check_window=True, contributor=False):
+        row = _create(
+            ctx,
+            header,
+            check_window=check_window,
+            answers=_answers(ratings[category]),
+            recovery_values=_recovery(category),
+        )
+        _signers(ctx, row)
+        if contributor:
+            _contributor(ctx, row)
+        return row
+
+    # W1: FAX, a New application draft from the earlier window: read-only since it closed.
+    earlier = wins["new_earlier"]
+    w1 = draft(
+        _header(ctx, "new_application", earlier.starts_on + timedelta(days=5), short="FAX"),
+        "Necessary",
+        check_window=False,
+        contributor=True,
+    )
+    _started_in(w1, earlier)
+    w1.created_at = w1.updated_at = _at_nine(earlier.starts_on + timedelta(days=5))
+    # W2: CC (due in 20 days), an Annual review started in the open window.
+    w2 = draft(_header(ctx, "annual_review", today, short="CC"), "Important")
+    # W3: FX is due in 18 months, past the cut-off: BCM opened it for an early review.
+    fx = new_final("FX", _add_months(today, -6), "Necessary")
+    _exception(
+        ctx,
+        w2.assessment_reason,
+        today + timedelta(days=14),
+        "Audit finding: review before the year-end closing.",
+        app=fx.application,
+    )
+    w3 = draft(_header(ctx, "annual_review", today, short="FX"), "Necessary")
+    # W4: SAV is overdue, so a System change needs an exception.
+    _exception(
+        ctx,
+        "system_change",
+        today + timedelta(days=7),
+        "Urgent interface patch; the annual review follows in the window.",
+        app=sav.application,
+    )
+    w4 = draft(
+        _header(ctx, "system_change", today, short="SAV", due=_add_months(today, 12)),
+        "Very Important",
+    )
+    # W5: QRIS, not in the application list yet: opened by code; its go-live date has passed.
+    _exception(
+        ctx,
+        "new_application",
+        today + timedelta(days=10),
+        "Go-live moved up by the regulator.",
+        short="QRIS",
+    )
+    header = _header(ctx, "new_application", today, short="QRIS")
+    header["planned_go_live"] = today - timedelta(days=5)
+    w5 = draft(header, "Important", contributor=True)
+    # More exceptions for the Window exceptions page: revoked and ended.
+    _exception(
+        ctx,
+        w2.assessment_reason,
+        today + timedelta(days=30),
+        "Asked for an early review; it moved into the open window instead.",
+        app=cc.application,
+        granted_days_ago=10,
+        revoked=True,
+    )
+    _exception(
+        ctx,
+        "new_application",
+        today - timedelta(days=10),
+        "Pilot launch before the last window.",
+        short="PILOT",
+        granted_days_ago=40,
+    )
+    return {"FX": fx, "W1": w1, "W2": w2, "W3": w3, "W4": w4, "W5": w5}
 
 
 def _no_future() -> None:

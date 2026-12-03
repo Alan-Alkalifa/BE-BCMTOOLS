@@ -296,6 +296,13 @@ def scca_window_transition(until_text: str):
     help="Give every user dummy HR fields where theirs are empty and link their supervisor.",
 )
 @click.option(
+    "--no-windows",
+    is_flag=True,
+    help="Leave the assessment windows off: the active configuration version stays as it is "
+    "and the W-cases are not made. By default the demo turns Annual review and New application "
+    "to Windows only and adds windows marked (demo); reset-demo removes them.",
+)
+@click.option(
     "--password",
     prompt="Password for the demo users (empty: they can't sign in)",
     hide_input=True,
@@ -303,7 +310,9 @@ def scca_window_transition(until_text: str):
     show_default=False,
     help="Password for the demo.*@example.com users.",
 )
-def scca_seed_demo(signer: str, reset: bool, wipe_all: bool, fill_users: bool, password: str):
+def scca_seed_demo(
+    signer: str, reset: bool, wipe_all: bool, fill_users: bool, no_windows: bool, password: str
+):
     from flask import current_app
 
     from .services.scca import demo
@@ -331,13 +340,25 @@ def scca_seed_demo(signer: str, reset: bool, wipe_all: bool, fill_users: bool, p
             f"Removed {removed['sccas']} demo SCCAs and {removed['applications']} applications."
         )
     try:
-        result = demo.seed(signer.strip().lower(), password or None, fill_users=fill_users)
+        result = demo.seed(
+            signer.strip().lower(),
+            password or None,
+            fill_users=fill_users,
+            with_windows=not no_windows,
+        )
     except demo.DemoError as error:
         raise click.ClickException(str(error)) from error
     click.echo(f"{result['applications']} demo applications and {len(result['sccas'])} SCCAs:")
     for case, ref_no in result["sccas"].items():
         click.echo(f"  {case}: {ref_no}")
     click.echo("Demo users: " + ", ".join(result["users"]))
+    if result["windows"]:
+        click.echo(
+            "Assessment windows on: Annual review and New application are Windows only in the"
+            " active version. Demo windows:"
+        )
+        for line in result["windows"]:
+            click.echo(f"  {line}")
     if fill_users:
         click.echo(f"Dummy HR fields filled in for {result['users_filled']} users.")
     if result["signer_profile"] == "kept":
@@ -355,7 +376,10 @@ def scca_seed_demo(signer: str, reset: bool, wipe_all: bool, fill_users: bool, p
         )
 
 
-@scca_group.command("reset-demo", help="Delete the demo SCCAs and DEMO- applications.")
+@scca_group.command(
+    "reset-demo",
+    help="Delete the demo SCCAs, DEMO- applications, demo windows and window exceptions.",
+)
 def scca_reset_demo():
 
     from .services.scca import demo

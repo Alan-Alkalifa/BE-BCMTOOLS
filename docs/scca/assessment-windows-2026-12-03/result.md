@@ -77,3 +77,23 @@ monitoring page, composables, utils, e2e fixtures.
 2. Start a draft version: set Availability, add windows, publish (four-eyes).
 3. Run `flask scca window-transition --until <date>`.
 4. Users with an open session see the new menu after the permissions_version bump.
+
+## Demo data (added 3 Dec 2026)
+
+`flask scca seed-demo` now covers the window cases. By default it makes Annual review and New
+application Windows only in the active version and adds four windows named "… (demo)": Annual
+review open now (applications due within 90 days), and New application earlier, last (closed 3
+days ago, 7 grace days) and next.
+
+- M1 (WALLET) is in its grace days; A3 (DMS) was submitted in the last window and is still in
+  approval.
+- W1 FAX: New application draft from the earlier window, read-only.
+- W2 CC: Annual review started in the open window.
+- W3 FX: early Annual review under a window exception (not due by the cut-off).
+- W4 SAV: System change on an overdue application under an exception.
+- W5 QRIS: New application not in the list yet, opened by code; its planned go-live has passed.
+- Window exceptions: three active, one revoked, one ended.
+
+`flask scca reset-demo` removes the demo windows, exceptions and their emails. A reason left
+Windows only with no window goes back to All year. `--no-windows` seeds the old cases only and
+leaves the configuration alone.
