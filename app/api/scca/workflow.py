@@ -26,7 +26,9 @@ from ...services.scca import (
     renewals,
     scope,
     settings,
+    windows,
 )
+from ...services.scca import config as scca_config
 from ...services.scca.config import known_step_codes
 from ...services.scca.formula import active_version
 from ...services.scca.workdays import local_today
@@ -252,6 +254,9 @@ def _mark_generate(rows: list[dict]) -> None:
             ).where(SccaAssessment.id.in_(final_ids or [0]))
         )
     }
+    version = active_version()
+    cfg = scca_config.for_version(version) if version is not None else None
+    live = windows.live_windows()
     for row in rows:
         state = states.get(row["application_id"])
         editor = user.id in editors.get(row["last_final"]["id"], ())
@@ -261,6 +266,23 @@ def _mark_generate(rows: list[dict]) -> None:
             and reason
             and (editor or scope.allowed(user, roles, state, reason, generate=True, rules=rules))
         )
+        # Annual review marked "Windows only": only in its window, for what is due by the
+        # cut-off (or under a BCM window exception).
+        problem = (
+            windows.start_problem(
+                cfg,
+                reason,
+                row["application_id"],
+                row.get("application_code"),
+                state.due_date if state else None,
+                windows=live,
+            )
+            if cfg is not None and row["can_generate"]
+            else None
+        )
+        row["window_problem"] = problem
+        if problem:
+            row["can_generate"] = False
 
 
 @api_bp.get("/scca/monitoring/renewals")
@@ -275,7 +297,22 @@ def scca_monitoring_renewals():
         rows = [row for row in rows if row["bucket"] == bucket]
     page = _page(_sorted(rows, RENEWAL_SORT))
     _mark_generate(page["items"])
-    return jsonify(**page, counts=counts, contributor_levels=scope.contributor_levels())
+    return jsonify(
+        **page,
+        counts=counts,
+        contributor_levels=scope.contributor_levels(),
+        window=_annual_window(),
+    )
+
+
+def _annual_window() -> dict | None:
+    """The Annual review's availability and window today (the Renewals window bar)."""
+    version = active_version()
+    reason = scope.annual_reason()
+    if version is None or not reason:
+        return None
+    current = windows.current(scca_config.for_version(version))
+    return next((row for row in current["reasons"] if row["code"] == reason), None)
 
 
 @api_bp.get("/scca/monitoring/renewals/contributors")

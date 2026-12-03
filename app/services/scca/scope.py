@@ -2,9 +2,11 @@
 which renewals and generated drafts they see, and who may generate an annual review.
 
 - **Reason rules** (everyone, BCM too): an Annual review (the reason marked `renewal`) can be
-  started at any time for an active application with a final SCCA and no open draft or approval.
+  started for an active application with a final SCCA and no open draft or approval (at any
+  time, or only in a window when the reason is "Windows only": services/scca/windows.py).
   A System change (any other reason that looks up an application) is refused while the
-  application's renewal is overdue: that application takes an Annual review.
+  application's renewal is overdue: that application takes an Annual review, unless BCM grants
+  a System change window exception for it.
 - **Access scope** (SCCA configuration > Access scope, `scca_access_rules`): outside BCM
   (`scca.view_all` or `scca.approval.manage`), a user only picks, sees and generates for the
   applications an active rule opens to them. The default rule opens their own directorate's
@@ -134,8 +136,11 @@ def app_states(application_ids: list[int] | None = None) -> dict[int, AppState]:
     return states
 
 
-def reason_problem(kind: str | None, state: AppState, own_id: int | None = None) -> str | None:
-    """Why the application can't be picked for this kind of reason, or None."""
+def reason_problem(
+    kind: str | None, state: AppState, own_id: int | None = None, overdue_ok: bool = False
+) -> str | None:
+    """Why the application can't be picked for this kind of reason, or None. `overdue_ok`: a
+    BCM window exception lets this overdue application take a System change."""
     code = state.application.application_code
     if not state.application.is_active:
         return f"{code} is inactive. Pick another one."
@@ -145,7 +150,7 @@ def reason_problem(kind: str | None, state: AppState, own_id: int | None = None)
         return f"{code} has no final SCCA yet."
     if state.open_id is not None and state.open_id != own_id:
         return f"{state.open_ref_no or 'An SCCA'} is already open for {code}."
-    if kind == "change" and state.status == "overdue":
+    if kind == "change" and state.status == "overdue" and not overdue_ok:
         return f"{code}'s renewal is overdue: start an Annual review instead of a System change."
     return None
 
@@ -299,7 +304,15 @@ def check_pick(
     state = app_states([app_id]).get(app_id)
     if state is None:
         return
-    problem = reason_problem(kind, state, own_id)
+    overdue_ok = False
+    if kind == "change" and state.status == "overdue":
+        from .windows import active_exception
+
+        overdue_ok = (
+            active_exception(assessment.assessment_reason, app_id, assessment.application_code)
+            is not None
+        )
+    problem = reason_problem(kind, state, own_id, overdue_ok)
     if problem:
         raise ValidationFailed({"application_id": problem})
     if not allowed(user, permissions, state, assessment.assessment_reason):

@@ -10,6 +10,19 @@ The approval module isn't built yet, so the decisions (approved, rejected, final
 straight into `bcp_signoffs` and `bcp_events`, the way that module is expected to keep them. The
 final BIAs are written straight into the BIA tables, as demo.py does. Every BIA here starts with
 DEMO_PREFIX, separate from demo.py's, so `reset()` only removes this data.
+
+With `--remind-to EMAIL` (`seed(..., remind_to=user)`) it is also a reminder test for that one
+address: `flask bcp run-reminders --ignore-window` then emails it, and nobody else.
+- Reminder Test - Approval: its step's signer (and the BCP's coordinator) is that user, waiting
+  just past the first reminder of the reminder rules, before the escalation.
+- Reminder Test - Renewal: a final BCP coordinated by that user, its BIA due for renewal within
+  the smallest renewal-notice threshold.
+- Every other BCP in approval here waits on that user too, so no real colleague who happens to
+  be picked as a signer is reminded. The escalated and overdue Groups of the demo count as already
+  notified: their emails copy BCM (everyone with bcp.approval.manage), who aren't the tester.
+- `with_escalation`: Reminder Test - Escalation, waiting past the escalation, and the demo's
+  escalated and overdue Groups send as well. Those emails also go to BCM and the extra addresses
+  of the rules.
 """
 
 from __future__ import annotations
@@ -18,9 +31,12 @@ from datetime import datetime, timedelta
 
 from ...extensions import db
 from ...models import BcpEvent, BcpPlan, BiancaAssessment, BiancaFunction, BiancaItDependency, User
-from ..admin import rbac
-from ..scca.workdays import now_utc
-from . import attachments, config, demo, plans, submit
+from ..admin import mail, rbac
+from ..auth import users
+from ..bianca import renewal as bia_renewal
+from ..scca.workdays import local_today, now_utc, working_days_between
+from . import attachments, config, demo, monitoring, plans, submit
+from . import settings as bcp_settings
 
 DEMO_PREFIX = "BIA-DMON-"
 
@@ -169,7 +185,7 @@ def _rejected(plan: BcpPlan, owner: User, rejected_at: datetime, *, revised: boo
 # --- The Groups ----------------------------------------------------------------------------------
 
 
-def seed(owner: User) -> list[str]:
+def seed(owner: User, remind_to: User | None = None, with_escalation: bool = False) -> list[str]:
     """Create one Group per Monitoring status. Returns one line per Group."""
     if demo_bias():
         raise ValueError("The dummy data is already there. Run with --reset to make it again.")
@@ -285,4 +301,126 @@ def seed(owner: User) -> list[str]:
     ):
         plan = _final(plan_for(org, group, final_days_ago + 10), owner, ago(final_days_ago))
         line(plan, f"final {final_days_ago} days ago ({label})")
+    if remind_to is not None:
+        lines += _reminder_test(owner, remind_to, now, number, with_escalation)
+    return lines
+
+
+# --- The reminder test (--remind-to) ------------------------------------------------------------
+
+
+def reminder_target(email: str) -> User:
+    """The account the reminder test writes to: the active user with this email, made when there
+    is none (without a password: it can't sign in, it only receives)."""
+    address = (email or "").strip().lower()
+    if "@" not in address or mail.is_dummy_address(address):
+        raise ValueError(
+            f"{email} can't receive email: give a real address (example.co.id, .test and the "
+            "like are never sent)."
+        )
+    user = db.session.scalar(db.select(User).where(db.func.lower(User.email) == address))
+    user = user or users.get_by_username(address)
+    if user is None:
+        user = User(
+            username=users.normalize(address),
+            email=address,
+            display_name=f"{address.split('@')[0]} (reminder test)",
+            must_change_password=True,
+        )
+        db.session.add(user)
+        db.session.commit()
+    if not user.is_active:
+        raise ValueError(f"The account of {address} is inactive: activate it first.")
+    return user
+
+
+def _working_days_before(now: datetime, days: int) -> datetime:
+    """The moment `days` working days before `now` (Monitoring and the reminders count so)."""
+    moment = now
+    while working_days_between(moment, now) < days:
+        moment -= timedelta(days=1)
+    return moment
+
+
+def _wait_on(plan: BcpPlan, user: User, since: datetime) -> None:
+    """The BCP's current step waits on `user` since `since`."""
+    step = monitoring.pending_signoff(plan)
+    step.user_id, step.name, step.position = user.id, user.display_name or user.email, "Tester"
+    step.pending_since = since
+
+
+def _coordinated_by(plan: BcpPlan, user: User) -> None:
+    plan.coordinator_id, plan.alternate_id = user.id, None
+
+
+def _reminder_test(
+    owner: User, target: User, now: datetime, number: int, with_escalation: bool
+) -> list[str]:
+    rules = bcp_settings.get()
+    first, escalate = int(rules["reminder_after_days"]), int(rules["escalate_after_days"])
+    lines = []
+
+    # Every demo BCP in approval waits on the tester, so no colleague picked as a signer is
+    # reminded. Unless asked, the demo's escalation and overdue notice count as already sent:
+    # their emails copy BCM.
+    demo_ids = [bia.id for bia in demo_bias()]
+    for plan in db.session.scalars(
+        db.select(BcpPlan).where(BcpPlan.bia_assessment_id.in_(demo_ids))
+    ):
+        step = monitoring.pending_signoff(plan)
+        if step is not None:
+            since = step.pending_since or plan.submitted_at
+            _wait_on(plan, target, since)
+            past = working_days_between(since, now) >= escalate
+            if past and not with_escalation:
+                _event(plan, "escalated", now, None, step=step.step_code, seeded=True)
+        due = monitoring.due_date(plan)
+        if due is not None and due < local_today(now) and not with_escalation:
+            _event(plan, "renewal_notice", now, None, kind="overdue", seeded=True)
+    db.session.commit()
+
+    def group(name: str, bia_at: datetime) -> BcpPlan:
+        nonlocal number
+        number += 1
+        bia = _bia(owner, OPS, name, number, bia_at)
+        return plans.create(bia.id, owner)
+
+    # 1. A reminder to the signer: past the first reminder, before the escalation.
+    # At the first reminder. (When the rules escalate on that same day, it escalates too.)
+    wait = first
+    plan = _submitted(group("Reminder Test - Approval", now - timedelta(days=40)), owner, now)
+    _wait_on(plan, target, _working_days_before(now, wait))
+    _coordinated_by(plan, target)
+    db.session.commit()
+    lines.append(
+        f"Reminder Test - Approval: {plan.ref_no} waits {wait} working days on {target.email} "
+        "(approval reminder)"
+    )
+
+    # 2. A review notice to the coordinator: its BIA due within the smallest threshold.
+    days_left = max(0, min(int(d) for d in rules["renewal_notice_days"]) - 2)
+    number += 1
+    bia = _bia(owner, OPS, "Reminder Test - Renewal", number, now)
+    due = local_today(now) + timedelta(days=days_left)
+    made = bia_renewal.add_months(due, -bia_renewal.review_months(bia))
+    bia.finalised_at = datetime(made.year, made.month, made.day, 2, 0)
+    db.session.commit()
+    plan = _final(plans.create(bia.id, owner), owner, bia.finalised_at + timedelta(days=15))
+    _coordinated_by(plan, target)
+    db.session.commit()
+    lines.append(
+        f"Reminder Test - Renewal: {plan.ref_no} due for review in {days_left} days, "
+        f"coordinated by {target.email} (review notice)"
+    )
+
+    # 3. Asked for: an escalation (to BCM and the extra addresses too) and a reminder.
+    if with_escalation:
+        plan = _submitted(group("Reminder Test - Escalation", now - timedelta(days=60)), owner, now)
+        _wait_on(plan, target, _working_days_before(now, escalate + 1))
+        _coordinated_by(plan, target)
+        db.session.commit()
+        lines.append(
+            f"Reminder Test - Escalation: {plan.ref_no} waits {escalate + 1} working days "
+            f"(escalation to BCM and {target.email}, and a reminder)"
+        )
     return lines
