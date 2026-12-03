@@ -280,8 +280,8 @@ def ra_live_mediacloud_collections():
         raise ValidationFailed({"q": "The server has no Media Cloud key."})
     try:
         items = mediacloud.search_collections(request.args.get("q") or "")
-    except RuntimeError as error:
-        return jsonify(error="bad_gateway", message=str(error)), 502
+    except RuntimeError:
+        return jsonify(error="bad_gateway", message="Failed to fetch Media Cloud collections."), 502
     return jsonify({"items": items})
 
 
