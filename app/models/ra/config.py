@@ -163,7 +163,7 @@ class RaMitigationExample(db.Model):
     example: Mapped[str] = mapped_column(Text)
 
 
-class RaVersionDivision(db.Model):
+class RaVersionDivision(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """A division of a configuration version, with its MTD band and critical rating. `ref` is
     the division's number in the API and on the buildings' units (RaOccupantUnit.division_ref):
     it stays the same when a version is copied, and a division keeps it across RA and RA Branch.
@@ -185,7 +185,7 @@ class RaVersionDivision(db.Model):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
 
 
-class RaVersionDiagram(db.Model):
+class RaVersionDiagram(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """A team chart a configuration version replaced (the recovery team structure or the
     location call tree). Without a row the picture of the HO workbook's LCP sheet is shown."""
 

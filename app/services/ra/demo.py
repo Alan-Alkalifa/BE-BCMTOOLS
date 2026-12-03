@@ -321,15 +321,15 @@ def _reset_windows() -> None:
     versions = {}
     for row in found:
         version = db.session.get(RaFormulaVersion, row.formula_version_id)
+        if version is None:
+            continue
         version.windows.remove(row)
         versions[version.id] = version
     db.session.flush()
-    for version in versions.values():
-        covered = {reason for row in version.windows for reason in (row.reasons or [])}
-        version.availability = {
-            reason: mode
-            for reason, mode in (version.availability or {}).items()
-            if reason in covered
+    for kept in versions.values():
+        covered = {reason for row in kept.windows for reason in (row.reasons or [])}
+        kept.availability = {
+            reason: mode for reason, mode in (kept.availability or {}).items() if reason in covered
         } or None
     db.session.commit()
 
@@ -683,6 +683,8 @@ def _add_window(
 ) -> RaAssessmentWindow:
     """A demo window in the module's active version, its reason made "Windows only"."""
     version = active_version(kind)
+    if version is None:
+        raise DemoError(f"No active RA configuration version for {kind}.")
     for row in version.windows:
         if reason in (row.reasons or []) and row.starts_on <= ends_on and starts_on <= row.ends_on:
             raise DemoError(

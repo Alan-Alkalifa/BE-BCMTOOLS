@@ -37,7 +37,7 @@ import urllib.error
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from urllib.request import Request, urlopen
 
 from flask import current_app
@@ -302,7 +302,7 @@ def sync(force: bool = False) -> SyncResult:
             return []
         row = db.session.get(RaWilayahCache, path)
         if row is not None and not force and now() - row.fetched_at < KEEP:
-            return row.data
+            return cast(list[dict], row.data)
         try:
             data = _load(path, parse)
             if data is None:
@@ -311,7 +311,7 @@ def sync(force: bool = False) -> SyncResult:
             result.errors.append(f"{path}: {error}")
             failures += 1
             result.gave_up = failures >= GIVE_UP_AFTER
-            return row.data if row is not None else []
+            return cast(list[dict], row.data) if row is not None else []
         failures = 0
         result.read += 1
         return data

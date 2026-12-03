@@ -33,7 +33,7 @@ def _region(lookup, *args):
     except wilayah.Unavailable:
         return jsonify(
             error="service_unavailable",
-            message="Region service temporarily unavailable.",
+            message=wilayah.UNAVAILABLE,
         ), 503
     if found is None:
         abort(404)
@@ -85,12 +85,12 @@ def _nearby(latitude: float, longitude: float):
     except nearby.LimitReached:
         return jsonify(
             error="too_many_requests",
-            message="Too many requests. Please try again later.",
+            message=nearby.LIMIT_REACHED,
         ), 429
     except nearby.Unavailable:
         return jsonify(
             error="service_unavailable",
-            message="Service temporarily unavailable.",
+            message=nearby.UNREACHABLE,
         ), 503
 
 

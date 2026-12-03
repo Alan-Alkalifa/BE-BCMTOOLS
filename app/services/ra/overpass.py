@@ -76,7 +76,7 @@ def parse(elements: list) -> list[dict]:
         # A node has its own position; a way or relation the centre asked for.
         position = element if "lat" in element else element.get("center") or {}
         found = place(
-            kind=kinds.get(tags.get("amenity")),
+            kind=kinds.get(str(tags.get("amenity"))),
             name=tag(tags, *NAME_TAGS),
             phone=tag(tags, *PHONE_TAGS),
             address=_address(tags),

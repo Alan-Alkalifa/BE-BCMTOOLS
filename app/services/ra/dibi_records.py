@@ -361,7 +361,7 @@ def area(key: str | None, query: Query) -> dict:
         "area": area_label(values[1], values[2]),
         "times": sum(item["times"] for item in records),
         "records": records,
-        "buildings": buildings.get(values[0], []),
+        "buildings": buildings.get(values[0] or "", []),
     }
 
 
@@ -425,7 +425,7 @@ def export(query: Query) -> IO[bytes]:
             }
         )
     areas = db.session.execute(_ordered(_areas(query, types, buildings), query, buildings)).all()
-    records = db.session.execute(grouped).all()
+    records = list(db.session.execute(grouped).all())
     # Each area's records together, in the areas' order; the newest year first within one.
     place = {_same_area(row): index for index, row in enumerate(areas)}
     records.sort(key=lambda row: place.get(_same_area(row), len(place)))

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ...extensions import db
 
 
-class RaWilayahCache(db.Model):
+class RaWilayahCache(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """One answer of the region list (provinces, a province's regencies, a boundary, ...), by
     its path at the source, e.g. "regencies/31". The data hardly changes: kept 30 days."""
 
@@ -23,7 +23,7 @@ class RaWilayahCache(db.Model):
     fetched_at: Mapped[datetime] = mapped_column(DateTime)
 
 
-class RaNearbyCache(db.Model):
+class RaNearbyCache(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """The hospitals, police and fire stations a provider had around one position: the
     coordinates rounded to 4 decimals (about 11 m), the radius and the places per kind asked
     for. Kept 7 days."""
@@ -37,7 +37,7 @@ class RaNearbyCache(db.Model):
     fetched_at: Mapped[datetime] = mapped_column(DateTime)
 
 
-class RaNearbyUsage(db.Model):
+class RaNearbyUsage(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """How many calls the providers of nearby places answered on a day (WIB), for the daily
     limit."""
 

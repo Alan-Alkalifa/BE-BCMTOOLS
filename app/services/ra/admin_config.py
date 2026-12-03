@@ -785,9 +785,9 @@ def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None
         values[("Divisions", item, "In use")] = "Yes" if division.is_active else "No"
     own = {row.diagram: row for row in version.diagrams}
     for code, label in diagrams.DIAGRAMS.items():
-        row = own.get(code)
+        picture = own.get(code)
         values[("Team diagrams", label, "Picture")] = (
-            f"{row.filename} ({row.sha256[:8]})" if row else "The workbook's picture"
+            f"{picture.filename} ({picture.sha256[:8]})" if picture else "The workbook's picture"
         )
     for reason, mode in availability_view(version).items():
         values[("Availability", REASONS[reason], "Can be started")] = (

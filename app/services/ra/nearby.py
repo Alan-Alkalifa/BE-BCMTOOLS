@@ -141,7 +141,7 @@ def _count_call() -> None:
     """Count one call a provider answered against today's limit."""
     day = local_today()
     for _ in range(2):
-        counted = db.session.execute(
+        counted = db.session.execute(  # type: ignore[attr-defined]  # UPDATE rowcount
             db.update(RaNearbyUsage)
             .where(RaNearbyUsage.day == day)
             .values(calls=RaNearbyUsage.calls + 1)

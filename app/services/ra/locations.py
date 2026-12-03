@@ -237,7 +237,7 @@ def _check_hyspace(location: RaLocation, floor_sent: bool = True) -> None:
         location.hyspace_floor = normalise_floor(location.hyspace_floor)
     if not (location.hyspace_floor or "").strip():
         errors["hyspace_floor"] = "Enter the Hyspace floor."
-    elif len(location.hyspace_floor) > FLOOR_LIMIT:
+    elif len(location.hyspace_floor or "") > FLOOR_LIMIT:
         errors["hyspace_floor"] = f'At most {FLOOR_LIMIT} characters, "{FLOOR_WORD} " included.'
     if not location.hyspace_capacity:
         errors["hyspace_capacity"] = "Enter the Hyspace capacity, 1 or more."

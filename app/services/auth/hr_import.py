@@ -120,7 +120,7 @@ def _records(table: list[list]) -> list[tuple[int, dict]]:
         )
     records = []
     for line, row in enumerate(table[1:], start=2):
-        values = {}
+        values: dict[str, str | None] = {}
         for index, name in enumerate(header_row):
             column = COLUMNS.get(name)
             if column and index < len(row):

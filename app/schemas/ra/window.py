@@ -9,21 +9,22 @@ from ..common import Schema
 from ..scca.config import WindowsIn
 from ..scca.window import AppName, Note
 
-Reason = Literal[tuple(REASONS)]
-
 
 class RaWindowsIn(WindowsIn):
     """The draft's windows (all of them), and optionally the availability of the reasons for
     assessment; a reason left out of `availability` is open all year."""
 
-    availability: dict[Reason, Literal["all_year", "windows"]] | None = None
+    availability: (
+        dict[Literal[tuple(REASONS)], Literal["all_year", "windows"]]  # type: ignore[valid-type]  # codes
+        | None
+    ) = None
 
 
 class RaExceptionCreate(Schema):
     """One building or branch, one reason, until `ends_on`. A new building not registered yet
     is named by `location_name` instead of `location_id` (New building only)."""
 
-    reason: Reason
+    reason: Literal[tuple(REASONS)]  # type: ignore[valid-type]  # the codes
     location_id: int | None = None
     location_name: AppName | None = None
     ends_on: date
