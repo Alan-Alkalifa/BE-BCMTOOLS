@@ -539,8 +539,7 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         return
     click.echo(
         f"{result.reminded} reminders, {result.escalated} escalations, {waiting}, "
-        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
-        f"{result.window_notices} window emails."
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
     )
 
 
@@ -998,8 +997,7 @@ def bcp_run_reminders(now_text: str | None, ignore_window: bool):
         return
     click.echo(
         f"{result.reminded} reminders, {result.escalated} escalations, "
-        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
-        f"{result.window_notices} window emails."
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
     )
 
 
@@ -1080,8 +1078,7 @@ def bianca_run_reminders(now_text: str | None, ignore_window: bool):
         return
     click.echo(
         f"{result.reminded} reminders, {result.escalated} escalations, "
-        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
-        f"{result.window_notices} window emails."
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
     )
 
 

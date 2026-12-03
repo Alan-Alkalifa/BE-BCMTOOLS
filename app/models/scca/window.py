@@ -30,7 +30,7 @@ DEFAULT_REMINDER_DAYS = [30, 14, 3]
 WINDOW_NOTICE_KINDS = ("open", "reminder")
 
 
-class SccaAssessmentWindow(db.Model):
+class SccaAssessmentWindow(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """One campaign window of a configuration version: its reasons can be started from
     `starts_on` to `ends_on` (both inclusive). Drafts started in it can still be changed for
     `grace_days` after the end. `due_by`: an Annual review covers applications due by then.
@@ -54,7 +54,7 @@ class SccaAssessmentWindow(db.Model):
     sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
-class SccaWindowException(db.Model):
+class SccaWindowException(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """BCM opens one application for one reason until `ends_on`, outside the windows. For a New
     application not in the application list yet, the code and name identify it. A System
     change exception lets an overdue application take a System change."""
@@ -83,7 +83,7 @@ class SccaWindowException(db.Model):
     revoked_by = relationship("User", foreign_keys=[revoked_by_id])
 
 
-class SccaWindowNotice(db.Model):
+class SccaWindowNotice(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """One window email to one user: `open` (days_before 0) or a `reminder` N days before the
     end. Keyed by the window's `key`, which survives publishing a new version."""
 

@@ -866,7 +866,7 @@ def _windows_on(version, today: date) -> dict[str, SccaAssessmentWindow]:
         "new_past": ("New applications last", [new], -40, -3, 7, None),
         "new_next": ("New applications next", [new], 30, 60, 0, None),
     }
-    made = {}
+    made: dict[str, SccaAssessmentWindow] = {}
     for key, (name, reasons, start, end, grace, due_by) in plan.items():
         starts_on, ends_on = today + timedelta(days=start), today + timedelta(days=end)
         for row in version.windows:
