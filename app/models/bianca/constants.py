@@ -98,15 +98,15 @@ FREQUENCIES = (
     "Weekly",
 )
 
-# Sign Off Page: who signs, in order. The BCM Coordinator ("Dibuat oleh") prepares and submits;
+# Sign Off Page: who signs, in order. The BCM Coordinator ("Prepared by") prepares and submits;
 # the other three approve in turn.
 SIGNOFF_ROLES = ("bcm_coordinator", "group_head", "head_of", "bcm_head")
 APPROVER_ROLES = SIGNOFF_ROLES[1:]
 ROLE_TITLES = {
-    "bcm_coordinator": "BCM Coordinator / RTF (Dibuat oleh)",
-    "group_head": "Group Head / IMT (Mengetahui)",
-    "head_of": "Head of (Disetujui oleh)",
-    "bcm_head": "BCM Head (Diterima oleh)",
+    "bcm_coordinator": "BCM Coordinator / RTF (Prepared by)",
+    "group_head": "Group Head / IMT (Acknowledged by)",
+    "head_of": "Head of (Approved by)",
+    "bcm_head": "BCM Head (Received by)",
 }
 
 # Assessment status, as SCCA names them: draft -> in_approval (waiting on `pending_role`) -> final.

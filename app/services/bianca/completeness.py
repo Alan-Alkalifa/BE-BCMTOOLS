@@ -61,6 +61,25 @@ FUNCTION_REQUIRED = {
 }
 
 
+def _drops(label: str, periods, values) -> list[str]:
+    """Where the impact goes down over time: a longer disruption never loses less or scores lower
+    than a shorter one (MoM 3 Dec). Cumulative loss and each score row are checked apart."""
+    found = []
+    shown_before = None
+    before = None
+    for name, value in zip(periods, values, strict=False):
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            continue
+        if before is not None and value < before:
+            show = (lambda number: f"IDR {number:,.0f}") if label == "Cumulative loss" else str
+            found.append(
+                f"{name} ({show(value)}) is less than {shown_before} ({show(before)}): it can't go"
+                " down over time."
+            )
+        before, shown_before = value, name
+    return found
+
+
 def _blank(value) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
@@ -168,6 +187,9 @@ def problems(bia, files: bool = True) -> list[str]:
             gaps = [name for name, value in zip(cfg.PERIODS, padded, strict=False) if value is None]
             if gaps:
                 found.append(f"{where} > Part 1 > {label} is empty for {', '.join(gaps)}.")
+            found.extend(
+                f"{where} > Part 1 > {label}: {drop}" for drop in _drops(label, cfg.PERIODS, padded)
+            )
         # Part 2a: an IT system is optional; one that is added is filled in.
         for slot, row in enumerate(fn.it_dependencies, 1):
             here = f"{where} > Part 2a > IT system {slot}"

@@ -176,6 +176,25 @@ def test_an_empty_cell_stops_the_upload_and_says_what(client_a):
     assert db.session.scalar(db.select(db.func.count(BiancaAssessment.id))) == 0
 
 
+def test_an_impact_that_goes_down_over_time_stops_the_upload(client_a):
+    # A longer disruption never loses less, nor scores lower, than a shorter one (MoM 3 Dec).
+    wb = fill(template(client_a))
+    p1, r = wb[L.P1], L.p1_row(0)
+    p1[f"E{r}"] = 500_000  # Day 1 below the 1,000,000 of 4 hours
+    p1[f"M{r}"] = 3  # regulatory score 3 at 4 hours, then 1
+    p1[f"N{r + 1}"] = 1  # customer score 2 at 4 hours, then 1 on Day 1
+    response = upload(client_a, wb)
+    assert response.status_code == 422
+    messages = [p["message"] for p in response.json["problems"]]
+    assert (
+        "Function 1 (Payments) > Part 1 > Cumulative loss: Day 1 (IDR 500,000) is less than"
+        " 4 hours (IDR 1,000,000): it can't go down over time." in messages
+    )
+    assert any("Regulatory score: Day 1 (1) is less than 4 hours (3)" in m for m in messages)
+    assert any("Customer score: Day 1 (1) is less than 4 hours (2)" in m for m in messages)
+    assert db.session.scalar(db.select(db.func.count(BiancaAssessment.id))) == 0
+
+
 def test_preview_does_not_save(client_a):
     response = upload(client_a, fill(template(client_a)), "/api/bianca/imports/preview")
     assert response.status_code == 200 and response.json["can_import"] is True
