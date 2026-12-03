@@ -80,6 +80,24 @@ def _live_version() -> SccaFormulaVersion | None:
     return active_version()
 
 
+def _live_cfg():
+    """The active version's configuration: it decides which reasons are Windows only, as its
+    windows decide when (not the SCCA's own version, nor an unpublished draft)."""
+    version = _live_version()
+    if version is None:
+        return None
+    from . import config as scca_config
+
+    return scca_config.for_version(version)
+
+
+def limited(reason: str | None) -> bool:
+    """Whether the active version makes the reason Windows only. A draft whose reason is no
+    longer limited keeps no edit-until lock."""
+    cfg = _live_cfg()
+    return cfg is not None and windowed(cfg, reason)
+
+
 def live_windows() -> list[SccaAssessmentWindow]:
     version = _live_version()
     return list(version.windows) if version is not None else []
@@ -246,6 +264,8 @@ def check_start(cfg, assessment: SccaAssessment, today: date | None = None) -> S
     reason = assessment.assessment_reason
     if not reason:
         return None
+    # Availability is live: a draft on an older version follows today's rules too.
+    cfg = _live_cfg() or cfg
     today = today or local_today()
     app_id = _application_id(assessment)
     exception = active_exception(reason, app_id, assessment.application_code, today)
@@ -336,6 +356,8 @@ def is_closed(assessment: SccaAssessment, today: date | None = None) -> bool:
     if today <= assessment.edit_until:
         return False
     reason = assessment.assessment_reason
+    if not limited(reason):
+        return False
     if reason and (
         active_exception(reason, _application_id(assessment), assessment.application_code, today)
         or open_window(reason, today)
@@ -349,7 +371,11 @@ def ensure_editable(assessment: SccaAssessment, today: date | None = None) -> No
     if assessment.status != "draft" or assessment.edit_until is None:
         return
     today = today or local_today()
-    if today <= assessment.edit_until or _reopen(assessment, today):
+    if (
+        today <= assessment.edit_until
+        or not limited(assessment.assessment_reason)
+        or _reopen(assessment, today)
+    ):
         return
     raise Conflict(
         f"This draft could be changed and submitted until {_day(assessment.edit_until)}, when"
@@ -369,7 +395,11 @@ def state(assessment: SccaAssessment, today: date | None = None) -> dict | None:
         return None
     today = today or local_today()
     window, exception = assessment.window, assessment.window_exception
-    if assessment.status != "draft" or assessment.edit_until is None:
+    if (
+        assessment.status != "draft"
+        or assessment.edit_until is None
+        or not limited(assessment.assessment_reason)
+    ):
         phase = None
     elif is_closed(assessment, today):
         phase = "closed"
@@ -458,7 +488,11 @@ def count_started(window: SccaAssessmentWindow) -> int:
 def transition(until: date, actor=None) -> dict:
     """Rollout: drafts of a Windows-only reason (in the active or the draft configuration
     version) that have no edit-until date can be changed and submitted until `until`. Drafts
-    that already have one are left alone. Returns the reasons and the number of drafts."""
+    that already have one are left alone. Returns the reasons and the number of drafts.
+
+    The date only locks a draft while the active version makes its reason Windows only: set
+    from a draft version, it waits for that version to be published (and never locks if it is
+    discarded)."""
     from ..admin import audit
     from . import config as scca_config
     from .formula import active_version, draft_version

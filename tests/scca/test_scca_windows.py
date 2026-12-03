@@ -5,13 +5,19 @@ days, the Annual review cut-off, the planned go-live date, window emails and the
 from datetime import timedelta
 
 from app.extensions import db
-from app.models import AuditEvent, SccaAssessment, SccaAssessmentWindow, SccaWindowNotice
+from app.models import (
+    AuditEvent,
+    SccaAssessment,
+    SccaAssessmentWindow,
+    SccaFormulaVersion,
+    SccaWindowNotice,
+)
 from app.services.scca import config as scca_config
 from app.services.scca import reminders, window_notices, windows
 from app.services.scca.formula import active_version
 from app.services.scca.workdays import local_today, now_utc
 from tests.conftest import ALAN, RINA, make_user, sign_in
-from tests.scca.scca_seed import SAMPLE_APPLICATION
+from tests.scca.scca_seed import SAMPLE_APPLICATION, add_application, give_final
 from tests.scca.test_scca_approval import mails, ready, url  # noqa: F401
 from tests.scca.test_scca_config import BASE, BOB, as_admin, publish, start_draft
 from tests.scca.test_scca_scope import CITRA, DIMAS, DINA, apps, header, people
@@ -429,3 +435,66 @@ def test_demo_does_not_check_windows(signed_in):
 
     windowed("new_application", "annual_review", "system_change")
     assert demo.seed(ALAN["email"], "Demo-Check-2026-x")["sccas"]
+
+
+# --- the live configuration decides (review findings, 3 Dec 2026) -----------------------------
+
+
+def test_a_reason_back_to_all_year_unlocks_its_closed_drafts(signed_in, monkeypatch):
+    windowed("new_application")
+    add_window(["new_application"], TODAY - timedelta(days=5), TODAY)
+    created = new_app(signed_in).json
+    later(monkeypatch, 3)
+    assert signed_in.put(url(created), json={"it_support": "IT"}).status_code == 409
+
+    version = active_version()
+    for item in version.list_items:
+        if item.code == "new_application":
+            item.attrs = {**item.attrs, "availability": "all_year"}
+    db.session.commit()
+    scca_config.forget()
+    body = signed_in.get(url(created)).json
+    assert body["window"]["phase"] is None and body["permissions"]["can_edit"] is True
+    assert signed_in.put(url(created), json={"it_support": "IT"}).status_code == 200
+
+
+def test_transition_from_an_unpublished_draft_version_locks_nothing(signed_in, monkeypatch):
+    created = new_app(signed_in).json
+    start_draft(signed_in)
+    draft = db.session.scalars(db.select(SccaFormulaVersion).filter_by(code="V4.3")).one()
+    for item in draft.list_items:
+        if item.code == "new_application":
+            item.attrs = {**item.attrs, "availability": "windows"}
+    db.session.commit()
+    scca_config.forget()
+    assert windows.transition(TODAY)["drafts"] == 1
+    later(monkeypatch, 1)
+    sign_in(signed_in, ALAN)
+    assert signed_in.put(url(created), json={"it_support": "IT"}).status_code == 200
+
+
+def test_a_draft_on_an_older_version_follows_the_live_availability(signed_in):
+    app = add_application("ANN", "Annual app")
+    give_final(app)
+    created = new_app(signed_in).json  # New application, on V4.2
+    draft = start_draft(signed_in)
+    reasons = [
+        {
+            **{k: item[k] for k in ("code", "label", "active")},
+            "attrs": {
+                **item["attrs"],
+                **({"availability": "windows"} if item["code"] == "annual_review" else {}),
+            },
+        }
+        for item in draft["lists"]["assessment_reason"]
+    ]
+    saved = signed_in.put(f"{BASE}/V4.3/lists/assessment_reason", json={"items": reasons})
+    assert saved.status_code == 200, saved.json
+    make_user(BOB, roles=["bcm_admin"])
+    publish(signed_in, "V4.3")
+    sign_in(signed_in, ALAN, roles=["bcm_admin"])  # BCM: the access scope opens every app
+    assert signed_in.get(url(created)).json["formula_version"] == "V4.2"
+    moved = signed_in.put(
+        url(created), json=header(assessment_reason="annual_review", application_id=app.id)
+    )
+    assert moved.status_code == 422 and moved.json["error"] == "window_closed", moved.json
