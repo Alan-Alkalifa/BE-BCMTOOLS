@@ -82,10 +82,16 @@ def wilayah_boundary(region_id: str):
 def _nearby(latitude: float, longitude: float):
     try:
         return jsonify(nearby.nearby(latitude, longitude))
-    except nearby.LimitReached as error:
-        return jsonify(error="too_many_requests", message=str(error)), 429
-    except nearby.Unavailable as error:
-        return jsonify(error="service_unavailable", message=str(error)), 503
+    except nearby.LimitReached:
+        return jsonify(
+            error="too_many_requests",
+            message="Too many requests. Please try again later.",
+        ), 429
+    except nearby.Unavailable:
+        return jsonify(
+            error="service_unavailable",
+            message="Service temporarily unavailable.",
+        ), 503
 
 
 def _coordinate(name: str, limit: float) -> float:
