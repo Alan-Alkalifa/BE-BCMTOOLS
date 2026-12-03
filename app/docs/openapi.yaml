@@ -11369,6 +11369,9 @@ paths:
           description: Review comments recorded during approval, and whether the current user may comment.
           content:
             application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
     post:
       tags: [BCP]
