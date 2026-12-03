@@ -46,10 +46,10 @@ class LocationCreate(Schema):
     province_code: ProvinceCode | None = None
     regency_code: RegencyCode | None = None
     district_code: DistrictCode | None = None
-    # How many people the building can hold on site (optional).
-    onsite_capacity: Count | None = None
+    # How many people the building can hold on site: 0 when left out (or sent as null).
+    onsite_capacity: Count | None = 0
     # A Hyspace in the building: its floor and capacity are required with it (checked when
-    # saving) and cleared without it.
+    # saving) and cleared without it. The floor is stored as "Lantai 12": "12" is accepted too.
     hyspace_available: bool = False
     hyspace_floor: Short | None = None
     hyspace_capacity: Count | None = None

@@ -47,7 +47,7 @@ from ...schemas.ra import (
 from ..auth import users as user_directory
 from ..sanitize import clean_filename, clean_text
 from ..scca.workdays import local_today
-from . import activity, assessments, divisions, locations, regions, signoff
+from . import activity, assessment_period, assessments, divisions, locations, regions, signoff
 from .access import signer_problem
 from .calculator import hazard_issues, rate_hazard
 from .formula import active_version, load_config
@@ -1279,6 +1279,11 @@ def run_import(
             raise ValidationFailed({"assessment.licom_user_id": problem})
         has_final = location is not None and any(
             row.status == "approved" for row in location.assessments
+        )
+        # A New building or an Annual review waits for the assessment period: refused before the
+        # building is created.
+        assessment_period.ensure_open(
+            kind, plan.reason or ("annual_review" if has_final else "new_building")
         )
         # A new building's first RA (or one picked as New building) can be back-dated this
         # year, not to an earlier year (as New assessment).

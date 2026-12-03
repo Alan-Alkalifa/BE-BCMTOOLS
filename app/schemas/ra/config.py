@@ -1,6 +1,7 @@
 """Bodies of Administration > RA configuration: versions (hazards and guides, sign-off steps,
 statements and notes), the division list and the reminder rules."""
 
+from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
@@ -131,6 +132,21 @@ class DivisionUpdate(Schema):
     mtd: Literal[MTD_BANDS] = None
     critical_rating: Literal[CRITICAL_RATINGS] = None
     is_active: bool = None
+
+
+class AssessmentPeriodIn(Schema):
+    """RA configuration > Assessment period of one module: when New building and Annual review
+    RAs can be started (services/ra/assessment_period.py). The mode and the fields it needs are
+    checked there, with a message per field."""
+
+    limit: bool = False
+    mode: str = "dates"
+    start_date: date | None = None
+    end_date: date | None = None
+    repeat_yearly: bool = True
+    quarters: list[int] = Field(default_factory=lambda: [1, 2, 3, 4], max_length=4)
+    # RA Branch only: follow the head office's period.
+    same_as_head_office: bool | None = None
 
 
 class SettingsIn(Schema):

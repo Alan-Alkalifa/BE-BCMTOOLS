@@ -13,6 +13,7 @@ from .assessment import (
     SignoffIn,
 )
 from .config import (
+    AssessmentPeriodIn,
     CategoryIn,
     DivisionIn,
     DivisionUpdate,
@@ -68,6 +69,7 @@ __all__ = [
     "ImportLocation",
     "ImportOptions",
     "AccessRuleIn",
+    "AssessmentPeriodIn",
     "BulkNudgeIn",
     "GenerateIn",
     "ApproveIn",

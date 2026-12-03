@@ -56,8 +56,9 @@ class RaLocation(db.Model):
     province_code: Mapped[str | None] = mapped_column(String(2))
     regency_code: Mapped[str | None] = mapped_column(String(5))
     district_code: Mapped[str | None] = mapped_column(String(8))
-    # How many people the building can hold on site (Buildings: On-site Capacity).
-    onsite_capacity: Mapped[int | None] = mapped_column(Integer)
+    # How many people the building can hold on site (Buildings: On-site Capacity): 0 until
+    # someone says, never empty.
+    onsite_capacity: Mapped[int | None] = mapped_column(Integer, default=0, server_default="0")
     # Whether the building has a Hyspace (Building details: "Hyspace Available?"), and then on
     # which floor and for how many people. Both are cleared when it has none.
     hyspace_available: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")

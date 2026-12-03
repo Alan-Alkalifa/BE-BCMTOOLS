@@ -1,3 +1,4 @@
+import re
 from collections import Counter
 from datetime import UTC, datetime
 
@@ -162,6 +163,7 @@ def create(
     _check_name(data.kind, data.name)
     _check_pin(data.latitude, data.longitude)
     location = RaLocation(**data.model_dump(), created_by=user, updated_by=user)
+    _check_capacity(location)
     _check_hyspace(location)
     # A branch's region and area come from the region directory (regions.py).
     regions.apply(location, data.model_fields_set, required=True)
@@ -194,15 +196,40 @@ def _stale_codes(location: RaLocation, data: LocationUpdate, fields: set[str]) -
     ]
 
 
-def _check_hyspace(location: RaLocation) -> None:
-    """With a Hyspace its floor and capacity are required; without one they are cleared."""
+FLOOR_WORD = "Lantai"
+FLOOR_LIMIT = 32
+_FLOOR_PREFIX = re.compile(rf"^{FLOOR_WORD}\s*", re.IGNORECASE)
+
+
+def normalise_floor(value: str | None) -> str | None:
+    """A Hyspace floor as it is stored: "Lantai 12". The text the user types is the floor ("12",
+    "B1"); "Lantai", in any case and with or without a space ("lantai12"), is taken off the
+    front and put back once. Empty stays empty (None)."""
+    floor = _FLOOR_PREFIX.sub("", (value or "").strip(), count=1).strip()
+    return f"{FLOOR_WORD} {floor}" if floor else None
+
+
+def _check_capacity(location: RaLocation) -> None:
+    """The on-site capacity is never empty: 0 until someone says (an older client sends null)."""
+    if location.onsite_capacity is None:
+        location.onsite_capacity = 0
+
+
+def _check_hyspace(location: RaLocation, floor_sent: bool = True) -> None:
+    """With a Hyspace its floor and capacity are required; without one they are cleared. A floor
+    that was sent is stored as "Lantai 12" (normalise_floor), at most 32 characters in all; one
+    that was not (an update of other fields) is left as it was saved."""
     if not location.hyspace_available:
         location.hyspace_available = False
         location.hyspace_floor = location.hyspace_capacity = None
         return
     errors = {}
+    if floor_sent:
+        location.hyspace_floor = normalise_floor(location.hyspace_floor)
     if not (location.hyspace_floor or "").strip():
         errors["hyspace_floor"] = "Enter the Hyspace floor."
+    elif len(location.hyspace_floor) > FLOOR_LIMIT:
+        errors["hyspace_floor"] = f'At most {FLOOR_LIMIT} characters, "{FLOOR_WORD} " included.'
     if not location.hyspace_capacity:
         errors["hyspace_capacity"] = "Enter the Hyspace capacity, 1 or more."
     if errors:
@@ -242,7 +269,8 @@ def update(location: RaLocation, data: LocationUpdate, user: User | None) -> RaL
         setattr(location, field, getattr(data, field))
     for field in stale:
         setattr(location, field, None)
-    _check_hyspace(location)
+    _check_capacity(location)
+    _check_hyspace(location, "hyspace_floor" in fields or "hyspace_available" in fields)
     regions.apply(location, fields, required=False)
     organization.apply(location, fields, org_before)
     after = {field: getattr(location, field) for field in before}

@@ -4738,6 +4738,102 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/admin/ra-config/assessment-period:
+    get:
+      tags: [Administration]
+      summary: When New building and Annual review RAs can be started (one module)
+      description: |
+        RA configuration > Assessment period (live, not part of a version). `?kind=head_office|branch`.
+        Returns what is saved (`limit`, `mode` dates or quarters, `start_date`, `end_date`,
+        `repeat_yearly`, `quarters`; RA Branch also `same_as_head_office`), `effective_kind` (the
+        module whose setting applies: a branch that follows the head office answers
+        `head_office`) and a `preview` computed by the server: `text` ("Open now until 31 Dec 2026"
+        or "Closed now. Opens on 1 Oct 2027 (until 31 Dec 2027)"), `open`, `until`, `next_opens`,
+        `next_until` and `upcoming` (the next three open periods that have not ended). Dates are
+        WIB calendar days, first and last day included. Needs `ra.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessmentPeriodSettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    put:
+      tags: [Administration]
+      summary: Change when New building and Annual review RAs can be started (one module)
+      description: |
+        Off (the default) means no limit. With `mode` `dates`: a first and a last day, the last
+        not before the first; `repeat_yearly` true counts only day and month (1 Dec to 31 Jan
+        works), false counts those exact dates once. With `quarters`: one or more of 1 to 4 (Q1
+        Jan to Mar, Q2 Apr to Jun, Q3 Jul to Sep, Q4 Oct to Dec), every year. RA Branch can send
+        `same_as_head_office` true to follow the head office. 422 names the field: `mode`,
+        `start_date`, `end_date`, `quarters`. Logged as `ra.assessment_period_updated` with the
+        old and new values. Needs `ra.config.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                limit: { type: boolean, default: false }
+                mode: { type: string, enum: [dates, quarters], default: dates }
+                start_date: { type: string, format: date, nullable: true }
+                end_date: { type: string, format: date, nullable: true }
+                repeat_yearly: { type: boolean, default: true }
+                quarters: { type: array, items: { type: integer, minimum: 1, maximum: 4 }, default: [1, 2, 3, 4] }
+                same_as_head_office: { type: boolean, nullable: true, description: "RA Branch only." }
+      responses:
+        "200":
+          description: The setting after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessmentPeriodSettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/assessment-period/preview:
+    post:
+      tags: [Administration]
+      summary: Preview an assessment period that is being typed
+      description: |
+        What the setting in the body (the same as PUT) would say today for the module
+        (`?kind=head_office|branch`), with nothing saved: `text`, `limited`, `open`, `until`,
+        `next_opens`, `next_until` and `upcoming`. The same checks as a save (422 with a message per
+        field). Needs `ra.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { text: { type: string }, limited: { type: boolean }, open: { type: boolean }, until: { type: string, format: date, nullable: true }, next_opens: { type: string, format: date, nullable: true }, next_until: { type: string, format: date, nullable: true }, upcoming: { type: array, items: { type: object } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/ra-config/settings:
     get:
       tags: [Administration]
@@ -7930,6 +8026,7 @@ paths:
       tags: [RA]
       summary: Import a building and its RA from an RA workbook
       description: |
+        While the assessment period (RA configuration > Assessment period) is closed, a New building or an Annual review is refused with 409 and the next opening date; a Structural change never is.
         The same `file` and `options` (JSON): `location_id` to use a registered location of the
         workbook's kind, or `location` to create one (province, city, district and postal code
         are required; name, address and region default to the workbook's) — a new building waits
@@ -7969,6 +8066,7 @@ paths:
                   ratings: { type: integer }
                   warnings: { type: array, items: { type: object } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
@@ -8979,6 +9077,30 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationFailed"
 
+  /api/ra/assessment-period:
+    get:
+      tags: [RA]
+      summary: Whether New building and Annual review RAs can be started now
+      description: |
+        For the pages of a module (`?kind=head_office|branch`): `limited` (false when there is no
+        limit), `open`, `until`, `next_opens`, `next_until`, `upcoming`, `line` (the sentence above
+        the Manage list, null without a limit), `message` and `reason_note` (what a disabled New
+        building or Annual review says: "Opens on 1 Oct 2026"; null while open) and
+        `limited_reasons`. Needs `ra.access` (RA Branch: `ra_branch.access`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessmentPeriodState" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/ra/assessments:
     get:
       tags: [RA]
@@ -9053,6 +9175,7 @@ paths:
       tags: [RA]
       summary: Create an assessment
       description: |
+        While the assessment period (RA configuration > Assessment period) is closed, a New building or an Annual review is refused with 409 and the next opening date; a Structural change never is.
         One assessment per location and period (a Structural change may follow in the same
         period once every RA of that period is final), on the active formula of the location's kind. The
         reference number is `RA-<period>-NNNN` (`RAB-<period>-NNNN` for branches) and the
@@ -9092,6 +9215,7 @@ paths:
               schema: { $ref: "#/components/schemas/RaAssessment" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "409": { $ref: "#/components/responses/Conflict" }
         "422":
           $ref: "#/components/responses/ValidationFailed"
         "503":
@@ -9102,6 +9226,7 @@ paths:
       tags: [RA]
       summary: Create an assessment with its new building
       description: |
+        While the assessment period (RA configuration > Assessment period) is closed, a New building or an Annual review is refused with 409 and the next opening date; a Structural change never is.
         RA › Manage › New with the reason New building: the building is entered on the same
         page, not picked. The building (waiting for approval, as `POST /api/ra/locations`), its
         map pin, emergency contacts, occupants, recovery team and call tree, and the assessment
@@ -9144,6 +9269,7 @@ paths:
               schema: { $ref: "#/components/schemas/RaAssessment" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "409": { $ref: "#/components/responses/Conflict" }
         "403":
           $ref: "#/components/responses/Forbidden"
         "422":
@@ -9189,6 +9315,31 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/ra/assessments/{assessment_id}/signoff-history.xlsx:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    get:
+      tags: [RA]
+      summary: Download the sign-off history as Excel
+      description: |
+        One sheet: a title, a header block (RA ref. no., building or branch with its code, RA
+        period, reason, status, "Exported on <date and time WIB> by <name>"), then one row per
+        event, oldest first: Date and time (WIB), Action, Step, On behalf of, By, Comment,
+        Attachment (the file name only). Action and Step use the labels of the Sign-off history
+        card. Text that starts like a formula is kept as text. For anyone who can open the
+        assessment (the same check as GET /api/ra/assessments/{id}; RA and RA Branch alike).
+        Needs `ra.access` (RA Branch: `ra_branch.access`).
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The workbook, sent as an attachment named `<ref no> sign-off history.xlsx`.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/ra/assessments/{assessment_id}/move-version:
     post:
       tags: [RA]
@@ -9243,7 +9394,7 @@ paths:
     put:
       tags: [RA]
       summary: Update the header, LIC/LICOM and sign-off signers
-      description: Only the fields sent are changed. `signoffs` assign the signer of the roles sent and keep the others; the designation is the signer's job title from the user directory. Prepared by and Reviewed by follow `lic_user_id` and `licom_user_id` and can't be assigned here (422). Draft only (422 with `details.status` otherwise).
+      description: Changing the reason to New building or Annual review is refused with 409 while the assessment period is closed; a draft that already has the reason is not affected. Only the fields sent are changed. `signoffs` assign the signer of the roles sent and keep the others; the designation is the signer's job title from the user directory. Prepared by and Reviewed by follow `lic_user_id` and `licom_user_id` and can't be assigned here (422). Draft only (422 with `details.status` otherwise).
       security:
         - sessionCookie: []
       parameters:
@@ -9263,6 +9414,7 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409": { $ref: "#/components/responses/Conflict" }
         "422":
           $ref: "#/components/responses/ValidationFailed"
     delete:
@@ -9821,6 +9973,7 @@ paths:
       tags: [RA monitoring and approval]
       summary: Generate annual review (one or many last final RAs)
       description: |
+        While the assessment period (RA configuration > Assessment period) is closed, a New building or an Annual review is refused with 409 and the next opening date; a Structural change never is.
         Needs `ra.edit` (RA Branch: `ra_branch.edit`). For each last final RA, a new Annual
         review draft copying it (details and signers, not the ratings, which an annual review
         rates from scratch), dated today. The caller is its
@@ -9853,6 +10006,7 @@ paths:
             application/json:
               schema: { type: object, additionalProperties: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
@@ -14564,6 +14718,45 @@ components:
           type: object
           properties: { text: { type: string }, licence: { type: string }, url: { type: string }, provider: { type: string, description: "Geoapify only: Powered by Geoapify." }, provider_url: { type: string } }
 
+    RaAssessmentPeriodState:
+      type: object
+      description: Whether New building and Annual review RAs can be started in a module now.
+      properties:
+        kind: { type: string, enum: [head_office, branch] }
+        limited: { type: boolean, description: "False: no limit applies (the default)." }
+        open: { type: boolean }
+        until: { type: string, format: date, nullable: true, description: "The last open day of the period it is in (null without an end)." }
+        next_opens: { type: string, format: date, nullable: true }
+        next_until: { type: string, format: date, nullable: true }
+        upcoming: { type: array, items: { type: object, properties: { start: { type: string, format: date }, end: { type: string, format: date } } }, description: "The next three open periods that have not ended." }
+        line: { type: string, nullable: true, example: "The assessment period is open until 31 Dec 2026." }
+        message: { type: string, nullable: true, example: "The assessment period for New building and Annual review is closed. It opens on 1 Oct 2026." }
+        reason_note: { type: string, nullable: true, example: "Opens on 1 Oct 2026" }
+        limited_reasons: { type: array, items: { type: string }, example: [new_building, annual_review] }
+    RaAssessmentPeriodSettings:
+      type: object
+      properties:
+        kind: { type: string, enum: [head_office, branch] }
+        limit: { type: boolean }
+        mode: { type: string, enum: [dates, quarters] }
+        start_date: { type: string, format: date, nullable: true }
+        end_date: { type: string, format: date, nullable: true }
+        repeat_yearly: { type: boolean }
+        quarters: { type: array, items: { type: integer, minimum: 1, maximum: 4 } }
+        same_as_head_office: { type: boolean, description: "RA Branch only." }
+        effective_kind: { type: string, enum: [head_office, branch], description: "The module whose setting applies." }
+        preview:
+          type: object
+          properties:
+            text: { type: string, example: "Open now until 31 Dec 2026" }
+            limited: { type: boolean }
+            open: { type: boolean }
+            until: { type: string, format: date, nullable: true }
+            next_opens: { type: string, format: date, nullable: true }
+            next_until: { type: string, format: date, nullable: true }
+            upcoming: { type: array, items: { type: object, properties: { start: { type: string, format: date }, end: { type: string, format: date } } } }
+        updated_at: { type: string, format: date-time, nullable: true }
+        updated_by: { type: string, nullable: true }
     RaNearbyEmergencySettings:
       type: object
       properties:
@@ -14596,9 +14789,9 @@ components:
         province_code: { type: string, nullable: true, example: "31", description: "The codes of the province, city and district picked from GET /api/wilayah/*. Null for typed names; a name changed without its code clears the code." }
         regency_code: { type: string, nullable: true, example: "31.74" }
         district_code: { type: string, nullable: true, example: "31.74.07" }
-        onsite_capacity: { type: integer, nullable: true, minimum: 0, maximum: 100000, description: "How many people the building can hold on site (Buildings: On-site Capacity)." }
+        onsite_capacity: { type: integer, nullable: true, minimum: 0, maximum: 100000, default: 0, description: "How many people the building can hold on site (Buildings: On-site Capacity). 0 when left out or sent as null: it is never empty." }
         hyspace_available: { type: boolean, default: false, description: "Building details: Hyspace Available? With true, hyspace_floor and hyspace_capacity are required (422 on each, \"Enter the Hyspace floor.\", \"Enter the Hyspace capacity, 1 or more.\"). With false both are cleared." }
-        hyspace_floor: { type: string, nullable: true, maxLength: 32, example: Lantai 12 }
+        hyspace_floor: { type: string, nullable: true, maxLength: 32, example: Lantai 12, description: "Stored as \"Lantai 12\" (at most 32 characters in all): \"12\", \"B1\" and \"lantai12\" are accepted and stored the same way; empty with a Hyspace is a 422." }
         hyspace_capacity: { type: integer, nullable: true, minimum: 1, maximum: 100000 }
         region: { type: string, nullable: true, description: "A branch's region (Sub Directorate) from GET /api/ra/regions; required for a new branch once the directory has regions, free text while it is empty." }
         directorate: { type: string, nullable: true, description: "The organization the location belongs to (GET /api/ra/org-values). A branch's Directorate and Sub Directorate follow its region. A head office building sent a `sub_directorate` without one gets the Directorate that has it, when only one does (GET /api/ra/org-options)." }
@@ -14647,7 +14840,7 @@ components:
         province_code: { type: string, nullable: true }
         regency_code: { type: string, nullable: true }
         district_code: { type: string, nullable: true }
-        onsite_capacity: { type: integer, nullable: true, description: "How many people the building can hold on site." }
+        onsite_capacity: { type: integer, nullable: true, description: "How many people the building can hold on site (0 until someone says)." }
         hyspace_available: { type: boolean, description: "The building has a Hyspace." }
         hyspace_floor: { type: string, nullable: true, description: "Its floor, with a Hyspace." }
         hyspace_capacity: { type: integer, nullable: true, description: "How many people it holds, with a Hyspace." }

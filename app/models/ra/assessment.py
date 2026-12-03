@@ -280,6 +280,9 @@ class RaSettings(db.Model):
     # BCM is told after M hours, at any hour (buildings follow the sign-off rules above).
     incident_reminder_hours: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     incident_escalate_hours: Mapped[int] = mapped_column(Integer, default=4, server_default="4")
+    # When New building and Annual review RAs can be started, per module (services/ra/
+    # assessment_period.py, RA configuration > Assessment period). Null: no limit.
+    assessment_period: Mapped[dict | None] = mapped_column(JSON)
     # BMKG earthquakes (services/ra/bmkg.py, Sites configuration > Earthquakes): kept from this
     # magnitude, or when felt; BCM is emailed when a building or branch is within the radius.
     bmkg_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")

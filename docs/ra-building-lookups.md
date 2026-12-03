@@ -1,4 +1,4 @@
-# RA buildings: lookups, zip code map, team users and risk matrix (1 Dec 2026)
+# RA buildings: lookups, zip code map, team users and risk assessment matrix (1 Dec 2026)
 
 | | |
 |---|---|
@@ -7,7 +7,7 @@
 | Map | The Map tab outlines the zip code's villages and zooms to them |
 | Recovery team, call tree | The name can be a BCM Tools user (`user_id`) or typed text |
 | Emergency contacts | Hospital, Police and Fire brigade start from nearby places (OpenStreetMap data): the Geoapify Places API, with the public Overpass server as the fallback (`app/services/ra/nearby.py`); Sites configuration > Emergency places |
-| Risk Summary | Hazard search; one Risk Matrix table comparing gross and residual risk |
+| Risk Summary | Hazard search; one Risk Assessment Matrix table comparing gross and residual risk |
 | Migration | `f9b3d5a7c1e4` (after `e7b1d4a9c2f6`), then `a7c1e9f3b5d2`. Ship the backend before the frontend |
 
 Details: README > *Building address, region list and zip code area*, *Nearby emergency

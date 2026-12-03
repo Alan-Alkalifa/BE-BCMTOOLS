@@ -27,7 +27,7 @@ from ...schemas.ra import AssessmentCreate, AssessmentUpdate, NewBuildingAssessm
 from ...schemas.ra.types import phone_problem
 from ..common import add_months, blank, next_ref_no, reject_duplicates
 from ..scca.workdays import local_today
-from . import activity, approvals, locations, signers, signoff, texts
+from . import activity, approvals, assessment_period, locations, signers, signoff, texts
 from .access import is_manager, signer_problem
 from .calculator import (
     HazardResult,
@@ -140,6 +140,9 @@ def create(
             {"location_id": f"This {noun} is {state}, so no assessment can be made for it."}
         )
 
+    # A New building or an Annual review waits for the assessment period (a Structural change
+    # never does). Checked before anything is built, for every way an RA is started.
+    assessment_period.ensure_open(version.kind, _starting_reason(data, location))
     with db.session.no_autoflush:
         assessment = _build(data, version, location, user)
     db.session.add(assessment)
@@ -163,6 +166,7 @@ def create_with_building(
     """RA › New with the reason New building: the building (waiting for approval), its profile
     and the RA are saved together, or nothing is. Errors on the building's own fields are keyed
     `location.<field>`; the profile's `contacts.N.<field>`, `occupants.N.<field>`, …"""
+    assessment_period.ensure_open(version.kind, FIRST_REASON)
     try:
         assessment = _create_with_building(data, version, user)
     except Exception:
@@ -192,6 +196,15 @@ def _create_with_building(data, version, user):
         {**fields, "location_id": location.id, "reason": "new_building"}
     )
     return create(header, version, user, commit=False)
+
+
+def _starting_reason(data: AssessmentCreate, location: RaLocation) -> str:
+    """The reason a new RA will have: the one sent, else Annual review for a building with a final
+    RA and New building for one without (as _check_reason)."""
+    if data.reason:
+        return data.reason
+    has_final = any(row.status == "approved" for row in location.assessments)
+    return RENEWAL_REASON if has_final else FIRST_REASON
 
 
 def _build(data: AssessmentCreate, version, location: RaLocation, user: User | None):
@@ -237,6 +250,10 @@ def _signers(assessment: RaAssessment) -> dict[str, int | None]:
 def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) -> RaAssessment:
     signoff.ensure_draft(assessment)
     fields = data.model_fields_set
+    # Changing a draft to New building or Annual review starts one: the period applies. A draft
+    # that already has the reason is edited whenever.
+    if "reason" in fields and data.reason != assessment.reason:
+        assessment_period.ensure_open(assessment.formula_version.kind, data.reason)
     plain = {field for field in fields if field != "signoffs" and hasattr(assessment, field)}
     before = {field: getattr(assessment, field) for field in plain}
     signers_before = _signers(assessment)
