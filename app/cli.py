@@ -443,7 +443,8 @@ def ra_group():
 
 @ra_group.command(
     "run-reminders",
-    help="Send the RA sign-off reminders, escalations and renewal notices, and the reminders "
+    help="Send the RA sign-off reminders, escalations, renewal notices and Annual review window "
+    "emails, and the reminders "
     "for buildings and disasters waiting for approval, that are due, and read BNPB's past "
     "disasters (DIBI), WHO's outbreak news, OpenAQ's air quality and GDELT's news per city when "
     "due. Safe to run "
@@ -539,8 +540,37 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         return
     click.echo(
         f"{result.reminded} reminders, {result.escalated} escalations, {waiting}, "
-        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
+        f"{result.window_notices} window emails."
     )
+
+
+@ra_group.command(
+    "window-transition",
+    help="Rollout of the assessment windows: drafts of a Windows-only reason (RA HO and RA "
+    "Branch) that were started before the windows (no edit-until date) can be changed and "
+    "submitted until --until. Run it once when the version that marks the reasons Windows only "
+    "is published (or as a draft).",
+)
+@click.option("--until", "until_text", required=True, help="Last day to edit, like 2027-01-31.")
+def ra_window_transition(until_text: str):
+    from datetime import date
+
+    from .services.ra import windows
+
+    try:
+        until = date.fromisoformat(until_text)
+    except ValueError as error:
+        raise click.ClickException("Use a date like 2027-01-31.") from error
+    result = windows.transition(until)
+    if not result["reasons"]:
+        click.echo("No reason is Windows only yet: nothing changed.")
+        return
+    modules = {"head_office": "RA HO", "branch": "RA Branch"}
+    reasons = "; ".join(
+        f"{modules[kind]}: {', '.join(found)}" for kind, found in result["reasons"].items()
+    )
+    click.echo(f"{result['drafts']} drafts ({reasons}) can be edited until {until.isoformat()}.")
 
 
 @ra_group.command(
@@ -555,6 +585,11 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
 @click.option("--signer", required=True, help="Email of the user who signs the demo steps.")
 @click.option("--reset", is_flag=True, help="Delete the demo data first, then create it again.")
 @click.option(
+    "--no-windows",
+    is_flag=True,
+    help="Leave the assessment windows of the active RA versions as they are (no W cases).",
+)
+@click.option(
     "--password",
     prompt="Password for the demo users (empty: they can't sign in)",
     hide_input=True,
@@ -562,7 +597,7 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
     show_default=False,
     help="Password for the demo.ra.*@example.com users.",
 )
-def ra_seed_demo(signer: str, reset: bool, password: str):
+def ra_seed_demo(signer: str, reset: bool, no_windows: bool, password: str):
 
     from .services.ra import demo
 
@@ -574,7 +609,7 @@ def ra_seed_demo(signer: str, reset: bool, password: str):
             f"{removed['incidents']} disasters and {removed['rules']} demo access rule(s)."
         )
     try:
-        result = demo.seed(signer.strip().lower(), password or None)
+        result = demo.seed(signer.strip().lower(), password or None, with_windows=not no_windows)
     except demo.DemoError as error:
         raise click.ClickException(str(error)) from error
     click.echo(f"{result['locations']} demo buildings and branches:")
@@ -927,6 +962,29 @@ def ra_import_regions(path: str | None, sample: bool):
     areas = sum(1 for row in rows if row["group_name"])
     names = len({row["sub_directorate"] for row in rows})
     click.echo(f"Region directory: {names} regions and {areas} areas.")
+
+
+@ra_group.command(
+    "sync-wilayah",
+    help="Read Indonesia's provinces, cities and districts into the region list's cache ahead "
+    "of time (a few minutes). Answers younger than 30 days are kept unless --force.",
+)
+@click.option("--force", is_flag=True, help="Read everything again.")
+def ra_sync_wilayah(force: bool):
+    from .services.ra import wilayah
+
+    result = wilayah.sync(force=force)
+    for error in result.errors:
+        click.echo(f"Not read: {error}", err=True)
+    click.echo(
+        f"{result.provinces} provinces, {result.regencies} cities and regencies, "
+        f"{result.districts} districts in the cache ({result.read} read now, "
+        f"{len(result.errors)} not read)."
+    )
+    if result.errors:
+        if result.gave_up:
+            click.echo("Stopped: the region list doesn't answer. Run it again later.", err=True)
+        raise SystemExit(1)
 
 
 @click.group("bcp", help="BCP configuration.")

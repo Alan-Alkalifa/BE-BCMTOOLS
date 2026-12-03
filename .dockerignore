@@ -12,3 +12,6 @@
 !pyproject.toml
 **/__pycache__
 **/*.py[cod]
+
+# graphify knowledge graph: each developer builds it locally with /graphify .
+graphify-out

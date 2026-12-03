@@ -19,6 +19,16 @@ D09  Menara Cikini       HO      New building waiting for approval; its RA is co
 D10  KCP Depok Margonda  Branch  Approved branch RA; making the branch inactive waits for
                                  approval
 
+Assessment windows (left out with --no-windows): New building and Annual review are made
+"Windows only" in RA HO's active version, New building in RA Branch's, with these windows:
+
+W1  RA HO      Annual review open now (renewals due within 90 days): D03's draft is in it
+W2  RA HO      New building closed 3 days ago, 7 grace days: D09's draft can still be changed
+W3  RA HO      New building next, in a month
+W4  RA Branch  New building closed long ago: D08's draft is read-only
+Window exceptions: a Structural change on D01 (overdue), a New building not registered yet
+("DEMO Menara Kebon Sirih"), and a revoked one.
+
 Organization and access scope, as SCCA's demo: every place has its Organization (directorate,
 Sub Directorate, Group, level, division, department). The head office buildings belong to two
 directorates, OTAAI (D01, D03, D05) and CEBB (D02, D04, D06, D09), the names SCCA's demo uses;
@@ -42,8 +52,12 @@ from ...models import (
     AuditEvent,
     RaAccessRule,
     RaAssessment,
+    RaAssessmentWindow,
     RaCrisisEvent,
+    RaFormulaVersion,
     RaLocation,
+    RaWindowException,
+    RaWindowNotice,
     Role,
     User,
 )
@@ -60,10 +74,11 @@ from ...schemas.ra import (
     SignoffIn,
 )
 from ..admin import rbac
+from ..assessment_windows import WINDOWS, run_of
 from ..auth import users as user_service
-from ..scca.demo import _add_working, _at_nine, _sub_working
+from ..scca.demo import HEAD_OFFICE, _add_working, _at_nine, _sub_working
 from ..scca.workdays import local_today, now_utc
-from . import assessments, crisis, locations, regions, signoff
+from . import assessments, crisis, locations, regions, signoff, windows
 from .formula import active_version
 
 PREFIX = "DEMO "
@@ -75,6 +90,8 @@ CEBB = "Consumer & Emerging Business Banking"
 RISK = "Risk Management"
 NETWORK = regions.DIRECTORATE
 D3_RULE = "D-3 overdue annual reviews (demo)"
+# Ends the names of the demo windows and the notes of the demo window exceptions.
+TAG = "(demo)"
 
 # key, display name, job title, department, role, mobile
 USERS = (
@@ -128,6 +145,21 @@ USER_ORG = {
     "bosm": (NETWORK, "Network - Jabar & Jateng Region",
              "Network - Jabar & Jateng Region - Jabar Area II", "Branch Network", "D-4", "bm"),
 }  # fmt: skip
+# Where they work. The branch network's users are in Jawa Barat: the region head in Bandung
+# (D08), the Bogor area's manager and BOSM at their branch (D07). The others are at head office.
+BANDUNG = {
+    "city": "Bandung",
+    "province": "Jawa Barat",
+    "district": "Sumur Bandung",
+    "office_location": "KC Bandung Asia Afrika",
+}
+BOGOR = {
+    "city": "Bogor",
+    "province": "Jawa Barat",
+    "district": "Bogor Timur",
+    "office_location": "KCP Bogor Pajajaran",
+}
+USER_PLACE = {"nrsoh": BANDUNG, "bm": BOGOR, "bosm": BOGOR}
 
 # Each head office building's Organization: directorate, Sub Directorate, Group, level,
 # division, department.
@@ -214,7 +246,10 @@ def _demo_locations() -> list[RaLocation]:
 
 def reset() -> dict[str, int]:
     """Delete the DEMO buildings and branches with their RAs and disasters, and the example
-    access rule. The demo users stay, so their passwords keep working."""
+    access rule, the demo assessment windows and window exceptions. The demo users stay, so
+    their passwords keep working."""
+    # Before the places: the demo exceptions point at them.
+    _reset_windows()
     places = _demo_locations()
     ids = [place.id for place in places]
     removed = {"locations": len(places), "assessments": 0, "incidents": 0, "rules": _reset_rules()}
@@ -258,6 +293,47 @@ def _reset_rules() -> int:
     return len(rules)
 
 
+def _demo_windows() -> list[RaAssessmentWindow]:
+    return list(
+        db.session.scalars(
+            db.select(RaAssessmentWindow).where(RaAssessmentWindow.name.like(f"%{TAG}"))
+        )
+    )
+
+
+def _reset_windows() -> None:
+    """Remove the demo windows, their emails and the demo window exceptions. A reason left
+    "Windows only" with no window at all could never be started: it goes back to All year."""
+    ids = [place.id for place in _demo_locations()]
+    db.session.execute(
+        db.delete(RaWindowException).where(
+            db.or_(
+                RaWindowException.note.like(f"%{TAG}"),
+                RaWindowException.location_id.in_(ids),
+                RaWindowException.location_name.like(f"{PREFIX}%"),
+            )
+        )
+    )
+    found = _demo_windows()
+    keys = [row.key for row in found]
+    if keys:
+        db.session.execute(db.delete(RaWindowNotice).where(RaWindowNotice.window_key.in_(keys)))
+    versions = {}
+    for row in found:
+        version = db.session.get(RaFormulaVersion, row.formula_version_id)
+        if version is None:
+            continue
+        version.windows.remove(row)
+        versions[version.id] = version
+    db.session.flush()
+    for kept in versions.values():
+        covered = {reason for row in kept.windows for reason in (row.reasons or [])}
+        kept.availability = {
+            reason: mode for reason, mode in (kept.availability or {}).items() if reason in covered
+        } or None
+    db.session.commit()
+
+
 # --- building blocks ---------------------------------------------------------------------------
 
 
@@ -291,17 +367,20 @@ def _users(ctx: Context, password: str | None) -> None:
     for number, (key, *_rest) in enumerate(USERS, start=1):
         directorate, sub_directorate, group, division, level, _boss = USER_ORG[key]
         _profile(ctx.users[key], directorate, sub_directorate, group, division, level,
-                 f"DEMO-RA-{number:03d}")  # fmt: skip
+                 f"DEMO-RA-{number:03d}", USER_PLACE.get(key, HEAD_OFFICE))  # fmt: skip
     for key, (*_org, boss) in USER_ORG.items():
         _supervise(ctx.users[key], ctx.users[boss] if boss else None)
     db.session.commit()
 
 
-def _profile(user: User, directorate, sub_directorate, group, division, level, nip) -> None:
-    """The HR fields Monitoring and the access scope read (as SCCA's demo)."""
+def _profile(
+    user: User, directorate, sub_directorate, group, division, level, nip, place=HEAD_OFFICE
+) -> None:
+    """The HR fields Monitoring, the access scope and the user search read (as SCCA's demo)."""
     user.directorate, user.sub_directorate, user.org_group = directorate, sub_directorate, group
     user.division, user.org_level = division, level
-    user.city, user.province, user.office_location = "Jakarta", "DKI Jakarta", "Graha Niaga"
+    for name, value in place.items():
+        setattr(user, name, value)
     # Clear the NIP from any other user that may have inherited it from a previous partial run
     # (e.g. fill_dummy_profiles or a reset that left users intact) to avoid uq_employee_id.
     if nip:
@@ -533,7 +612,8 @@ def _assessment(
         ],
     )
     # The LIC makes the RA (the assessor is always the LIC).
-    row = assessments.create(data, active_version(kind), lic)
+    # Demo RAs are history: the windows the active version may already have don't apply.
+    row = assessments.create(data, active_version(kind), lic, check_window=False)
     if due_date is not None:
         # Demo renewal dates (overdue, due soon) are set directly; the app gives one year.
         row.due_date = due_date
@@ -589,12 +669,135 @@ def _waiting(row: RaAssessment, working_days: float, step_days: float = 1.5) -> 
     _retime(row, start, step_days)
 
 
+# --- assessment windows ------------------------------------------------------------------------
+
+
+def _add_window(
+    kind: str,
+    name: str,
+    reason: str,
+    starts_on: date,
+    ends_on: date,
+    grace: int = 0,
+    due_by: date | None = None,
+) -> RaAssessmentWindow:
+    """A demo window in the module's active version, its reason made "Windows only"."""
+    version = active_version(kind)
+    if version is None:
+        raise DemoError(f"No active RA configuration version for {kind}.")
+    for row in version.windows:
+        if reason in (row.reasons or []) and row.starts_on <= ends_on and starts_on <= row.ends_on:
+            raise DemoError(
+                f"The active version's window {row.name} overlaps the demo windows. Run with"
+                " --no-windows."
+            )
+    row = RaAssessmentWindow(
+        name=f"{name} {TAG}",
+        reasons=[reason],
+        starts_on=starts_on,
+        ends_on=ends_on,
+        grace_days=grace,
+        reminder_days=[30, 14, 3] if due_by else [],
+        due_by=due_by,
+        sort_order=len(version.windows),
+    )
+    version.windows.append(row)
+    version.availability = {**(version.availability or {}), reason: WINDOWS}
+    db.session.commit()
+    return row
+
+
+def _started_in(assessment: RaAssessment, window: RaAssessmentWindow) -> None:
+    """Record that a seeded RA was started in a window (as if it was, back then)."""
+    edit_until = windows.grace_end(run_of(window, None))
+    windows.stamp(assessment, windows.Start(window=window, edit_until=edit_until))
+    db.session.commit()
+
+
+def _exception(
+    ctx: Context,
+    kind: str,
+    reason: str,
+    ends_on: date,
+    note: str,
+    *,
+    location: RaLocation | None = None,
+    name: str | None = None,
+    revoked: bool = False,
+) -> None:
+    bcm = ctx.users["officer"]
+    row = RaWindowException(
+        kind=kind,
+        reason=reason,
+        location=location,
+        location_name=None if location else name,
+        ends_on=ends_on,
+        note=f"{note} {TAG}",
+        granted_by=bcm,
+        granted_at=now_utc() - timedelta(days=3),
+    )
+    if revoked:
+        row.revoked_by = bcm
+        row.revoked_at = now_utc() - timedelta(hours=6)
+    db.session.add(row)
+    db.session.commit()
+
+
+def _draft_of(location: RaLocation) -> RaAssessment:
+    return next(row for row in location.assessments if row.status == "draft")
+
+
+def _window_cases(ctx: Context, today: date, d01, d03, d08, d09) -> None:
+    def days(count: int) -> date:
+        return today + timedelta(days=count)
+
+    annual = _add_window(
+        "head_office", "Annual review now", "annual_review", days(-20), days(25), 5, days(90)
+    )
+    past = _add_window("head_office", "New buildings last", "new_building", days(-40), days(-3), 7)
+    _add_window("head_office", "New buildings next", "new_building", days(30), days(60))
+    earlier = _add_window("branch", "New branches earlier", "new_building", days(-100), days(-70))
+    _started_in(_draft_of(d03), annual)
+    _started_in(_draft_of(d09), past)
+    _started_in(_draft_of(d08), earlier)
+    _exception(
+        ctx,
+        "head_office",
+        "structural_change",
+        days(7),
+        "Renovation of two floors; the annual review follows in the window.",
+        location=d01,
+    )
+    _exception(
+        ctx,
+        "head_office",
+        "new_building",
+        days(14),
+        "Lease signed early; the building opens before the next window.",
+        name=f"{PREFIX}Menara Kebon Sirih",
+    )
+    _exception(
+        ctx,
+        "head_office",
+        "annual_review",
+        days(30),
+        "Asked for an early review; it moved into the open window instead.",
+        location=d01,
+        revoked=True,
+    )
+    ctx.cases["W1"] = f"Annual review window open until {days(25).isoformat()} (D03's draft)"
+    ctx.cases["W2"] = "New building window closed, in its grace days (D09's draft)"
+    ctx.cases["W3"] = f"New building window next on {days(30).isoformat()}"
+    ctx.cases["W4"] = "RA Branch: New building window closed (D08's draft is read-only)"
+
+
 # --- the cases ---------------------------------------------------------------------------------
 
 
-def seed(signer_email: str, password: str | None = None) -> dict:
-    """Create the ten demo places. `signer_email` is the user who sees the Approval cases."""
-    if _demo_locations():
+def seed(signer_email: str, password: str | None = None, with_windows: bool = True) -> dict:
+    """Create the ten demo places. `signer_email` is the user who sees the Approval cases.
+    `with_windows`: turn on the assessment windows in the active versions (W1-W4)."""
+    if _demo_locations() or _demo_windows():
         raise DemoError("Demo data already exists. Run with --reset to make it again.")
     signer = user_service.get_by_username(signer_email)
     if signer is None:
@@ -774,6 +977,9 @@ def seed(signer_email: str, password: str | None = None) -> dict:
     _retime(ra, _at_nine(today - timedelta(days=195)))
     locations.update(d10, LocationUpdate(is_active=False), ctx.users["officer"])
     ctx.cases["D10"] = f"{ra.ref_no} approved; deactivation of the branch pending approval"
+
+    if with_windows:
+        _window_cases(ctx, today, d01, d03, d08, d09)
 
     ctx.cases["scope"] = (
         f"{OTAAI}: D01, D03, D05; {CEBB}: D02, D04, D06, D09; {NETWORK}: D07, D08, D10."

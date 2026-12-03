@@ -15,6 +15,19 @@ ZipCode = Annotated[
 ]
 # Building Data Entry: every field is required (the region is no longer asked for).
 Address = text(20_000, min_length=1)
+# Kemendagri codes from the region list (services/ra/wilayah.py).
+ProvinceCode = Annotated[str, StringConstraints(pattern=r"^\d{2}$")]
+RegencyCode = Annotated[str, StringConstraints(pattern=r"^\d{2}\.\d{2}$")]
+DistrictCode = Annotated[str, StringConstraints(pattern=r"^\d{2}\.\d{2}\.\d{2}$")]
+# What a contact taken from the nearby places is known by: its OpenStreetMap element
+# ("osm:node/123", or "node/123" as saved before Geoapify), else Geoapify's id of the place.
+OsmRef = Annotated[
+    str,
+    StringConstraints(
+        max_length=255,
+        pattern=r"^((osm:)?(node|way|relation)/\d{1,20}|geoapify:[0-9A-Za-z_-]+)$",
+    ),
+]
 
 
 class LocationCreate(Schema):
@@ -28,20 +41,26 @@ class LocationCreate(Schema):
     city: Required
     district: Required
     zip_code: ZipCode
-    # How many people the building can hold on site (optional).
-    onsite_capacity: Count | None = None
+    # The codes of the province, city and district picked from the region list; null (or
+    # left out) for typed names.
+    province_code: ProvinceCode | None = None
+    regency_code: RegencyCode | None = None
+    district_code: DistrictCode | None = None
+    # How many people the building can hold on site: 0 when left out (or sent as null).
+    onsite_capacity: Count | None = 0
     # A Hyspace in the building: its floor and capacity are required with it (checked when
-    # saving) and cleared without it.
+    # saving) and cleared without it. The floor is stored as "Lantai 12": "12" is accepted too.
     hyspace_available: bool = False
     hyspace_floor: Short | None = None
     hyspace_capacity: Count | None = None
     # A branch's region (Sub Directorate) and area (Group) from the region directory.
     region: Name | None = None
     area: Name | None = None
-    # A branch's own description of its region (free text).
+    # The building's own description of its region (free text).
     region_description: Name | None = None
     # The organization it belongs to (the user master's HR fields). A branch's directorate
-    # and Sub Directorate come from its region.
+    # and Sub Directorate come from its region; a head office building's directorate follows
+    # its Sub Directorate when none is sent.
     directorate: Name | None = None
     sub_directorate: Name | None = None
     org_group: Name | None = None
@@ -63,13 +82,17 @@ class LocationUpdate(Schema):
     city: Required = None
     district: Required = None
     zip_code: ZipCode = None
+    # A name changed without its code clears the code.
+    province_code: ProvinceCode | None = None
+    regency_code: RegencyCode | None = None
+    district_code: DistrictCode | None = None
     onsite_capacity: Count | None = None
     hyspace_available: bool = None
     hyspace_floor: Short | None = None
     hyspace_capacity: Count | None = None
     region: Name | None = None
     area: Name | None = None
-    # A branch's own description of its region (free text).
+    # The building's own description of its region (free text).
     region_description: Name | None = None
     directorate: Name | None = None
     sub_directorate: Name | None = None
@@ -92,6 +115,7 @@ class ContactIn(Schema):
     group_name: Name | None = None
     floor: Short | None = None
     address: Long | None = None
+    osm_ref: OsmRef | None = None
 
 
 class ContactsIn(Schema):
@@ -128,13 +152,15 @@ class RecoveryTeamMemberIn(Schema):
     """The role, the name and the mobile are required, as free text like the workbook's: a
     person and a number, or a note such as "Sesuai Tab LRP (front)" for the floor wardens,
     "(Sesuai Shift)" for security or "Sesuai dokumen BCP masing-masing" for a phone. The home
-    phone is optional. A role with several people is sent once per person, in order."""
+    phone is optional. A role with several people is sent once per person, in order.
+    `user_id`: the BCM Tools user picked as the name, if any."""
 
     team: Literal[RECOVERY_TEAMS]
     role: Required
     name: Required
     mobile: Required
     home_phone: Name | None = None
+    user_id: int | None = None
 
 
 class RecoveryTeamIn(Schema):
@@ -147,7 +173,7 @@ class CallTreeEntryIn(Schema):
     dokumen BC Plan masing-masing Critical Business Function)". The division and the home
     phone are optional and can be text too ("(Jika ada)", "(Sesuai struktur)"). A caller who
     calls several contacts is sent once per contact, in order (the workbook's merged caller
-    cell)."""
+    cell). `user_id`: the BCM Tools user picked as the contact, if any."""
 
     level: Literal[CALL_TREE_LEVELS]
     caller: Required
@@ -155,6 +181,7 @@ class CallTreeEntryIn(Schema):
     division: Name | None = None
     mobile: Required
     home_phone: Name | None = None
+    user_id: int | None = None
 
 
 class CallTreeIn(Schema):

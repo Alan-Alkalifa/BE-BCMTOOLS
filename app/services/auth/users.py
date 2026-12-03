@@ -15,6 +15,7 @@ from html import escape
 from typing import NoReturn
 
 from flask import current_app
+from sqlalchemy import Select
 
 from ...errors import ValidationFailed
 from ...extensions import db
@@ -46,6 +47,7 @@ PROFILE_FIELDS = (
     "org_level",
     "city",
     "province",
+    "district",
     "supervisor_nip",
     "supervisor_name",
     "supervisor_email",
@@ -102,25 +104,95 @@ def find_account(username: str) -> User | None:
     return user if user is not None and user.username == name else None
 
 
-def search(
-    term: str, permission: str | None = None, limit: int = 20, levels: list[str] | None = None
-) -> list[User]:
-    query = db.select(User).where(User.is_active.is_(True)).order_by(User.display_name, User.id)
-    if term:
-        like = f"%{term}%"
-        query = query.where(
-            User.display_name.ilike(like)
-            | User.email.ilike(like)
-            | User.department.ilike(like)
-            | User.username.ilike(like)
-            | User.employee_id.ilike(like)
-            | User.division.ilike(like)
-        )
+# The user search's filters (query parameter and users column) and, for each, the name of its
+# list of values in GET /api/users/filter-options.
+SEARCH_FILTERS = {
+    "directorate": "directorates",
+    "sub_directorate": "sub_directorates",
+    "org_group": "groups",
+    "province": "provinces",
+    "city": "cities",
+    "district": "districts",
+}
+
+
+def _matching(
+    query: Select,
+    permission: str | None,
+    levels: list[str] | None,
+    filters: dict[str, str] | None,
+) -> Select:
+    """`query` narrowed to the active users with `permission`, at one of `levels`, whose
+    columns equal every one of `filters` (keys of SEARCH_FILTERS)."""
+    query = query.where(User.is_active.is_(True))
     if permission:
         query = query.where(User.id.in_(rbac.users_with(permission)))
     if levels:
         query = query.where(User.org_level.in_(levels))
-    return list(db.session.scalars(query.limit(limit)))
+    for name, value in (filters or {}).items():
+        if name in SEARCH_FILTERS and value:
+            query = query.where(getattr(User, name) == value)
+    return query
+
+
+def _containing(query: Select, term: str) -> Select:
+    """`query` narrowed to the users whose name, email, ID, NIP, department or division has
+    `term`."""
+    if not term:
+        return query
+    like = f"%{term}%"
+    return query.where(
+        User.display_name.ilike(like)
+        | User.email.ilike(like)
+        | User.department.ilike(like)
+        | User.username.ilike(like)
+        | User.employee_id.ilike(like)
+        | User.division.ilike(like)
+    )
+
+
+def search(
+    term: str,
+    permission: str | None = None,
+    limit: int = 20,
+    levels: list[str] | None = None,
+    filters: dict[str, str] | None = None,
+) -> list[User]:
+    """The first `limit` active users, by name, for the pickers."""
+    query = _containing(_matching(db.select(User), permission, levels, filters), term)
+    return list(db.session.scalars(query.order_by(User.display_name, User.id).limit(limit)))
+
+
+def search_total(
+    term: str,
+    permission: str | None = None,
+    levels: list[str] | None = None,
+    filters: dict[str, str] | None = None,
+) -> int:
+    """How many users `search` matches before its limit."""
+    query = db.select(db.func.count(User.id))
+    query = _containing(_matching(query, permission, levels, filters), term)
+    return db.session.scalar(query) or 0
+
+
+def filter_options(
+    permission: str | None = None,
+    levels: list[str] | None = None,
+    filters: dict[str, str] | None = None,
+) -> dict[str, list[str]]:
+    """The values each search filter can take, as stored: for one filter, those of the users who
+    match every *other* picked filter, so each list narrows to what still finds someone. One
+    query per filter."""
+    options = {}
+    for name, plural in SEARCH_FILTERS.items():
+        column = getattr(User, name)
+        others = {key: value for key, value in (filters or {}).items() if key != name}
+        query = _matching(db.select(column), permission, levels, others)
+        values = db.session.scalars(query.where(column.is_not(None)).distinct())
+        options[plural] = sorted(
+            (value for value in values if value and value.strip()), key=str.casefold
+        )
+    return options
 
 
 def is_locked(user: User) -> bool:

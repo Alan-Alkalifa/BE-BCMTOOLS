@@ -50,8 +50,15 @@ class RaLocation(db.Model):
     city: Mapped[str | None] = mapped_column(String(255))
     district: Mapped[str | None] = mapped_column(String(255))
     zip_code: Mapped[str | None] = mapped_column(String(16))
-    # How many people the building can hold on site (Buildings: On-site Capacity).
-    onsite_capacity: Mapped[int | None] = mapped_column(Integer)
+    # The Kemendagri codes of the province, city (regency) and district picked from the region
+    # list (services/ra/wilayah.py), e.g. "31", "31.74", "31.74.07". The names above are what
+    # the reports, exports and the past-disaster match read; empty when they were typed.
+    province_code: Mapped[str | None] = mapped_column(String(2))
+    regency_code: Mapped[str | None] = mapped_column(String(5))
+    district_code: Mapped[str | None] = mapped_column(String(8))
+    # How many people the building can hold on site (Buildings: On-site Capacity): 0 until
+    # someone says, never empty.
+    onsite_capacity: Mapped[int | None] = mapped_column(Integer, default=0, server_default="0")
     # Whether the building has a Hyspace (Building details: "Hyspace Available?"), and then on
     # which floor and for how many people. Both are cleared when it has none.
     hyspace_available: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
@@ -182,6 +189,10 @@ class RaContact(db.Model):
     group_name: Mapped[str | None] = mapped_column(String(255))
     floor: Mapped[str | None] = mapped_column(String(32))
     address: Mapped[str | None] = mapped_column(Text)
+    # What a hospital, police or fire station taken from the nearby places is known by:
+    # "osm:node/123" (its OpenStreetMap element; "node/123" before Geoapify), else
+    # "geoapify:<place_id>". Empty for one typed by hand.
+    osm_ref: Mapped[str | None] = mapped_column(String(255))
 
 
 class RaNetworkUnit(db.Model):
@@ -206,8 +217,8 @@ class RaNetworkUnit(db.Model):
 
 
 class RaDivision(db.Model):
-    """A division (unit) that works in buildings, kept in RA configuration with its MTD band and
-    critical rating. The occupants of a building pick one; its MTD and rating follow it."""
+    """The division list from before configuration versions held it (RaVersionDivision). Read
+    only, kept until a later release so an older one still runs after a rollback."""
 
     __tablename__ = "ra_divisions"
 
@@ -234,8 +245,12 @@ class RaOccupantUnit(db.Model):
         ForeignKey("ra_locations.id", ondelete="CASCADE"), index=True
     )
     seq: Mapped[int] = mapped_column(Integer)
-    division_id: Mapped[int | None] = mapped_column(
-        ForeignKey("ra_divisions.id", ondelete="SET NULL"), index=True
+    # The division picked: RaVersionDivision.ref (column `division_ref`).
+    division_id: Mapped[int | None] = mapped_column("division_ref", Integer, index=True)
+    # The old division list's id (column `division_id`), written only while the old table has
+    # the division, so an older release still finds it after a rollback.
+    legacy_division_id: Mapped[int | None] = mapped_column(
+        "division_id", ForeignKey("ra_divisions.id", ondelete="SET NULL"), index=True
     )
     floor: Mapped[str | None] = mapped_column(String(64))
     directorate: Mapped[str | None] = mapped_column(String(255))
@@ -251,8 +266,6 @@ class RaOccupantUnit(db.Model):
     has_bcp: Mapped[bool | None] = mapped_column(Boolean)
     alternate_site: Mapped[bool | None] = mapped_column(Boolean)
     remarks: Mapped[str | None] = mapped_column(Text)
-
-    division: Mapped[RaDivision | None] = relationship()
 
 
 class RaRecoveryTeamMember(db.Model):
@@ -270,6 +283,10 @@ class RaRecoveryTeamMember(db.Model):
     name: Mapped[str] = mapped_column(String(255))
     mobile: Mapped[str | None] = mapped_column(String(255))
     home_phone: Mapped[str | None] = mapped_column(String(255))
+    # The BCM Tools user picked as the name, if any. The name text is what reports show.
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
 
 
 class RaCallTreeEntry(db.Model):
@@ -288,6 +305,10 @@ class RaCallTreeEntry(db.Model):
     division: Mapped[str | None] = mapped_column(String(255))
     mobile: Mapped[str | None] = mapped_column(String(255))
     home_phone: Mapped[str | None] = mapped_column(String(255))
+    # The BCM Tools user picked as the contact, if any. The contact text is what reports show.
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
 
 
 class RaLocationCounter(db.Model):

@@ -381,8 +381,8 @@ def test_pdf_report(griya):
         "IN APPROVAL - not yet approved by every signer",
         "Griya CIMB Niaga 2",
         "Section D : Kuesioner Risk Assessment Location",
-        "GROSS RISK MATRIX",
-        "RESIDUAL RISK MATRIX",
+        "GROSS RISK ASSESSMENT MATRIX",
+        "RESIDUAL RISK ASSESSMENT MATRIX",
         "Section C: Profil Unit Kerja Pengguna Gedung",
         "Section E: Call Tree",
         "Sign-off history",
@@ -397,7 +397,7 @@ def test_branch_pdf(ra):
     reader = PdfReader(io.BytesIO(render(assessment["id"], "pdf").data))
     text = "\n".join(page.extract_text() for page in reader.pages)
     assert "Nama Region Cabang" in text and "Region Jabar" in text
-    assert "RESIDUAL RISK MATRIX" in text and "GROSS RISK MATRIX" not in text
+    assert "RESIDUAL RISK ASSESSMENT MATRIX" in text and "GROSS RISK ASSESSMENT MATRIX" not in text
     assert "DRAFT" in text
 
 

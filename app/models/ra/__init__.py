@@ -29,6 +29,8 @@ from .config import (
     RaRatingGuide,
     RaRiskMatrix,
     RaStepSigner,
+    RaVersionDiagram,
+    RaVersionDivision,
 )
 from .constants import (
     ALTERNATE_COUNT,
@@ -109,8 +111,13 @@ from .location import (
     RaOccupantUnit,
     RaRecoveryTeamMember,
 )
+from .lookups import RaNearbyCache, RaNearbyUsage, RaWilayahCache
+from .window import RaAssessmentWindow, RaWindowException, RaWindowNotice
 
 __all__ = [
+    "RaNearbyCache",
+    "RaNearbyUsage",
+    "RaWilayahCache",
     "RENEWAL_STATUSES",
     "SCOPED_REASONS",
     "RaAccessRule",
@@ -195,6 +202,11 @@ __all__ = [
     "RaSignoff",
     "RaSignoffEvent",
     "RaStepSigner",
+    "RaVersionDiagram",
+    "RaVersionDivision",
+    "RaAssessmentWindow",
+    "RaWindowException",
+    "RaWindowNotice",
     "RaWeatherWarning",
     "SIGNOFF_ACTIONS",
     "REPORT_BOXES",
