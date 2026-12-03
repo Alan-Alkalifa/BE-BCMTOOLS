@@ -958,7 +958,18 @@ def bcp_run_reminders(now_text: str | None, ignore_window: bool):
 )
 @click.option("--owner", required=True, help="Email (or username) of the account you demo with.")
 @click.option("--reset", is_flag=True, help="Delete this dummy data first.")
-def bcp_seed_monitoring_demo(owner, reset):
+@click.option(
+    "--remind-to",
+    default=None,
+    help="A real email address to test the reminders with: its Groups wait on it, and every "
+    "reminder of this data goes there only. Then run `flask bcp run-reminders --ignore-window`.",
+)
+@click.option(
+    "--with-escalation",
+    is_flag=True,
+    help="With --remind-to: an escalation too. Escalations and overdue notices also copy BCM.",
+)
+def bcp_seed_monitoring_demo(owner, reset, remind_to, with_escalation):
     from .models import User
     from .services.auth import users
     from .services.bcp import demo_monitoring
@@ -971,14 +982,22 @@ def bcp_seed_monitoring_demo(owner, reset):
         raise click.ClickException(f"No user {owner}. Sign in once with that account first.")
     if reset:
         click.echo(f"Removed {demo_monitoring.reset()} dummy BCPs and their dummy BIAs.")
+    if with_escalation and not remind_to:
+        raise click.ClickException("--with-escalation goes with --remind-to.")
     try:
-        lines = demo_monitoring.seed(user)
+        target = demo_monitoring.reminder_target(remind_to) if remind_to else None
+        lines = demo_monitoring.seed(user, target, with_escalation)
     except ValueError as error:
         raise click.ClickException(str(error)) from error
     click.echo(f"Dummy BCPs for {user.display_name or user.email}:")
     for line in lines:
         click.echo(f"- {line}")
     click.echo("Open BCP > Monitoring with an account that has bcp.monitor.")
+    if target is not None:
+        click.echo(
+            f"Now send them: flask bcp run-reminders --ignore-window (emails {target.email}; "
+            "an SMTP provider must be active in Administration > Email settings)."
+        )
 
 
 @click.group(

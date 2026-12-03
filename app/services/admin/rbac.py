@@ -80,6 +80,10 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "bcp",
         "Manage BCP approval on the board (reassign steps and approve on behalf)",
     ),
+    "bcp.reminders.manage": (
+        "bcp",
+        "Change the BCP reminder, escalation and renewal-notice rules, and run them now",
+    ),
     "bcp.report.download": ("bcp", "Download the Word and PDF of a BCP"),
     "bcp.config.view": ("bcp", "Read BCP configuration versions"),
     "bcp.config.manage": ("bcp", "Edit draft BCP configurations and request publication"),
@@ -306,6 +310,7 @@ BCP_GRANTS: dict[str, tuple[str, ...]] = {
         "bcp.report.download",
         "bcp.monitor",
         "bcp.remind",
+        "bcp.reminders.manage",
     ),
     "bcm_management": (
         "bcp.access",
@@ -675,7 +680,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
                     "reminders",
                     "Reminders and escalation",
                     "i-lucide-bell-ring",
-                    "bcp.approval.manage",
+                    "bcp.reminders.manage",
                 ),
                 ("changes", "Changes", "i-lucide-git-compare", "bcp.config.view"),
             ),

@@ -175,7 +175,7 @@ def test_bcp_config_permissions_and_menu(client):
         )
     ]
     # Reminders and escalation are live rules for whoever runs the approval board (as BIA's).
-    assert menus["bcp_config.reminders"].permission.code == "bcp.approval.manage"
+    assert menus["bcp_config.reminders"].permission.code == "bcp.reminders.manage"
 
 
 # --- Versions, parts and publication (API) ---------------------------------------------------
