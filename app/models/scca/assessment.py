@@ -168,7 +168,9 @@ class SccaAnswer(db.Model):
     rating: Mapped[int] = mapped_column(SmallInteger)
     justification: Mapped[str | None] = mapped_column(Text)
 
-    question: Mapped[SccaQuestion] = relationship()
+    # Joined so loading an assessment's answers (including the reload after a commit expires
+    # them) brings their questions in the same query instead of one SELECT per answer.
+    question: Mapped[SccaQuestion] = relationship(lazy="joined")
 
 
 class SccaInterdependency(db.Model):
