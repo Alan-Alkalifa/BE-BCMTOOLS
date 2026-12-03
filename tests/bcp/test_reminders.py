@@ -65,6 +65,14 @@ def events(plan: BcpPlan, action: str) -> list[BcpEvent]:
 def test_settings_defaults_save_and_permission(setup):
     client, _ = setup
     assert client.get("/api/bcp/settings").status_code == 403
+    # BCM management runs the approval board (bcp.approval.manage) but not the reminder rules.
+    sign_in(client, {"email": "mgmt@example.co.id", "name": "Mgmt"}, roles=("bcm_management",))
+    for call in (
+        client.get("/api/bcp/settings"),
+        client.put("/api/bcp/settings", json={}),
+        client.post("/api/bcp/settings/run-reminders"),
+    ):
+        assert call.status_code == 403
     sign_in(client, RINA, roles=("bcm_admin",))
     rules = client.get("/api/bcp/settings").json
     assert rules["reminder_after_days"] == 3 and rules["escalate_after_days"] == 7

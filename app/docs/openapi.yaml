@@ -608,7 +608,7 @@ paths:
     get:
       tags: [BCP]
       summary: BCP reminder, escalation and renewal-notice rules
-      description: Needs bcp.approval.manage. The live rules of Administration > BCP configuration > Reminders and escalation (the latest saved, or the defaults), with who changed them last. Monitoring's and the approval board's wait levels read the same numbers.
+      description: Needs bcp.reminders.manage. The live rules of Administration > BCP configuration > Reminders and escalation (the latest saved, or the defaults), with who changed them last. Monitoring's and the approval board's wait levels read the same numbers.
       security: [{ sessionCookie: [] }]
       responses:
         "200":
@@ -620,7 +620,7 @@ paths:
     put:
       tags: [BCP]
       summary: Save the BCP reminder rules
-      description: Needs bcp.approval.manage. Saved as an audit event (bcp.settings_updated) with what changed; applies from the next run.
+      description: Needs bcp.reminders.manage. Saved as an audit event (bcp.settings_updated) with what changed; applies from the next run.
       security: [{ sessionCookie: [] }]
       parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
       requestBody:
@@ -653,7 +653,7 @@ paths:
     post:
       tags: [BCP]
       summary: Run the BCP reminders now
-      description: Needs bcp.approval.manage. Sends what is due now, outside the sending window too (as flask bcp run-reminders --ignore-window). Nothing is sent twice.
+      description: Needs bcp.reminders.manage. Sends what is due now, outside the sending window too (as flask bcp run-reminders --ignore-window). Nothing is sent twice.
       security: [{ sessionCookie: [] }]
       parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
       responses:
