@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import event
 
 from app.extensions import db
 from app.models import SccaAssessment, SccaInterdependency
@@ -146,6 +147,29 @@ def test_create_answer_and_result(signed_in):
     ).json
     c1 = rerated["answers"][0]
     assert (c1["rating"], c1["justification"]) == (1, "Why C1")
+
+
+def test_set_answers_loads_questions_without_n_plus_one(signed_in):
+    draft = create(signed_in, answers=SAMPLE_ANSWERS)
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(db.engine, "before_cursor_execute", record)
+    try:
+        response = signed_in.put(
+            f"/api/scca/assessments/{draft['id']}/answers", json={"answers": SAMPLE_ANSWERS}
+        )
+    finally:
+        event.remove(db.engine, "before_cursor_execute", record)
+    assert response.status_code == 200
+    assert len(response.json["answers"]) == len(SAMPLE_ANSWERS)
+    # Questions arrive with the answers (or as a version's list), never one SELECT per answer.
+    per_question = [
+        s for s in statements if "FROM scca_questions" in s and "scca_questions.id = ?" in s
+    ]
+    assert per_question == []
 
 
 def test_answers_reject_disallowed_rating_and_unknown_code(signed_in):
