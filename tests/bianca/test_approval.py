@@ -610,3 +610,112 @@ def test_email_action_approve_reject_and_token_invalidation(app, client_a, outbo
     expired = anon.get(f"/api/bianca/approvals/email-action?token={fresh_tok}")
     assert expired.status_code == 410
     assert expired.json["error"] == "expired"
+
+
+def test_a_participant_never_approves_or_rejects_their_own_bia(client_a):
+    from app.models import BiancaSignoff
+    from app.services.auth import users
+
+    bia = submitted(client_a)
+    alan = users.get_by_username(ALAN["email"])
+    assert alan is not None
+    step = db.session.scalar(
+        db.select(BiancaSignoff).where(
+            BiancaSignoff.assessment_id == bia["id"],
+            BiancaSignoff.role == "group_head",
+        )
+    )
+    assert step is not None
+    step.user_id = alan.id
+    db.session.commit()
+
+    sign_in(client_a, ALAN)
+    detail = client_a.get(f"/api/bianca/assessments/{bia['id']}").json
+    assert detail["can_decide"] is False
+    assert client_a.post(f"/api/bianca/assessments/{bia['id']}/approve").status_code == 403
+    assert (
+        client_a.post(
+            f"/api/bianca/assessments/{bia['id']}/reject",
+            json={"note": "Self return"},
+        ).status_code
+        == 403
+    )
+
+    sign_in(client_a, RINA, roles=("bcm_admin",))
+    refused = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/approve-on-behalf",
+        data={"reason": "On behalf", "file": (BytesIO(b"%PDF-1.4\n"), "memo.pdf")},
+        content_type="multipart/form-data",
+    )
+    assert refused.status_code == 409
+    assert "Reassign the step" in refused.json["message"]
+
+
+def test_concurrent_approval_and_reassignment_race_is_refused(client_a, monkeypatch):
+    from app.models import BiancaSignoff
+    from app.services.bianca import approval as bianca_approval
+
+    bia = submitted(client_a)
+    stand_in_person = {"email": "standin@example.co.id", "name": "Stand In"}
+    stand_in = make_user(stand_in_person, **GROUP)
+    real_check = bianca_approval._check
+
+    def raced_reassignment(assessment, user):
+        step = real_check(assessment, user)
+        with db.engine.connect() as conn:
+            conn.execute(
+                db.update(BiancaSignoff)
+                .where(BiancaSignoff.id == step.id)
+                .values(user_id=stand_in.id)
+            )
+            conn.commit()
+        return step
+
+    monkeypatch.setattr(bianca_approval, "_check", raced_reassignment)
+    sign_in(client_a, GH)
+    refused = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/approve",
+        json={"note": "Concurrent"},
+    )
+    assert refused.status_code == 409
+
+    row = db.session.scalar(
+        db.select(BiancaSignoff).where(
+            BiancaSignoff.assessment_id == bia["id"],
+            BiancaSignoff.role == "group_head",
+        )
+    )
+    assert row is not None
+    assert (row.user_id, row.status) == (stand_in.id, "pending")
+
+    monkeypatch.undo()
+    # Second request racing after the step was already decided is refused too.
+    real_check_2 = bianca_approval._check
+
+    def raced_already_approved(assessment, user):
+        step = real_check_2(assessment, user)
+        with db.engine.connect() as conn:
+            conn.execute(
+                db.update(BiancaSignoff)
+                .where(BiancaSignoff.id == step.id)
+                .values(status="approved")
+            )
+            conn.commit()
+        return step
+
+    monkeypatch.setattr(bianca_approval, "_check", raced_already_approved)
+    sign_in(client_a, stand_in_person)
+    second = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/reject",
+        json={"note": "Too late"},
+    )
+    assert second.status_code == 409
+    db.session.expire_all()
+    row_after = db.session.scalar(
+        db.select(BiancaSignoff).where(
+            BiancaSignoff.assessment_id == bia["id"],
+            BiancaSignoff.role == "group_head",
+        )
+    )
+    assert row_after is not None
+    assert row_after.status == "approved"

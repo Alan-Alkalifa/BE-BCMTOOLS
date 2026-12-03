@@ -68,6 +68,7 @@ def can_decide(bia: BiancaAssessment, user: User | None) -> bool:
         and step is not None
         and step.status == "pending"
         and step.user_id == user.id
+        and not _is_participant(bia, user)
     )
 
 
@@ -104,6 +105,41 @@ def signoff_rows(bia: BiancaAssessment) -> list[dict]:
 # --- deciding -------------------------------------------------------------------------------
 
 
+STALE = "Someone else acted on this step at the same time. Reload the BIA and try again."
+
+
+def _claim_step(
+    step: BiancaSignoff,
+    signer_id: int | None,
+    *,
+    expected_status: str | None = "pending",
+    **values,
+) -> None:
+    """Take a sign-off step atomically so concurrent decisions or reassignments cannot both win."""
+    filters = [
+        BiancaSignoff.id == step.id,
+        (
+            BiancaSignoff.status == expected_status
+            if expected_status is not None
+            else BiancaSignoff.status.is_(None)
+        ),
+        (
+            BiancaSignoff.user_id == signer_id
+            if signer_id is not None
+            else BiancaSignoff.user_id.is_(None)
+        ),
+    ]
+    claimed = db.session.execute(
+        db.update(BiancaSignoff)
+        .where(*filters)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:  # type: ignore[attr-defined]
+        db.session.rollback()
+        raise Conflict(STALE)
+
+
 def _check(bia: BiancaAssessment, user: User) -> BiancaSignoff:
     if bia.status != "in_approval":
         raise Conflict("This BIA isn't waiting for approval.")
@@ -112,6 +148,11 @@ def _check(bia: BiancaAssessment, user: User) -> BiancaSignoff:
         raise Conflict("This BIA has no sign-off step waiting.")
     if step.user_id != user.id:
         raise Forbidden("Only the signer of the current step decides it.")
+    if _is_participant(bia, user):
+        raise Forbidden(
+            "You created or coordinate this BIA, so you cannot approve or reject it."
+            " Ask BCM to reassign the step."
+        )
     return step
 
 
@@ -131,6 +172,9 @@ def approve(
 ) -> BiancaAssessment:
     """Approve the current step; the BIA moves to the next signer, or becomes final."""
     step = _check(bia, user)
+    _claim_step(
+        step, step.user_id, expected_status="pending", status="approved", action_token_jti=None
+    )
     cfg = config.load(bia)
     now = now_utc()
     prev_status = bia.status
@@ -192,6 +236,9 @@ def reject(
     if not reason:
         raise ValidationFailed({"note": "Say what has to change."})
     step = _check(bia, user)
+    _claim_step(
+        step, step.user_id, expected_status="pending", status="rejected", action_token_jti=None
+    )
     cfg = config.load(bia)
     now = now_utc()
     prev_status = bia.status
@@ -700,6 +747,15 @@ def reassign(
             {"user_id": "The BIA owner, coordinator or alternate cannot approve their own BIA."}
         )
     previous_id = step.user_id
+    prev_status = step.status
+    _claim_step(
+        step,
+        previous_id,
+        expected_status=prev_status,
+        user_id=target.id,
+        status="pending",
+        action_token_jti=None,
+    )
     previous = db.session.get(User, previous_id) if previous_id else None
     now = now_utc()
     is_current = step.role == bia.pending_role
@@ -787,12 +843,20 @@ def approve_on_behalf(
         raise ValidationFailed(
             {"reason": "Say how the approver approved (e.g. by email on 12 Oct)."}
         )
+    approver_id = step.user_id
+    approver = db.session.get(User, approver_id) if approver_id else None
+    if not is_admin(actor) and _is_participant(bia, approver):
+        raise Conflict(
+            "This step's approver created or coordinates this BIA and can't approve it."
+            " Reassign the step to someone else first."
+        )
     attachment = attachments.store_evidence(bia, actor, filename, data)
+    _claim_step(
+        step, approver_id, expected_status="pending", status="approved", action_token_jti=None
+    )
     cfg = config.load(bia)
     now = now_utc()
     prev_status = bia.status
-    approver_id = step.user_id
-    approver = db.session.get(User, approver_id) if approver_id else None
     step.status = "approved"
     step.decided_at = now
     step.decision_note = clean_reason
@@ -947,6 +1011,13 @@ def _resolve_email_action(
             403,
             "signer_inactive",
             "Your account is no longer active or authorized for BIANCA approval.",
+        )
+    if _is_participant(bia, signer):
+        raise EmailActionError(
+            403,
+            "signer_participant",
+            "You created or coordinate this BIA, so you cannot approve or reject it."
+            " Ask BCM to reassign the step.",
         )
     return bia, step, signer, intent
 
