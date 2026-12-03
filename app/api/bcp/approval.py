@@ -11,9 +11,9 @@ from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BcpAttachment, BcpPlan, BcpSignoff, User
-from ...schemas.bcp.plan import DecisionIn, ReassignIn, RejectIn
+from ...schemas.bcp.plan import CommentIn, DecisionIn, ReassignIn, RejectIn
 from ...services.admin import audit
-from ...services.bcp import approval, attachments, plans
+from ...services.bcp import approval, approval_pdf, attachments, plans
 from ...services.scca.workdays import local_today
 from .. import api_bp
 from ..admin.common import _body
@@ -61,6 +61,8 @@ def _board_filters() -> dict:
     level = (request.args.get("level") or request.args.get("state") or "").strip() or None
     return {
         "step_group": (request.args.get("step_group") or "").strip() or None,
+        "step_code": (request.args.get("step") or request.args.get("step_code") or "").strip()
+        or None,
         "directorate": (request.args.get("directorate") or "").strip() or None,
         "approver_id": request.args.get("approver_id", type=int),
         "level": level,
@@ -88,9 +90,12 @@ def bcp_approval_inbox():
 @api_bp.get(APPROVAL_BASE + "/upcoming")
 @require_permission("bcp.access")
 def bcp_approval_upcoming():
+    sort, direction = _sort()
     return jsonify(
         approval.upcoming(
             current_user(),
+            sort=sort,
+            direction=direction,
             page=request.args.get("page", 1, type=int),
             per_page=request.args.get("per_page", 10, type=int),
         )
@@ -101,15 +106,22 @@ def bcp_approval_upcoming():
 @require_permission("bcp.access")
 def bcp_approval_history():
     return jsonify(
-        approval.history(
-            current_user(),
-            action=(request.args.get("action") or "").strip() or None,
-            q=(request.args.get("q") or "").strip() or None,
-            date_from=_date("from"),
-            date_to=_date("to"),
-            page=request.args.get("page", 1, type=int),
-            per_page=request.args.get("per_page", 20, type=int),
-        )
+        {
+            **cast(
+                dict,
+                approval.history(
+                    current_user(),
+                    action=(request.args.get("action") or "").strip() or None,
+                    step=(request.args.get("step") or "").strip() or None,
+                    q=(request.args.get("q") or "").strip() or None,
+                    date_from=_date("from"),
+                    date_to=_date("to"),
+                    page=request.args.get("page", 1, type=int),
+                    per_page=request.args.get("per_page", 20, type=int),
+                ),
+            ),
+            "steps": approval.step_options(),
+        }
     )
 
 
@@ -125,7 +137,13 @@ def bcp_approval_board():
     per_page = max(1, min(request.args.get("per_page", 20, type=int), 100))
     start = (page - 1) * per_page
     return jsonify(
-        items=rows[start : start + per_page], total=len(rows), page=page, per_page=per_page
+        items=rows[start : start + per_page],
+        total=len(rows),
+        page=page,
+        per_page=per_page,
+        directorates=approval.board_directorates(),
+        steps=approval.step_options(),
+        thresholds=approval.thresholds(),
     )
 
 
@@ -173,13 +191,20 @@ def bcp_approvals_export(view: str):
         )
     elif view == "history":
         action = (request.args.get("action") or "").strip() or None
+        step = (request.args.get("step") or "").strip() or None
         q = (request.args.get("q") or "").strip() or None
         date_from, date_to = _date("from"), _date("to")
         # Unpaginated, history() and inbox() return the plain list of rows.
         rows = cast(
             list[dict],
             approval.history(
-                actor, action=action, q=q, date_from=date_from, date_to=date_to, paginate=False
+                actor,
+                action=action,
+                step=step,
+                q=q,
+                date_from=date_from,
+                date_to=date_to,
+                paginate=False,
             ),
         )
         filter_text = (
@@ -187,6 +212,7 @@ def bcp_approvals_export(view: str):
                 p
                 for p in (
                     f"action: {action}" if action else None,
+                    f"step: {step}" if step else None,
                     f"q: {q}" if q else None,
                     f"from: {date_from}" if date_from else None,
                     f"to: {date_to}" if date_to else None,
@@ -310,3 +336,50 @@ def bcp_signoff_evidence(plan_id, signoff_id):
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+def _send_pdf(content: bytes, filename: str):
+    response = send_file(
+        BytesIO(content),
+        mimetype=approval_pdf.MIME_TYPE,
+        as_attachment=True,
+        download_name=filename,
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@api_bp.get(PLAN_BASE + "/<int:plan_id>/approval-summary.pdf")
+@require_permission("bcp.access")
+def bcp_plan_approval_summary_pdf(plan_id):
+    """Download a single-record BCP Approval Summary PDF dossier."""
+    actor = _actor()
+    plan = _plan(plan_id)
+    content = approval_pdf.build_summary_pdf(plan, printed_by=actor)
+    audit.record(
+        "bcp.exported", actor, target=plan, detail={"ref_no": plan.ref_no, "format": "pdf"}
+    )
+    db.session.commit()
+    return _send_pdf(content, approval_pdf.filename_for(plan))
+
+
+@api_bp.get(PLAN_BASE + "/<int:plan_id>/comments")
+@require_permission("bcp.access")
+def bcp_plan_comments(plan_id):
+    """List per-tab review comments recorded during BCP approval."""
+    plan = _plan(plan_id)
+    return jsonify(
+        items=approval.comment_rows(plan),
+        can_comment=approval.can_comment(plan, _actor()),
+    )
+
+
+@api_bp.post(PLAN_BASE + "/<int:plan_id>/comments")
+@require_permission("bcp.access")
+def bcp_plan_add_comment(plan_id):
+    """Add a review comment on one tab of an in-approval BCP."""
+    data = _body(CommentIn)
+    plan = _plan(plan_id, lock=True)
+    comment = approval.add_comment(plan, _actor(), data.tab, data.body)
+    return jsonify(comment=comment, items=approval.comment_rows(plan)), 201

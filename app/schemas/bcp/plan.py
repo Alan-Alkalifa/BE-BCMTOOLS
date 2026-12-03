@@ -39,6 +39,11 @@ class ReassignIn(Schema):
     step_code: Code | None = None
 
 
+class CommentIn(Schema):
+    tab: Code = Field(min_length=1)
+    body: Long = Field(min_length=1)
+
+
 class MoveVersionIn(Schema):
     revision: int = Field(ge=1)
     # The version the preview showed; another one active since is a conflict.
