@@ -13,6 +13,7 @@ from app.models import (
     BiancaFunction,
     BiancaItDependency,
     BiancaSignoff,
+    OrganizationUnit,
     RaLocation,
 )
 from tests.conftest import ALAN, RINA, make_user, sign_in
@@ -272,6 +273,9 @@ def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
     group_status_col = headers.index("Status") + 1
     status_group_col = headers.index("Status Group") + 1
     group_users_col = headers.index("BIA Users (Group)") + 1
+    assert "Assessor" in headers
+    assert "BCM Coordinator" not in headers
+    assert "Alternate Coordinator" not in headers
     assert ws.column_dimensions["A"].width >= 15
     statuses = [ws.cell(r, open_status_col).value for r in range(6, ws.max_row + 1)]
     assert any(s and ("Waiting for Approval" in s or s == "Escalated") for s in statuses)
@@ -708,6 +712,14 @@ def test_monitoring_directorates_and_detail_hierarchy(client, monitoring_setup):
 
     # Add a Directorate with &, comma, and slash that is fully compliant (no alerts)
     special_dir = "Operations, Technology & AI / Cloud"
+    db.session.add(
+        OrganizationUnit(
+            directorate=special_dir,
+            sub_directorate="Platform & Infra",
+            org_group="Cloud Engineering",
+            is_active=True,
+        )
+    )
     compliant = BiancaAssessment(
         ref_no="BIA-2026-9901",
         directorate=special_dir,
@@ -930,8 +942,8 @@ def test_monitoring_detail_events_sorted_newest_first(client, monitoring_setup):
 
 def test_monitoring_overview_by_assessments_counts_each_bia(client, monitoring_setup):
     now = datetime.now(UTC).replace(tzinfo=None)
-    # Add a superseded (expired) historical final BIA + an extra draft in the same group
-    expired_bia = BiancaAssessment(
+    # A renewed final BIA in an active group stays Final / Full Approved (not Expired).
+    prior_final_bia = BiancaAssessment(
         ref_no="BIA-2024-0001",
         directorate=GROUP_A["directorate"],
         sub_directorate=GROUP_A["sub_directorate"],
@@ -941,6 +953,17 @@ def test_monitoring_overview_by_assessments_counts_each_bia(client, monitoring_s
         submitted_at=now - timedelta(days=767),
         finalised_at=now - timedelta(days=765),
     )
+    # A final BIA whose group was deleted / renamed / deactivated in DB becomes Expired.
+    missing_group_bia = BiancaAssessment(
+        ref_no="BIA-2025-0009",
+        directorate="Legacy Directorate",
+        sub_directorate="Legacy Sub",
+        org_group="Retired Legacy Group",
+        status="final",
+        created_at=now - timedelta(days=60),
+        submitted_at=now - timedelta(days=58),
+        finalised_at=now - timedelta(days=55),
+    )
     draft_bia = BiancaAssessment(
         ref_no="BIA-2026-0003",
         directorate=GROUP_A["directorate"],
@@ -949,25 +972,91 @@ def test_monitoring_overview_by_assessments_counts_each_bia(client, monitoring_s
         status="draft",
         created_at=now - timedelta(days=2),
     )
-    db.session.add_all([expired_bia, draft_bia])
+    db.session.add_all([prior_final_bia, missing_group_bia, draft_bia])
     db.session.commit()
 
     ov_assess = client.get("/api/bianca/monitoring/overview?basis=assessments")
     assert ov_assess.status_code == 200
     body = ov_assess.json
     assert body["basis"] == "assessments"
-    # Total assessments = 2 (final_bia + pending_bia) + 2 added = 4 across 2 groups
-    assert body["cards"]["assessments"] == 4
-    assert body["cards"]["groups"] == 2
+    # Total assessments = 2 (final_bia + pending_bia) + 3 added = 5 across 3 groups
+    assert body["cards"]["assessments"] == 5
+    assert body["cards"]["groups"] == 3
+    assert body["cards"]["full_approved"] == 1
     assert body["cards"]["expired"] == 1
     assert body["cards"]["overdue_renewals"] == 1
     assert body["cards"]["in_signoff"] == 1
     assert body["cards"]["waiting_submission"] == 1
-    assert sum(row["count"] for row in body["by_status_group"]) == 4
+    assert sum(row["count"] for row in body["by_status_group"]) == 5
 
-    # state=final_group returns only assessments with status_group == "final"
+    # Renewed prior final BIA of an active group stays Final / Full Approved (year on ref_no).
+    prior_detail = client.get(f"/api/bianca/monitoring/assessments/{prior_final_bia.id}").json
+    assert prior_detail["status_group"] == "final"
+    assert prior_detail["status_detail"] == "full_approved"
+    assert prior_detail["status_detail_label"] == "Full Approved"
+
+    # Missing/renamed group final BIA is Expired in detail, assessments list, and register.
+    expired_detail = client.get(f"/api/bianca/monitoring/assessments/{missing_group_bia.id}").json
+    assert expired_detail["status_group"] == "final"
+    assert expired_detail["status_detail"] == "expired"
+    assert expired_detail["status_detail_label"] == "Expired"
+
     final_list = client.get("/api/bianca/monitoring/assessments?state=final_group").json
-    assert [row["ref_no"] for row in final_list["items"]] == ["BIA-2024-0001"]
+    assert sorted(row["ref_no"] for row in final_list["items"]) == [
+        "BIA-2024-0001",
+        "BIA-2025-0009",
+    ]
+    expired_list = client.get("/api/bianca/monitoring/assessments?state=expired").json
+    assert [row["ref_no"] for row in expired_list["items"]] == ["BIA-2025-0009"]
+    expired_reg = client.get("/api/bianca/monitoring/register?state=expired").json
+    assert [row["group"]["name"] for row in expired_reg["items"]] == ["Retired Legacy Group"]
+    assert expired_reg["items"][0]["can_generate"] is False
+
+
+def test_monitoring_expired_when_org_unit_renamed_or_deactivated(client, monitoring_setup):
+    now = datetime.now(UTC).replace(tzinfo=None)
+    unit = OrganizationUnit(
+        directorate="Operations & IT",
+        sub_directorate="IT Infrastructure",
+        org_group="Payment Gateway",
+        is_active=True,
+    )
+    db.session.add(unit)
+    bia = BiancaAssessment(
+        ref_no="BIA-2026-0050",
+        directorate=unit.directorate,
+        sub_directorate=unit.sub_directorate,
+        org_group=unit.org_group,
+        status="final",
+        created_at=now - timedelta(days=20),
+        submitted_at=now - timedelta(days=18),
+        finalised_at=now - timedelta(days=15),
+    )
+    db.session.add(bia)
+    db.session.commit()
+
+    # While active in DB, the BIA is Full Approved.
+    assert (
+        client.get(f"/api/bianca/monitoring/assessments/{bia.id}").json["status_detail"]
+        == "full_approved"
+    )
+
+    # Renaming the group in DB leaves the old BIA's group absent -> Expired.
+    unit.org_group = "Payment Switching"
+    db.session.commit()
+    assert (
+        client.get(f"/api/bianca/monitoring/assessments/{bia.id}").json["status_detail"]
+        == "expired"
+    )
+
+    # Restoring name then deactivating the unit -> also Expired.
+    unit.org_group = "Payment Gateway"
+    unit.is_active = False
+    db.session.commit()
+    assert (
+        client.get(f"/api/bianca/monitoring/assessments/{bia.id}").json["status_detail"]
+        == "expired"
+    )
 
 
 def test_monitoring_detail_activity_history_and_xlsx_export(client, monitoring_setup):
@@ -1149,3 +1238,73 @@ def test_monitoring_list_directorate_scope_for_bia_user_without_view_all(client,
         GROUP_A["directorate"],
         dir_b_group["directorate"],
     }
+
+
+def test_monitoring_assessor_uses_creator_and_exports_assessor_column(client, monitoring_setup):
+    from io import BytesIO
+
+    import openpyxl
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    filler = make_user({"email": "filler@example.co.id", "name": "Dina Filler"}, **GROUP_A)
+    other_bia = BiancaAssessment(
+        ref_no="BIA-2026-0099",
+        directorate=GROUP_A["directorate"],
+        sub_directorate=GROUP_A["sub_directorate"],
+        org_group=GROUP_A["org_group"],
+        bcm_coordinator="Different Coordinator",
+        status="draft",
+        created_by_id=filler.id,
+        created_at=now - timedelta(hours=1),
+    )
+    db.session.add(other_bia)
+    db.session.commit()
+
+    # Each assessment row shows its own creator (who filled it out), not bcm_coordinator.
+    items = client.get("/api/bianca/monitoring/assessments").json["items"]
+    by_ref = {it["ref_no"]: it for it in items}
+    assert by_ref["BIA-2026-0099"]["assessor"] == "Dina Filler"
+    assert by_ref["BIA-2025-0001"]["assessor"] == ALAN["name"]
+
+    for tab in ("renewals", "assessments"):
+        res = client.get(f"/api/bianca/monitoring/export.xlsx?tab={tab}")
+        ws = openpyxl.load_workbook(BytesIO(res.data)).active
+        headers = [ws.cell(5, col).value for col in range(1, ws.max_column + 1)]
+        assert "Assessor" in headers
+        assert "BCM Coordinator" not in headers
+        assert "Alternate Coordinator" not in headers
+
+
+def test_top_filters_apply_across_overview_renewals_and_approval(client, monitoring_setup):
+    today = datetime.now(UTC).date()
+    future_from = (today + timedelta(days=30)).isoformat()
+
+    # Date filter applies to overview (assessments & groups), renewals, and bottlenecks.
+    ov_assess = client.get(
+        f"/api/bianca/monitoring/overview?basis=assessments&from={future_from}"
+    ).json
+    assert ov_assess["cards"]["assessments"] == 0
+    ov_groups = client.get(f"/api/bianca/monitoring/overview?from={future_from}").json
+    assert ov_groups["cards"]["groups"] == 0
+
+    ren_future = client.get(f"/api/bianca/monitoring/renewals?from={future_from}").json
+    assert ren_future["total"] == 0
+
+    bot_future = client.get(f"/api/bianca/monitoring/bottlenecks?from={future_from}").json
+    assert bot_future["total"] == 0
+
+    # State filter also filters renewals and Approval bottlenecks.
+    ren_overdue = client.get("/api/bianca/monitoring/renewals?state=overdue").json
+    assert ren_overdue["total"] == 1
+    assert client.get("/api/bianca/monitoring/renewals?state=due_30").json["total"] == 0
+
+    bot_waiting = client.get("/api/bianca/monitoring/bottlenecks?state=waiting_approval").json
+    assert bot_waiting["total"] == 1
+    bot_escalated = client.get("/api/bianca/monitoring/bottlenecks?state=escalated").json
+    assert bot_escalated["total"] == 0
+
+    # Step averages respects filters (directorate without matching signoffs -> empty approvals).
+    steps_filtered = client.get(
+        "/api/bianca/monitoring/step-averages?directorate=NoSuchDirectorate"
+    ).json
+    assert all(row["approvals"] == 0 for row in steps_filtered["items"])

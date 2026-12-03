@@ -301,13 +301,37 @@ def _is_escalated_bia(bia: BiancaAssessment, escalation_days: int, now) -> bool:
     return max(0, working_days_between(wait_since, now)) >= escalation_days
 
 
+def _active_org_paths() -> set[tuple[str, str, str]]:
+    """Active (directorate, sub_directorate, org_group) paths in DB, case-folded."""
+    paths = lookups.organization_paths()
+    return {
+        (
+            (d or "").strip().casefold(),
+            (s or "").strip().casefold(),
+            (g or "").strip().casefold(),
+        )
+        for d, s, g in db.session.execute(db.select(paths))
+        if (g or "").strip()
+    }
+
+
+def _bia_group_missing(bia: BiancaAssessment, active_paths: set[tuple[str, str, str]]) -> bool:
+    """True when a BIA's org path is no longer active/present in DB (deleted or renamed)."""
+    path = (
+        (bia.directorate or "").strip().casefold(),
+        (bia.sub_directorate or "").strip().casefold(),
+        (bia.org_group or "").strip().casefold(),
+    )
+    return not path[2] or path not in active_paths
+
+
 def _std_status(
     bia: BiancaAssessment,
     cfg,
     *,
     escalation_days: int = ESCALATION_DAYS,
     now=None,
-    replaced: bool = False,
+    expired: bool = False,
     days_left: int | None = None,
 ) -> tuple[str, str, str, str]:
     """Return `(status_group, status_group_label, status_detail, status_detail_label)`."""
@@ -330,7 +354,7 @@ def _std_status(
         return ("final", "Final", "cancelled", "Cancelled")
 
     # Final BIA
-    if replaced:
+    if expired:
         return ("final", "Final", "expired", "Expired")
     if days_left is not None and days_left <= RENEWAL_HORIZON_DAYS:
         if days_left < 0:
@@ -343,13 +367,22 @@ def _std_status(
     return ("final", "Final", "full_approved", "Full Approved")
 
 
+def _assessor_name(bia: BiancaAssessment | None) -> str | None:
+    """Return who filled out the BIA (creator first, falling back to BCM Coordinator)."""
+    if bia is None:
+        return None
+    if bia.created_by is not None:
+        return bia.created_by.display_name or bia.created_by.username
+    return bia.bcm_coordinator
+
+
 def _ref_dict(
     bia: BiancaAssessment,
     reason: str,
     *,
     escalation_days: int = ESCALATION_DAYS,
     now=None,
-    replaced: bool = False,
+    expired: bool = False,
     days_left: int | None = None,
 ) -> dict:
     cfg = config.load(bia)
@@ -365,7 +398,7 @@ def _ref_dict(
         cfg,
         escalation_days=escalation_days,
         now=now,
-        replaced=replaced,
+        expired=expired,
         days_left=days_left,
     )
     return {
@@ -389,6 +422,7 @@ def _ref_dict(
         "function_count": len(bia.functions),
         "approved_at": f_date.isoformat() if f_date else None,
         "created_at": bia.created_at.isoformat() if bia.created_at else None,
+        "assessor": _assessor_name(bia),
     }
 
 
@@ -538,6 +572,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                 by_group[clean_g] = []
                 org_meta[clean_g] = (clean_d or "—", (s_name or "—").strip())
 
+    active_paths = _active_org_paths()
     users_by_org, dir_leaders, sub_leaders = _load_user_directory()
     org_codes = _load_org_codes()
     allowed_org_users = None if can_all else set(by_group.keys())
@@ -569,8 +604,9 @@ def _load_group_rows(filters: Filters) -> list[dict]:
             "alt_building": _location_building(latest_bia, "alt") if latest_bia else "—",
         }
 
+        approved_expired = bool(approved_bia and _bia_group_missing(approved_bia, active_paths))
         f_date = _approved_date(approved_bia) if approved_bia else None
-        r_date = renewal_due(approved_bia) if f_date else None
+        r_date = renewal_due(approved_bia) if (f_date and not approved_expired) else None
         days_left = (r_date - today).days if r_date else None
         bucket = _renewal_bucket(days_left)
 
@@ -580,7 +616,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                 reasons[approved_bia.id],
                 escalation_days=escalation_days,
                 now=now,
-                replaced=False,
+                expired=approved_expired,
                 days_left=days_left,
             )
             if approved_bia
@@ -591,26 +627,26 @@ def _load_group_rows(filters: Filters) -> list[dict]:
             if open_bia
             else None
         )
-        history_refs = [
-            _ref_dict(
-                b,
-                reasons[b.id],
-                escalation_days=escalation_days,
-                now=now,
-                replaced=bool(b.status == "final" and approved_bia and b.id != approved_bia.id),
-                days_left=(days_left if (approved_bia and b.id == approved_bia.id) else None),
+        history_refs = []
+        for b in group_bias:
+            b_expired = bool(b.status == "final" and _bia_group_missing(b, active_paths))
+            b_days_left = (
+                days_left if (approved_bia and b.id == approved_bia.id and not b_expired) else None
             )
-            for b in group_bias
-        ]
+            history_refs.append(
+                _ref_dict(
+                    b,
+                    reasons[b.id],
+                    escalation_days=escalation_days,
+                    now=now,
+                    expired=b_expired,
+                    days_left=b_days_left,
+                )
+            )
         g_status, g_status_label = _group_status(approved_ref, open_ref)
 
-        assessor = None
-        alt_coord = None
-        if latest_bia:
-            assessor = latest_bia.bcm_coordinator or (
-                latest_bia.created_by.display_name if latest_bia.created_by else None
-            )
-            alt_coord = latest_bia.bcm_alternate
+        assessor = _assessor_name(latest_bia)
+        alt_coord = latest_bia.bcm_alternate if latest_bia else None
 
         group_users = (
             users_by_org.get(g_name, [])
@@ -645,7 +681,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                 "alt_coordinator": alt_coord,
                 "group_users": group_users,
                 "directorate_users": directorate_users,
-                "can_generate": bool(approved_ref and open_ref is None),
+                "can_generate": bool(approved_ref and not approved_expired and open_ref is None),
                 "history": history_refs,
             }
         )
@@ -705,7 +741,9 @@ def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
             app_row and app_row.get("status_detail") == "full_approved"
         ):
             return False
-        if st == "valid" and not (app_row and row.get("bucket") != "overdue"):
+        if st == "valid" and not (
+            app_row and app_row.get("status_detail") != "expired" and row.get("bucket") != "overdue"
+        ):
             return False
         if st == "in_renewal" and not (
             app_row and row.get("bucket") in ("overdue", "due_30", "due_60", "due_90")
@@ -756,12 +794,14 @@ def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
             return False
         if st == "due_90" and not (app_row and row.get("bucket") == "due_90"):
             return False
-        if st in ("expired", "cancelled"):
+        if st == "expired" and not (app_row and app_row.get("status_detail") == "expired"):
+            return False
+        if st == "cancelled":
             return False
         if st == "open" and not open_row:
             return False
 
-    if not renewals_only and (filters.date_from or filters.date_to):
+    if filters.date_from or filters.date_to:
         dated = [
             r["assessment_date"]
             for r in (row["approved"], row["open"])
@@ -1228,6 +1268,8 @@ def overview(filters: Filters) -> dict:
     existing_counts = {k: 0 for k in existing_order}
     for r in rows:
         if r["approved"]:
+            if r["approved"].get("status_detail") == "expired":
+                continue
             b = r.get("bucket")
             if b == "overdue":
                 existing_counts["overdue"] += 1
@@ -1321,6 +1363,27 @@ def overview(filters: Filters) -> dict:
     }
 
 
+def _renewal_state_matches(row: dict, state: str | None) -> bool:
+    if not state:
+        return True
+    bucket = row.get("bucket")
+    if state in ("due_soon", "due_30"):
+        return bucket == "due_30"
+    if state in ("overdue", "due_60", "due_90"):
+        return bucket == state
+    if state == "valid":
+        return bucket in ("due_30", "due_60", "due_90")
+    return state in ("in_renewal", "approved", "final")
+
+
+def _bottleneck_state_matches(row: dict, state: str | None) -> bool:
+    if not state:
+        return True
+    if state in ("waiting_approval", "escalated"):
+        return row.get("status_detail") == state
+    return state in ("in_signoff", "in_approval", "open")
+
+
 def renewals(filters: Filters, page: int = 1, per_page: int = 20) -> dict:
     all_rows = _load_group_rows(filters)
     matching = [
@@ -1329,6 +1392,7 @@ def renewals(filters: Filters, page: int = 1, per_page: int = 20) -> dict:
         if r["approved"]
         and r["bucket"] in ("overdue", "due_30", "due_60", "due_90")
         and _matches(r, filters, renewals_only=True)
+        and _renewal_state_matches(r, filters.state)
     ]
     matching.sort(key=lambda r: r["renewal_date"] or "9999-12-31")
     counts = {
@@ -1468,7 +1532,7 @@ def _assessment_matches(item: dict, group_row: dict, filters: Filters) -> bool:
             g["directorate"],
             g["sub_directorate"],
             item.get("ref_no") or "",
-            group_row.get("assessor") or "",
+            item.get("assessor") or group_row.get("assessor") or "",
             group_row.get("alt_coordinator") or "",
         ]
         if not any(needle in v.lower() for v in hay if v):
@@ -1483,7 +1547,7 @@ def _assessment_matches(item: dict, group_row: dict, filters: Filters) -> bool:
     if filters.reason and item.get("reason") != filters.reason:
         return False
     if filters.date_from or filters.date_to:
-        raw = item.get("approved_at") or item.get("created_at")
+        raw = item.get("assessment_date") or item.get("approved_at") or item.get("created_at")
         dt = date.fromisoformat(raw[:10]) if raw else None
         if dt is None:
             return False
@@ -1562,7 +1626,7 @@ def _build_assessment_rows(filters: Filters) -> list[dict]:
                     "renewal_date": renewal_date,
                     "days_left": days_left,
                     "bucket": bucket,
-                    "assessor": r.get("assessor"),
+                    "assessor": h.get("assessor") or r.get("assessor"),
                     "alt_coordinator": r.get("alt_coordinator"),
                 }
             )
@@ -1589,6 +1653,12 @@ def _sort_assessments(items: list[dict], sort: str | None, direction: str) -> li
             return (item.get("ref_no") or "").lower()
         if sort == "group":
             return (item["group"]["name"] or "").lower()
+        if sort == "code":
+            return (item["group"].get("code") or "").lower()
+        if sort == "reason":
+            return (item.get("reason") or "").lower()
+        if sort == "current_step":
+            return (item.get("current_step_title") or "").lower()
         if sort == "status":
             return (
                 (item.get("status_group_label") or "").lower(),
@@ -1700,7 +1770,9 @@ def _rollup_rows(rows: list[dict], bottlenecks_by_gid: dict[int, list[dict]]) ->
         bucket = r.get("bucket")
 
         if app is not None:
-            if bucket == "overdue":
+            if app.get("status_detail") == "expired":
+                status_counts["no_final"] += 1
+            elif bucket == "overdue":
                 status_counts["overdue"] += 1
                 alert_groups["overdue"].append(gname)
             elif bucket == "due_30":
@@ -2216,7 +2288,7 @@ def group_history(group_id: int, filters: Filters, page: int = 1, per_page: int 
             "highest_category": h["highest_category"],
             "shortest_mtd": h["shortest_mtd"],
             "function_count": h["function_count"],
-            "assessor": row["assessor"],
+            "assessor": h.get("assessor") or row["assessor"],
             "alt_coordinator": row["alt_coordinator"],
             "mark": (
                 "current"
@@ -2250,6 +2322,16 @@ def _sort_bottlenecks(items: list[dict], sort_key: str | None, direction: str) -
     return items
 
 
+def _filtered_bottlenecks(filters: Filters, all_rows: list[dict] | None = None) -> list[dict]:
+    rows = all_rows if all_rows is not None else _load_group_rows(filters)
+    allowed_ids = {r["group"]["id"] for r in rows if _matches(r, filters, renewals_only=True)}
+    return [
+        b
+        for b in _build_bottlenecks(filters, allowed_ids)
+        if _bottleneck_state_matches(b, filters.state)
+    ]
+
+
 def bottlenecks(
     filters: Filters,
     page: int = 1,
@@ -2257,28 +2339,30 @@ def bottlenecks(
     sort: str | None = None,
     direction: str = "asc",
 ) -> dict:
-    all_rows = _load_group_rows(filters)
-    allowed_ids = {r["group"]["id"] for r in all_rows if _matches(r, filters, renewals_only=True)}
-    items = _sort_bottlenecks(_build_bottlenecks(filters, allowed_ids), sort, direction)
+    b_rows = _filtered_bottlenecks(filters)
+    items = _sort_bottlenecks(b_rows, sort, direction)
     return _paginate(items, page, per_page)
 
 
 def step_averages(filters: Filters) -> dict:
     all_rows = _load_group_rows(filters)
-    allowed_ids = {r["group"]["id"] for r in all_rows if _matches(r, filters, renewals_only=True)}
-    b_rows = _build_bottlenecks(filters, allowed_ids)
+    b_rows = _filtered_bottlenecks(filters, all_rows)
     by_role: dict[str, list[int]] = defaultdict(list)
     for b in b_rows:
         by_role[b["step"]].append(b["working_days_waiting"])
 
-    # Also include completed signoff durations from approved signoffs on visible BIAs.
+    # Also include completed signoff durations matching the active monitoring filters.
     signoff_stmt = db.select(BiancaSignoff).where(BiancaSignoff.status == "approved")
-    if not _can_monitor_all(filters.permissions):
-        visible_bia_ids = {h["id"] for r in all_rows for h in r["history"] if h.get("id")}
-        if visible_bia_ids:
-            signoff_stmt = signoff_stmt.where(BiancaSignoff.assessment_id.in_(visible_bia_ids))
-        else:
-            signoff_stmt = signoff_stmt.where(db.false())
+    matching_bia_ids = {
+        h["id"]
+        for r in all_rows
+        for h in r["history"]
+        if h.get("id") and _assessment_matches(h, r, filters)
+    }
+    if matching_bia_ids:
+        signoff_stmt = signoff_stmt.where(BiancaSignoff.assessment_id.in_(matching_bia_ids))
+    else:
+        signoff_stmt = signoff_stmt.where(db.false())
     signoff_rows = db.session.scalars(signoff_stmt).all()
     for s in signoff_rows:
         if s.pending_since and s.decided_at:
@@ -2791,6 +2875,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
     others_note = notes_map.get("staff_others") or bia.staff_others_note
     loss_totals = calc.loss_totals([fn.loss or [] for fn in bia.functions], cfg)
     role = bia.pending_role if bia.status == "in_approval" else None
+    active_paths = _active_org_paths()
     users_by_org, dir_leaders, sub_leaders = _load_user_directory()
     group_users = users_by_org.get(g_name, [])
     directorate_users = _directorate_users_for(
@@ -2830,15 +2915,18 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
             .order_by(BiancaAssessment.finalised_at.desc(), BiancaAssessment.id.desc())
             .limit(1)
         )
-    is_replaced = bool(
+    is_expired = bool(bia.status == "final" and _bia_group_missing(bia, active_paths))
+    is_superseded = bool(
         bia.status == "final" and latest_final_id is not None and bia.id != latest_final_id
     )
-    detail_days_left = (r_date - local_today()).days if (r_date and not is_replaced) else None
+    detail_days_left = (
+        (r_date - local_today()).days if (r_date and not is_expired and not is_superseded) else None
+    )
     s_group, s_group_lbl, s_detail, s_detail_lbl = _std_status(
         bia,
         cfg,
         escalation_days=escalation_days,
-        replaced=is_replaced,
+        expired=is_expired,
         days_left=detail_days_left,
     )
     return {
@@ -3148,8 +3236,7 @@ def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
         ("Open BIA", "text"),
         ("Open Status", "text"),
         ("Waiting For", "text"),
-        ("BCM Coordinator", "text"),
-        ("Alternate Coordinator", "text"),
+        ("Assessor", "text"),
         ("Total BIA(s)", "int"),
     ]
     data_rows = []
@@ -3178,7 +3265,6 @@ def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
                 _open_status_label(op, has_approved=bool(r["approved"])),
                 op.get("current_step_title"),
                 r["assessor"],
-                r["alt_coordinator"],
                 r["assessment_count"],
             ]
         )
@@ -3212,8 +3298,7 @@ def export_assessments_xlsx(filters: Filters, bia_ids: set[int] | None = None) -
         ("Shortest MTD", "text"),
         ("Approved Date", "date"),
         ("Renewal Date", "date"),
-        ("BCM Coordinator", "text"),
-        ("Alternate Coordinator", "text"),
+        ("Assessor", "text"),
         ("Created Date", "date"),
     ]
     data_rows = []
@@ -3235,7 +3320,6 @@ def export_assessments_xlsx(filters: Filters, bia_ids: set[int] | None = None) -
                 _iso_date(r.get("approved_at")),
                 _iso_date(r.get("renewal_date")),
                 r.get("assessor"),
-                r.get("alt_coordinator"),
                 _iso_date(r.get("created_at")),
             ]
         )
@@ -3257,6 +3341,7 @@ def export_renewals_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
         if r["approved"]
         and r["bucket"] in ("overdue", "due_30", "due_60", "due_90")
         and _matches(r, filters, renewals_only=True)
+        and _renewal_state_matches(r, filters.state)
         and (not filters.bucket or r["bucket"] == filters.bucket)
         and (not group_ids or r["group"]["id"] in group_ids)
     ]
@@ -3284,8 +3369,7 @@ def export_renewals_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
         ("Open Status Group", "text"),
         ("Open Status", "text"),
         ("Waiting For", "text"),
-        ("BCM Coordinator", "text"),
-        ("Alternate Coordinator", "text"),
+        ("Assessor", "text"),
     ]
     data_rows = []
     for r in due:
@@ -3309,7 +3393,6 @@ def export_renewals_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
                 _open_status_label(op, has_approved=True),
                 op.get("current_step_title"),
                 r["assessor"],
-                r["alt_coordinator"],
             ]
         )
     return _render_xlsx(
@@ -3323,9 +3406,7 @@ def export_renewals_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
 
 def export_bottlenecks_xlsx(filters: Filters) -> bytes:
     """Export BIAs waiting in approval (bottlenecks) as an Excel workbook."""
-    all_rows = _load_group_rows(filters)
-    allowed_ids = {r["group"]["id"] for r in all_rows if _matches(r, filters, renewals_only=True)}
-    rows = _build_bottlenecks(filters, allowed_ids)
+    rows = _filtered_bottlenecks(filters)
     level_labels = {
         "ok": "In Approval",
         "reminder": "In Approval (Reminder due)",
