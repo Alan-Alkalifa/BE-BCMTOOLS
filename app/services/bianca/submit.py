@@ -1,4 +1,4 @@
-"""Submit a BIA: the BCM Coordinator ("Dibuat oleh") finishes the draft and sends it on.
+"""Submit a BIA: the BCM Coordinator ("Prepared by") finishes the draft and sends it on.
 
 Only a complete draft is submitted (the same check as the Excel upload). It becomes `in_approval`
 and waits for the first assigned approver in its saved configuration. Each configured
