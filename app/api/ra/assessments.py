@@ -21,7 +21,15 @@ from ...schemas.ra import (
     ReturnIn,
 )
 from ...services.admin import audit
-from ...services.ra import assessments, monitoring, reminders, reports, scope, signoff
+from ...services.ra import (
+    assessments,
+    monitoring,
+    reminders,
+    reports,
+    scope,
+    signoff,
+    signoff_export,
+)
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE
 from ...services.scca.workdays import local_today
 from .. import api_bp
@@ -208,6 +216,22 @@ REPORT_FORMATS = {
     "xlsx": (reports.build_excel, reports.excel.MIME_TYPE),
     "pdf": (reports.build_pdf, reports.pdf.MIME_TYPE),
 }
+
+
+@api_bp.get("/ra/assessments/<int:assessment_id>/signoff-history.xlsx")
+@require_permission(*ANY_ACCESS)
+def ra_download_signoff_history(assessment_id: int):
+    """The sign-off history as an Excel sheet, oldest first: for whoever can open the RA (the
+    assessment's own access check), RA and RA Branch alike."""
+    assessment = get_assessment(assessment_id)
+    content, filename = signoff_export.build(assessment, current_user())
+    return send_file(
+        BytesIO(content),
+        mimetype=signoff_export.MIME_TYPE,
+        as_attachment=True,
+        download_name=filename,
+        max_age=0,
+    )
 
 
 @api_bp.get("/ra/assessments/<int:assessment_id>/report.<fmt>")

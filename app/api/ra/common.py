@@ -20,7 +20,7 @@ from ...models.ra import (
     RATING_TEXT_FIELDS,
     RECOVERY_TEAM_FIELDS,
 )
-from ...services.ra import access, assessments, locations, monitoring, scope, signoff
+from ...services.ra import access, assessments, locations, monitoring, scope, signoff, windows
 from ...services.ra.calculator import HazardResult, Issue
 from ...services.ra.formula import active_version, load_config
 from ...services.ra.texts import role_short, role_title, team_name
@@ -36,6 +36,9 @@ LOCATION_FIELDS = (
     "city",
     "district",
     "zip_code",
+    "province_code",
+    "regency_code",
+    "district_code",
     "onsite_capacity",
     "hyspace_available",
     "hyspace_floor",
@@ -64,7 +67,7 @@ HEADER_FIELDS = (
     "licom_name",
     "licom_phone",
 )
-CONTACT_FIELDS = ("kind", "seq", "name", "phone", "group_name", "floor", "address")
+CONTACT_FIELDS = ("kind", "seq", "name", "phone", "group_name", "floor", "address", "osm_ref")
 SIGNOFF_FIELDS = ("role", "name", "designation", "signed_on", "approved_at", "comment")
 
 
@@ -206,12 +209,14 @@ def workflow(assessment: RaAssessment) -> dict:
     """Status, who is up next, what the current user may do, and the sign-off history."""
     user, permissions = current_user(), current_permissions()
     awaiting = signoff.awaiting(assessment)
-    # Need revision: nothing can change until the assessor accepts the return.
+    # Need revision: nothing can change until the assessor accepts the return. Past its
+    # assessment window and grace: read-only until a new window or an exception.
     editable = (
         assessment.status == "draft"
         and access.can(permissions, assessment.formula_version.kind, "edit")
         and scope.is_editor(assessment, user)
         and not signoff.needs_acceptance(assessment)
+        and not windows.is_closed(assessment)
     )
     accepted_by = assessment.revision_accepted_by
     return {
@@ -220,6 +225,9 @@ def workflow(assessment: RaAssessment) -> dict:
         "awaiting_signer": user_ref(awaiting.signer) if awaiting else None,
         "can_edit": editable,
         "can_submit": editable,
+        # The window or exception the RA was started under: its last day to change and submit,
+        # its phase (open, grace, closed) and why it is read-only when closed.
+        "window": windows.state(assessment),
         # False while the building stops the RA being submitted (inactive, rejected, or new and
         # waiting for approval without a step for that in the RA's version); why in
         # `location_problem`.
@@ -543,6 +551,9 @@ def location_summary(location: RaLocation) -> dict:
 
 
 def location_detail(location: RaLocation) -> dict:
+    # A unit's critical rating is its division's in the module's active version.
+    live = active_version(location.kind)
+    rated = {row.ref: row.critical_rating for row in live.divisions} if live else {}
     return {
         **location_summary(location),
         "can_delete": can_delete(location, locations),
@@ -551,7 +562,7 @@ def location_detail(location: RaLocation) -> dict:
         "occupants": [
             {
                 **pick(row, ("seq", *OCCUPANT_FIELDS)),
-                "critical_rating": row.division.critical_rating if row.division else None,
+                "critical_rating": rated.get(row.division_id) if row.division_id else None,
             }
             for row in location.occupants
         ],

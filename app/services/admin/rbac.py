@@ -50,6 +50,10 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "scca",
         "Bring signed SCCA workbooks into BCM Tools (Administration > SCCA migration)",
     ),
+    "scca.window.exception": (
+        "scca",
+        "Open one application for one reason outside the assessment windows (window exceptions)",
+    ),
     "bianca.access": ("bianca", "See the BIANCA menu and open the BIAs you take part in"),
     "bianca.config.view": ("bianca", "Read BIA parameter and approval-template versions"),
     "bianca.config.manage": ("bianca", "Edit draft BIA configurations and request publication"),
@@ -79,6 +83,10 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "bcp.approval.manage": (
         "bcp",
         "Manage BCP approval on the board (reassign steps and approve on behalf)",
+    ),
+    "bcp.reminders.manage": (
+        "bcp",
+        "Change the BCP reminder, escalation and renewal-notice rules, and run them now",
     ),
     "bcp.report.download": ("bcp", "Download the Word and PDF of a BCP"),
     "bcp.config.view": ("bcp", "Read BCP configuration versions"),
@@ -169,13 +177,19 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "sites.config.view": (
         "sites",
-        "Read the Sites configuration: disaster or incident per hazard, earthquakes, past"
-        " disasters",
+        "Read the Sites configuration: disaster or incident per hazard and earthquakes",
     ),
     "sites.config.manage": (
         "sites",
-        "Change the Sites configuration: disaster or incident per hazard, earthquakes, past"
-        " disasters",
+        "Change the Sites configuration: disaster or incident per hazard and earthquakes",
+    ),
+    "ra.window.exception": (
+        "ra",
+        "Open one building for one reason outside RA's assessment windows (window exceptions)",
+    ),
+    "ra_branch.window.exception": (
+        "ra",
+        "Open one branch for one reason outside RA Branch's assessment windows (window exceptions)",
     ),
     "ra.migrate": (
         "ra",
@@ -183,12 +197,14 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "ra.config.view": (
         "ra",
-        "Read the RA configuration: hazards, guides, sign-off roles, texts, divisions, reminders",
+        "Read the RA configuration: hazards, guides, sign-off roles, texts, divisions, team"
+        " diagrams, assessment windows, reminders, access scope, past disasters, emergency places",
     ),
     "ra.config.manage": (
         "ra",
-        "Edit the draft RA configuration version, the divisions and the reminders; request the"
-        " publish",
+        "Edit the draft RA configuration version (with its divisions, team diagrams and"
+        " assessment windows), the reminders, the access scope, the past disasters and the"
+        " emergency places; request the publish",
     ),
     "ra.config.publish": (
         "ra",
@@ -229,6 +245,8 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
         "ra.config.view",
         "ra.config.manage",
         "ra.config.publish",
+        "ra.window.exception",
+        "ra_branch.window.exception",
         "ra.migrate",
     ),
     "bcm_management": (
@@ -306,6 +324,7 @@ BCP_GRANTS: dict[str, tuple[str, ...]] = {
         "bcp.report.download",
         "bcp.monitor",
         "bcp.remind",
+        "bcp.reminders.manage",
     ),
     "bcm_management": (
         "bcp.access",
@@ -350,6 +369,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.application.view",
             "scca.application.manage",
             "scca.migrate",
+            "scca.window.exception",
             *RA_GRANTS["bcm_admin"],
             *BIANCA_GRANTS["bcm_admin"],
             *BCP_GRANTS["bcm_admin"],
@@ -430,6 +450,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         30,
         "scca.access",
     ),
+    (
+        "scca.window_exceptions",
+        "Window exceptions",
+        "i-lucide-calendar-clock",
+        "/scca/window-exceptions",
+        "scca",
+        40,
+        "scca.window.exception",
+    ),
     ("bianca", "BIANCA", "i-lucide-file-spreadsheet", None, None, 25, None),
     # BCP: the Group's business continuity plan, made from its final BIA.
     ("bcp", "BCP", "i-lucide-life-buoy", None, None, 27, None),
@@ -491,6 +520,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     ),
     ("ra.manage", "Manage", "i-lucide-list-checks", "/ra/manage", "ra", 20, "ra.access"),
     ("ra.approval", "Approval", "i-lucide-badge-check", "/ra/approval", "ra", 30, "ra.access"),
+    (
+        "ra.window_exceptions",
+        "Window exceptions",
+        "i-lucide-calendar-clock",
+        "/ra/window-exceptions",
+        "ra",
+        40,
+        "ra.window.exception",
+    ),
     ("ra_branch", "RA Branch", "i-lucide-landmark", None, None, 40, None),
     (
         "ra_branch.monitoring",
@@ -518,6 +556,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "ra_branch",
         30,
         "ra_branch.access",
+    ),
+    (
+        "ra_branch.window_exceptions",
+        "Window exceptions",
+        "i-lucide-calendar-clock",
+        "/ra-branch/window-exceptions",
+        "ra_branch",
+        40,
+        "ra_branch.window.exception",
     ),
     # Sites: the building map, shared by RA and RA Branch, and the crises by their hazard's type
     # (Administration > Sites configuration > Disaster or incident): Disaster and Incident, each
@@ -675,7 +722,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
                     "reminders",
                     "Reminders and escalation",
                     "i-lucide-bell-ring",
-                    "bcp.approval.manage",
+                    "bcp.reminders.manage",
                 ),
                 ("changes", "Changes", "i-lucide-git-compare", "bcp.config.view"),
             ),

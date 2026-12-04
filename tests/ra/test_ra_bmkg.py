@@ -326,8 +326,9 @@ def test_poll_bmkg_reads_saved_feeds_from_a_folder(ra, mails, app, tmp_path):
 
 
 def test_sites_configuration_has_its_own_permissions(ra):
-    """sites.config.view reads Sites configuration, sites.config.manage changes it. RA
-    configuration's permissions don't open it."""
+    """sites.config.view reads Sites configuration (the earthquakes and the hazard types),
+    sites.config.manage changes it. RA configuration's permissions don't open it, and its
+    Past disasters and Emergency places need ra.config.* (tests/ra/test_ra_live_sources.py)."""
 
     def role(code: str, *permissions: str) -> None:
         held = list(
@@ -344,7 +345,7 @@ def test_sites_configuration_has_its_own_permissions(ra):
 
     sign_in(ra, RINA, roles=("bcm_management",))
     assert ra.get("/api/admin/sites-config/bmkg").status_code == 200
-    assert ra.get("/api/admin/sites-config/weather").status_code == 200
+    assert ra.get("/api/admin/ra-config/weather").status_code == 200
     assert ra.put("/api/admin/sites-config/bmkg", json={"enabled": False}).status_code == 403
 
     sign_in(ra, ALAN, roles=("bcm_admin",))

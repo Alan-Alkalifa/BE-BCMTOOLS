@@ -602,7 +602,9 @@ def _ensure_location(item: Item, actor: User | None) -> tuple[RaLocation, bool]:
         raise ValidationFailed(
             {f"location.{'.'.join(map(str, e['loc']))}": e["msg"] for e in error.errors()}
         ) from error
-    location = locations.create(create, actor, notify=False, commit=False)
+    location = locations.create(
+        create, actor, notify=False, commit=False, require_organization=False
+    )
     locations.approve_by_signoff(location, actor, "Migrated from the signed RA workbook.")
     profile = imports._profile_items(item.parsed)
     parts = locations.PROFILE_PARTS if item.parsed.has_lcp else ("contacts",)

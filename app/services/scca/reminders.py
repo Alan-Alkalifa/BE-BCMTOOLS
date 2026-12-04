@@ -7,6 +7,8 @@ every 30 minutes (Docker Compose `scheduler` service, or Windows Task Scheduler)
 - The latest final SCCA of each application gets renewal notices `renewal_notice_days`
   before its renewal date (until a renewal SCCA exists), and an overdue notice every
   `overdue_repeat_days` once the date has passed and no renewal is final.
+- Annual review assessment windows: an email when a window opens and on its reminder days
+  (services/scca/window_notices.py).
 - Emails go out on weekdays inside the sending window (WIB). Every send is recorded (on the
   step, or as an `scca_notices` row), so running the command twice sends nothing new.
 """
@@ -19,7 +21,7 @@ from datetime import datetime
 from ...extensions import db
 from ...models import EmailOutbox, SccaAssessment, SccaNotice, User
 from ..admin import rbac
-from . import activity, approval, monitoring, notifications, settings
+from . import activity, approval, monitoring, notifications, settings, window_notices
 from .workdays import in_window, local, local_today, now_utc, working_days_between
 
 
@@ -29,6 +31,7 @@ class RunResult:
     escalated: int = 0
     renewal_notices: int = 0
     overdue_notices: int = 0
+    window_notices: int = 0
     skipped: str | None = None
 
     def as_dict(self) -> dict:
@@ -70,6 +73,7 @@ def run(now: datetime | None = None, *, ignore_window: bool = False) -> RunResul
     bcm = bcm_users()
     _approvals(now, config, bcm, result)
     _renewals(now, config, bcm, result)
+    result.window_notices = window_notices.run(now)
     db.session.commit()
     return result
 

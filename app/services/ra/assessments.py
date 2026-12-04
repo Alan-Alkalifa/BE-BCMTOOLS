@@ -27,7 +27,7 @@ from ...schemas.ra import AssessmentCreate, AssessmentUpdate, NewBuildingAssessm
 from ...schemas.ra.types import phone_problem
 from ..common import add_months, blank, next_ref_no, reject_duplicates
 from ..scca.workdays import local_today
-from . import activity, approvals, locations, signers, signoff, texts
+from . import activity, approvals, locations, signers, signoff, texts, windows
 from .access import is_manager, signer_problem
 from .calculator import (
     HazardResult,
@@ -127,9 +127,14 @@ def assessments_query(
 
 
 def create(
-    data: AssessmentCreate, version: RaFormulaVersion, user: User | None, commit: bool = True
+    data: AssessmentCreate,
+    version: RaFormulaVersion,
+    user: User | None,
+    commit: bool = True,
+    check_window: bool = True,
 ) -> RaAssessment:
-    """`version` is the active formula of the location's kind. `commit=False`: only flushed."""
+    """`version` is the active formula of the location's kind. `commit=False`: only flushed.
+    `check_window=False`: seeded demo RAs, which are history."""
     location = db.session.get(RaLocation, data.location_id)
     if location is None or location.deleted_at is not None or location.kind != version.kind:
         raise ValidationFailed({"location_id": "Choose an active location."})
@@ -140,8 +145,13 @@ def create(
             {"location_id": f"This {noun} is {state}, so no assessment can be made for it."}
         )
 
+    # A "Windows only" reason waits for its assessment window (or an exception). Checked
+    # before anything is built, for every way an RA is started.
+    reason = _starting_reason(data, location)
+    start = windows.check_start(version.kind, reason, location) if check_window else None
     with db.session.no_autoflush:
         assessment = _build(data, version, location, user)
+        windows.stamp(assessment, start)
     db.session.add(assessment)
     activity.record(
         "assessment_created",
@@ -163,6 +173,7 @@ def create_with_building(
     """RA › New with the reason New building: the building (waiting for approval), its profile
     and the RA are saved together, or nothing is. Errors on the building's own fields are keyed
     `location.<field>`; the profile's `contacts.N.<field>`, `occupants.N.<field>`, …"""
+    windows.check_start(version.kind, FIRST_REASON, name=data.location.name)
     try:
         assessment = _create_with_building(data, version, user)
     except Exception:
@@ -192,6 +203,15 @@ def _create_with_building(data, version, user):
         {**fields, "location_id": location.id, "reason": "new_building"}
     )
     return create(header, version, user, commit=False)
+
+
+def _starting_reason(data: AssessmentCreate, location: RaLocation) -> str:
+    """The reason a new RA will have: the one sent, else Annual review for a building with a final
+    RA and New building for one without (as _check_reason)."""
+    if data.reason:
+        return data.reason
+    has_final = any(row.status == "approved" for row in location.assessments)
+    return RENEWAL_REASON if has_final else FIRST_REASON
 
 
 def _build(data: AssessmentCreate, version, location: RaLocation, user: User | None):
@@ -237,6 +257,13 @@ def _signers(assessment: RaAssessment) -> dict[str, int | None]:
 def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) -> RaAssessment:
     signoff.ensure_draft(assessment)
     fields = data.model_fields_set
+    # Changing a draft's reason starts an RA of that reason: its window (or an exception).
+    restarted = "reason" in fields and data.reason != assessment.reason
+    start = (
+        windows.check_start(assessment.formula_version.kind, data.reason, assessment.location)
+        if restarted
+        else None
+    )
     plain = {field for field in fields if field != "signoffs" and hasattr(assessment, field)}
     before = {field: getattr(assessment, field) for field in plain}
     signers_before = _signers(assessment)
@@ -255,6 +282,8 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
         if data.signoffs is not None:
             signoff.assign(assessment, data.signoffs)
         signoff.follow_team(assessment)
+        if restarted:
+            windows.stamp(assessment, start)
     edited = activity.changed(before, {field: getattr(assessment, field) for field in plain})
     after = _signers(assessment)
     steps = sorted(role for role in after if after[role] != signers_before.get(role))

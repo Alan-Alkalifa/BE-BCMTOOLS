@@ -11,21 +11,25 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     SmallInteger,
     String,
     Text,
     UniqueConstraint,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects import mysql
+from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
 
 from ...extensions import db
+from .window import RaAssessmentWindow
 
 
 class RaFormulaVersion(db.Model):
     """One RA configuration version of a kind (RA or RA Branch): hazards and guides, sign-off
-    steps, statements and notes. Per kind one is active (`is_active`, status "active"), at
-    most one is a draft and the others are retired. An assessment keeps its version."""
+    steps, statements and notes, the divisions, the team diagrams and the assessment windows.
+    Per kind one is active (`is_active`, status "active"), at most one is a draft and the others
+    are retired. An assessment keeps its version."""
 
     __tablename__ = "ra_formula_versions"
     # Codes (V.4, V.5, …) are numbered per kind, so RA and RA Branch can both have V.4.
@@ -57,6 +61,9 @@ class RaFormulaVersion(db.Model):
     # "mandatory", "signer_mode", "signer_roles", "report_box"}]. JSON without DEFAULT (MySQL);
     # NULL uses the workbook's default steps.
     signoff_steps: Mapped[list | None] = mapped_column(JSON)
+    # When each reason for assessment can be started: {reason: "windows"}; a reason left out
+    # is open all year. JSON without DEFAULT (MySQL).
+    availability: Mapped[dict | None] = mapped_column(JSON)
     based_on_id: Mapped[int | None] = mapped_column(
         ForeignKey("ra_formula_versions.id", ondelete="SET NULL")
     )
@@ -82,6 +89,13 @@ class RaFormulaVersion(db.Model):
     matrix: Mapped[list[RaRiskMatrix]] = relationship(cascade="all, delete-orphan")
     mitigation_examples: Mapped[list[RaMitigationExample]] = relationship(
         order_by="RaMitigationExample.sort_order", cascade="all, delete-orphan"
+    )
+    divisions: Mapped[list[RaVersionDivision]] = relationship(
+        order_by="RaVersionDivision.name", cascade="all, delete-orphan"
+    )
+    diagrams: Mapped[list[RaVersionDiagram]] = relationship(cascade="all, delete-orphan")
+    windows: Mapped[list[RaAssessmentWindow]] = relationship(
+        order_by="RaAssessmentWindow.sort_order", cascade="all, delete-orphan"
     )
 
 
@@ -147,6 +161,57 @@ class RaMitigationExample(db.Model):
     sort_order: Mapped[int] = mapped_column(Integer)
     area: Mapped[str] = mapped_column(String(255))
     example: Mapped[str] = mapped_column(Text)
+
+
+class RaVersionDivision(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
+    """A division of a configuration version, with its MTD band and critical rating. `ref` is
+    the division's number in the API and on the buildings' units (RaOccupantUnit.division_ref):
+    it stays the same when a version is copied, and a division keeps it across RA and RA Branch.
+    Divisions from before the versions keep their old id as `ref`."""
+
+    __tablename__ = "ra_version_divisions"
+    __table_args__ = (
+        UniqueConstraint("formula_version_id", "ref", name="uq_ra_version_divisions_ref"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    formula_version_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_formula_versions.id", ondelete="CASCADE"), index=True
+    )
+    ref: Mapped[int] = mapped_column(Integer, index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    mtd: Mapped[str] = mapped_column(String(32))
+    critical_rating: Mapped[str] = mapped_column(String(32))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+
+
+class RaVersionDiagram(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
+    """A team chart a configuration version replaced (the recovery team structure or the
+    location call tree). Without a row the picture of the HO workbook's LCP sheet is shown."""
+
+    __tablename__ = "ra_version_diagrams"
+    __table_args__ = (
+        UniqueConstraint("formula_version_id", "diagram", name="uq_ra_version_diagrams"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    formula_version_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_formula_versions.id", ondelete="CASCADE"), index=True
+    )
+    diagram: Mapped[str] = mapped_column(String(32))
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = deferred(
+        mapped_column(LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql"), nullable=False)
+    )
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    updated_by = relationship("User")
 
 
 class RaStepSigner(db.Model):

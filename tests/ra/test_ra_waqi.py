@@ -166,9 +166,9 @@ def test_stations_and_the_buildings_they_affect(ra, api):
     assert db.session.query(RaAirQuality).count() == 0
 
 
-def test_the_area_and_limit_come_from_sites_configuration(ra, api):
+def test_the_area_and_limit_come_from_ra_configuration(ra, api):
     griya, graha = two_buildings(ra)
-    url = "/api/admin/sites-config/waqi"
+    url = "/api/admin/ra-config/waqi"
     assert ra.get(url).json == {
         "configured": True,
         "radius_km": 5.0,

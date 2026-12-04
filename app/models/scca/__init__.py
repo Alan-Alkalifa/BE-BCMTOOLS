@@ -65,8 +65,22 @@ from .constants import (
     VERSION_STATUSES,
     Score,
 )
+from .window import (
+    AVAILABILITY,
+    DEFAULT_REMINDER_DAYS,
+    WINDOW_NOTICE_KINDS,
+    SccaAssessmentWindow,
+    SccaWindowException,
+    SccaWindowNotice,
+)
 
 __all__ = [
+    "AVAILABILITY",
+    "DEFAULT_REMINDER_DAYS",
+    "WINDOW_NOTICE_KINDS",
+    "SccaAssessmentWindow",
+    "SccaWindowException",
+    "SccaWindowNotice",
     "APPROVAL_ACTIONS",
     "ASSESSMENT_REASONS",
     "ATTACHMENT_MAX_BYTES",

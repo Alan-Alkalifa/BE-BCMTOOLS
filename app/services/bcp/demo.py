@@ -46,6 +46,7 @@ from ...schemas.bcp.plan import (
     WorkaroundRowIn,
 )
 from ..admin import rbac
+from ..scca.demo import HEAD_OFFICE
 from ..scca.workdays import now_utc
 from . import attachments, config, images, plans, sections, signers, submit, template
 
@@ -194,6 +195,10 @@ def _ensure_signer(owner: User) -> User | None:
         db.session.add(user)
     user.display_name = "Demo Signer (BCP)"
     user.job_title = "Risk Control Unit Head (demo)"
+    user.directorate, user.sub_directorate = "Risk Management", "Operational Risk"
+    user.org_group = "Business Continuity Management"
+    for name, value in HEAD_OFFICE.items():
+        setattr(user, name, value)
     user.is_active = True
     db.session.flush()
     return user

@@ -34,6 +34,9 @@ FIN = "Finance"
 RISK = "Risk Management"
 DIRECTORATES = (OPS, FIN, RISK)
 EMAIL = "demo.org.{:03d}@example.co.id"
+# Where they all work, as the HR export says it.
+OFFICE = "Griya CIMB Niaga 2, Bintaro"
+CITY, PROVINCE, DISTRICT = "Tangerang", "Banten", "Pondok Aren"
 NAMES = (
     "Andi Pratama",
     "Bunga Lestari",
@@ -203,6 +206,8 @@ def seed(actor: User | None = None) -> dict:
         user.employee_id = f"DEMO{index + 1:04d}"
         user.is_active = True
         user.directorate, user.sub_directorate, user.org_group = directorate, sub, group
+        user.office_location = OFFICE
+        user.city, user.province, user.district = CITY, PROVINCE, DISTRICT
         user.job_title = "Staff (demo)"
         people[index] = user
     db.session.flush()

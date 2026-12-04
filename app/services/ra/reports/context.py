@@ -365,7 +365,10 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         generated_at=now or now_utc(),
         returned_comment=assessment.returned_comment if assessment.status == "draft" else None,
         short_names={row.code: row.short_name for row in hazards},
-        diagrams={name: team_diagrams.picture(kind, name) for name in team_diagrams.DIAGRAMS},
+        diagrams={
+            name: team_diagrams.picture(kind, name, assessment.formula_version)
+            for name in team_diagrams.DIAGRAMS
+        },
         history=[
             (
                 event.created_at,

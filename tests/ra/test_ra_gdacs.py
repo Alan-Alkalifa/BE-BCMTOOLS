@@ -16,7 +16,7 @@ from tests.ra.ra_seed import seed_ra_formula
 from tests.ra.test_ra_api import create_location
 
 AT = datetime(2026, 11, 23, 4, 0)
-CONFIG = "/api/admin/sites-config/gdacs"
+CONFIG = "/api/admin/ra-config/gdacs"
 # A building in Padang (West Sumatra) and one in Jakarta.
 PADANG = {"latitude": -0.9471, "longitude": 100.4172, "city": "Kota Padang"}
 SUDIRMAN = {"latitude": -6.2088, "longitude": 106.8215}

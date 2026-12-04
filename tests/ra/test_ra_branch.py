@@ -18,6 +18,7 @@ from app.services.ra.calculator import (
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import (
     ADDRESS,
+    BRANCH_ADDRESS,
     BRANCH_SEED,
     SEED,
     approve_location,
@@ -29,7 +30,12 @@ from tests.ra.test_ra_api import ASSESSMENTS, create, heat_map_cells, team, user
 CONFIG = config_from_seed("branch")
 NA = NOT_APPLICABLE
 LOCATIONS = "/api/ra/locations"
-BRANCH = {**ADDRESS, "kind": "branch", "name": "KCP Bogor Pajajaran", "region": "Region Jabar"}
+BRANCH = {
+    **BRANCH_ADDRESS,
+    "kind": "branch",
+    "name": "KCP Bogor Pajajaran",
+    "region": "Region Jabar",
+}
 
 # Rating Code sheet of the Cabang workbook: "probability,impact" -> Green / Amber / Red, as rows
 # of probability 1-5 and columns of impact 1-5.
@@ -222,7 +228,7 @@ def test_building_data_entry_needs_the_full_address(ra):
     assert set(missing) == {"address", "province", "city", "district", "zip_code"}
     blank = ra.post(LOCATIONS, json={**ADDRESS, "name": "KCP Bogor", "city": " "})
     assert "city" in blank.json["details"]
-    branch = ra.post(LOCATIONS, json={**ADDRESS, "kind": "branch", "name": "KCP Bogor"})
+    branch = ra.post(LOCATIONS, json={**BRANCH_ADDRESS, "kind": "branch", "name": "KCP Bogor"})
     assert branch.status_code == 201 and branch.json["region"] is None
     # An edit can't clear a field either.
     url = f"{LOCATIONS}/{branch.json['id']}"

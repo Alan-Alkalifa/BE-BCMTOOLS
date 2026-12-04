@@ -60,6 +60,8 @@ class User(db.Model):
     org_level: Mapped[str | None] = mapped_column(String(16), index=True)
     city: Mapped[str | None] = mapped_column(String(128))
     province: Mapped[str | None] = mapped_column(String(128))
+    # Kecamatan. An optional HR column: empty until the HR file has it.
+    district: Mapped[str | None] = mapped_column(String(128))
     # The direct supervisor (DS): as the HR file gives it, and linked when that NIP is a user.
     supervisor_nip: Mapped[str | None] = mapped_column(String(64))
     supervisor_name: Mapped[str | None] = mapped_column(String(255))

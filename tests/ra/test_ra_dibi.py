@@ -17,7 +17,7 @@ from tests.ra.ra_seed import seed_ra_formula
 from tests.ra.test_ra_api import create_location
 
 AT = datetime(2026, 11, 17, 3, 0)
-CONFIG = "/api/admin/sites-config/dibi"
+CONFIG = "/api/admin/ra-config/dibi"
 
 
 @pytest.fixture

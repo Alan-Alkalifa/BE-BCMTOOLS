@@ -27,6 +27,7 @@ ORG_FIELDS = (
     "org_level",
     "city",
     "province",
+    "district",
     "supervisor_nip",
     "supervisor_name",
     "supervisor_email",

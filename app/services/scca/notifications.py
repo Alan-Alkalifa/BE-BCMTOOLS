@@ -340,3 +340,67 @@ def overdue_notice(
         None,
         assessment,
     )
+
+
+# --- assessment windows (Annual review windows only) ------------------------------------------
+
+
+def _day(value) -> str:
+    return value.strftime("%d %b %Y") if value else "—"
+
+
+def _app_list(apps: list, limit: int = 30) -> str:
+    """apps: (code, name, due date) tuples."""
+    rows = "".join(
+        f"<li>{escape(code or '—')} · {escape(name or '—')} — due {_day(due)}</li>"
+        for code, name, due in apps[:limit]
+    )
+    more = f"<p>… and {len(apps) - limit} more.</p>" if len(apps) > limit else ""
+    return f"<ul>{rows}</ul>{more}" if rows else ""
+
+
+def window_open_notice(user: User, window, label: str, apps: list) -> bool:
+    """An Annual review window opened: the applications of the user's access scope due by
+    the cut-off."""
+    base = current_app.config["PUBLIC_BASE_URL"]
+    body = mail.layout(
+        f"{label} window open: {window.name}",
+        f"<p>The <b>{escape(label)}</b> window <b>{escape(window.name)}</b> is open from"
+        f" {_day(window.starts_on)} to <b>{_day(window.ends_on)}</b>. Start the SCCA of each"
+        " application below before the window closes; after that it can only be started in"
+        " the next window.</p>"
+        f"<p>Applications due by {_day(window.due_by or window.ends_on)}:</p>"
+        f"{_app_list(apps)}",
+        f"{base}/scca/monitoring?tab=renewals",
+        "Open Renewals",
+    )
+    return _addresses(
+        [user], f"{label} window open until {_day(window.ends_on)}: {len(apps)} due", body
+    )
+
+
+def window_reminder_notice(
+    user: User, window, label: str, days_left: int, apps: list, drafts: list
+) -> bool:
+    """`days_left` before an Annual review window closes: applications not started yet and
+    the user's drafts started in the window (ref no., application, edit-until date)."""
+    base = current_app.config["PUBLIC_BASE_URL"]
+    parts = [
+        f"<p>The <b>{escape(label)}</b> window <b>{escape(window.name)}</b> closes on"
+        f" <b>{_day(window.ends_on)}</b>, in {days_left} days.</p>"
+    ]
+    if apps:
+        parts.append(f"<p>Not started yet:</p>{_app_list(apps)}")
+    if drafts:
+        rows = "".join(
+            f"<li>{escape(ref or '—')} · {escape(name or '—')} — submit by {_day(until)}</li>"
+            for ref, name, until in drafts[:30]
+        )
+        parts.append(f"<p>Drafts to finish and submit:</p><ul>{rows}</ul>")
+    body = mail.layout(
+        f"{label} window closes in {days_left} days",
+        "".join(parts),
+        f"{base}/scca/monitoring?tab=renewals",
+        "Open Renewals",
+    )
+    return _addresses([user], f"{label} window closes in {days_left} days: {window.name}", body)

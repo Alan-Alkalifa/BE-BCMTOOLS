@@ -18,7 +18,7 @@ from tests.ra.test_ra_api import create_location
 
 AT = datetime(2026, 11, 24, 4, 0)
 KEY = "0123456789abcdef0123456789abcdef01234567"
-CONFIG = "/api/admin/sites-config/mediacloud"
+CONFIG = "/api/admin/ra-config/mediacloud"
 BEKASI = {"latitude": -6.2349, "longitude": 106.9896, "city": "Kota Bekasi"}
 
 
@@ -250,7 +250,7 @@ def test_bcm_sets_media_cloud(ra):
         "themes": {},
         "keywords": {"H16": ["perampokan", "rampok"], "H19": ["tawuran"]},
     }
-    assert ra.put("/api/admin/sites-config/gdelt", json=gdelt_body).status_code == 200
+    assert ra.put("/api/admin/ra-config/gdelt", json=gdelt_body).status_code == 200
     assert (
         db.session.scalar(
             db.select(db.func.count()).select_from(RaMediacloudDaily).filter_by(hazard_code="H19")

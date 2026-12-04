@@ -10,7 +10,7 @@ from app.errors import ValidationFailed
 from app.extensions import db
 from app.models import OrganizationChange, OrganizationImport, OrganizationImportUnit
 from app.services.bianca import org_changes, org_imports, organization
-from tests.conftest import ALAN, RINA, make_user, sign_in
+from tests.conftest import ALAN, RINA, assert_search_filters_filled, make_user, sign_in
 
 
 def test_an_import_keeps_its_file_and_units(app):
@@ -174,6 +174,7 @@ def test_the_workbook_demo_file_previews_five_changes(app):
 
     org_demo.seed()
     db.session.commit()
+    assert_search_filters_filled("demo.org.%@example.co.id")
     imp = org_imports.upload(
         "hr", "HR_reorganisasi_demo.xlsx", org_demo.reorganised_file(), WHEN, None, None
     )
