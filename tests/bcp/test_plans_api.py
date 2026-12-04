@@ -77,6 +77,35 @@ def test_access_rules(coordinator):
     assert client.post(BASE, json={"bia_id": 1}).status_code == 403  # no bcp.create
 
 
+def test_an_administrator_creates_and_edits_the_bcp_of_a_group_they_do_not_coordinate(client):
+    bcp_config.seed()
+    db.session.commit()
+    bia = make_final_bia(make_user(ALAN, roles=("bcm_user",)))
+    sign_in(client, RINA, roles=("administrator",))
+    assert [row["bia_id"] for row in client.get("/api/bcp/eligible").json["items"]] == [bia.id]
+    response = client.post(BASE, json={"bia_id": bia.id})
+    assert response.status_code == 201, response.json
+    plan = response.json
+    # The BIA's coordinator stays the BCP's coordinator; the Administrator only acts for them.
+    assert plan["coordinator"]["name"] == "Alan Alkalifa"
+    assert plan["permissions"] == {"can_edit": True, "can_view": True}
+    assert [row["id"] for row in client.get(BASE).json["items"]] == [plan["id"]]
+    saved = client.put(
+        f"{BASE}/{plan['id']}/summary", json={"revision": plan["revision"], "name": "By admin"}
+    )
+    assert saved.status_code == 200, saved.json
+
+
+def test_a_bcm_user_still_cannot_create_the_bcp_of_a_group_they_do_not_coordinate(client):
+    bcp_config.seed()
+    db.session.commit()
+    bia = make_final_bia(make_user(ALAN, roles=("bcm_user",)))
+    sign_in(client, RINA, roles=("bcm_user",))
+    assert client.get("/api/bcp/eligible").json["items"] == []
+    assert client.post(BASE, json={"bia_id": bia.id}).status_code == 403
+    assert client.get(BASE).json["items"] == []
+
+
 def test_save_summary_and_revision(coordinator):
     client, user = coordinator
     plan = created(client, user)

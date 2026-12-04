@@ -3,7 +3,8 @@ open or change it.
 
 A Group needs a BCP when its latest final BIA has a business function in a category the BCP
 configuration's scope requires (Business Critical by default). Only that BIA's BCM coordinator
-or alternate makes and edits the BCP (D27, D39); a Group has one running BCP at most.
+or alternate makes and edits the BCP (D27, D39); a Group has one running BCP at most. The
+Administrator may do both for every Group, so the whole flow can be tried during development.
 """
 
 from __future__ import annotations
@@ -61,8 +62,13 @@ def active_plan_for(path: tuple[str, str, str]) -> BcpPlan | None:
     return db.session.scalar(query.limit(1))
 
 
+def is_admin(user: User | None) -> bool:
+    """Is this user an Administrator? They make and change any Group's BCP, not only their own."""
+    return user is not None and any(r.code == rbac.ADMINISTRATOR for r in user.roles)
+
+
 def _coordinates(bia: BiancaAssessment, user: User) -> bool:
-    return user.id in (bia.bcm_coordinator_id, bia.bcm_alternate_id)
+    return is_admin(user) or user.id in (bia.bcm_coordinator_id, bia.bcm_alternate_id)
 
 
 def eligible(user: User) -> list[dict]:
@@ -117,7 +123,7 @@ def create(bia_id: int, actor: User) -> BcpPlan:
     if bia is None:
         raise NotFound()
     if not _coordinates(bia, actor) or "bcp.create" not in rbac.permission_codes(actor):
-        raise Forbidden("Only the Group's BCM coordinator can create its BCP.")
+        raise Forbidden("Only the Group's BCM coordinator or an Administrator can create its BCP.")
     latest = next((row for row in latest_final_bias() if path_of(row) == path_of(bia)), None)
     if bia.status != "final" or latest is None or latest.id != bia.id:
         raise Conflict("This BIA is not the Group's latest final BIA.")
@@ -164,7 +170,9 @@ def can_view(plan: BcpPlan, user: User) -> bool:
 
 
 def can_edit(plan: BcpPlan, user: User) -> bool:
-    return plan.status == "draft" and user.id in (plan.coordinator_id, plan.alternate_id)
+    return plan.status == "draft" and (
+        is_admin(user) or user.id in (plan.coordinator_id, plan.alternate_id)
+    )
 
 
 LOCKED = {
@@ -180,7 +188,7 @@ def edit_refusal(plan: BcpPlan, user: User) -> str | None:
     """Why `user` can't change `plan` (None when they can), worded by its status."""
     if plan.status != "draft":
         return LOCKED.get(plan.status, "Only a draft BCP can be changed.")
-    if user.id not in (plan.coordinator_id, plan.alternate_id):
+    if not is_admin(user) and user.id not in (plan.coordinator_id, plan.alternate_id):
         return "Only the Group's BCM coordinator or alternate can change this BCP."
     return None
 
@@ -484,11 +492,11 @@ def drafts_query(
     direction: str = "desc",
 ):
     """Manage: the BCPs of the Groups the user coordinates that are a draft, in approval or
-    invalid (D49: until BCP Monitor exists, the submitted and invalid ones stay here, read-only)."""
-    query = db.select(BcpPlan).where(
-        BcpPlan.status.in_(MANAGE_STATUSES),
-        (BcpPlan.coordinator_id == user.id) | (BcpPlan.alternate_id == user.id),
-    )
+    invalid (D49: until BCP Monitor exists, the submitted and invalid ones stay here, read-only).
+    The Administrator sees every Group's, since they may make and change any of them."""
+    query = db.select(BcpPlan).where(BcpPlan.status.in_(MANAGE_STATUSES))
+    if not is_admin(user):
+        query = query.where((BcpPlan.coordinator_id == user.id) | (BcpPlan.alternate_id == user.id))
     if q:
         term = f"%{q}%"
         query = query.where(
