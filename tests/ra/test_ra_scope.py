@@ -467,3 +467,31 @@ def test_a_generated_annual_review_shows_read_only_to_the_directorate(ra):
 def test_the_default_rule_is_seeded(ra):
     rule = db.session.scalars(db.select(RaAccessRule)).one()
     assert rule.reasons == ["annual_review", "structural_change"] and rule.can_generate
+
+
+def test_the_scope_loads_assessments_in_one_query_whatever_the_number_of_locations(ra):
+    """The building picker's scope loads every location's RAs in a batch, not one query per
+    location (N+1)."""
+    from sqlalchemy import event
+
+    watching(ra)
+    final_ra(ra, name="Griya", due_in=300)
+    final_ra(ra, name="Graha", due_in=-5)
+    create_location(ra, name="Wisma")
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = db.engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        found = ra.get("/api/ra/locations/scope", query_string={"reason": "structural_change"})
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    assert found.status_code == 200, found.json
+    loads = [sql for sql in statements if sql.lstrip().startswith("SELECT ra_assessments.")]
+    # One batched load per location_states() call (scope ids and reason problems), never one
+    # per location.
+    assert len(loads) <= 2, loads
+    assert all("ra_assessments.location_id IN" in sql for sql in loads), loads
