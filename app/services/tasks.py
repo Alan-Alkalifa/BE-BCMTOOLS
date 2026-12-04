@@ -10,9 +10,9 @@ reviewed.
 In each module the user sees, by role:
 - **BCM of the module** (`overseen`): every SCCA in approval and its renewals (`scca.monitor` or
   `scca.approval.manage`), every RA HO / RA Branch in sign-off and its renewals (`ra.manage` /
-  `ra_branch.manage`), every BIA in approval and its renewals (`bianca.monitor` or
-  `bianca.approval.manage`), and for whoever approves them every building, disaster and
-  incident waiting for approval.
+  `ra_branch.manage`), every BIA in approval and its renewals for Administrator and BCM
+  Administrator (`bianca.monitor` or `bianca.approval.manage`), and for whoever approves them every
+  building, disaster and incident waiting for approval.
 - **Everyone else**: what waits for them (the SCCA and BIA approvals and RA sign-off steps they
   sign: `mine`), what they started that is in approval (`involved`: an SCCA or BIA they created,
   an RA where they are the LIC, the LICOM or its creator), and the renewals of those records.
@@ -37,6 +37,7 @@ from datetime import date, datetime
 
 from ..extensions import db
 from ..models import BiancaAssessment, Menu, RaAssessment, SccaAssessment, User
+from .admin import rbac
 from .bianca import approval as bia_approval
 from .bianca import monitoring as bia_monitoring
 from .ra import approvals as ra_approvals
@@ -60,6 +61,7 @@ ACCESS = {"head_office": "ra.access", "branch": "ra_branch.access"}
 MANAGE = {"head_office": "ra.manage", "branch": "ra_branch.manage"}
 SCCA_ALL = ("scca.monitor", "scca.approval.manage")
 BIA_ALL = ("bianca.monitor", "bianca.approval.manage")
+BIA_ADMIN_ROLES = (rbac.ADMINISTRATOR, "bcm_admin")
 TAB_ACCESS = (
     ("scca", "scca.access"),
     ("ra", "ra.access"),
@@ -108,7 +110,12 @@ def _approver(permissions) -> bool:
     return APPROVE in permissions or is_manager(permissions)
 
 
-def overseen(permissions) -> list[str]:
+def _is_bia_admin(user: User | None) -> bool:
+    """Only Administrator and BCM Administrator oversee BIA admin tasks."""
+    return user is not None and any(role.code in BIA_ADMIN_ROLES for role in user.roles)
+
+
+def overseen(permissions, user: User | None = None) -> list[str]:
     """The modules whose every waiting item the user sees (BCM of the module)."""
     permissions = set(permissions or ())
     found = []
@@ -117,7 +124,7 @@ def overseen(permissions) -> list[str]:
     for kind, module in RA_MODULES.items():
         if MANAGE[kind] in permissions:
             found.append(module)
-    if permissions & set(BIA_ALL):
+    if _is_bia_admin(user) and (permissions & set(BIA_ALL)):
         found.append("bia")
     if _approver(permissions) and sites_shown():
         found.append("sites")
@@ -355,7 +362,7 @@ def collect(user: User, permissions, today: date | None = None) -> list:
     permissions = set(permissions or ())
     now = now_utc()
     today = today or local_today(now)
-    modules = set(overseen(permissions))
+    modules = set(overseen(permissions, user))
     items: dict[str, dict] = {}
 
     approver = _approver(permissions)
@@ -493,7 +500,7 @@ def summary(user: User, permissions) -> dict:
     Management tab (`counts`): Waiting for me and In approval, and for its BCM (`oversees`) the
     admin tasks, shown apart as Overview Administrator."""
     rows = collect(user, permissions)
-    watched = set(overseen(permissions))
+    watched = set(overseen(permissions, user))
     master = MASTER in set(permissions or ())
     return {
         "modules": [

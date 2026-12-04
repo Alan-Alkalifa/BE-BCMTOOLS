@@ -65,3 +65,26 @@ def test_a_bia_in_approval_is_the_signers_task_and_bcm_sees_every_one(client_a):
     assert glance["oversees"] is True and glance["stuck"] == 1
     assert glance["overdue_renewals"] == data["counts"]["overdue_renewals"]
     assert db.session.get(BiancaAssessment, bia["id"]).status == "in_approval"
+
+    # Administrator also sees Overview Administrator / Admin Task on BIA.
+    sign_in(client_a, ALAN, roles=["administrator"])
+    admin_data = client_a.get(TASKS, query_string=BIA).json
+    assert admin_data["oversees"] is True and admin_data["counts"]["stuck"] == 1
+    admin_glance = next(
+        row for row in client_a.get(f"{TASKS}/summary").json["modules"] if row["module"] == "bia"
+    )
+    assert admin_glance["oversees"] is True and admin_glance["stuck"] == 1
+
+    # Roles other than Administrator / BCM Administrator (e.g. BCM Management with bianca.monitor)
+    # do NOT see BIA admin tasks on Home or Task Management.
+    sign_in(client_a, ALAN, roles=["bcm_management"])
+    mgmt_data = client_a.get(TASKS, query_string=BIA).json
+    assert mgmt_data["oversees"] is False
+    assert "stuck" not in mgmt_data["counts"]
+    assert "overdue_renewals" not in mgmt_data["counts"]
+    mgmt_glance = next(
+        row for row in client_a.get(f"{TASKS}/summary").json["modules"] if row["module"] == "bia"
+    )
+    assert mgmt_glance["oversees"] is False
+    assert "stuck" not in mgmt_glance
+    assert "overdue_renewals" not in mgmt_glance
