@@ -112,6 +112,7 @@ from .location import (
     RaRecoveryTeamMember,
 )
 from .lookups import RaNearbyCache, RaNearbyUsage, RaWilayahCache
+from .sites_crisis import RaSitesCrisis, RaSitesCrisisLocation
 from .window import RaAssessmentWindow, RaWindowException, RaWindowNotice
 
 __all__ = [
@@ -171,6 +172,8 @@ __all__ = [
     "RaFirmsHotspot",
     "RaFirmsRead",
     "RaGdacsEvent",
+    "RaSitesCrisis",
+    "RaSitesCrisisLocation",
     "RaGdeltArticle",
     "RaGdeltDaily",
     "RaGdeltPoint",

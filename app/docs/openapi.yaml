@@ -5952,6 +5952,67 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/admin/ra-config/sites-crises:
+    get:
+      tags: [Administration]
+      summary: Disasters and incidents from the Sites app
+      description: "Past disasters. On or off, every how many minutes the reminders run reads the Sites app (30 by default), whether SITES_URL and the key are set, the last read, the last full read, the last error, the unknown building ids skipped and how many crises are stored. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaSitesCrisesStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Administration]
+      summary: Change the Sites source
+      description: "Logged as `ra.sites_crises_settings_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                every_minutes: { type: integer, minimum: 30, maximum: 1440 }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaSitesCrisesStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/sites-crises/read:
+    post:
+      tags: [Administration]
+      summary: Read the Sites app at the next run
+      description: "Everything, at the next `flask ra run-reminders` (within 30 minutes). 422 while the source is off. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaSitesCrisesStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/ra-config/waqi:
     get:
       tags: [Administration]
@@ -9112,6 +9173,50 @@ paths:
                             max_frp: { type: number, nullable: true }
                       source: { type: string }
                       source_url: { type: string }
+                  sites:
+                    type: object
+                    description: The disasters and incidents declared in the Sites app (and in BCM Tools' own Sites menu, never twice for one reference) that affected the building in the same years, per hazard of its module's active version, with the suggested Historical of occurrence on DIBI's scale and how many were declared within 25 km. Empty while the source is off or never read.
+                    properties:
+                      enabled: { type: boolean }
+                      configured: { type: boolean, description: SITES_URL and the shared key are set. }
+                      read_at: { type: string, format: date-time, nullable: true }
+                      tried_at: { type: string, format: date-time, nullable: true }
+                      failed: { type: boolean, description: The last read failed (the reason is in RA configuration). }
+                      from_year: { type: integer }
+                      to_year: { type: integer }
+                      context_km: { type: integer, example: 25 }
+                      source: { type: string }
+                      hazards:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            events: { type: integer }
+                            disasters: { type: integer }
+                            incidents: { type: integer }
+                            rating: { type: integer, nullable: true }
+                            last: { type: string, format: date-time, nullable: true }
+                            nearby:
+                              type: object
+                              properties:
+                                disasters: { type: integer }
+                                incidents: { type: integer }
+                            items:
+                              type: array
+                              description: Newest first.
+                              items:
+                                type: object
+                                properties:
+                                  ref_no: { type: string }
+                                  source: { type: string, enum: [sites, bcm_tools] }
+                                  type: { type: string, enum: [disaster, incident] }
+                                  status: { type: string, enum: [open, closed] }
+                                  started_at: { type: string, format: date-time }
+                                  closed_at: { type: string, format: date-time, nullable: true }
+                                  distance_km: { type: number }
+                                  magnitude: { type: number, nullable: true }
+                                  url: { type: string, nullable: true, description: Its page in the Sites app. }
+                                  crisis_id: { type: integer, nullable: true, description: "A BCM Tools crisis: its id (/disasters/{id} or /incidents/{id})." }
                   mediacloud:
                     type: object
                     description: Media Cloud's stories whose headline names an incident hazard (one of its keywords) and the building's city, Indonesian, in the same years, per incident hazard with keywords. Each hazard is read across all of Indonesia from 2016, a quarter at a time, and each headline counted for the regencies and cities it names.
@@ -16267,6 +16372,19 @@ components:
         is_current: { type: boolean }
         report_url: { type: string, nullable: true }
 
+    RaSitesCrisesStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        every_minutes: { type: integer }
+        configured: { type: boolean }
+        read_at: { type: string, format: date-time, nullable: true }
+        full_at: { type: string, format: date-time, nullable: true }
+        tried_at: { type: string, format: date-time, nullable: true }
+        error: { type: string, nullable: true }
+        skipped_buildings: { type: integer }
+        crises: { type: integer }
+        source: { type: string }
     RaGdacsStatus:
       type: object
       properties:

@@ -182,6 +182,14 @@ class GdacsSettingsIn(Schema):
     hazards: dict[str, str | None] = Field(default_factory=dict, max_length=10)
 
 
+class SitesCrisesSettingsIn(Schema):
+    """RA configuration > Past disasters > Disasters and incidents from Sites: read or not, and
+    every how many minutes (the reminders run, every 30 minutes, reads when due)."""
+
+    enabled: bool = True
+    every_minutes: int = Field(30, ge=30, le=1440)
+
+
 class NearbyEmergencySettingsIn(Schema):
     """Sites configuration > Nearby emergency places: the OpenStreetMap lookup on or off, how
     far from a building's pin it looks (km) and how many places of each kind it gives."""

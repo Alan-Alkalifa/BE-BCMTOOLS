@@ -29,6 +29,7 @@ from ...services.ra import (
     outbreaks,
     regions,
     scope,
+    sites_crises,
     weather,
 )
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE, APPROVE, LOCATION_READ
@@ -198,7 +199,8 @@ def ra_location_past_disasters(location_id: int):
     warnings (weather), GDELT's Indonesian news in the building's city (gdelt, per hazard), NASA
     FIRMS's fire hotspots near the building (firms), GDACS's alerts near it (gdacs, per
     hazard) and Media Cloud's stories naming an incident hazard and the city in their headline
-    (mediacloud, per incident hazard, since 2016).
+    (mediacloud, per incident hazard, since 2016), and the disasters and incidents declared in
+    the Sites app that affected the building (sites, per hazard).
     `?from=&to=` are
     the review years (the last dibi_years years without them)."""
     location = get_location(location_id, "location")
@@ -213,6 +215,7 @@ def ra_location_past_disasters(location_id: int):
             "firms": firms.view(location, from_year=start, to_year=end),
             "gdacs": gdacs.view(location, from_year=start, to_year=end),
             "mediacloud": mediacloud.view(location, from_year=start, to_year=end),
+            "sites": sites_crises.view(location, from_year=start, to_year=end),
         }
     )
 
