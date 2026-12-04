@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from sqlalchemy import or_
+from sqlalchemy.orm import selectinload
 
 from ...errors import ValidationFailed
 from ...extensions import db
@@ -68,7 +69,11 @@ def location_states(
     location_ids: list[int] | None = None, kind: str | None = None
 ) -> dict[int, LocationState]:
     """Each location's latest final (approved) RA and its open RA."""
-    query = db.select(RaLocation).where(RaLocation.deleted_at.is_(None))
+    query = (
+        db.select(RaLocation)
+        .where(RaLocation.deleted_at.is_(None))
+        .options(selectinload(RaLocation.assessments))
+    )
     if kind:
         query = query.where(RaLocation.kind == kind)
     if location_ids is not None:
