@@ -464,7 +464,7 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         mediacloud,
         outbreaks,
         reminders,
-        sites_crises,
+        sites_events,
     )
 
     now = datetime.fromisoformat(now_text) if now_text else None
@@ -532,12 +532,12 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
                 f"{alerts.pages} requests."
             )
     try:
-        crises = sites_crises.sync_if_due(at=now)
+        events = sites_events.sync_if_due(at=now)
     except Exception as error:  # noqa: BLE001
         click.echo(f"Sites disasters and incidents not read: {error}", err=True)
     else:
-        if crises is not None:
-            click.echo(sites_crises.summary(crises))
+        if events is not None:
+            click.echo(sites_events.summary(events))
     result = reminders.run(now, ignore_window=ignore_window)
     waiting = (
         f"{result.approvals_reminded} approval reminders, "
@@ -554,16 +554,16 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
 
 
 @ra_group.command(
-    "sync-sites-crises",
+    "sync-sites-events",
     help="Read the disasters and incidents declared in the Sites app now (SITES_URL and the "
     "shared key): what changed since the last good read, or everything with --full.",
 )
 @click.option("--full", is_flag=True, help="Read everything in the review years.")
-def ra_sync_sites_crises(full: bool):
-    from .services.ra import sites_crises
+def ra_sync_sites_events(full: bool):
+    from .services.ra import sites_events
 
-    result = sites_crises.sync(full=full)
-    click.echo(sites_crises.summary(result))
+    result = sites_events.sync(full=full)
+    click.echo(sites_events.summary(result))
     if result.errors:
         raise SystemExit(1)
 

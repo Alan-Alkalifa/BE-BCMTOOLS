@@ -30,7 +30,7 @@ from ...schemas.ra import (
     MediacloudSettingsIn,
     NearbyEmergencySettingsIn,
     OutbreakSettingsIn,
-    SitesCrisesSettingsIn,
+    SitesEventsSettingsIn,
     WaqiSettingsIn,
     WeatherSettingsIn,
 )
@@ -46,7 +46,7 @@ from ...services.ra import (
     mediacloud,
     nearby,
     outbreaks,
-    sites_crises,
+    sites_events,
     waqi,
     weather,
 )
@@ -336,22 +336,22 @@ def ra_live_read_gdacs():
 # --- disasters and incidents from the Sites app -------------------------------------------------
 
 
-@live_source("get", "sites-crises", alias=False)
-def ra_live_sites_crises():
+@live_source("get", "sites-events", alias=False)
+def ra_live_sites_events():
     """The disasters and incidents read from the Sites app: on or off, every how many minutes,
     the last read and error, and how many are stored."""
-    return jsonify(sites_crises.status_view())
+    return jsonify(sites_events.status_view())
 
 
-@live_source("put", "sites-crises", manage=True, alias=False)
-def ra_live_set_sites_crises():
-    return jsonify(sites_crises.set_settings(body(SitesCrisesSettingsIn), current_user()))
+@live_source("put", "sites-events", manage=True, alias=False)
+def ra_live_set_sites_events():
+    return jsonify(sites_events.set_settings(body(SitesEventsSettingsIn), current_user()))
 
 
-@live_source("post", "sites-crises/read", manage=True, alias=False)
-def ra_live_read_sites_crises():
+@live_source("post", "sites-events/read", manage=True, alias=False)
+def ra_live_read_sites_events():
     """Read everything at the next reminders run (within 30 minutes)."""
-    return jsonify(sites_crises.read_next_run())
+    return jsonify(sites_events.read_next_run())
 
 
 # --- nearby emergency places (Geoapify, or OpenStreetMap) --------------------------------------

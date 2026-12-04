@@ -29,7 +29,7 @@ from ...services.ra import (
     outbreaks,
     regions,
     scope,
-    sites_crises,
+    sites_events,
     weather,
 )
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, ANY_MANAGE, APPROVE, LOCATION_READ
@@ -215,7 +215,7 @@ def ra_location_past_disasters(location_id: int):
             "firms": firms.view(location, from_year=start, to_year=end),
             "gdacs": gdacs.view(location, from_year=start, to_year=end),
             "mediacloud": mediacloud.view(location, from_year=start, to_year=end),
-            "sites": sites_crises.view(location, from_year=start, to_year=end),
+            "sites": sites_events.view(location, from_year=start, to_year=end),
         }
     )
 

@@ -182,7 +182,7 @@ class GdacsSettingsIn(Schema):
     hazards: dict[str, str | None] = Field(default_factory=dict, max_length=10)
 
 
-class SitesCrisesSettingsIn(Schema):
+class SitesEventsSettingsIn(Schema):
     """RA configuration > Past disasters > Disasters and incidents from Sites: read or not, and
     every how many minutes (the reminders run, every 30 minutes, reads when due)."""
 

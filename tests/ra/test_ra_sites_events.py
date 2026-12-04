@@ -1,4 +1,4 @@
-"""The disasters and incidents read from the Sites app (services/ra/sites_crises.py): the pull,
+"""The disasters and incidents read from the Sites app (services/ra/sites_events.py): the pull,
 its schedule, RA configuration > Past disasters and the hazard page's historical review. The
 Sites app is never called: a fake urlopen answers as it does."""
 
@@ -12,8 +12,8 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from app.extensions import db
-from app.models import AuditEvent, RaSitesCrisis
-from app.services.ra import admin_config, sites_crises
+from app.models import AuditEvent, RaSitesEvent
+from app.services.ra import admin_config, sites_events
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import seed_playbook, seed_ra_formula
 from tests.ra.test_ra_crisis import declare, pinned
@@ -21,7 +21,7 @@ from tests.ra.test_ra_crisis import declare, pinned
 AT = datetime(2026, 12, 4, 3, 0)
 SITES = "https://sites-api.example.co.id"
 KEY = "sample-shared-key-2026"
-CONFIG = "/api/admin/ra-config/sites-crises"
+CONFIG = "/api/admin/ra-config/sites-events"
 # Griya CIMB Niaga 2 (Bintaro), a branch 2 km away, one 20 km away and one in Bandung.
 GRIYA = (-6.271633, 106.719358)
 NEAR = (-6.2716, 106.7375)
@@ -37,7 +37,7 @@ class Answer(io.BytesIO):
         return False
 
 
-def crisis(ref, hazard="H01", started="2026-11-20T02:00:00Z", affected=(), **fields):
+def event(ref, hazard="H01", started="2026-11-20T02:00:00Z", affected=(), **fields):
     return {
         "ref_no": ref,
         "type": "disaster",
@@ -60,7 +60,7 @@ def crisis(ref, hazard="H01", started="2026-11-20T02:00:00Z", affected=(), **fie
 
 @pytest.fixture
 def ra(signed_in):
-    """Signed in as BCM Admin, with both workbooks' hazards (as test_ra_crisis's)."""
+    """Signed in as BCM Admin, with both workbooks' hazards (as test_ra_event's)."""
     seed_ra_formula()
     seed_ra_formula("branch")
     seed_playbook()
@@ -72,7 +72,7 @@ def ra(signed_in):
 def sites(app, monkeypatch):
     """The Sites app, faked: `pages` is the list of items per page; every request is kept."""
     app.config.update(SITES_URL=SITES, SITES_PULL_KEY=KEY)
-    monkeypatch.setattr(sites_crises, "now", lambda: AT)
+    monkeypatch.setattr(sites_events, "now", lambda: AT)
     state: dict = {"pages": [[]], "requests": [], "fail": None, "next": None}
 
     def fake(request, timeout):
@@ -88,7 +88,7 @@ def sites(app, monkeypatch):
         )
         return Answer(json.dumps({"items": items, "next": following}).encode())
 
-    monkeypatch.setattr(sites_crises, "urlopen", fake)
+    monkeypatch.setattr(sites_events, "urlopen", fake)
     return state
 
 
@@ -103,7 +103,7 @@ def places(ra, sites):
 
 
 def stored(ref):
-    return db.session.scalar(db.select(RaSitesCrisis).filter_by(ref_no=ref))
+    return db.session.scalar(db.select(RaSitesEvent).filter_by(ref_no=ref))
 
 
 def history(client, location_id, years="from=2026&to=2026"):
@@ -113,17 +113,17 @@ def history(client, location_id, years="from=2026&to=2026"):
 # --- the pull ----------------------------------------------------------------------------------
 
 
-def test_a_full_read_pages_through_and_stores_each_crisis_with_its_buildings(places, sites):
+def test_a_full_read_pages_through_and_stores_each_event_with_its_buildings(places, sites):
     griya, near = places["griya"]["id"], places["near"]["id"]
     sites["pages"] = [
-        [crisis("DS-2026-0001", affected=[(griya, 0), (near, 2.01), (99999, 1.5)])],
-        [crisis("IC-2026-0002", type="incident", hazard="H02", affected=[(griya, 0.4)])],
+        [event("DS-2026-0001", affected=[(griya, 0), (near, 2.01), (99999, 1.5)])],
+        [event("IC-2026-0002", type="incident", hazard="H02", affected=[(griya, 0.4)])],
     ]
-    result = sites_crises.sync()
+    result = sites_events.sync()
     assert result.full and not result.errors
     assert (result.pages, result.saved, result.skipped_buildings) == (2, 2, 1)
     first = sites["requests"][0]
-    assert first.full_url.startswith(f"{SITES}/api/integrations/bcmtools/crises?")
+    assert first.full_url.startswith(f"{SITES}/api/integrations/bcmtools/events?")
     assert first.get_header("X-sites-sync-key") == KEY
     query = parse_qs(urlsplit(first.full_url).query)
     assert query["page_size"] == ["500"] and query["from_year"] == ["2016"]
@@ -135,17 +135,17 @@ def test_a_full_read_pages_through_and_stores_each_crisis_with_its_buildings(pla
     }
     assert row.url == "https://sites.example.co.id/disasters/1" and row.read_at == AT
     settings = admin_config.settings()
-    assert settings.sites_crises_read_at == AT == settings.sites_crises_full_at
-    assert settings.sites_crises_skipped == 1 and settings.sites_crises_error is None
+    assert settings.sites_events_read_at == AT == settings.sites_events_full_at
+    assert settings.sites_events_skipped == 1 and settings.sites_events_error is None
 
 
 def test_changes_since_the_last_read_upsert_delete_and_replace_the_buildings(places, sites):
     griya, near = places["griya"]["id"], places["near"]["id"]
-    sites["pages"] = [[crisis("DS-2026-0001", affected=[(griya, 0)]), crisis("DS-2026-0002")]]
-    sites_crises.sync(at=AT - timedelta(hours=1))
+    sites["pages"] = [[event("DS-2026-0001", affected=[(griya, 0)]), event("DS-2026-0002")]]
+    sites_events.sync(at=AT - timedelta(hours=1))
     sites["pages"] = [
         [
-            crisis(
+            event(
                 "DS-2026-0001",
                 status="closed",
                 closed_at="2026-11-25T00:00:00Z",
@@ -154,7 +154,7 @@ def test_changes_since_the_last_read_upsert_delete_and_replace_the_buildings(pla
             {"ref_no": "DS-2026-0002", "deleted": True},
         ]
     ]
-    result = sites_crises.sync()
+    result = sites_events.sync()
     assert not result.full and (result.saved, result.deleted) == (1, 1)
     query = parse_qs(urlsplit(sites["requests"][-1].full_url).query)
     # From a little before the last good read.
@@ -166,41 +166,41 @@ def test_changes_since_the_last_read_upsert_delete_and_replace_the_buildings(pla
 
 
 def test_a_full_read_removes_what_the_sites_app_no_longer_lists(places, sites):
-    sites["pages"] = [[crisis("DS-2026-0001"), crisis("DS-2026-0002")]]
-    sites_crises.sync()
-    sites["pages"] = [[crisis("DS-2026-0002")]]
-    result = sites_crises.sync(full=True)
+    sites["pages"] = [[event("DS-2026-0001"), event("DS-2026-0002")]]
+    sites_events.sync()
+    sites["pages"] = [[event("DS-2026-0002")]]
+    result = sites_events.sync(full=True)
     assert result.removed == 1 and stored("DS-2026-0001") is None
 
 
 def test_the_address_is_never_taken_from_the_answer(places, sites):
-    sites["pages"] = [[crisis("DS-2026-0001", url="javascript:alert(1)")], []]
+    sites["pages"] = [[event("DS-2026-0001", url="javascript:alert(1)")], []]
     sites["next"] = "https://evil.example.com/steal"
-    result = sites_crises.sync()
+    result = sites_events.sync()
     assert result.errors and "next page" in result.errors[0]
     assert all(r.full_url.startswith(SITES) for r in sites["requests"])
     assert len(sites["requests"]) == 1
     # Nothing of a failed read is kept.
     assert stored("DS-2026-0001") is None
     sites["next"] = None
-    sites["pages"] = [[crisis("DS-2026-0001", url="javascript:alert(1)")]]
-    sites_crises.sync()
+    sites["pages"] = [[event("DS-2026-0001", url="javascript:alert(1)")]]
+    sites_events.sync()
     assert stored("DS-2026-0001").url is None
 
 
 def test_a_refused_key_or_an_unreachable_app_is_kept_as_the_last_error(places, sites):
     sites["fail"] = urllib.error.HTTPError(SITES, 401, "No", hdrs=None, fp=None)
-    result = sites_crises.sync()
+    result = sites_events.sync()
     assert result.errors == ["The Sites app refused the key (HTTP 401)."]
     settings = admin_config.settings()
-    assert settings.sites_crises_read_at is None and settings.sites_crises_tried_at == AT
-    assert settings.sites_crises_error == result.errors[0]
-    assert KEY not in settings.sites_crises_error
+    assert settings.sites_events_read_at is None and settings.sites_events_tried_at == AT
+    assert settings.sites_events_error == result.errors[0]
+    assert KEY not in settings.sites_events_error
     sites["fail"] = urllib.error.URLError("timed out")
-    assert "couldn't be read: timed out" in sites_crises.sync().errors[0]
+    assert "couldn't be read: timed out" in sites_events.sync().errors[0]
     sites["fail"] = None
-    sites_crises.sync()
-    assert admin_config.settings().sites_crises_error is None
+    sites_events.sync()
+    assert admin_config.settings().sites_events_error is None
 
 
 def test_the_whole_read_has_one_time_limit(places, sites, monkeypatch, app):
@@ -210,31 +210,31 @@ def test_the_whole_read_has_one_time_limit(places, sites, monkeypatch, app):
         time.sleep(timeout + 1)
         return Answer(b"{}")
 
-    monkeypatch.setattr(sites_crises, "urlopen", hanging)
+    monkeypatch.setattr(sites_events, "urlopen", hanging)
     started = time.monotonic()
-    result = sites_crises.sync()
+    result = sites_events.sync()
     assert time.monotonic() - started < 1.9
     assert result.errors == ["The Sites app couldn't be read: timed out."]
 
 
 def test_an_answer_too_large_or_unreadable_is_refused(places, sites, monkeypatch):
-    monkeypatch.setattr(sites_crises, "MAX_BYTES", 100)
-    sites["pages"] = [[crisis("DS-2026-0001")]]
-    assert "too large" in sites_crises.sync().errors[0]
-    monkeypatch.setattr(sites_crises, "MAX_BYTES", 8 * 1024 * 1024)
+    monkeypatch.setattr(sites_events, "MAX_BYTES", 100)
+    sites["pages"] = [[event("DS-2026-0001")]]
+    assert "too large" in sites_events.sync().errors[0]
+    monkeypatch.setattr(sites_events, "MAX_BYTES", 8 * 1024 * 1024)
     sites["pages"] = [[{"ref_no": "DS-2026-0009", "type": "storm"}]]
-    assert "can't be read" in sites_crises.sync().errors[0]
+    assert "can't be read" in sites_events.sync().errors[0]
 
 
 def test_plain_http_is_refused_on_a_server(places, sites, app):
     app.config.update(SITES_URL="http://sites-api.example.co.id", APP_ENV="prod")
-    result = sites_crises.sync()
+    result = sites_events.sync()
     assert "https://" in result.errors[0] and sites["requests"] == []
 
 
 def test_without_the_url_or_key_nothing_is_read(app, sites):
     app.config["SITES_URL"] = ""
-    assert sites_crises.sync_if_due(scheduled=True) is None
+    assert sites_events.sync_if_due(scheduled=True) is None
     assert sites["requests"] == []
 
 
@@ -242,17 +242,17 @@ def test_without_the_url_or_key_nothing_is_read(app, sites):
 
 
 def test_the_scheduled_read_when_due_and_in_full_once_a_day(places, sites):
-    assert sites_crises.sync_if_due() is None  # SITES_CRISES_SCHEDULED is off in tests
-    first = sites_crises.sync_if_due(at=AT, scheduled=True)
+    assert sites_events.sync_if_due() is None  # SITES_EVENTS_SCHEDULED is off in tests
+    first = sites_events.sync_if_due(at=AT, scheduled=True)
     assert first.full
-    assert sites_crises.sync_if_due(at=AT + timedelta(minutes=20), scheduled=True) is None
-    second = sites_crises.sync_if_due(at=AT + timedelta(minutes=30), scheduled=True)
+    assert sites_events.sync_if_due(at=AT + timedelta(minutes=20), scheduled=True) is None
+    second = sites_events.sync_if_due(at=AT + timedelta(minutes=30), scheduled=True)
     assert second is not None and not second.full
-    daily = sites_crises.sync_if_due(at=AT + timedelta(days=1), scheduled=True)
+    daily = sites_events.sync_if_due(at=AT + timedelta(days=1), scheduled=True)
     assert daily.full
-    admin_config.settings().sites_crises_enabled = False
+    admin_config.settings().sites_events_enabled = False
     db.session.commit()
-    assert sites_crises.sync_if_due(at=AT + timedelta(days=2), scheduled=True) is None
+    assert sites_events.sync_if_due(at=AT + timedelta(days=2), scheduled=True) is None
 
 
 # --- RA configuration > Past disasters ---------------------------------------------------------
@@ -261,17 +261,17 @@ def test_the_scheduled_read_when_due_and_in_full_once_a_day(places, sites):
 def test_the_settings_are_read_changed_audited_and_read_at_the_next_run(places, ra, sites):
     view = ra.get(CONFIG).json
     assert view["enabled"] and view["every_minutes"] == 30 and view["configured"]
-    assert view["crises"] == 0 and view["read_at"] is None
+    assert view["events"] == 0 and view["read_at"] is None
     saved = ra.put(CONFIG, json={"enabled": True, "every_minutes": 60})
     assert saved.status_code == 200 and saved.json["every_minutes"] == 60
     event = db.session.scalar(
-        db.select(AuditEvent).filter_by(event="ra.sites_crises_settings_updated")
+        db.select(AuditEvent).filter_by(event="ra.sites_events_settings_updated")
     )
     assert event.detail["changed"] == {"every_minutes": {"from": 30, "to": 60}}
     assert ra.put(CONFIG, json={"enabled": True, "every_minutes": 5}).status_code == 422
-    sites_crises.sync()
+    sites_events.sync()
     assert ra.post(f"{CONFIG}/read").json["tried_at"] is None
-    assert admin_config.settings().sites_crises_full_at is None
+    assert admin_config.settings().sites_events_full_at is None
 
 
 def test_reading_needs_ra_config_view_and_changing_ra_config_manage(places, ra):
@@ -289,12 +289,12 @@ def test_reading_needs_ra_config_view_and_changing_ra_config_manage(places, ra):
 # --- the hazard page ---------------------------------------------------------------------------
 
 
-def test_the_hazard_page_lists_the_crises_that_affected_the_building(places, ra, sites):
+def test_the_hazard_page_lists_the_events_that_affected_the_building(places, ra, sites):
     griya, far = places["griya"]["id"], places["far"]["id"]
     sites["pages"] = [
         [
-            crisis("DS-2026-0001", affected=[(griya, 0)], started="2026-11-20T02:00:00Z"),
-            crisis(
+            event("DS-2026-0001", affected=[(griya, 0)], started="2026-11-20T02:00:00Z"),
+            event(
                 "DS-2026-0002",
                 affected=[(griya, 1.25)],
                 started="2026-03-02T02:00:00Z",
@@ -303,22 +303,22 @@ def test_the_hazard_page_lists_the_crises_that_affected_the_building(places, ra,
                 magnitude=5.6,
             ),  # fmt: skip
             # Before the review years.
-            crisis("DS-2024-0003", affected=[(griya, 0)], started="2024-05-01T00:00:00Z"),
+            event("DS-2024-0003", affected=[(griya, 0)], started="2024-05-01T00:00:00Z"),
             # Another hazard (an incident), and a flood that didn't reach Griya but is near.
-            crisis("IC-2026-0004", type="incident", hazard="H02", affected=[(griya, 0.1)]),
-            crisis("DS-2026-0005", affected=[(far, 0)], latitude=-6.30, longitude=106.75),
+            event("IC-2026-0004", type="incident", hazard="H02", affected=[(griya, 0.1)]),
+            event("DS-2026-0005", affected=[(far, 0)], latitude=-6.30, longitude=106.75),
             # Far away (Bandung): not counted as context either.
-            crisis("DS-2026-0006", latitude=BANDUNG[0], longitude=BANDUNG[1]),
+            event("DS-2026-0006", latitude=BANDUNG[0], longitude=BANDUNG[1]),
         ]
     ]
-    sites_crises.sync()
+    sites_events.sync()
     view = history(ra, griya)
     assert view["enabled"] and view["read_at"] and not view["failed"]
     assert view["from_year"] == 2026 == view["to_year"] and view["context_km"] == 25
     flood = view["hazards"]["H01"]
     assert [item["ref_no"] for item in flood["items"]] == ["DS-2026-0001", "DS-2026-0002"]
     assert flood["events"] == 2 and flood["disasters"] == 2 and flood["incidents"] == 0
-    assert flood["rating"] == sites_crises.historical_rating(2)
+    assert flood["rating"] == sites_events.historical_rating(2)
     assert flood["last"] == "2026-11-20T02:00:00Z"
     second = flood["items"][1]
     assert second == {
@@ -331,7 +331,7 @@ def test_the_hazard_page_lists_the_crises_that_affected_the_building(places, ra,
         "distance_km": 1.25,
         "magnitude": 5.6,
         "url": "https://sites.example.co.id/disasters/2",
-        "crisis_id": None,
+        "event_id": None,
     }
     # Declared within 25 km in the years: the two that affected Griya and the one near it.
     assert flood["nearby"] == {"disasters": 3, "incidents": 0}
@@ -341,10 +341,10 @@ def test_the_hazard_page_lists_the_crises_that_affected_the_building(places, ra,
     assert wider["events"] == 3
 
 
-def test_a_branch_reads_its_own_crises(places, ra, sites):
+def test_a_branch_reads_its_own_events(places, ra, sites):
     near = places["near"]["id"]
-    sites["pages"] = [[crisis("DS-2026-0001", affected=[(near, 2.0)])]]
-    sites_crises.sync()
+    sites["pages"] = [[event("DS-2026-0001", affected=[(near, 2.0)])]]
+    sites_events.sync()
     item = history(ra, near)["hazards"]["H01"]["items"][0]
     assert item["ref_no"] == "DS-2026-0001" and item["distance_km"] == 2.0
     assert history(ra, places["bandung"]["id"])["hazards"] == {}
@@ -353,28 +353,28 @@ def test_a_branch_reads_its_own_crises(places, ra, sites):
 def test_nothing_shows_while_off_or_never_read_and_a_failed_read_says_so(places, ra, sites):
     griya = places["griya"]["id"]
     assert history(ra, griya)["hazards"] == {} and history(ra, griya)["read_at"] is None
-    sites["pages"] = [[crisis("DS-2026-0001", affected=[(griya, 0)])]]
-    sites_crises.sync()
+    sites["pages"] = [[event("DS-2026-0001", affected=[(griya, 0)])]]
+    sites_events.sync()
     sites["fail"] = urllib.error.URLError("down")
-    sites_crises.sync()
+    sites_events.sync()
     failed = history(ra, griya)
     assert failed["failed"] is True and "error" not in failed
     assert failed["hazards"]["H01"]["events"] == 1
-    admin_config.settings().sites_crises_enabled = False
+    admin_config.settings().sites_events_enabled = False
     db.session.commit()
     assert history(ra, griya)["hazards"] == {}
 
 
-def test_bcm_tools_own_crises_count_once_with_the_sites_ones(places, ra, sites):
+def test_bcm_tools_own_events_count_once_with_the_sites_ones(places, ra, sites):
     """A disaster declared in BCM Tools counts too, unless the Sites app has its reference."""
     griya = places["griya"]["id"]
     own = declare(ra, location_id=griya, started_at="2026-06-01T00:00:00")
     other = declare(ra, location_id=griya, started_at="2026-07-01T00:00:00")
-    sites["pages"] = [[crisis(own["ref_no"], affected=[(griya, 0)])]]
-    sites_crises.sync()
+    sites["pages"] = [[event(own["ref_no"], affected=[(griya, 0)])]]
+    sites_events.sync()
     flood = history(ra, griya)["hazards"]["H01"]
     refs = [(item["ref_no"], item["source"]) for item in flood["items"]]
     assert sorted(refs) == sorted([(own["ref_no"], "sites"), (other["ref_no"], "bcm_tools")])
     assert flood["events"] == 2 and flood["nearby"]["disasters"] == 2
     mine = next(item for item in flood["items"] if item["source"] == "bcm_tools")
-    assert mine["crisis_id"] == other["id"] and mine["url"] is None
+    assert mine["event_id"] == other["id"] and mine["url"] is None

@@ -1,22 +1,22 @@
 """The disasters and incidents declared in SPAPM's Sites app, for the RA hazard page.
 
-The Sites app answers `GET {SITES_URL}/api/integrations/bcmtools/crises` to the shared key
+The Sites app answers `GET {SITES_URL}/api/integrations/bcmtools/events` to the shared key
 (SITES_PULL_KEY, by default SITES_SYNC_KEY; its BCMTOOLS_SYNC_KEY) sent as `X-Sites-Sync-Key`.
-Each crisis is open or closed (pending and rejected ones are never sent) and names the buildings
+Each event is open or closed (pending and rejected ones are never sent) and names the buildings
 it affected by BCM Tools' ids, with their distance.
 
-- **Reading.** `flask ra run-reminders` reads when due (RaSettings.sites_crises_every_minutes,
+- **Reading.** `flask ra run-reminders` reads when due (RaSettings.sites_events_every_minutes,
   30 by default): only what changed since the last good read (`updated_since`), and everything
   once a day, which also removes what the Sites app no longer lists. `flask ra
-  sync-sites-crises [--full]` reads now. Only SITES_URL is ever called: nothing from the answer
+  sync-sites-events [--full]` reads now. Only SITES_URL is ever called: nothing from the answer
   becomes an address. A failure is kept as the last error and never blocks a page.
-- **Storing.** ra_sites_crises, one row per reference, and the buildings each affected
-  (ra_sites_crisis_locations, replaced at each read). A building id this app doesn't have is
+- **Storing.** ra_sites_events, one row per reference, and the buildings each affected
+  (ra_sites_event_locations, replaced at each read). A building id this app doesn't have is
   skipped and counted.
-- **The hazard page.** `view()`: per RA hazard, the crises that affected the building in the
+- **The hazard page.** `view()`: per RA hazard, the events that affected the building in the
   review years, the suggested Historical of occurrence on DIBI's scale, and how many were
   declared within 25 km as context. BCM Tools' own disasters and incidents (Sites menu here)
-  count too, unless the Sites app has the same reference: a crisis is never counted twice.
+  count too, unless the Sites app has the same reference: an event is never counted twice.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from flask import current_app
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaCrisisEvent, RaLocation, RaSitesCrisis, RaSitesCrisisLocation, User
+from ...models import RaCrisisEvent, RaLocation, RaSitesEvent, RaSitesEventLocation, User
 from ..admin import audit
 from ..sanitize import clean_text
 from . import admin_config, fetch
@@ -41,7 +41,7 @@ from .dibi import historical_rating, year_range
 from .formula import active_version
 
 SOURCE = "BCM Sites"
-PATH = "/api/integrations/bcmtools/crises"
+PATH = "/api/integrations/bcmtools/events"
 USER_AGENT = "BCM-Tools/1.0 (disasters and incidents from Sites)"
 KEY_HEADER = "X-Sites-Sync-Key"
 PAGE_SIZE = 500
@@ -154,15 +154,15 @@ def _decimal(value, places: str) -> Decimal | None:
 
 
 def _link(value) -> str | None:
-    """The crisis page in the Sites app, only as an http(s) address (never another scheme)."""
+    """The event page in the Sites app, only as an http(s) address (never another scheme)."""
     text = _text(value, FIELD_LIMITS["url"])
     if text and text.lower().startswith(("https://", "http://")) and " " not in text:
         return text
     return None
 
 
-def _crisis(item: dict) -> dict:
-    """The stored values of one crisis, or Unusable."""
+def _event(item: dict) -> dict:
+    """The stored values of one event, or Unusable."""
     values = {
         "ref_no": _text(item.get("ref_no"), FIELD_LIMITS["ref_no"]),
         "type": item.get("type"),
@@ -190,7 +190,7 @@ def _crisis(item: dict) -> dict:
         or not isinstance(values["radius_m"], int)
         or isinstance(values["radius_m"], bool)
     ):
-        raise Unusable(f"a crisis the Sites app sent can't be read ({values['ref_no'] or '?'})")
+        raise Unusable(f"an event the Sites app sent can't be read ({values['ref_no'] or '?'})")
     if values["status"] != "closed":
         values["closed_at"] = None
     return values
@@ -212,24 +212,24 @@ def _affected(item: dict) -> list[tuple[int, Decimal]]:
 
 
 def apply(items: list, at: datetime, known_ids: set[int], result: SyncResult) -> set[str]:
-    """Upsert each crisis by reference, delete the ones reported deleted and replace each one's
+    """Upsert each event by reference, delete the ones reported deleted and replace each one's
     buildings. Returns the references the page listed (deleted ones excluded)."""
     listed: set[str] = set()
     for item in items:
         if not isinstance(item, dict):
-            raise Unusable("the answer's items aren't crises")
+            raise Unusable("the answer's items aren't events")
         result.read += 1
         if item.get("deleted") is True:
             ref = _text(item.get("ref_no"), FIELD_LIMITS["ref_no"])
-            row = db.session.scalar(db.select(RaSitesCrisis).filter_by(ref_no=ref)) if ref else None
+            row = db.session.scalar(db.select(RaSitesEvent).filter_by(ref_no=ref)) if ref else None
             if row is not None:
                 db.session.delete(row)
                 result.deleted += 1
             continue
-        values = _crisis(item)
-        row = db.session.scalar(db.select(RaSitesCrisis).filter_by(ref_no=values["ref_no"]))
+        values = _event(item)
+        row = db.session.scalar(db.select(RaSitesEvent).filter_by(ref_no=values["ref_no"]))
         if row is None:
-            row = RaSitesCrisis(ref_no=values["ref_no"], read_at=at)
+            row = RaSitesEvent(ref_no=values["ref_no"], read_at=at)
             db.session.add(row)
         for name, value in values.items():
             setattr(row, name, value)
@@ -241,7 +241,7 @@ def apply(items: list, at: datetime, known_ids: set[int], result: SyncResult) ->
             else:
                 result.skipped_buildings += 1
         row.locations = [
-            RaSitesCrisisLocation(location_id=location_id, distance_km=distance)
+            RaSitesEventLocation(location_id=location_id, distance_km=distance)
             for location_id, distance in places.items()
         ]
         listed.add(values["ref_no"])
@@ -254,10 +254,10 @@ def sync(full: bool = False, at: datetime | None = None) -> SyncResult:
     when it was never read). A full read that went through removes what it didn't list."""
     at = at or now()
     settings = admin_config.settings()
-    since = None if full else settings.sites_crises_read_at
+    since = None if full else settings.sites_events_read_at
     full = since is None
     result = SyncResult(full=full)
-    settings.sites_crises_tried_at = at
+    settings.sites_events_tried_at = at
     db.session.commit()
     if not configured():
         result.errors.append("Set SITES_URL and the shared key (SITES_PULL_KEY or SITES_SYNC_KEY).")
@@ -294,8 +294,8 @@ def sync(full: bool = False, at: datetime | None = None) -> SyncResult:
             if full:
                 start = datetime(from_year, 1, 1)
                 stale = db.session.scalars(
-                    db.select(RaSitesCrisis).where(
-                        RaSitesCrisis.started_at >= start, RaSitesCrisis.ref_no.not_in(listed)
+                    db.select(RaSitesEvent).where(
+                        RaSitesEvent.started_at >= start, RaSitesEvent.ref_no.not_in(listed)
                     )
                 ).all()
                 for row in stale:
@@ -309,46 +309,46 @@ def sync(full: bool = False, at: datetime | None = None) -> SyncResult:
             db.session.rollback()
             result.errors.append(f"The Sites app couldn't be read: {error}.")
     settings = admin_config.settings()
-    settings.sites_crises_tried_at = at
+    settings.sites_events_tried_at = at
     if not result.errors:
-        settings.sites_crises_read_at = at
-        settings.sites_crises_skipped = result.skipped_buildings
+        settings.sites_events_read_at = at
+        settings.sites_events_skipped = result.skipped_buildings
         if full:
-            settings.sites_crises_full_at = at
-    settings.sites_crises_error = "\n".join(result.errors)[:ERROR_LIMIT] or None
+            settings.sites_events_full_at = at
+    settings.sites_events_error = "\n".join(result.errors)[:ERROR_LIMIT] or None
     db.session.commit()
     if result.errors:
-        current_app.logger.warning("Sites crises not read: %s", result.errors[0])
+        current_app.logger.warning("Sites events not read: %s", result.errors[0])
     return result
 
 
 def is_due(settings, at: datetime) -> bool:
-    if not settings.sites_crises_enabled:
+    if not settings.sites_events_enabled:
         return False
-    tried = settings.sites_crises_tried_at
-    return tried is None or at - tried >= timedelta(minutes=settings.sites_crises_every_minutes)
+    tried = settings.sites_events_tried_at
+    return tried is None or at - tried >= timedelta(minutes=settings.sites_events_every_minutes)
 
 
 def sync_if_due(at: datetime | None = None, scheduled: bool | None = None) -> SyncResult | None:
-    """The scheduled read (SITES_CRISES_SCHEDULED, off in tests): when on, configured and due;
+    """The scheduled read (SITES_EVENTS_SCHEDULED, off in tests): when on, configured and due;
     a full read once a day."""
     at = at or now()
-    on = current_app.config.get("SITES_CRISES_SCHEDULED", True) if scheduled is None else scheduled
+    on = current_app.config.get("SITES_EVENTS_SCHEDULED", True) if scheduled is None else scheduled
     if not on or not configured():
         return None
     settings = admin_config.settings()
     if not is_due(settings, at):
         return None
-    full_at = settings.sites_crises_full_at
+    full_at = settings.sites_events_full_at
     return sync(full=full_at is None or at - full_at >= FULL_EVERY, at=at)
 
 
 def summary(result: SyncResult) -> str:
     kind = "Full read" if result.full else "Changes"
     if result.errors:
-        return f"Sites crises not read: {result.errors[0]}"
+        return f"Sites events not read: {result.errors[0]}"
     return (
-        f"{kind}: {result.saved} crises saved, {result.deleted} deleted, {result.removed} "
+        f"{kind}: {result.saved} events saved, {result.deleted} deleted, {result.removed} "
         f"removed, {result.skipped_buildings} unknown building ids skipped "
         f"({result.pages} pages)."
     )
@@ -360,25 +360,25 @@ def summary(result: SyncResult) -> str:
 def status_view(settings=None) -> dict:
     settings = settings or admin_config.settings()
     return {
-        "enabled": bool(settings.sites_crises_enabled),
-        "every_minutes": settings.sites_crises_every_minutes,
+        "enabled": bool(settings.sites_events_enabled),
+        "every_minutes": settings.sites_events_every_minutes,
         "configured": configured(),
-        "read_at": _iso(settings.sites_crises_read_at),
-        "full_at": _iso(settings.sites_crises_full_at),
-        "tried_at": _iso(settings.sites_crises_tried_at),
-        "error": settings.sites_crises_error,
-        "skipped_buildings": settings.sites_crises_skipped,
-        "crises": db.session.scalar(db.select(db.func.count(RaSitesCrisis.id))) or 0,
+        "read_at": _iso(settings.sites_events_read_at),
+        "full_at": _iso(settings.sites_events_full_at),
+        "tried_at": _iso(settings.sites_events_tried_at),
+        "error": settings.sites_events_error,
+        "skipped_buildings": settings.sites_events_skipped,
+        "events": db.session.scalar(db.select(db.func.count(RaSitesEvent.id))) or 0,
         "source": SOURCE,
     }
 
 
 def set_settings(data, actor: User | None) -> dict:
-    """On or off and every how many minutes; audited as ra.sites_crises_settings_updated."""
+    """On or off and every how many minutes; audited as ra.sites_events_settings_updated."""
     row = admin_config.settings()
     before = status_view(row)
-    row.sites_crises_enabled = data.enabled
-    row.sites_crises_every_minutes = data.every_minutes
+    row.sites_events_enabled = data.enabled
+    row.sites_events_every_minutes = data.every_minutes
     row.updated_by = actor
     db.session.flush()
     after = status_view(row)
@@ -389,7 +389,7 @@ def set_settings(data, actor: User | None) -> dict:
     }
     if changed:
         audit.record(
-            "ra.sites_crises_settings_updated", actor, target=row, detail={"changed": changed}
+            "ra.sites_events_settings_updated", actor, target=row, detail={"changed": changed}
         )
     db.session.commit()
     return after
@@ -398,9 +398,9 @@ def set_settings(data, actor: User | None) -> dict:
 def read_next_run() -> dict:
     """Read at the next `flask ra run-reminders` (within 30 minutes), in full."""
     settings = admin_config.settings()
-    if not settings.sites_crises_enabled:
+    if not settings.sites_events_enabled:
         raise ValidationFailed({"enabled": "Switch the Sites source on first."})
-    settings.sites_crises_tried_at = settings.sites_crises_full_at = None
+    settings.sites_events_tried_at = settings.sites_events_full_at = None
     db.session.commit()
     return status_view(settings)
 
@@ -408,7 +408,7 @@ def read_next_run() -> dict:
 # --- the hazard page ----------------------------------------------------------------------------
 
 
-def _own_crises(location: RaLocation, start: datetime, end: datetime, codes: set[str]) -> list:
+def _own_events(location: RaLocation, start: datetime, end: datetime, codes: set[str]) -> list:
     """BCM Tools' own disasters and incidents in the window (open or closed) of `codes`."""
     return list(
         db.session.scalars(
@@ -436,7 +436,7 @@ def _item(**values) -> dict:
             "distance_km",
             "magnitude",
             "url",
-            "crisis_id",
+            "event_id",
         )
     }
 
@@ -447,7 +447,7 @@ def view(
     to_year: int | None = None,
     at: datetime | None = None,
 ) -> dict:
-    """Per RA hazard of the building's module: the crises that affected the building in the
+    """Per RA hazard of the building's module: the events that affected the building in the
     review years (newest first), the suggested Historical of occurrence, and how many were
     declared within CONTEXT_KM km of it."""
     at = at or now()
@@ -456,26 +456,26 @@ def view(
     version = active_version(location.kind)
     codes = {hazard.code for hazard in version.hazards} if version is not None else set()
     base = {
-        "enabled": bool(settings.sites_crises_enabled),
+        "enabled": bool(settings.sites_events_enabled),
         "configured": configured(),
-        "read_at": _iso(settings.sites_crises_read_at),
-        "tried_at": _iso(settings.sites_crises_tried_at),
+        "read_at": _iso(settings.sites_events_read_at),
+        "tried_at": _iso(settings.sites_events_tried_at),
         # Only whether the last read failed: the reason stays in RA configuration.
-        "failed": bool(settings.sites_crises_error),
+        "failed": bool(settings.sites_events_error),
         "from_year": from_year,
         "to_year": to_year,
         "context_km": CONTEXT_KM,
         "source": SOURCE,
         "hazards": {},
     }
-    if not settings.sites_crises_enabled or settings.sites_crises_read_at is None or not codes:
+    if not settings.sites_events_enabled or settings.sites_events_read_at is None or not codes:
         return base
     where = pin(location)
     stored = db.session.scalars(
-        db.select(RaSitesCrisis).where(
-            RaSitesCrisis.started_at >= start,
-            RaSitesCrisis.started_at <= end,
-            RaSitesCrisis.hazard_code.in_(codes),
+        db.select(RaSitesEvent).where(
+            RaSitesEvent.started_at >= start,
+            RaSitesEvent.started_at <= end,
+            RaSitesEvent.hazard_code.in_(codes),
         )
     ).all()
     affecting: dict[str, list[dict]] = {}
@@ -509,7 +509,7 @@ def view(
                 url=row.url,
             )
         )
-    own = [event for event in _own_crises(location, start, end, codes) if event.ref_no not in seen]
+    own = [event for event in _own_events(location, start, end, codes) if event.ref_no not in seen]
     if own:
         types = hazard_types()
         places = [location] if where is not None else []
@@ -530,7 +530,7 @@ def view(
                     closed_at=_iso(event.closed_at) if event.status == "closed" else None,
                     distance_km=round(hit.distance_m / 1000, 2),
                     magnitude=float(quake.magnitude) if quake is not None else None,
-                    crisis_id=event.id,
+                    event_id=event.id,
                 )
             )
     hazards = {}

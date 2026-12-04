@@ -5952,11 +5952,11 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/admin/ra-config/sites-crises:
+  /api/admin/ra-config/sites-events:
     get:
       tags: [Administration]
       summary: Disasters and incidents from the Sites app
-      description: "Past disasters. On or off, every how many minutes the reminders run reads the Sites app (30 by default), whether SITES_URL and the key are set, the last read, the last full read, the last error, the unknown building ids skipped and how many crises are stored. Needs `ra.config.view`."
+      description: "Past disasters. On or off, every how many minutes the reminders run reads the Sites app (30 by default), whether SITES_URL and the key are set, the last read, the last full read, the last error, the unknown building ids skipped and how many events are stored. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -5964,13 +5964,13 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/RaSitesCrisesStatus" }
+              schema: { $ref: "#/components/schemas/RaSitesEventsStatus" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
     put:
       tags: [Administration]
       summary: Change the Sites source
-      description: "Logged as `ra.sites_crises_settings_updated`. Needs `ra.config.manage`."
+      description: "Logged as `ra.sites_events_settings_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5989,12 +5989,12 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/RaSitesCrisesStatus" }
+              schema: { $ref: "#/components/schemas/RaSitesEventsStatus" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
-  /api/admin/ra-config/sites-crises/read:
+  /api/admin/ra-config/sites-events/read:
     post:
       tags: [Administration]
       summary: Read the Sites app at the next run
@@ -6008,7 +6008,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/RaSitesCrisesStatus" }
+              schema: { $ref: "#/components/schemas/RaSitesEventsStatus" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -9216,7 +9216,7 @@ paths:
                                   distance_km: { type: number }
                                   magnitude: { type: number, nullable: true }
                                   url: { type: string, nullable: true, description: Its page in the Sites app. }
-                                  crisis_id: { type: integer, nullable: true, description: "A BCM Tools crisis: its id (/disasters/{id} or /incidents/{id})." }
+                                  event_id: { type: integer, nullable: true, description: "A BCM Tools event: its id (/disasters/{id} or /incidents/{id})." }
                   mediacloud:
                     type: object
                     description: Media Cloud's stories whose headline names an incident hazard (one of its keywords) and the building's city, Indonesian, in the same years, per incident hazard with keywords. Each hazard is read across all of Indonesia from 2016, a quarter at a time, and each headline counted for the regencies and cities it names.
@@ -16372,7 +16372,7 @@ components:
         is_current: { type: boolean }
         report_url: { type: string, nullable: true }
 
-    RaSitesCrisesStatus:
+    RaSitesEventsStatus:
       type: object
       properties:
         enabled: { type: boolean }
@@ -16383,7 +16383,7 @@ components:
         tried_at: { type: string, format: date-time, nullable: true }
         error: { type: string, nullable: true }
         skipped_buildings: { type: integer }
-        crises: { type: integer }
+        events: { type: integer }
         source: { type: string }
     RaGdacsStatus:
       type: object

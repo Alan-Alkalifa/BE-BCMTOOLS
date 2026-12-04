@@ -104,7 +104,7 @@ def app():
             "SITES_SYNC_KEY": "",
             "SITES_URL": "",
             "SITES_PULL_KEY": "",
-            "SITES_CRISES_SCHEDULED": False,
+            "SITES_EVENTS_SCHEDULED": False,
             "GEOAPIFY_API_KEY": "",
             "SESSION_TYPE": "cachelib",
             "SESSION_CACHELIB": SimpleCache(),

@@ -1,5 +1,5 @@
 """The disasters and incidents declared in SPAPM's Sites app, read for the RA hazard page's
-historical review (services/ra/sites_crises.py). Sites keeps BCM Tools' building ids, so its
+historical review (services/ra/sites_events.py). Sites keeps BCM Tools' building ids, so its
 affected buildings are this app's buildings."""
 
 from __future__ import annotations
@@ -13,11 +13,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ...extensions import db
 
 
-class RaSitesCrisis(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
+class RaSitesEvent(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
     """One disaster or incident from the Sites app, by its reference (DS-…, IC-…): open or
     closed. `url` opens it in the Sites app."""
 
-    __tablename__ = "ra_sites_crises"
+    __tablename__ = "ra_sites_events"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     ref_no: Mapped[str] = mapped_column(String(20), unique=True)
@@ -38,27 +38,27 @@ class RaSitesCrisis(db.Model):  # type: ignore[name-defined]  # db.Model is dyna
     updated_at: Mapped[datetime | None] = mapped_column(DateTime)
     read_at: Mapped[datetime] = mapped_column(DateTime)
 
-    locations: Mapped[list[RaSitesCrisisLocation]] = relationship(
-        back_populates="crisis", cascade="all, delete-orphan"
+    locations: Mapped[list[RaSitesEventLocation]] = relationship(
+        back_populates="event", cascade="all, delete-orphan"
     )
 
 
-class RaSitesCrisisLocation(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
-    """A building a Sites crisis affected (within its radius, or its own building), and how far
-    it is from the crisis point."""
+class RaSitesEventLocation(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
+    """A building a Sites event affected (within its radius, or its own building), and how far
+    it is from the event point."""
 
-    __tablename__ = "ra_sites_crisis_locations"
+    __tablename__ = "ra_sites_event_locations"
     __table_args__ = (
-        UniqueConstraint("crisis_id", "location_id", name="uq_ra_sites_crisis_locations"),
+        UniqueConstraint("event_id", "location_id", name="uq_ra_sites_event_locations"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    crisis_id: Mapped[int] = mapped_column(
-        ForeignKey("ra_sites_crises.id", ondelete="CASCADE"), index=True
+    event_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_sites_events.id", ondelete="CASCADE"), index=True
     )
     location_id: Mapped[int] = mapped_column(
         ForeignKey("ra_locations.id", ondelete="CASCADE"), index=True
     )
     distance_km: Mapped[Decimal] = mapped_column(Numeric(8, 2))
 
-    crisis: Mapped[RaSitesCrisis] = relationship(back_populates="locations")
+    event: Mapped[RaSitesEvent] = relationship(back_populates="locations")

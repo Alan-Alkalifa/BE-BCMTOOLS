@@ -75,12 +75,12 @@ def load_config() -> dict:
         # (GET /api/integrations/sites/buildings, services/ra/sites_export.py). Empty: off.
         "SITES_SYNC_KEY": os.getenv("SITES_SYNC_KEY", ""),
         # The Sites app's disasters and incidents for the RA hazard page's historical review
-        # (services/ra/sites_crises.py): its backend's base URL (https; empty: off), the key
+        # (services/ra/sites_events.py): its backend's base URL (https; empty: off), the key
         # it calls BCMTOOLS_SYNC_KEY (default: SITES_SYNC_KEY, the same shared secret).
         "SITES_URL": _sites_url(deployed),
         "SITES_PULL_KEY": os.getenv("SITES_PULL_KEY") or os.getenv("SITES_SYNC_KEY", ""),
         "SITES_TIMEOUT_SECONDS": int(os.getenv("SITES_TIMEOUT_SECONDS", "20")),
-        "SITES_CRISES_SCHEDULED": os.getenv("SITES_CRISES_SCHEDULED", "true").lower()
+        "SITES_EVENTS_SCHEDULED": os.getenv("SITES_EVENTS_SCHEDULED", "true").lower()
         in ("1", "true", "yes"),
         # Passwords arrive sealed (encrypted in the body, services/auth/sealing.py). `required`
         # refuses plain ones; `optional` (local default) also takes them, for tests and scripts.

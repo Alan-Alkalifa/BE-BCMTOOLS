@@ -46,7 +46,7 @@ from .crisis import (
     PlaybookIn,
     PlaybookStepIn,
     RejectIn,
-    SitesCrisesSettingsIn,
+    SitesEventsSettingsIn,
     WaqiSettingsIn,
     WeatherSettingsIn,
 )
@@ -86,7 +86,7 @@ __all__ = [
     "DibiSettingsIn",
     "FirmsSettingsIn",
     "GdacsSettingsIn",
-    "SitesCrisesSettingsIn",
+    "SitesEventsSettingsIn",
     "GdeltSettingsIn",
     "MediacloudSettingsIn",
     "NearbyEmergencySettingsIn",
