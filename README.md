@@ -1542,7 +1542,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 Three modules that work together: the **Organization structure** names the units, a **BIA**
 (namespace `bianca`) rates each Group's business functions, and a Group whose final BIA has a
 business critical function needs a **BCP**. The step-by-step guides, diagrams and known gaps of
-each module are in the shared `docs/modul/` folder of the BCM Tools workspace (Indonesian, written
+each module are in the shared `docs/dev-plan/modul/` folder of the BCM Tools workspace (Indonesian, written
 from this code; not in this repository).
 
 | Module | Code | Statuses | Permissions |
