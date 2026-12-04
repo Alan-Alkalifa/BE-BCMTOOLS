@@ -281,3 +281,72 @@ def annual_review_generated(assessment: RaAssessment, actor: User | None) -> boo
         actor=actor,
         related=assessment,
     )
+
+
+# --- assessment windows (Annual review) -------------------------------------------------------
+
+
+def _day(value) -> str:
+    return f"{value.day} {value:%b %Y}" if value else "—"
+
+
+def _renewals_link(kind: str) -> str:
+    return f"{current_app.config['PUBLIC_BASE_URL']}/{MODULES[kind][1]}/monitoring?tab=renewals"
+
+
+def _place_list(places: list) -> str:
+    """(code, name, due date) of the buildings (branches), the first 30."""
+    rows = "".join(
+        f"<li>{escape(code or '—')} · {escape(name or '—')} — due {_day(due)}</li>"
+        for code, name, due in places[:30]
+    )
+    more = f"<p>And {len(places) - 30} more.</p>" if len(places) > 30 else ""
+    return f"<ul>{rows}</ul>{more}" if rows else ""
+
+
+def window_open_notice(user: User, kind: str, window, label: str, places: list) -> bool:
+    """An Annual review window opened: the buildings (branches) of the user's access scope due
+    by the cut-off."""
+    module = MODULES[kind][0]
+    noun = "branches" if kind == "branch" else "buildings"
+    body = mail.layout(
+        f"{module} {label} window open: {window.name}",
+        f"<p>The <b>{escape(label)}</b> window <b>{escape(window.name)}</b> of {module} is open"
+        f" from {_day(window.starts_on)} to <b>{_day(window.ends_on)}</b>. Start the risk"
+        f" assessment of each of the {noun} below before the window closes; after that it can"
+        " only be started in the next window.</p>"
+        f"<p>Renewals due by {_day(window.due_by or window.ends_on)}:</p>"
+        f"{_place_list(places)}",
+        _renewals_link(kind),
+        "Open Renewals",
+    )
+    subject = f"{module} {label} window open until {_day(window.ends_on)}: {len(places)} due"
+    return _send([user], subject, body)
+
+
+def window_reminder_notice(
+    user: User, kind: str, window, label: str, days_left: int, places: list, drafts: list
+) -> bool:
+    """`days_left` before an Annual review window closes: what isn't started yet and the user's
+    drafts started in the window (ref no., building, edit-until date)."""
+    module = MODULES[kind][0]
+    parts = [
+        f"<p>The <b>{escape(label)}</b> window <b>{escape(window.name)}</b> of {module} closes"
+        f" on <b>{_day(window.ends_on)}</b>, in {days_left} days.</p>"
+    ]
+    if places:
+        parts.append(f"<p>Not started yet:</p>{_place_list(places)}")
+    if drafts:
+        rows = "".join(
+            f"<li>{escape(ref or '—')} · {escape(name or '—')} — submit by {_day(until)}</li>"
+            for ref, name, until in drafts[:30]
+        )
+        parts.append(f"<p>Drafts to finish and submit:</p><ul>{rows}</ul>")
+    body = mail.layout(
+        f"{module} {label} window closes in {days_left} days",
+        "".join(parts),
+        _renewals_link(kind),
+        "Open Renewals",
+    )
+    subject = f"{module} {label} window closes in {days_left} days: {window.name}"
+    return _send([user], subject, body)

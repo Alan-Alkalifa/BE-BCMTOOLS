@@ -243,7 +243,7 @@ def test_organization_on_buildings_and_in_the_filters(ra):
     assert (building["directorate"], building["division"], building["department"]) == (
         "OPS", "GA", "Facilities"
     )  # fmt: skip
-    create_location(ra, name="Graha", directorate="FIN", division="Treasury")
+    create_location(ra, name="Graha", directorate="FIN", division="Treasury", org_group="Liquidity")
     # A branch's Sub Directorate is its region and its Group its area.
     branch = ra.post(
         "/api/ra/locations",
@@ -284,7 +284,7 @@ def test_organization_on_buildings_and_in_the_filters(ra):
     assert rows["items"][0]["location"]["division"] == "Treasury"
     rows = client.get(f"{MONITORING}/register", query_string={"department": "Facilities"}).json
     assert [row["location"]["name"] for row in rows["items"]] == ["Griya"]
-    assert values["groups"] == ["Building Management"]
+    assert values["groups"] == ["Building Management", "Liquidity"]
     rows = client.get(
         f"{MONITORING}/register", query_string={"org_group": "Building Management"}
     ).json

@@ -185,6 +185,7 @@ def my_profile():
         org_level=user.org_level,
         city=user.city,
         province=user.province,
+        district=user.district,
         supervisor_nip=user.supervisor_nip,
         supervisor_name=user.supervisor_name,
         supervisor_email=user.supervisor_email,
@@ -249,9 +250,8 @@ def delete_my_photo():
 
 # --- user search (pickers) ---------------------------------------------------------------
 
-
-@api_bp.get("/users")
-@require_permission(
+# Who may search users: every module whose screens pick a person.
+SEARCH_PERMISSIONS = (
     "scca.access",
     "ra.access",
     "ra_branch.access",
@@ -259,14 +259,27 @@ def delete_my_photo():
     "bianca.config.manage",
     "admin.users.manage",
 )
-def list_users():
-    """User search for the pickers: SCCA approvers, RA and RA Branch signers, LIC and LICOM.
-    `permission` narrows it to the users holding that permission."""
+
+
+def _search_scope() -> tuple[str | None, list[str] | None, dict[str, str]]:
+    """The query parameters both user search routes take: `permission` (an unknown code is
+    ignored), `levels` (comma-separated or repeated) and the filters (empty ones are ignored)."""
     permission = request.args.get("permission") or None
     if permission is not None and permission not in rbac.PERMISSIONS:
         permission = None
     levels = [level for value in request.args.getlist("levels") for level in value.split(",")]
-    rows = users.search(request.args.get("q", "").strip(), permission, levels=levels or None)
+    filters = {name: value for name in users.SEARCH_FILTERS if (value := request.args.get(name))}
+    return permission, levels or None, filters
+
+
+@api_bp.get("/users")
+@require_permission(*SEARCH_PERMISSIONS)
+def list_users():
+    """User search for the pickers: SCCA approvers, RA and RA Branch signers, LIC and LICOM.
+    `permission` narrows it to the users holding that permission."""
+    term = request.args.get("q", "").strip()
+    permission, levels, filters = _search_scope()
+    rows = users.search(term, permission, levels=levels, filters=filters)
     return jsonify(
         items=[
             {
@@ -279,7 +292,20 @@ def list_users():
                 "division": user.division,
                 "directorate": user.directorate,
                 "org_level": user.org_level,
+                "sub_directorate": user.sub_directorate,
+                "org_group": user.org_group,
+                "province": user.province,
+                "city": user.city,
+                "district": user.district,
             }
             for user in rows
-        ]
+        ],
+        total=users.search_total(term, permission, levels, filters),
     )
+
+
+@api_bp.get("/users/filter-options")
+@require_permission(*SEARCH_PERMISSIONS)
+def user_filter_options():
+    """The values of the user search's filters, each list narrowed by the other picks."""
+    return jsonify(users.filter_options(*_search_scope()))

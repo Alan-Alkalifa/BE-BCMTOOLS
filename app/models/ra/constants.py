@@ -97,8 +97,16 @@ OCCUPANT_FIELDS = (
     "alternate_site",
     "remarks",
 )
-RECOVERY_TEAM_FIELDS = ("team", "role", "name", "mobile", "home_phone")
-CALL_TREE_FIELDS = ("level", "caller", "contact_name", "division", "mobile", "home_phone")
+RECOVERY_TEAM_FIELDS = ("team", "role", "name", "mobile", "home_phone", "user_id")
+CALL_TREE_FIELDS = (
+    "level",
+    "caller",
+    "contact_name",
+    "division",
+    "mobile",
+    "home_phone",
+    "user_id",
+)
 
 # Crisis events on the location map. A crisis is a hazard (H01-H33, the codes both workbooks
 # share) happening at a point, affecting every pinned location within its radius.

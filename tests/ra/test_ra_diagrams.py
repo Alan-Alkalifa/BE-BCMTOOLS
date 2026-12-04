@@ -1,6 +1,7 @@
 """RA configuration > Team diagrams: the recovery team structure and call tree charts, per
-kind. The HO workbook's pictures by default; BCM replaces one with a PNG or JPEG and can go back.
-Everyone with the Location module sees them; the Excel and PDF downloads use them too."""
+kind. The HO workbook's pictures by default; BCM replaces one with a PNG or JPEG in a draft
+version and can go back. Everyone with the Location module sees the published ones; an RA's Excel
+and PDF downloads use its own version's."""
 
 import io
 import struct
@@ -12,10 +13,11 @@ from lxml import etree
 from pypdf import PdfReader
 
 from app.extensions import db
-from app.models import AuditEvent, RaDiagram
+from app.models import AuditEvent, RaAssessment, RaVersionDiagram
 from app.services.ra import diagrams
+from app.services.ra.formula import active_version
 from tests.conftest import ALAN, RINA
-from tests.ra.test_ra_config import BCM_ADMIN
+from tests.ra.test_ra_config import BCM_ADMIN, VERSIONS, draft, publish
 from tests.ra.test_ra_reports import griya, ra, render  # noqa: F401 (fixtures)
 from tests.ra.test_ra_signoff import as_user
 
@@ -48,9 +50,13 @@ def jpeg_header(width: int, height: int) -> bytes:
     return b"\xff\xd8" + app0 + sof + b"\xff\xd9"
 
 
-def upload(client, diagram, data, kind="head_office", filename="chart.png"):
+def chart_url(version, diagram):
+    return f"{VERSIONS}/{version['code']}/diagrams/{diagram}?kind={version['kind']}"
+
+
+def upload(client, version, diagram, data, filename="chart.png"):
     return client.put(
-        f"{BASE}/{diagram}?kind={kind}",
+        chart_url(version, diagram),
         data={"file": (io.BytesIO(data), filename)},
         content_type="multipart/form-data",
     )
@@ -92,55 +98,80 @@ def test_the_workbook_pictures_are_shown_by_default(admin):
 
 def test_bcm_replaces_a_chart_per_kind_and_goes_back(admin):
     chart = png(400, 200)
-    response = upload(admin, "call_tree", chart, kind="branch", filename="charts/tree.png")
+    version = draft(admin, "branch")
+    response = upload(admin, version, "call_tree", chart, filename="charts/tree.png")
     assert response.status_code == 200, response.json
     assert response.json["custom"] is True
     assert response.json["filename"] == "tree.png"
     assert (response.json["width"], response.json["height"]) == (400, 200)
     assert response.json["updated_by"] == ALAN["name"]
 
-    # Only the branch call tree changed.
+    # Only the draft changed: the pages show it once it is published.
+    drawn = f"{IMAGE}/call_tree?kind=branch&version={version['code']}"
+    assert admin.get(drawn).data == chart
+    assert admin.get(f"{IMAGE}/call_tree?kind=branch").data != chart
+    # Replacing again keeps one row.
+    upload(admin, version, "call_tree", jpeg_header(800, 600), filename="tree.jpg")
+    assert db.session.query(RaVersionDiagram).count() == 1
+    assert admin.get(drawn).mimetype == "image/jpeg"
+    changes = admin.get(f"{VERSIONS}/{version['code']}/diff?kind=branch").json["changes"]
+    changes = [row for row in changes if row["part"] != "Version"]
+    assert [(row["part"], row["item"], row["from"]) for row in changes] == [
+        ("Team diagrams", "Location call tree", "The workbook's picture")
+    ]
+
+    reset = admin.delete(chart_url(version, "call_tree"))
+    assert reset.status_code == 200 and reset.json["custom"] is False
+    assert db.session.query(RaVersionDiagram).count() == 0
+    upload(admin, version, "call_tree", chart)
+    publish(admin, version)
     assert admin.get(f"{IMAGE}/call_tree?kind=branch").data == chart
     assert admin.get(f"{IMAGE}/call_tree?kind=head_office").data != chart
-    # Replacing again keeps one row.
-    upload(admin, "call_tree", jpeg_header(800, 600), kind="branch", filename="tree.jpg")
-    assert db.session.query(RaDiagram).count() == 1
-    assert admin.get(f"{IMAGE}/call_tree?kind=branch").mimetype == "image/jpeg"
-
-    reset = admin.delete(f"{BASE}/call_tree?kind=branch")
-    assert reset.status_code == 200 and reset.json["custom"] is False
-    assert db.session.query(RaDiagram).count() == 0
-    events = [row.event for row in db.session.query(AuditEvent).order_by(AuditEvent.id)]
-    assert events[-3:] == [
-        "ra.config_diagram_updated",
-        "ra.config_diagram_updated",
-        "ra.config_diagram_reset",
+    listed = admin.get(f"{BASE}?kind=branch").json["items"]
+    assert [row["custom"] for row in listed] == [False, True]
+    # The published version is read-only, and so are the former routes.
+    assert upload(admin, version, "call_tree", chart).status_code == 409
+    assert admin.delete(f"{BASE}/call_tree?kind=branch").status_code == 409
+    parts = [
+        row.detail.get("part")
+        for row in db.session.query(AuditEvent).filter_by(event="ra.config_changed")
     ]
+    assert parts == ["diagrams"] * 4
 
 
 def test_only_png_or_jpeg_of_5_mb_or_less(admin):
+    version = draft(admin)
+
     def error(data, filename="x.png"):
-        response = upload(admin, "recovery_team", data, filename=filename)
+        response = upload(admin, version, "recovery_team", data, filename=filename)
         assert response.status_code == 422
         return response.json["details"]["file"]
 
     assert error(b"<svg/>", "x.svg") == "Use a PNG or JPEG image."
     assert error(b"GIF89a" + b"\0" * 20, "x.gif") == "Use a PNG or JPEG image."
     assert error(png(2, 2) + b"\0" * diagrams.MAX_BYTES) == "Use an image of 5 MB or less."
-    no_file = admin.put(f"{BASE}/recovery_team", data={}, content_type="multipart/form-data")
+    no_file = admin.put(
+        chart_url(version, "recovery_team"), data={}, content_type="multipart/form-data"
+    )
     assert no_file.json["details"]["file"] == "Choose an image."
-    assert upload(admin, "org_chart", png(2, 2)).status_code == 404
+    assert upload(admin, version, "org_chart", png(2, 2)).status_code == 404
 
 
 def test_permissions(ra):  # noqa: F811
     # Anyone with the Location module sees the charts; RA configuration rights change them.
+    version = draft(as_user(ra, ALAN, BCM_ADMIN))
     as_user(ra, RINA, ("viewer",))
     assert ra.get(f"{IMAGE}/recovery_team").status_code == 200
     assert ra.get(BASE).status_code == 403
-    assert upload(ra, "recovery_team", png(2, 2)).status_code == 403
+    assert upload(ra, version, "recovery_team", png(2, 2)).status_code == 403
+    # A draft's chart is only shown to those who read RA configuration.
+    drawn = f"{IMAGE}/recovery_team?kind=head_office&version={version['code']}"
+    assert ra.get(drawn).status_code == 404
     as_user(ra, RINA, ("bcm_management",))
     assert ra.get(BASE).status_code == 200
-    assert upload(ra, "recovery_team", png(2, 2)).status_code == 403
+    assert ra.get(drawn).status_code == 200
+    assert upload(ra, version, "recovery_team", png(2, 2)).status_code == 403
+    assert ra.delete(chart_url(version, "recovery_team")).status_code == 403
     assert ra.delete(f"{BASE}/recovery_team").status_code == 403
     as_user(ra, RINA, ())
     assert ra.get(f"{IMAGE}/recovery_team").status_code == 403
@@ -181,7 +212,16 @@ def test_downloads_use_the_uploaded_chart(griya):  # noqa: F811
 
     as_user(client, ALAN, BCM_ADMIN)
     chart = png(300, 600)  # tall: fitted into the workbook's box by its height
-    assert upload(client, "recovery_team", chart).status_code == 200
+    version = draft(client)
+    assert upload(client, version, "recovery_team", chart).status_code == 200
+    publish(client, version)
+    # The RA keeps the charts of its own version, not the newly published one's.
+    with zipfile.ZipFile(io.BytesIO(render(assessment["id"], "xlsx").data)) as archive:
+        _drawing, media = _drawing_of(archive, "LCP-Recovery Team Structure")
+        assert archive.read(next(iter(media.values()))) == workbook_png
+    row = db.session.get(RaAssessment, assessment["id"])
+    row.formula_version = active_version("head_office")  # as an RA made on the new version
+    db.session.commit()
     content = render(assessment["id"], "xlsx").data
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
         drawing, media = _drawing_of(archive, "LCP-Recovery Team Structure")

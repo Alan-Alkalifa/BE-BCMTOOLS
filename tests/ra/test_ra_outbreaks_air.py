@@ -14,8 +14,8 @@ from tests.ra.ra_seed import seed_ra_formula
 from tests.ra.test_ra_api import create_location
 
 AT = datetime(2026, 11, 17, 3, 0)
-WHO = "/api/admin/sites-config/outbreaks"
-AIR = "/api/admin/sites-config/air-quality"
+WHO = "/api/admin/ra-config/outbreaks"
+AIR = "/api/admin/ra-config/air-quality"
 
 
 @pytest.fixture

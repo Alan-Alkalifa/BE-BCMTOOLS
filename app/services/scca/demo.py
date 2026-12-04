@@ -80,6 +80,14 @@ PREFIX = "DEMO-"
 TAG = "(demo)"  # ends the name of each demo window and the note of each demo exception
 EMAIL_DOMAIN = "example.com"
 EVIDENCE = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+# Where the demo users work (Graha CIMB Niaga, Jl. Jend. Sudirman Kav. 58): all of it, so the
+# user search's City, Province and District filters have values.
+HEAD_OFFICE = {
+    "city": "Jakarta",
+    "province": "DKI Jakarta",
+    "district": "Kebayoran Baru",
+    "office_location": "Graha Niaga",
+}
 
 OTAAI = "Operations, Technology, Analytics & AI"
 CEBB = "Consumer & Emerging Business Banking"
@@ -381,7 +389,8 @@ def _profile(user, title, department, directorate, sub_dir, division, level, nip
     user.job_title, user.department = title, department
     user.directorate, user.sub_directorate, user.division = directorate, sub_dir, division
     user.org_group, user.org_level = sub_dir, level
-    user.city, user.province, user.office_location = "Jakarta", "DKI Jakarta", "Graha Niaga"
+    for name, value in HEAD_OFFICE.items():
+        setattr(user, name, value)
     if nip:
         # Clear the NIP from any other user that may have inherited it from a previous partial run
         # (e.g. fill_dummy_profiles or a reset that left users intact) to avoid uq_employee_id.
@@ -445,11 +454,12 @@ def fill_dummy_profiles(ctx: Context) -> int:
             "org_group": "Information Technology",
             "division": "IT Application",
             "org_level": "D-4",
-            "city": "Jakarta",
-            "province": "DKI Jakarta",
-            "office_location": "Graha Niaga",
+            **HEAD_OFFICE,
         }
         for name_, value in defaults.items():
+            # A district of the head office only fits a user who is in its city.
+            if name_ == "district" and user.city != HEAD_OFFICE["city"]:
+                continue
             if not getattr(user, name_):
                 if (
                     name_ == "employee_id"
@@ -473,7 +483,7 @@ def _profile_snapshot(user: User) -> tuple:
         for field in (
             "display_name", "job_title", "department", "employee_id", "mobile_phone",
             "directorate", "sub_directorate", "org_group", "division", "org_level", "city",
-            "province", "office_location", "supervisor_id",
+            "province", "district", "office_location", "supervisor_id",
         )
     )  # fmt: skip
 

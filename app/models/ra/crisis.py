@@ -11,6 +11,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -195,6 +196,8 @@ class RaPastDisaster(db.Model):
     hazard page counts them per regency to suggest the Historical of occurrence rating."""
 
     __tablename__ = "ra_past_disasters"
+    # The table of RA configuration > Past disasters in its default order, newest first.
+    __table_args__ = (Index("ix_ra_past_disasters_newest", "year", "occurred_at", "id"),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime, index=True)

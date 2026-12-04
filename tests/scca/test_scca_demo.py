@@ -15,7 +15,7 @@ from app.services.scca import config as scca_config
 from app.services.scca import demo
 from app.services.scca.formula import active_version
 from app.services.scca.workdays import now_utc
-from tests.conftest import ALAN, sign_in
+from tests.conftest import ALAN, assert_search_filters_filled, sign_in
 
 
 def demo_user(key: str) -> dict:
@@ -189,6 +189,8 @@ def test_wipe_all_and_dummy_profiles(signed_in, app):
     own = create(signed_in)  # a non-demo SCCA
     rina = make_user(RINA, roles=["bcm_user"])
     assert rina.employee_id is None
+    budi = {"email": "budi@example.co.id", "name": "Budi"}
+    budi_id = make_user(budi, city="Bandung").id
 
     removed = demo.reset(all_sccas=True)
     assert removed["sccas"] == 1 and db.session.get(SccaAssessment, own["id"]) is None
@@ -198,8 +200,13 @@ def test_wipe_all_and_dummy_profiles(signed_in, app):
     rina = db.session.get(User, rina.id)
     for field in ("employee_id", "mobile_phone", "job_title", "department", "directorate",
                   "sub_directorate", "org_group", "division", "org_level", "city", "province",
-                  "supervisor_nip", "supervisor_name", "supervisor_email"):  # fmt: skip
+                  "district", "supervisor_nip", "supervisor_name", "supervisor_email",
+                  ):  # fmt: skip
         assert getattr(rina, field), field
+    assert_search_filters_filled("demo.%@example.com")
+    # Someone of another city gets no head office district.
+    budi_now = db.session.get(User, budi_id)
+    assert (budi_now.city, budi_now.district) == ("Bandung", None)
     assert rina.supervisor.email == "demo.d2_ot@example.com"
 
     for row in db.session.scalars(db.select(SccaAssessment)):

@@ -33,7 +33,7 @@ from ...models.ra import TEAM_SIGNER_MODES
 from ...models.scca import ATTACHMENT_MAX_BYTES, ATTACHMENT_TYPES
 from ..common import reject_duplicates
 from ..scca.approval import sniff
-from . import activity, notifications, signers, texts
+from . import activity, notifications, signers, texts, windows
 from .access import is_manager
 
 LOCKED = {
@@ -82,12 +82,13 @@ TEAM_NAMES = {"lic": "lic", "licom": "licom"}
 
 
 def ensure_draft(assessment: RaAssessment) -> None:
-    """A draft that may be changed: not in sign-off or approved, and not waiting for its
-    assessor to accept a return (Need revision)."""
+    """A draft that may be changed: not in sign-off or approved, not waiting for its assessor
+    to accept a return (Need revision), and not past its assessment window (409)."""
     if assessment.status != "draft":
         raise ValidationFailed({"status": LOCKED[assessment.status]})
     if needs_acceptance(assessment):
         raise ValidationFailed({"status": NEED_REVISION})
+    windows.ensure_editable(assessment)
 
 
 def needs_acceptance(assessment: RaAssessment) -> bool:
