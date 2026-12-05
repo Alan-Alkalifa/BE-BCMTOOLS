@@ -180,7 +180,7 @@ def record(
     )
     db.session.add(change)
     db.session.flush()
-    affected = org_impact.affected(prev) if kind in ENDING else []
+    affected = org_impact.affected(prev, lock=True) if kind in ENDING else []
     audit.record(
         "admin.organization.change_recorded",
         actor,

@@ -140,11 +140,13 @@ def _group_code(name: str, seq: int) -> str:
 
 
 def _status_ui(bia: BiancaAssessment) -> str:
-    """Map DB status ('draft' | 'in_approval' | 'final') to the UI status scale."""
+    """Map DB status ('draft' | 'in_approval' | 'final' | 'invalid') to the UI status scale."""
     if bia.status == "final":
         return "approved"
     if bia.status == "in_approval":
         return "in_signoff"
+    if bia.status == "invalid":
+        return "invalid"
     return "draft"
 
 
@@ -328,6 +330,10 @@ def _std_status(
 
     if bia.status == "cancelled":
         return ("final", "Final", "cancelled", "Cancelled")
+
+    # Made invalid by an organization change (D19): not a running BIA of the Group any more.
+    if bia.status == "invalid":
+        return ("invalid", "Invalid", "invalid", "Invalid")
 
     # Final BIA
     if replaced:
@@ -756,7 +762,7 @@ def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
             return False
         if st == "due_90" and not (app_row and row.get("bucket") == "due_90"):
             return False
-        if st in ("expired", "cancelled"):
+        if st in ("expired", "cancelled", "invalid"):
             return False
         if st == "open" and not open_row:
             return False
@@ -988,6 +994,7 @@ def _overview_by_assessments(
     full_approved = 0
     expired_count = 0
     cancelled_count = 0
+    invalid_count = 0
     overdue = 0
     due_30 = 0
     due_60 = 0
@@ -998,6 +1005,7 @@ def _overview_by_assessments(
         "in_approval": 0,
         "final": 0,
         "in_renewal": 0,
+        "invalid": 0,
     }
     by_category_map: dict[str, int] = {
         "Business Critical": 0,
@@ -1037,6 +1045,8 @@ def _overview_by_assessments(
             expired_count += 1
         elif sd == "cancelled":
             cancelled_count += 1
+        elif sd == "invalid":
+            invalid_count += 1
         elif sd == "overdue":
             overdue += 1
         elif sd == "due_30":
@@ -1082,6 +1092,7 @@ def _overview_by_assessments(
             "full_approved": full_approved,
             "expired": expired_count,
             "cancelled": cancelled_count,
+            "invalid": invalid_count,
             "overdue_renewals": overdue,
             "due_30": due_30,
             "due_60": due_60,
@@ -1095,6 +1106,7 @@ def _overview_by_assessments(
             {"group": "in_approval", "label": "In Approval", "count": group_counts["in_approval"]},
             {"group": "final", "label": "Final", "count": group_counts["final"]},
             {"group": "in_renewal", "label": "In Renewal", "count": group_counts["in_renewal"]},
+            {"group": "invalid", "label": "Invalid", "count": group_counts["invalid"]},
         ],
         "by_category": [
             {"category": cat, "groups": by_category_map[cat]}
@@ -1134,6 +1146,7 @@ def overview(filters: Filters) -> dict:
     not_started_count = 0
     expired_count = 0
     cancelled_count = 0
+    invalid_count = 0
 
     group_counts = {
         "draft": 0,
@@ -1151,6 +1164,8 @@ def overview(filters: Filters) -> dict:
                 expired_count += 1
             elif h.get("status_detail") == "cancelled":
                 cancelled_count += 1
+            elif h.get("status_detail") == "invalid":
+                invalid_count += 1
 
         op = r["open"]
         app = r["approved"]
@@ -1299,6 +1314,7 @@ def overview(filters: Filters) -> dict:
             "full_approved": existing_counts["full_approved"],
             "expired": expired_count,
             "cancelled": cancelled_count,
+            "invalid": invalid_count,
             "overdue_renewals": existing_counts["overdue"],
             "due_30": existing_counts["due_30"],
             "due_60": existing_counts["due_60"],
@@ -1504,6 +1520,8 @@ def _assessment_matches(item: dict, group_row: dict, filters: Filters) -> bool:
         elif st == "expired" and sd != "expired":
             return False
         elif st == "cancelled" and sd != "cancelled":
+            return False
+        elif st == "invalid" and sd != "invalid":
             return False
         elif st == "in_renewal" and sg != "in_renewal":
             return False

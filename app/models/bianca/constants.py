@@ -110,8 +110,11 @@ ROLE_TITLES = {
 }
 
 # Assessment status, as SCCA names them: draft -> in_approval (waiting on `pending_role`) -> final.
-STATUSES = ("draft", "in_approval", "final")
-SIGNOFF_STATUSES = ("pending", "approved", "rejected")
+# A running BIA (draft or in_approval) becomes `invalid` when its unit is renamed, moved or closed
+# in the organization structure (D19, services/bianca/org_impact.py): read-only from then on.
+STATUSES = ("draft", "in_approval", "final", "invalid")
+# `closed`: a step still waiting when the BIA became invalid.
+SIGNOFF_STATUSES = ("pending", "approved", "rejected", "closed")
 INPUT_METHODS = ("web", "excel")
 
 # RA Questionnaire: the grades the head count is split into (E10:E15; E16 = their total).

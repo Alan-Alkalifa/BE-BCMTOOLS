@@ -569,6 +569,7 @@ def summary(bia: BiancaAssessment) -> dict:
         "sub_directorate": bia.sub_directorate,
         "org_group": bia.org_group,
         "status": bia.status,
+        "invalid_reason": bia.invalid_reason,
         "pending_role": bia.pending_role,
         "in_revision": bia.in_revision,
         "input_method": bia.input_method,
@@ -608,6 +609,8 @@ def next_step(bia: BiancaAssessment, due=None) -> tuple[str, str]:
         return "In approval", "neutral"
     if bia.status == "final":
         return "Final", "neutral"
+    if bia.status == "invalid":
+        return "Invalid: start a new BIA for the unit", "error"
     if bia.in_revision:
         return "Returned for changes", "error"
     if due is not None:

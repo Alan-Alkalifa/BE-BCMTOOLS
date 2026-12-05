@@ -308,8 +308,9 @@ paths:
         Needs `masterdata.organization.manage`. The kind is derived from the two paths: only a
         current path is `new`, only a previous one `closed`, the same parent `rename`, another
         parent `move`. A rename, move or closing carries the unit's details (code, assigned
-        user, description) and those of the units under it to the new path, and passes the
-        running BIAs of those units to the BIA module's hook (`org_impact.structure_changed`).
+        user, description) and those of the units under it to the new path. The running BIAs
+        and BCPs (Draft, In approval) of those units become `invalid` with the change as their
+        `invalid_reason` and their waiting sign-off steps closed (D19, D39); final ones stay.
       security: [{ sessionCookie: [] }]
       parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
       requestBody:
@@ -12079,7 +12080,9 @@ paths:
       summary: List BIAs
       description: |
         The BIAs the user may open: their own and those of their Group; `bianca.view_all` opens all.
-        Filters: `status` (draft, in_approval, final), `mine`, `q`, `page`, `per_page`. Needs `bianca.access`.
+        Filters: `status` (draft, in_approval, final, invalid), `include=invalid` (with `status=draft`: the
+        invalid BIAs too, as Manage lists them), `mine`, `q`, `page`, `per_page`. Needs `bianca.access`.
+        An `invalid` BIA (its unit renamed, moved or closed while it ran) is read-only and has `invalid_reason`.
       security:
         - sessionCookie: []
       responses:
@@ -12147,7 +12150,7 @@ paths:
       summary: Update a BIA draft
       description: |
         Only the fields sent change; `functions`, when sent, replaces the whole list. Only the creator edits,
-        and only a draft (`409` otherwise). Needs `bianca.access`.
+        and only a draft (`409` otherwise, with its own message for an `invalid` BIA). Needs `bianca.access`.
       security:
         - sessionCookie: []
       parameters:

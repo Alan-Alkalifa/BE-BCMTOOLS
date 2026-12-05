@@ -429,17 +429,23 @@ def _notes(bia: BiancaAssessment) -> list:
 
 
 def _approval(bia: BiancaAssessment) -> list:
-    status = {"draft": "Draft", "in_approval": "In approval", "final": "Final"}.get(
-        bia.status, bia.status
-    )
+    status = {
+        "draft": "Draft",
+        "in_approval": "In approval",
+        "final": "Final",
+        "invalid": "Invalid",
+    }.get(bia.status, bia.status)
     rows = [
         [
             row["title"],
             row["name"],
             row["designation"],
-            {"pending": "Waiting", "approved": "Approved", "rejected": "Returned"}.get(
-                row["status"], row["status"] or "Not started"
-            ),
+            {
+                "pending": "Waiting",
+                "approved": "Approved",
+                "rejected": "Returned",
+                "closed": "Closed",
+            }.get(row["status"], row["status"] or "Not started"),
             (row["decided_at"] or "")[:16].replace("T", " ") or None,
             row["decision_note"],
         ]
@@ -523,9 +529,12 @@ def build_pdf(bia: BiancaAssessment) -> bytes:
                 x
                 for x in (
                     bia.org_group,
-                    {"draft": "Draft", "in_approval": "In approval", "final": "Final"}.get(
-                        bia.status, bia.status
-                    ),
+                    {
+                        "draft": "Draft",
+                        "in_approval": "In approval",
+                        "final": "Final",
+                        "invalid": "Invalid",
+                    }.get(bia.status, bia.status),
                     f"Final {_when(bia.finalised_at)}" if bia.finalised_at else None,
                     f"Configuration {cfg.code}",
                 )

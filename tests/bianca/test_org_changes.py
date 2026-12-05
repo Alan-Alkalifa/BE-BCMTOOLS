@@ -220,7 +220,7 @@ def test_a_change_finds_the_running_bias_and_calls_the_bia_hook(client, monkeypa
     assert [(kind, sorted(b.id for b in found)) for kind, found in calls] == [
         ("rename", sorted([bias[0]["id"], bias[2]["id"]]))
     ]
-    # The hook is the BIA module's: on its own it leaves the BIAs as they are.
+    # With the hook replaced, the BIAs stay as they are (test_org_impact.py tests the real one).
     assert db.session.get(BiancaAssessment, bias[0]["id"]).status == "draft"
 
 

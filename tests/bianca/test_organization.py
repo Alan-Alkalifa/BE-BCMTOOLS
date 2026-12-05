@@ -79,9 +79,11 @@ def test_edit_manual_hierarchy_preserves_bia_snapshot_and_hides_inactive_childre
     assert edited.status_code == 200, edited.json
     assert lookups.org_exists("Renamed", "Area", "Team")
     assert not lookups.org_exists("New", "Area", "Team")
+    # The BIA keeps the path it was made with; the rename made the running BIA invalid (D19).
+    kept = client.get(f"/api/bianca/assessments/{bia.json['id']}").json
+    assert kept["directorate"] == "New" and kept["status"] == "invalid"
     updated = client.put(f"/api/bianca/assessments/{bia.json['id']}", json=original)
-    assert updated.status_code == 200, updated.json
-    assert updated.json["directorate"] == "New"
+    assert updated.status_code == 409, updated.json
     assert client.post("/api/bianca/assessments", json=original).status_code == 422
     renamed = {"directorate": "Renamed"}
     inactive = client.put(API, json={"path": renamed, "unit": {**renamed, "is_active": False}})
