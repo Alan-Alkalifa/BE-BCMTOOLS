@@ -784,7 +784,7 @@ paths:
     post:
       tags: [BCP]
       summary: Create the BCP of a Group from its latest final BIA
-      description: Needs bcp.create, and the user must be the BIA's BCM coordinator or alternate. The BIA must be the Group's latest final BIA with a business critical function, and the Group must not have a running BCP (409 otherwise). Copies the BIA's summary and the scenario procedures of the active BCP configuration.
+      description: Needs bcp.create and the user must be the BIA's BCM coordinator or alternate, or needs bcp.manage_all (BCM Admin, Administrator) for any Group. The BIA must be the Group's latest final BIA with a business critical function, and the Group must not have a running BCP (409 otherwise). Copies the BIA's summary and the scenario procedures of the active BCP configuration.
       security: [{ sessionCookie: [] }]
       parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
       requestBody:
@@ -1240,11 +1240,11 @@ paths:
   /api/bcp/plans/{plan_id}/images/{purpose}:
     parameters:
       - *bcpPlanId
-      - { name: purpose, in: path, required: true, schema: { type: string, enum: [alt_site_map, alt_layout, assembly_main, assembly_alt, workaround_flow] } }
+      - { name: purpose, in: path, required: true, schema: { type: string, enum: [alt_site_map, main_site_map, alt_layout, assembly_main, assembly_alt, workaround_flow] } }
     post:
       tags: [BCP]
       summary: Upload a lampiran image (PNG or JPEG, 5 MB at most)
-      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. Lampiran 8 (alt_site_map), 9 (alt_layout), 10 (assembly_main, assembly_alt) and 15 (workaround_flow); the first three are required before Submit. The type is checked from the content (422); a body over 6 MB is refused unread (413). Replaces the image of that purpose; does not change the revision.
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate or a holder of bcp.manage_all, on a draft. Lampiran 8 (alt_site_map; main_site_map optional), 9 (alt_layout), 10 (assembly_main, assembly_alt) and 15 (workaround_flow); the first three are required before Submit. The type is checked from the content (422); a body over 6 MB is refused unread (413). Replaces the image of that purpose; does not change the revision.
       security: [{ sessionCookie: [] }]
       parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
       requestBody:

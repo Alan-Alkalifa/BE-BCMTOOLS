@@ -41,7 +41,7 @@ def sync(client, plan_id, revision, bia_id):
 def test_preview_open_to_viewer_sync_to_coordinator_only(plan):
     client, user, body = plan
     bia = newer(user)
-    sign_in(client, RINA, roles=("bcm_admin",))
+    sign_in(client, RINA, roles=("bcm_management",))
     assert client.get(f"{BASE}/{body['id']}/sync-preview").status_code == 200
     assert sync(client, body["id"], body["revision"], bia.id).status_code == 403
 

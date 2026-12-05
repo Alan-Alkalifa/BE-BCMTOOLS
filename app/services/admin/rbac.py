@@ -71,6 +71,10 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "bcp.access": ("bcp", "See the BCP menu and open the BCPs of the Groups you coordinate"),
     "bcp.create": ("bcp", "Create the BCP of a Group you coordinate from its final BIA"),
+    "bcp.manage_all": (
+        "bcp",
+        "Create and change the draft BCP of any Group, not only the Groups you coordinate",
+    ),
     "bcp.view_all": ("bcp", "Open every BCP, read-only"),
     "bcp.monitor": (
         "bcp",
@@ -314,11 +318,13 @@ BIANCA_GRANTS: dict[str, tuple[str, ...]] = {
 }
 
 # BCP permissions of the default roles (the Administrator holds every permission). BCM admins
-# and management read every BCP but don't write one: the Group's BCM coordinator does (D39).
-# The migration that adds BCP Manage grants the same to existing databases.
+# create and change any Group's BCP, beside its BCM coordinator (decision 5 Dec 2026, replacing
+# D39's "BCM Admin only reads"); BCM management reads every BCP. The migrations that add BCP
+# Manage and bcp.manage_all grant the same to existing databases.
 BCP_GRANTS: dict[str, tuple[str, ...]] = {
     "bcm_admin": (
         "bcp.access",
+        "bcp.manage_all",
         "bcp.view_all",
         "bcp.approval.manage",
         "bcp.report.download",

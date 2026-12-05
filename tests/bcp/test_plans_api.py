@@ -69,12 +69,32 @@ def test_access_rules(coordinator):
     sign_in(client, RINA, roles=("bcm_user",))
     assert client.get(url).status_code == 403
     assert client.get(f"{BASE}/999").status_code == 404
-    sign_in(client, RINA, roles=("bcm_admin",))
+    sign_in(client, RINA, roles=("bcm_management",))
     viewed = client.get(url).json
     assert viewed["permissions"] == {"can_edit": False, "can_view": True}
     response = client.put(url + "/summary", json={"revision": viewed["revision"], "name": "x"})
     assert response.status_code == 403
     assert client.post(BASE, json={"bia_id": 1}).status_code == 403  # no bcp.create
+
+
+def test_a_bcm_admin_creates_and_edits_the_bcp_of_a_group_they_do_not_coordinate(client):
+    bcp_config.seed()
+    db.session.commit()
+    bia = make_final_bia(make_user(ALAN, roles=("bcm_user",)))
+    sign_in(client, RINA, roles=("bcm_admin",))
+    assert [row["bia_id"] for row in client.get("/api/bcp/eligible").json["items"]] == [bia.id]
+    response = client.post(BASE, json={"bia_id": bia.id})
+    assert response.status_code == 201, response.json
+    plan = response.json
+    # The BIA's coordinator stays the BCP's coordinator; BCM Admin works beside them.
+    assert plan["coordinator"]["name"] == "Alan Alkalifa"
+    assert plan["permissions"] == {"can_edit": True, "can_view": True}
+    assert plan["can_submit"] is True
+    assert [row["id"] for row in client.get(BASE).json["items"]] == [plan["id"]]
+    saved = client.put(
+        f"{BASE}/{plan['id']}/summary", json={"revision": plan["revision"], "name": "By BCM"}
+    )
+    assert saved.status_code == 200, saved.json
 
 
 def test_an_administrator_creates_and_edits_the_bcp_of_a_group_they_do_not_coordinate(client):

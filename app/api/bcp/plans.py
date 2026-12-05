@@ -101,7 +101,7 @@ def bcp_eligible():
 
 
 @api_bp.post(BASE)
-@require_permission("bcp.create")
+@require_permission("bcp.create", "bcp.manage_all")
 def bcp_plans_create():
     data = _body(CreateIn)
     actor = current_user()

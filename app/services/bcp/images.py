@@ -1,5 +1,6 @@
 """BCP > Manage: the lampiran images of the template (Rencana 5): the map, floor layout and
-assembly areas of the locations (Lampiran 8-10) and the workaround workflow (Lampiran 15).
+assembly areas of the locations (Lampiran 8-10, with an optional map of the main location)
+and the workaround workflow (Lampiran 15).
 
 PNG or JPEG, checked from the content, 5 MB at most, one per purpose. Saved at once, without a
 new revision (as the BCP appendix), so unsaved edits on the open tab stay.
@@ -15,8 +16,17 @@ from ...models import BcpAttachment, BcpEvent, BcpPlan, User
 from ..admin import audit
 from ..scca.workdays import now_utc
 
-PURPOSES = ("alt_site_map", "alt_layout", "assembly_main", "assembly_alt", "workaround_flow")
+PURPOSES = (
+    "alt_site_map",
+    "main_site_map",
+    "alt_layout",
+    "assembly_main",
+    "assembly_alt",
+    "workaround_flow",
+)
 # Lampiran 8, 9 and 10 (main location) are part of the template; the rest is optional (D79).
+# The map of the main location is optional: the template's Lampiran 8 example shows it beside
+# the alternate one (decided 5 Dec 2026).
 REQUIRED = {
     "alt_site_map": "Upload the map of the alternate location (Lampiran 8).",
     "alt_layout": "Upload the floor layout of the alternate location (Lampiran 9).",

@@ -210,7 +210,7 @@ def test_alternate_can_submit_and_view_all_cannot(client):
     body = client.post(BASE, json={"bia_id": bia.id}).json
     body = complete(client, body)
     admin = {"email": "admin@example.co.id", "name": "Admin"}
-    sign_in(client, admin, roles=("bcm_admin",))
+    sign_in(client, admin, roles=("bcm_management",))
     assert submit(client, body).status_code == 403
     sign_in(client, RINA, roles=("bcm_user",))
     assert submit(client, body).status_code == 200
@@ -256,6 +256,27 @@ def test_coordinator_cannot_sign_a_review_or_approval_step(plan):
     # The coordinator may still prepare it: by default they are Ketua RTF (Crisis teams).
     steps = {s["code"]: s for s in body["steps"]}
     assert steps["rtf_lead"]["user"]["id"] == me
+
+
+def test_a_bcm_admin_who_changed_the_bcp_cannot_also_sign_a_review_or_approval_step(plan):
+    client, body = plan
+    admin = sign_in(client, RINA, roles=("bcm_admin",))
+    refused = save_summary(client, body, signoff_users={"head_of": admin.id})
+    assert refused.status_code == 422
+    assert "made or changed this BCP" in refused.json["details"]["signoff_users.head_of"]
+
+
+def test_a_bcm_admin_who_did_not_change_the_bcp_may_sign(plan):
+    client, body = plan
+    other = make_user(RINA, roles=("bcm_admin",))
+    assert save_summary(client, body, signoff_users={"head_of": other.id}).status_code == 200
+
+
+def test_the_administrator_may_sign_a_bcp_they_changed_during_development(plan):
+    client, body = plan
+    admin = sign_in(client, RINA, roles=("administrator",))
+    saved = save_summary(client, body, signoff_users={"head_of": admin.id})
+    assert saved.status_code == 200, saved.json
 
 
 def test_chosen_step_with_a_bcm_role_needs_the_assignment(client):

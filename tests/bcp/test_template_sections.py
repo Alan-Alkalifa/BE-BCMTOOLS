@@ -148,7 +148,7 @@ def test_fill_template_needs_a_draft_and_the_revision(plan):
     client, body = plan
     stale = client.post(f"{BASE}/{body['id']}/fill-template", json={"revision": 99})
     assert stale.status_code == 409
-    sign_in(client, {"email": "viewer@example.co.id", "name": "Vera"}, roles=("bcm_admin",))
+    sign_in(client, {"email": "viewer@example.co.id", "name": "Vera"}, roles=("bcm_management",))
     refused = client.post(f"{BASE}/{body['id']}/fill-template", json={"revision": body["revision"]})
     assert refused.status_code == 403
     assert date.today()  # keep the import used for the history dates below
@@ -289,7 +289,7 @@ def test_sections_need_a_draft_and_the_coordinator(plan):
     assert stale.status_code == 409
     unknown = client.put(f"{BASE}/{body['id']}/sections/nope", json={"revision": body["revision"]})
     assert unknown.status_code == 404
-    sign_in(client, {"email": "viewer@example.co.id", "name": "Vera"}, roles=("bcm_admin",))
+    sign_in(client, {"email": "viewer@example.co.id", "name": "Vera"}, roles=("bcm_management",))
     refused = client.put(
         f"{BASE}/{body['id']}/sections/document", json={"revision": body["revision"], **value}
     )

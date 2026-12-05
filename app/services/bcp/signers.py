@@ -4,7 +4,10 @@ a fixed step is signed by the user the configuration sets (printed with the name
 configuration gives, else the user's profile).
 
 Rules: a step limited to a BCM role takes a user with an active assignment of that role, and the
-BCP's coordinator or alternate signs only the steps that prepare it (Disiapkan oleh).
+BCP's coordinator or alternate signs only the steps that prepare it (Disiapkan oleh). Four eyes
+(decision 5 Dec 2026): anyone else who made or changed the BCP (BCM Admin through
+`bcp.manage_all`) signs only those steps too. The Administrator is let through while the
+application is in development, so one account can try the whole flow.
 """
 
 from __future__ import annotations
@@ -14,11 +17,41 @@ from types import SimpleNamespace
 from ...extensions import db
 from ...models import BcpPlan, User
 from ...models.bianca.bcm_role import BcmRoleAssignment
+from ..admin import rbac
 
 # Ketua RTF/IMT come from the Crisis teams tab (D79); only chosen steps are picked here.
 PICKABLE = ("chosen",)
 # Ketua RTF/IMT: the crisis team whose minimum level (Crisis teams tab) the coordinator sees.
 TEAMS = {"rtf_lead": "rtf", "imt_lead": "imt"}
+
+
+# Workflow History actions that change what the BCP says: whoever did one has edited it.
+EDIT_ACTIONS = frozenset(
+    {
+        "created",
+        "saved",
+        "synced",
+        "template_filled",
+        "moved_version",
+        "function_removed",
+        "image_added",
+        "image_removed",
+        "attachment_added",
+        "attachment_removed",
+    }
+)
+
+
+def editor_ids(plan: BcpPlan | SimpleNamespace) -> set[int]:
+    """Who made or changed this BCP, beside its coordinator and alternate."""
+    ids = {e.actor_id for e in getattr(plan, "events", ()) if e.action in EDIT_ACTIONS}
+    ids.add(getattr(plan, "created_by_id", None))
+    ids.discard(None)
+    return ids
+
+
+def _is_administrator(user: User) -> bool:
+    return any(role.code == rbac.ADMINISTRATOR for role in user.roles)
 
 
 def _user(user_id) -> User | None:
@@ -48,9 +81,13 @@ def role_problem(user_id: int, bcm_role: str | None) -> str | None:
 
 
 def user_problem(
-    user_id: int | None, step: dict, plan: BcpPlan | SimpleNamespace | None = None
+    user_id: int | None,
+    step: dict,
+    plan: BcpPlan | SimpleNamespace | None = None,
+    editing: int | None = None,
 ) -> str | None:
-    """Why this user can't sign `step` (None when they can), without the step title."""
+    """Why this user can't sign `step` (None when they can), without the step title. `editing`
+    is the user saving the BCP right now: they count as one who changed it."""
     user = _user(user_id)
     if user is None or not user.is_active:
         return f"{_label(user)} is no longer an active user"
@@ -62,6 +99,13 @@ def user_problem(
         and user.id in (plan.coordinator_id, plan.alternate_id)
     ):
         return f"{_label(user)} is this BCP's coordinator or alternate and can't sign this step"
+    if (
+        plan is not None
+        and step["group"] != "prepared"
+        and (user.id == editing or user.id in editor_ids(plan))
+        and not _is_administrator(user)
+    ):
+        return f"{_label(user)} made or changed this BCP and can't also sign this step"
     return None
 
 
