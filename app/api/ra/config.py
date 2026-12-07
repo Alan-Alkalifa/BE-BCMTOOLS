@@ -3,7 +3,7 @@ types and divisions, a calculation preview, map settings and the team charts."""
 
 from flask import abort, current_app, jsonify, make_response, request
 
-from ...auth import current_permissions, current_user, require_permission
+from ...auth import current_permissions, require_permission
 from ...extensions import db
 from ...models import RaFormulaVersion
 from ...models.ra import (
@@ -13,7 +13,7 @@ from ...models.ra import (
     LEVELS,
     RATING_TEXT_FIELDS,
 )
-from ...schemas.ra import DivisionIn, RatingsIn
+from ...schemas.ra import RatingsIn
 from ...services.ra import assessments, diagrams, divisions, texts, waqi
 from ...services.ra.access import ANY_ACCESS, ANY_EDIT, LOCATION_READ
 from ...services.ra.calculator import hazard_issues, hazard_warnings, rate_hazard
@@ -77,6 +77,12 @@ def ra_formula():
     code = request.args.get("version")
     if not code:
         return jsonify(formula_payload(require_version(kind_arg())))
+    return jsonify(formula_payload(_shown_version(code)))
+
+
+def _shown_version(code: str) -> RaFormulaVersion:
+    """The version `code` (of `?kind=`); a draft is only shown to those who read RA
+    configuration."""
     query = db.select(RaFormulaVersion).filter_by(code=code)
     if request.args.get("kind"):
         # Codes are numbered per kind: RA and RA Branch can both have V.4.
@@ -86,7 +92,7 @@ def ra_formula():
         version.status == "draft" and "ra.config.view" not in current_permissions()
     ):
         abort(404)
-    return jsonify(formula_payload(version))
+    return version
 
 
 @api_bp.get("/ra/building-types")
@@ -109,16 +115,17 @@ def ra_building_types():
 @api_bp.get("/ra/divisions")
 @require_permission(*LOCATION_READ)
 def ra_list_divisions():
-    """The divisions a building's units are picked from (active ones)."""
-    return jsonify(items=[divisions.view(row) for row in divisions.list_divisions()])
+    """The divisions a building's units are picked from: the active ones of the active version
+    of `?kind=` (head_office when omitted)."""
+    rows = divisions.list_divisions(kind_arg())
+    return jsonify(items=[divisions.view(row) for row in rows])
 
 
 @api_bp.post("/ra/divisions")
 @require_permission(*ANY_EDIT)
 def ra_create_division():
-    """Add a division while adding a unit to a building; its MTD and rating are set once."""
-    division = divisions.create(body(DivisionIn), current_user())
-    return jsonify(divisions.view(division)), 201
+    """Deprecated: a division is added in a draft of RA configuration."""
+    abort(409, divisions.DRAFT_ONLY)
 
 
 @api_bp.post("/ra/calculate")
@@ -161,8 +168,12 @@ def ra_map_settings():
 @require_permission(*LOCATION_READ)
 def ra_diagram(diagram: str):
     """The recovery team structure (`recovery_team`) or the location call tree (`call_tree`)
-    chart of a kind, as an image: the one RA configuration uploaded, else the workbook's."""
-    picture = diagrams.picture(kind_arg(), diagram)
+    chart of a kind, as an image: the one its active version uploaded (or `version=<code>`'s, an
+    assessment's or a draft's), else the workbook's."""
+    code = request.args.get("version")
+    version = _shown_version(code) if code else None
+    kind = version.kind if version is not None else kind_arg()
+    picture = diagrams.picture(kind, diagram, version)
     response = make_response(picture.data)
     response.content_type = picture.content_type
     response.headers["Content-Disposition"] = f'inline; filename="{diagram}.{picture.extension}"'

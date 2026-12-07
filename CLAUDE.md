@@ -24,6 +24,10 @@ When it touches `.github/`, `scripts/`, `deploy/`, `Dockerfile`, `.dockerignore`
 When it touches `requirements*.in`, `requirements*.txt`, `pyproject.toml` or `.github/dependabot.yml`:
 @.agents/rules/dependencies.md
 
+Sites configuration (Administration > Sites configuration) is closed: it keeps only Disaster or
+incident and Earthquakes. Don't add tabs or settings to it. New live settings go to RA
+configuration as a live tab, or to the page they belong to.
+
 ## Workflows (slash commands)
 
 `/verify`, `/add-endpoint`, `/new-migration`, `/add-dependency`, `/sync-dev`, `/pre-pr-review`,
@@ -37,6 +41,9 @@ endpoint for ..."), follow that workflow even if the command wasn't typed.
 `graphify`, `security-review` and `ci-cd-and-automation` are in `.claude/skills/` (copies of
 `.agents/skills/`, kept by the `skills` CLI from `skills-lock.json`). When to use each is in the
 standards above.
+
+On every task: graphify before changing code (`graphify update .`, then query/explain/path);
+security-review on the diff before every commit, fixing confirmed findings.
 
 ## Working on this machine
 

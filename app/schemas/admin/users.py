@@ -25,8 +25,9 @@ class UserFields(Schema):
     org_group: Name | None = None
     division: Name | None = None
     org_level: text(16) | None = None
-    city: text(128) | None = None
-    province: text(128) | None = None
+    city: text(128) | None = None  # type: ignore[valid-type]  # pydantic's str
+    province: text(128) | None = None  # type: ignore[valid-type]  # pydantic's str
+    district: text(128) | None = None  # type: ignore[valid-type]  # pydantic's str
     supervisor_nip: Medium | None = None
     supervisor_name: Name | None = None
     supervisor_email: Name | None = None

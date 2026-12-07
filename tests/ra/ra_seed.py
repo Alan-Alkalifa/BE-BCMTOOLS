@@ -18,7 +18,7 @@ from app.services.ra.calculator import RiskConfig
 
 ROOT = Path(__file__).resolve().parents[2]
 # Building Data Entry needs the full address.
-ADDRESS = {
+BRANCH_ADDRESS = {
     "address": "Jl. Jend. Sudirman Kav. 25",
     "province": "DKI Jakarta",
     "city": "Jakarta Selatan",
@@ -27,6 +27,9 @@ ADDRESS = {
     # The test buildings belong to Alan's directorate, so the default access rule opens them.
     "directorate": "OPS",
 }
+# A head office building also needs its Sub Directorate and Group (a branch's come from the
+# region directory).
+ADDRESS = {**BRANCH_ADDRESS, "sub_directorate": "Ops Support", "org_group": "Building Management"}
 SCOPE_DIRECTORATE = "OPS"
 
 

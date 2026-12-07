@@ -70,12 +70,10 @@ def hazards_body(version, **changes):
 
 def publish(client, version):
     """Alan requests, Rina (another BCM admin) approves."""
-    code = version["code"]
-    assert (
-        as_user(client, ALAN, BCM_ADMIN).post(f"{VERSIONS}/{code}/request-publish").status_code
-        == 200
-    )
-    response = as_user(client, RINA, BCM_ADMIN).post(f"{VERSIONS}/{code}/publish")
+    url, query = f"{VERSIONS}/{version['code']}", f"?kind={version['kind']}"
+    requested = as_user(client, ALAN, BCM_ADMIN).post(f"{url}/request-publish{query}")
+    assert requested.status_code == 200, requested.json
+    response = as_user(client, RINA, BCM_ADMIN).post(f"{url}/publish{query}")
     assert response.status_code == 200, response.json
     as_user(client, ALAN, BCM_ADMIN)
     return response.json  # fmt: skip
@@ -294,18 +292,25 @@ def test_divisions(ra):
         "Setiabudi",
         "12920",
     )  # fmt: skip
-    division = ra.post(
-        "/api/ra/divisions",
-        json={"name": "Cash Operations", "mtd": "0-4 hours", "critical_rating": "Critical"},
-    )
-    assert division.status_code == 201, division.json
-    division = division.json
-    duplicate = ra.post(
-        "/api/ra/divisions",
-        json={"name": "cash operations", "mtd": "0-4 hours", "critical_rating": "Critical"},
-    )
+    cash = {"name": "Cash Operations", "mtd": "0-4 hours", "critical_rating": "Critical"}
+    # Divisions are added in a draft version: the former routes only read.
+    old = ra.post("/api/ra/divisions", json=cash)
+    assert old.status_code == 409
+    assert "This setting is now changed in a draft version." in old.get_data(as_text=True)
+    admin = as_user(ra, ALAN, BCM_ADMIN)
+    assert admin.post(f"{BASE}/divisions", json=cash).status_code == 409
+    version = draft(admin)
+    rows = f"{VERSIONS}/{version['code']}/divisions"
+    created = admin.post(f"{rows}?kind=head_office", json=cash)
+    assert created.status_code == 201, created.json
+    division = created.json
+    duplicate = admin.post(f"{rows}?kind=head_office", json={**cash, "name": "cash operations"})
     assert duplicate.status_code == 422
+    # Nothing changes until the draft is published.
+    assert admin.get("/api/ra/divisions").json["items"] == []
+    publish(admin, version)
     assert [row["name"] for row in ra.get("/api/ra/divisions").json["items"]] == ["Cash Operations"]
+    assert ra.get("/api/ra/divisions?kind=branch").json["items"] == []
 
     saved = ra.put(
         f"/api/ra/locations/{location['id']}/occupants",
@@ -327,18 +332,26 @@ def test_divisions(ra):
                    json={"occupants": [{"floor": "3"}]})  # fmt: skip
     assert blank.status_code == 422
 
-    # BCM changes the division in RA configuration; the building's unit follows.
-    admin = as_user(ra, ALAN, BCM_ADMIN)
-    changed = admin.patch(
-        f"{BASE}/divisions/{division['id']}",
-        json={"name": "Cash & Payment Operations", "mtd": "4-12 hours"},
-    )
-    assert changed.status_code == 200 and changed.json["used_by"] == 1
+    # BCM changes the division in a draft; the building's unit follows once it is published.
+    version = draft(admin)
+    one = f"{VERSIONS}/{version['code']}/divisions/{division['id']}?kind=head_office"
+    changed = admin.patch(one, json={"name": "Cash & Payment Operations", "mtd": "4-12 hours"})
+    assert changed.status_code == 200 and changed.json["used_by"] == 1, changed.json
+    unit = admin.get(f"/api/ra/locations/{location['id']}").json["occupants"][0]
+    assert (unit["unit_name"], unit["mtd"]) == ("Cash Operations", "0-4 hours")
+    changes = admin.get(f"{VERSIONS}/{version['code']}/diff?kind=head_office").json["changes"]
+    changes = [row for row in changes if row["part"] != "Version"]
+    assert {(row["part"], row["item"], row["field"], row["to"]) for row in changes} == {
+        ("Divisions", "Cash & Payment Operations", "Name", "Cash & Payment Operations"),
+        ("Divisions", "Cash & Payment Operations", "MTD", "4-12 hours"),
+    }
+    assert admin.delete(one).status_code == 409
+    admin.patch(one, json={"is_active": False})
+    publish(admin, version)
     unit = admin.get(f"/api/ra/locations/{location['id']}").json["occupants"][0]
     assert (unit["unit_name"], unit["mtd"]) == ("Cash & Payment Operations", "4-12 hours")
-    assert admin.delete(f"{BASE}/divisions/{division['id']}").status_code == 409
-    admin.patch(f"{BASE}/divisions/{division['id']}", json={"is_active": False})
     assert admin.get("/api/ra/divisions").json["items"] == []
+    # The former read route answers from RA HO's active version.
     assert len(admin.get(f"{BASE}/divisions").json["items"]) == 1
 
 

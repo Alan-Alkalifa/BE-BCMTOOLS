@@ -35,7 +35,8 @@ GRIYA = DATA / "ra_ho_griya_niaga_2.xlsx"
 PREVIEW = "/api/ra/imports/preview"
 IMPORT = "/api/ra/imports"
 NEW_BUILDING = {"province": "Banten", "city": "Tangerang Selatan", "district": "Pondok Aren",
-                "zip_code": "15224"}  # fmt: skip
+                "zip_code": "15224", "sub_directorate": "Ops Support",
+                "org_group": "Building Management"}  # fmt: skip
 
 
 @pytest.fixture

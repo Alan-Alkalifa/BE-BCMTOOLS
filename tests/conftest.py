@@ -55,6 +55,18 @@ def make_user(person: dict, roles=("bcm_user",), password: str | None = None, **
     return user
 
 
+def assert_search_filters_filled(email_like: str) -> None:
+    """Every user whose email is like `email_like` (some at least) has a value for each user
+    search filter: the demo seeds fill them all."""
+    from app.services.auth.users import SEARCH_FILTERS
+
+    found = db.session.scalars(db.select(User).where(User.email.like(email_like))).all()
+    assert found, email_like
+    for user in found:
+        for field in SEARCH_FILTERS:
+            assert getattr(user, field), (user.email, field)
+
+
 def sign_in(client, person: dict, roles=("bcm_user",)) -> User:
     """Put `person` in the test client's session, as POST /api/auth/login would."""
     user = make_user(person, roles)
@@ -90,6 +102,7 @@ def app():
             "MEDIACLOUD_SCHEDULED": False,
             "MEDIACLOUD_API_KEY": "",
             "SITES_SYNC_KEY": "",
+            "GEOAPIFY_API_KEY": "",
             "SESSION_TYPE": "cachelib",
             "SESSION_CACHELIB": SimpleCache(),
         }

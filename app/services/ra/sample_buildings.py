@@ -6,14 +6,14 @@ They are approved and have no RA yet, so each one is ready for a New building RA
 start with "DUMMY ", which keeps them apart from `flask ra seed-demo` (its "DEMO " places):
 `reset()` removes exactly these five, with any RA or disaster made on them since. They are added
 by the demo BCM officer and approved by the demo BCM head (four-eyes), the demo users of
-services/ra/demo.py. Missing divisions are added to the division list (RA configuration >
-Divisions); existing ones of the same name are used as they are.
+services/ra/demo.py. Missing divisions are added to RA HO's active version (and its draft, if
+there is one); existing ones of the same name are used as they are.
 """
 
 from __future__ import annotations
 
 from ...extensions import db
-from ...models import AuditEvent, RaAssessment, RaCrisisEvent, RaDivision, RaLocation
+from ...models import AuditEvent, RaAssessment, RaCrisisEvent, RaLocation, RaVersionDivision
 from ...schemas.ra import (
     CallTreeEntryIn,
     ContactIn,
@@ -23,6 +23,8 @@ from ...schemas.ra import (
     RecoveryTeamMemberIn,
 )
 from . import demo, divisions, locations
+from .admin_config import draft_version
+from .formula import active_version
 
 PREFIX = "DUMMY "
 
@@ -218,18 +220,20 @@ def reset() -> int:
     return len(places)
 
 
-def _divisions(actor) -> dict[str, RaDivision]:
-    """The divisions the units pick, by name: the list's own, added when missing."""
-    found = {}
-    for name, mtd, rating in DIVISIONS:
-        division = db.session.scalar(
-            db.select(RaDivision).where(db.func.lower(RaDivision.name) == name.lower())
-        )
-        if division is None:
-            division = divisions.create(
-                DivisionIn(name=name, mtd=mtd, critical_rating=rating), actor
-            )
-        found[name] = division
+def _divisions() -> dict[str, RaVersionDivision]:
+    """The divisions the units pick, by name: RA HO's active version's own, added when missing
+    (to its draft too, so publishing the draft keeps them)."""
+    found: dict[str, RaVersionDivision] = {}
+    versions = (active_version("head_office"), draft_version("head_office"))
+    for version in filter(None, versions):
+        for name, mtd, rating in DIVISIONS:
+            division = next((d for d in version.divisions if d.name.lower() == name.lower()), None)
+            if division is None:
+                division = divisions.add(
+                    version, DivisionIn(name=name, mtd=mtd, critical_rating=rating)
+                )
+            found.setdefault(name, division)
+    db.session.commit()
     return found
 
 
@@ -249,7 +253,7 @@ def _contacts(spec: dict) -> list[ContactIn]:
     return items
 
 
-def _occupants(spec: dict, found: dict[str, RaDivision]) -> list[OccupantIn]:
+def _occupants(spec: dict, found: dict[str, RaVersionDivision]) -> list[OccupantIn]:
     directorate = spec["org"][0]
     items = []
     for (
@@ -266,7 +270,7 @@ def _occupants(spec: dict, found: dict[str, RaDivision]) -> list[OccupantIn]:
     ) in spec["units"]:
         items.append(
             OccupantIn(
-                division_id=found[unit].id,
+                division_id=found[unit].ref,
                 floor=floor,
                 directorate=directorate,
                 company="PT Bank Contoh Indonesia Tbk",
@@ -361,7 +365,7 @@ def seed() -> list[RaLocation]:
     ctx = demo.Context(signer=None)
     demo._users(ctx, None)
     officer, head = ctx.users["officer"], ctx.users["bcmhead"]
-    found = _divisions(officer)
+    found = _divisions()
     made = []
     for spec in BUILDINGS:
         directorate, sub_directorate, group, level, division, department = spec["org"]

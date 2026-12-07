@@ -13,9 +13,13 @@ In each module the user sees, by role:
   `ra_branch.manage`), every BIA in approval and its renewals for Administrator and BCM
   Administrator (`bianca.monitor` or `bianca.approval.manage`), and for whoever approves them every
   building, disaster and incident waiting for approval.
-- **Everyone else**: what waits for them (the SCCA and BIA approvals and RA sign-off steps they
-  sign: `mine`), what they started that is in approval (`involved`: an SCCA or BIA they created,
-  an RA where they are the LIC, the LICOM or its creator), and the renewals of those records.
+- **Everyone else**: what waits for them now (the SCCA and BIA approvals and RA sign-off steps
+  whose waiting step is theirs: `mine`), every other record in approval that they are part of
+  (`involved`: they sign one of its steps, later or already approved, or they created or
+  submitted it; for an RA also its LIC and LICOM), and the renewals of what they created (for
+  RA, of what they are the LIC, LICOM or creator). A skipped step doesn't count.
+
+A sign-off whose waiting step has no user can't move: it is stuck (level escalated).
 
 Every tab and the Home overview count the same cards: **Waiting for me** (`mine`) and **In
 approval** (every sign-off the user sees; in Sites every disaster and incident waiting) for
@@ -36,12 +40,23 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from ..extensions import db
-from ..models import BiancaAssessment, Menu, RaAssessment, SccaAssessment, User
+from ..models import (
+    BiancaApprovalEvent,
+    BiancaAssessment,
+    BiancaSignoff,
+    Menu,
+    RaAssessment,
+    SccaApprovalEvent,
+    SccaAssessment,
+    SccaSignoff,
+    User,
+)
 from .admin import rbac
 from .bianca import approval as bia_approval
 from .bianca import monitoring as bia_monitoring
 from .ra import approvals as ra_approvals
 from .ra import monitoring as ra_monitoring
+from .ra import signoff as ra_signoff
 from .ra.access import APPROVE, MASTER, is_manager
 from .ra.texts import role_title as ra_role_title
 from .scca import approvals as scca_approvals
@@ -153,8 +168,17 @@ def _task(**fields) -> dict:
     return {**base, **fields}
 
 
+# Shown for the signer of a waiting step that has no user.
+NOBODY = "No user picked"
+
+
+def _unassigned(task: dict) -> dict:
+    """A sign-off whose waiting step has no user: nobody can move it, so it is stuck."""
+    return {**task, "assignee": NOBODY, "level": "escalated"}
+
+
 def _scca_signoff(row: dict, user: User, mine: bool, involved: bool = False) -> dict:
-    return _task(
+    task = _task(
         key=f"scca_signoff-{row['id']}",
         module="scca",
         type="signoff",
@@ -173,6 +197,7 @@ def _scca_signoff(row: dict, user: User, mine: bool, involved: bool = False) -> 
         involved=involved,
         url=f"/scca/approval/{row['id']}" if mine else f"/scca/{row['id']}",
     )
+    return _unassigned(task) if "approver_id" in row and row["approver_id"] is None else task
 
 
 def _scca_renewal(row: dict, mine: bool) -> dict:
@@ -198,7 +223,7 @@ def _ra_signoff(row: ra_monitoring.SignoffRow, user: User) -> dict:
     assessment = row.assessment
     kind = assessment.formula_version.kind
     mine = row.signer is not None and row.signer.id == user.id
-    return _task(
+    task = _task(
         key=f"ra_signoff-{assessment.id}",
         module=RA_MODULES[kind],
         type="signoff",
@@ -214,9 +239,10 @@ def _ra_signoff(row: ra_monitoring.SignoffRow, user: User) -> dict:
         escalated=row.level == "escalated",
         level=row.level,
         mine=mine,
-        involved=_responsible(assessment, user),
+        involved=_takes_part(assessment, user),
         url=f"{RA_PATHS[kind]}/manage/{assessment.id}?tab=signoff",
     )
+    return _unassigned(task) if row.signer is None else task
 
 
 def _ra_renewal(row: ra_monitoring.LocationRow, user: User) -> dict:
@@ -242,10 +268,10 @@ def _ra_renewal(row: ra_monitoring.LocationRow, user: User) -> dict:
     )
 
 
-def _bia_signoff(row: dict, mine: bool, involved: bool) -> dict:
+def _bia_signoff(row: dict, mine: bool, involved: bool, unassigned: bool) -> dict:
     group = row.get("group") or {}
     signer = row.get("signer") or {}
-    return _task(
+    task = _task(
         key=f"bia_signoff-{row['id']}",
         module="bia",
         type="signoff",
@@ -264,6 +290,7 @@ def _bia_signoff(row: dict, mine: bool, involved: bool) -> dict:
         involved=involved,
         url=f"/bianca/approval/{row['id']}" if mine else f"/bianca/monitoring/{row['id']}",
     )
+    return _unassigned(task) if unassigned else task
 
 
 def _bia_renewal(row: dict, mine: bool) -> dict:
@@ -298,6 +325,15 @@ def _responsible(assessment: RaAssessment | None, user: User) -> bool:
         assessment.licom_user_id,
         assessment.created_by_id,
     }
+
+
+def _takes_part(assessment: RaAssessment, user: User) -> bool:
+    """An RA in sign-off is the user's to follow: they are its LIC, LICOM, creator or submitter,
+    or they sign one of the steps it goes through (waiting, later or approved)."""
+    if _responsible(assessment, user) or assessment.submitted_by_id == user.id:
+        return True
+    signing = set(ra_signoff.signing_order(assessment))
+    return any(row.signer_id == user.id and row.role in signing for row in assessment.signoffs)
 
 
 def _approval(task: ra_approvals.Task, user: User, permissions) -> dict:
@@ -356,6 +392,67 @@ def _scca_mine_scope(user: User) -> frozenset[int]:
     )
 
 
+def _scca_in_approval_of(user: User) -> frozenset[int]:
+    """The SCCAs in approval the user is part of: they sign a step that isn't skipped (waiting,
+    later or approved), or they created or submitted it."""
+    signs = db.select(SccaSignoff.id).where(
+        SccaSignoff.assessment_id == SccaAssessment.id,
+        SccaSignoff.user_id == user.id,
+        SccaSignoff.skipped.is_(False),
+    )
+    submitted = db.select(SccaApprovalEvent.id).where(
+        SccaApprovalEvent.assessment_id == SccaAssessment.id,
+        SccaApprovalEvent.actor_id == user.id,
+        SccaApprovalEvent.action == "submitted",
+    )
+    return frozenset(
+        db.session.scalars(
+            db.select(SccaAssessment.id).where(
+                SccaAssessment.status == "in_approval",
+                db.or_(SccaAssessment.created_by_id == user.id, signs.exists(), submitted.exists()),
+            )
+        )
+    )
+
+
+def _bia_in_approval_of(user: User) -> frozenset[int]:
+    """As `_scca_in_approval_of`, for the BIAs in approval."""
+    signs = db.select(BiancaSignoff.id).where(
+        BiancaSignoff.assessment_id == BiancaAssessment.id, BiancaSignoff.user_id == user.id
+    )
+    submitted = db.select(BiancaApprovalEvent.id).where(
+        BiancaApprovalEvent.assessment_id == BiancaAssessment.id,
+        BiancaApprovalEvent.actor_id == user.id,
+        BiancaApprovalEvent.action == "submitted",
+    )
+    return frozenset(
+        db.session.scalars(
+            db.select(BiancaAssessment.id).where(
+                BiancaAssessment.status == "in_approval",
+                db.or_(
+                    BiancaAssessment.created_by_id == user.id, signs.exists(), submitted.exists()
+                ),
+            )
+        )
+    )
+
+
+def _bia_unassigned() -> frozenset[int]:
+    """The BIAs in approval whose waiting step has no user."""
+    held = db.select(BiancaSignoff.id).where(
+        BiancaSignoff.assessment_id == BiancaAssessment.id,
+        BiancaSignoff.role == BiancaAssessment.pending_role,
+        BiancaSignoff.user_id.is_not(None),
+    )
+    return frozenset(
+        db.session.scalars(
+            db.select(BiancaAssessment.id).where(
+                BiancaAssessment.status == "in_approval", ~held.exists()
+            )
+        )
+    )
+
+
 def collect(user: User, permissions, today: date | None = None) -> list:
     """Every task the user sees, unfiltered, most urgent first: what waits for them, and every
     task of the modules they oversee."""
@@ -382,19 +479,21 @@ def collect(user: User, permissions, today: date | None = None) -> list:
         ):
             items.setdefault(task["key"], task)
 
-    # SCCA: approvals waiting for me (or every one), renewals of what I created (or every one).
+    # SCCA: every approval I am part of (or every one), renewals of what I created (or every
+    # one).
     if "scca.access" in permissions:
         mine_scope = _scca_mine_scope(user)
+        part_of = _scca_in_approval_of(user)
         if "scca" in modules:
             rows = scca_monitoring.bottlenecks(scca_monitoring.Filters(), now)
         else:
-            # What waits for me, then what I created that waits for someone else.
+            # What waits for me, then the others I am part of.
             rows = scca_approvals.inbox(user, now)
-            if mine_scope:
-                rows += scca_monitoring.bottlenecks(scca_monitoring.Filters(scope=mine_scope), now)
+            if part_of:
+                rows += scca_monitoring.bottlenecks(scca_monitoring.Filters(scope=part_of), now)
         for row in rows:
             mine = "approver_id" not in row or row["approver_id"] == user.id
-            add(_scca_signoff(row, user, mine=mine, involved=row["id"] in mine_scope))
+            add(_scca_signoff(row, user, mine=mine, involved=row["id"] in part_of))
         filters = scca_monitoring.Filters(scope=None if "scca" in modules else mine_scope)
         if "scca" in modules or mine_scope:
             for row in scca_monitoring.renewals(filters, today=today):
@@ -411,14 +510,23 @@ def collect(user: User, permissions, today: date | None = None) -> list:
         for row in rows:
             add(_ra_renewal(row, user))
 
-    # BIA: approvals waiting for me, what I created in approval (every one for its BCM), and
-    # renewals of what I created (every one for its BCM).
+    # BIA: every approval I am part of (every one for its BCM), and renewals of what I created
+    # (every one for its BCM).
     if "bianca.access" in permissions:
         filters = bia_monitoring.Filters(user=user, permissions=sorted(permissions))
         waiting_for_me = {row["id"] for row in bia_approval.inbox(user)}
         created = _bia_created(user)
+        part_of = _bia_in_approval_of(user)
+        unassigned = _bia_unassigned()
         for row in bia_monitoring.bottlenecks(filters, 1, 100_000)["items"]:
-            add(_bia_signoff(row, mine=row["id"] in waiting_for_me, involved=row["id"] in created))
+            add(
+                _bia_signoff(
+                    row,
+                    mine=row["id"] in waiting_for_me,
+                    involved=row["id"] in part_of,
+                    unassigned=row["id"] in unassigned,
+                )
+            )
         for row in bia_monitoring.renewals(filters, 1, 100_000)["items"]:
             add(_bia_renewal(row, mine=(row.get("approved") or {}).get("id") in created))
 

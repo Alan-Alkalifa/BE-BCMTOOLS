@@ -1,12 +1,13 @@
 """Administration > RA configuration: versions per kind (hazards and guides, sign-off steps,
-statements and notes), the live default and fixed signers, the division list, the reminder
-and escalation rules, the team charts and the access scope. The Sites settings (disaster or
-incident per hazard, earthquakes, past disasters) are in Sites configuration
-(`api/ra/sites_config.py`)."""
+statements and notes, divisions, team charts and assessment windows), the live default and
+fixed signers, the reminder and escalation rules, the access scope, and the live settings of
+the past disasters and the emergency places (`api/ra/live_sources.py`). The Sites settings
+(disaster or incident per hazard, earthquakes) are in Sites configuration
+(`api/ra/sites_config.py`), which is closed to new settings."""
 
 from __future__ import annotations
 
-from flask import jsonify, request
+from flask import abort, jsonify, request
 
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
@@ -27,6 +28,7 @@ from ...schemas.ra import (
     TextsIn,
     VersionUpdate,
 )
+from ...schemas.ra.window import RaWindowsIn
 from ...services.ra import (
     access_rules,
     admin_config,
@@ -52,6 +54,7 @@ def _view(version) -> dict:
     return {
         **formula_payload(version),
         **admin_config.meta(version),
+        **admin_config.windows_view(version),
         # What is stored (empty when the default is used) and the defaults, for the editor.
         "stored_texts": {field: getattr(version, field) for field in texts.TEXT_FIELDS},
         "default_texts": texts.DEFAULTS.get(version.kind, {}),
@@ -183,6 +186,77 @@ def ra_config_publish(code: str):
     return jsonify(_view(admin_config.publish(_version(code), current_user())))
 
 
+@api_bp.put(f"{BASE}/versions/<code>/windows")
+@require_permission(MANAGE)
+def ra_config_set_windows(code: str):
+    version = admin_config.set_windows(_version(code), body(RaWindowsIn), current_user())
+    return jsonify(_view(version))
+
+
+# --- divisions of a version -----------------------------------------------------------------
+
+
+@api_bp.get(f"{BASE}/versions/<code>/divisions")
+@require_permission(VIEW)
+def ra_config_version_divisions(code: str):
+    return jsonify(items=divisions.views(_version(code)))
+
+
+@api_bp.post(f"{BASE}/versions/<code>/divisions")
+@require_permission(MANAGE)
+def ra_config_create_version_division(code: str):
+    division = admin_config.create_division(_version(code), body(DivisionIn), current_user())
+    return jsonify(divisions.view(division, 0)), 201
+
+
+@api_bp.patch(f"{BASE}/versions/<code>/divisions/<int:division_id>")
+@require_permission(MANAGE)
+def ra_config_update_version_division(code: str, division_id: int):
+    version = _version(code)
+    division = admin_config.update_division(
+        version, division_id, body(DivisionUpdate), current_user()
+    )
+    return jsonify(divisions.view(division, divisions.usage(version.kind).get(division_id, 0)))
+
+
+@api_bp.delete(f"{BASE}/versions/<code>/divisions/<int:division_id>")
+@require_permission(MANAGE)
+def ra_config_delete_version_division(code: str, division_id: int):
+    admin_config.delete_division(_version(code), division_id, current_user())
+    return "", 204
+
+
+# --- team charts of a version (recovery team structure and call tree) -----------------------
+
+
+@api_bp.get(f"{BASE}/versions/<code>/diagrams")
+@require_permission(VIEW)
+def ra_config_version_diagrams(code: str):
+    """Both charts of the version: uploaded or the workbook's (the image is
+    /api/ra/diagrams/…?version=)."""
+    version = _version(code)
+    return jsonify(items=diagrams.views(version.kind, version))
+
+
+@api_bp.put(f"{BASE}/versions/<code>/diagrams/<diagram>")
+@require_permission(MANAGE)
+def ra_config_upload_version_diagram(code: str, diagram: str):
+    """Replace a chart of the draft with a PNG or JPEG (multipart field `file`, 5 MB or
+    less)."""
+    return jsonify(
+        admin_config.upload_diagram(
+            _version(code), diagram, request.files.get("file"), current_user()
+        )
+    )
+
+
+@api_bp.delete(f"{BASE}/versions/<code>/diagrams/<diagram>")
+@require_permission(MANAGE)
+def ra_config_reset_version_diagram(code: str, diagram: str):
+    """Go back to the workbook's picture in the draft."""
+    return jsonify(admin_config.reset_diagram(_version(code), diagram, current_user()))
+
+
 # --- live default and fixed signers (Sign-off steps tab) -----------------------------------
 
 
@@ -206,36 +280,25 @@ def ra_config_set_signer(step_code: str):
     return jsonify(admin_config.set_signer(_signer_kind(), step_code, data.user_id, current_user()))
 
 
-# --- divisions ------------------------------------------------------------------------------
+# --- divisions before the versions held them (deprecated) -----------------------------------
 
 
 @api_bp.get(f"{BASE}/divisions")
 @require_permission(VIEW)
 def ra_config_divisions():
-    used = divisions.usage()
-    rows = divisions.list_divisions(active=None)
-    return jsonify(items=[divisions.view(row, used.get(row.id, 0)) for row in rows])
+    """Deprecated, for an older frontend: RA HO's divisions in its active version."""
+    used = divisions.usage("head_office")
+    rows = divisions.list_divisions("head_office", active=None)
+    return jsonify(items=[divisions.view(row, used.get(row.ref, 0)) for row in rows])
 
 
 @api_bp.post(f"{BASE}/divisions")
-@require_permission(MANAGE)
-def ra_config_create_division():
-    division = divisions.create(body(DivisionIn), current_user())
-    return jsonify(divisions.view(division, 0)), 201
-
-
 @api_bp.patch(f"{BASE}/divisions/<int:division_id>")
-@require_permission(MANAGE)
-def ra_config_update_division(division_id: int):
-    division = divisions.update(divisions.get(division_id), body(DivisionUpdate), current_user())
-    return jsonify(divisions.view(division, divisions.usage().get(division.id, 0)))
-
-
 @api_bp.delete(f"{BASE}/divisions/<int:division_id>")
 @require_permission(MANAGE)
-def ra_config_delete_division(division_id: int):
-    divisions.delete(divisions.get(division_id), current_user())
-    return "", 204
+def ra_config_change_division(division_id: int | None = None):
+    """Deprecated: divisions are changed in a draft version (versions/<code>/divisions)."""
+    abort(409, divisions.DRAFT_ONLY)
 
 
 # --- reminder and escalation rules ----------------------------------------------------------
@@ -261,22 +324,17 @@ def ra_config_set_settings():
 @api_bp.get(f"{BASE}/diagrams")
 @require_permission(VIEW)
 def ra_config_diagrams():
-    """Both charts of `?kind=`: uploaded or the workbook's (the image is /api/ra/diagrams/…)."""
+    """Deprecated, for an older frontend: both charts of `?kind=`'s active version (the image
+    is /api/ra/diagrams/…)."""
     return jsonify(items=diagrams.views(kind_arg()))
 
 
 @api_bp.put(f"{BASE}/diagrams/<diagram>")
-@require_permission(MANAGE)
-def ra_config_upload_diagram(diagram: str):
-    """Replace a chart of `?kind=` with a PNG or JPEG (multipart field `file`, 5 MB or less)."""
-    return jsonify(diagrams.upload(kind_arg(), diagram, request.files.get("file"), current_user()))
-
-
 @api_bp.delete(f"{BASE}/diagrams/<diagram>")
 @require_permission(MANAGE)
-def ra_config_reset_diagram(diagram: str):
-    """Go back to the workbook's picture."""
-    return jsonify(diagrams.reset(kind_arg(), diagram, current_user()))
+def ra_config_change_diagram(diagram: str):
+    """Deprecated: charts are changed in a draft version (versions/<code>/diagrams)."""
+    abort(409, divisions.DRAFT_ONLY)
 
 
 # --- Access scope ---------------------------------------------------------------------------

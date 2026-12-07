@@ -1,0 +1,525 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "RS AGUNG",
+    "lat": -6.2091793,
+    "lon": 106.8463579,
+    "formatted": "RS AGUNG, Jalan Sultan Agung, Setiabudi, Jakarta Selatan 12850, Indonesia",
+    "address_line1": "RS AGUNG",
+    "address_line2": "Jalan Sultan Agung, Setiabudi, Jakarta Selatan 12850, Indonesia",
+    "street": "Jalan Sultan Agung",
+    "suburb": "Setiabudi",
+    "village": "Pasar Manggis",
+    "city": "Jakarta Selatan",
+    "postcode": "12850",
+    "categories": [
+     "healthcare",
+     "healthcare.hospital"
+    ],
+    "distance": 94,
+    "place_id": "51854d53ba2ab65a40592d00321933d618c0f00103f901f4050cc4020000009203085253204147554e47",
+    "datasource": {
+     "sourcename": "openstreetmap",
+     "attribution": "© OpenStreetMap contributors",
+     "license": "Open Database License",
+     "url": "https://www.openstreetmap.org/copyright",
+     "raw": {
+      "amenity": "hospital",
+      "name": "RS AGUNG",
+      "osm_id": 11879056884,
+      "osm_type": "n"
+     }
+    }
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     106.8463579,
+     -6.2091793
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "RS Agung",
+    "lat": -6.2092296,
+    "lon": 106.8463845,
+    "formatted": "RS Agung, Jalan Padang, Setiabudi, Jakarta Selatan 12850, Indonesia",
+    "address_line1": "RS Agung",
+    "address_line2": "Jalan Padang, Setiabudi, Jakarta Selatan 12850, Indonesia",
+    "street": "Jalan Padang",
+    "suburb": "Setiabudi",
+    "village": "Pasar Manggis",
+    "city": "Jakarta Selatan",
+    "postcode": "12850",
+    "categories": [
+     "healthcare",
+     "healthcare.hospital"
+    ],
+    "distance": 98,
+    "place_id": "518bc26f1c2bb65a4059298e68483fd618c0f00102f901776a9e37000000009203085253204167756e67",
+    "datasource": {
+     "sourcename": "openstreetmap",
+     "attribution": "© OpenStreetMap contributors",
+     "license": "Open Database License",
+     "url": "https://www.openstreetmap.org/copyright",
+     "raw": {
+      "amenity": "hospital",
+      "name": "RS Agung",
+      "osm_id": 933128823,
+      "osm_type": "w"
+     }
+    }
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     106.84638129152351,
+     -6.2092257798972605
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "RSIA Tambak",
+    "lat": -6.206253,
+    "lon": 106.8486027,
+    "formatted": "RSIA Tambak, Jalan Tambak, Menteng, Jakarta Pusat 10320, Indonesia",
+    "address_line1": "RSIA Tambak",
+    "address_line2": "Jalan Tambak, Menteng, Jakarta Pusat 10320, Indonesia",
+    "street": "Jalan Tambak",
+    "suburb": "Menteng",
+    "village": "Pegangsaan",
+    "city": "Jakarta Pusat",
+    "postcode": "10320",
+    "categories": [
+     "healthcare",
+     "healthcare.hospital"
+    ],
+    "distance": 436,
+    "place_id": "5107f3b2814fb65a4059bcce86fc33d318c0f00103f9015b0184740100000092030b525349412054616d62616b",
+    "contact": {
+     "phone": "+62212303444"
+    },
+    "datasource": {
+     "sourcename": "openstreetmap",
+     "attribution": "© OpenStreetMap contributors",
+     "license": "Open Database License",
+     "url": "https://www.openstreetmap.org/copyright",
+     "raw": {
+      "amenity": "hospital",
+      "name": "RSIA Tambak",
+      "name:id": "RSIA Tambak",
+      "phone": "+62212303444",
+      "osm_id": 6249775451,
+      "osm_type": "n"
+     }
+    }
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     106.8486027,
+     -6.206253
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SubSektor Manggarai",
+    "lat": -6.2102698,
+    "lon": 106.851115,
+    "formatted": "SubSektor Manggarai, Jalan Manggarai Utara I, Tebet, Jakarta Selatan 12850, Indonesia",
+    "address_line1": "SubSektor Manggarai",
+    "address_line2": "Jalan Manggarai Utara I, Tebet, Jakarta Selatan 12850, Indonesia",
+    "street": "Jalan Manggarai Utara I",
+    "suburb": "Tebet",
+    "village": "Manggarai",
+    "city": "Jakarta Selatan",
+    "postcode": "12850",
+    "categories": [
+     "service",
+     "service.police"
+    ],
+    "distance": 632,
+    "place_id": "51a4880cab78b65a4059895869f750d718c0f00103f901627281740100000092031353756253656b746f72204d616e676761726169",
+    "datasource": {
+     "sourcename": "openstreetmap",
+     "attribution": "© OpenStreetMap contributors",
+     "license": "Open Database License",
+     "url": "https://www.openstreetmap.org/copyright",
+     "raw": {
+      "amenity": "police",
+      "name": "SubSektor Manggarai",
+      "osm_id": 6249607778,
+      "osm_type": "n"
+     }
+    }
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     106.851115,
+     -6.2102698
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "RS K",
+    "lat": -6.2020722,
+    "lon": 106.8468531,
+    "formatted": "RS K, Jalan Proklamasi, Menteng, Jakarta Pusat 10320, Indonesia",
+    "address_line1": "RS K",
+    "address_line2": "Jalan Proklamasi, Menteng, Jakarta Pusat 10320, Indonesia",
+    "street": "Jalan Proklamasi",
+    "suburb": "Menteng",
+    "village": "Pegangsaan",
+    "city": "Jakarta Pusat",
+    "postcode": "10320",
+    "categories": [
+     "healthcare",
+     "healthcare.hospital"
+    ],
+    "distance": 761,
+    "place_id": "517c3ee75233b65a405936789cfbe2ce18c0f00102f90114d3cf1c000000009203045253204b",
+    "datasource": {
+     "sourcename": "openstreetmap",
+     "attribution": "© OpenStreetMap contributors",
+     "license": "Open Database License",
+     "url": "https://www.openstreetmap.org/copyright",
+     "raw": {
+      "amenity": "hospital",
+      "name": "RS K",
+      "osm_id": 483382036,
+      "osm_type": "w"
+     }
+    }
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     106.84688255865507,
+     -6.202037745881219
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Polsek Senen",
+    "lat": -6.1967404,
+    "lon": 106.8486569,
+    "formatted": "Polsek Senen, Jalan Pangeran Diponegoro, Senen, Jakarta Pusat 10430, Indonesia",
+    "address_line1": "Polsek Senen",
+    "address_line2": "Jalan Pangeran Diponegoro, Senen, Jakarta Pusat 10430, Indonesia",
+    "street": "Jalan Pangeran Diponegoro",
+    "suburb": "Senen",
+    "village": "Kenari",
+    "city": "Jakarta Pusat",
+    "postcode": "10430",
+    "categories": [
+     "building",
+     "building.facility",
+     "service",
+     "service.police"
+    ],
+    "distance": 1376,
+    "place_id": "51472cf66450b65a40594ba2a85076c918c0f00102f9014c07351d0000000092030c506f6c73656b2053656e656e",
+    "datasource": {
+     "sourcename": "openstreetmap",
+     "attribution": "© OpenStreetMap contributors",
+     "license": "Open Database License",
+     "url": "https://www.openstreetmap.org/copyright",
+     "raw": {
+      "amenity": "police",
+      "name": "Polsek Senen",
+      "osm_id": 490014540,
+      "osm_type": "w"
+     }
+    }
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     106.84865688362434,
+     -6.196740398686027
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Polsek Matraman",
+    "lat": -6.1993606,
+    "lon": 106.8544205,
+    "formatted": "Polsek Matraman, Jalan Pramuka, Matraman, Jakarta Timur 13140, Indonesia",
+    "address_line1": "Polsek Matraman",
+    "address_line2": "Jalan Pramuka, Matraman, Jakarta Timur 13140, Indonesia",
+    "street": "Jalan Pramuka",
+    "suburb": "Matraman",
+    "village": "Palmeriam",
+    "city": "Jakarta Timur",
+    "postcode": "13140",
+    "categories": [
+     "building",
+     "building.facility",
+     "service",
+     "service.police"
+    ],
+    "distance": 1430,
+    "place_id": "510dfadce6aeb65a405901d1193124cc18c0f00102f901b62e5d0a0000000092030f506f6c73656b204d617472616d616e",
+    "datasource": {
+     "sourcename": "openstreetmap",
+     "attribution": "© OpenStreetMap contributors",
+     "license": "Open Database License",
+     "url": "https://www.openstreetmap.org/copyright",
+     "raw": {
+      "amenity": "police",
+      "name": "Polsek Matraman",
+      "osm_id": 173878966,
+      "osm_type": "w"
+     }
+    }
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     106.85442515926134,
+     -6.1993568107611745
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "lat": -6.2189813,
+    "lon": 106.8375412,
+    "formatted": "Jalan Taman Rasuna Selatan, Setiabudi, Jakarta Selatan 12960, Indonesia",
+    "address_line1": "Jalan Taman Rasuna Selatan",
+    "address_line2": "Setiabudi, Jakarta Selatan 12960, Indonesia",
+    "street": "Jalan Taman Rasuna Selatan",
+    "suburb": "Setiabudi",
+    "village": "Menteng Atas",
+    "city": "Jakarta Selatan",
+    "postcode": "12960",
+    "categories": [
+     "building",
+     "building.facility",
+     "service",
+     "service.fire_station"
+    ],
+    "distance": 1436,
+    "place_id": "5137a24a469ab55a405940ae11a23ce018c0f00102f901e426f41c00000000",
+    "datasource": {
+     "sourcename": "openstreetmap",
+     "attribution": "© OpenStreetMap contributors",
+     "license": "Open Database License",
+     "url": "https://www.openstreetmap.org/copyright",
+     "raw": {
+      "amenity": "fire_station",
+      "osm_id": 485762788,
+      "osm_type": "w"
+     }
+    }
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     106.83754117287104,
+     -6.218981296853201
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Pos Pemadam Casablanca",
+    "lat": -6.2219784,
+    "lon": 106.8450871,
+    "formatted": "Pos Pemadam Casablanca, Jalan Menteng Pulo 1, Tebet, Jakarta Selatan 12860, Indonesia",
+    "address_line1": "Pos Pemadam Casablanca",
+    "address_line2": "Jalan Menteng Pulo 1, Tebet, Jakarta Selatan 12860, Indonesia",
+    "street": "Jalan Menteng Pulo 1",
+    "suburb": "Tebet",
+    "village": "Menteng Dalam",
+    "city": "Jakarta Selatan",
+    "postcode": "12860",
+    "categories": [
+     "building",
+     "building.facility",
+     "service",
+     "service.fire_station"
+    ],
+    "distance": 1453,
+    "place_id": "5167541ba115b65a4059d94811c241e318c0f00102f9012e42ff1c00000000920316506f732050656d6164616d2043617361626c616e6361",
+    "datasource": {
+     "sourcename": "openstreetmap",
+     "attribution": "© OpenStreetMap contributors",
+     "license": "Open Database License",
+     "url": "https://www.openstreetmap.org/copyright",
+     "raw": {
+      "amenity": "fire_station",
+      "name": "Pos Pemadam Casablanca",
+      "osm_id": 486490670,
+      "osm_type": "w"
+     }
+    }
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     106.84507014912525,
+     -6.221930534653631
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Suku Dinas Kebakaran Matraman Jakarta Timur",
+    "lat": -6.2095899,
+    "lon": 106.8592854,
+    "formatted": "Suku Dinas Kebakaran Matraman Jakarta Timur, Jalan Kesatrian II, Matraman, Jakarta Timur 13140, Indonesia",
+    "address_line1": "Suku Dinas Kebakaran Matraman Jakarta Timur",
+    "address_line2": "Jalan Kesatrian II, Matraman, Jakarta Timur 13140, Indonesia",
+    "street": "Jalan Kesatrian II",
+    "suburb": "Matraman",
+    "village": "Kebon Manggis",
+    "city": "Jakarta Timur",
+    "postcode": "13140",
+    "categories": [
+     "building",
+     "building.facility",
+     "service",
+     "service.fire_station"
+    ],
+    "distance": 1519,
+    "place_id": "51207c31cdfeb65a4059d01aee20a9d618c0f00102f90176a92e070000000092032b53756b752044696e6173204b6562616b6172616e204d617472616d616e204a616b617274612054696d7572",
+    "datasource": {
+     "sourcename": "openstreetmap",
+     "attribution": "© OpenStreetMap contributors",
+     "license": "Open Database License",
+     "url": "https://www.openstreetmap.org/copyright",
+     "raw": {
+      "amenity": "fire_station",
+      "name": "Suku Dinas Kebakaran Matraman Jakarta Timur",
+      "osm_id": 120498550,
+      "osm_type": "w"
+     }
+    }
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     106.85930185158259,
+     -6.209629549534569
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "RSIA Brawijaya Saharjo",
+    "lat": -6.2245711,
+    "lon": 106.8480282,
+    "formatted": "Rumah Sakit Brawijaya, Jalan Dokter Saharjo 199, Tebet, Jakarta Selatan 12860, Indonesia",
+    "address_line1": "Rumah Sakit Brawijaya",
+    "address_line2": "Jalan Dokter Saharjo 199, Tebet, Jakarta Selatan 12860, Indonesia",
+    "street": "Jalan Dokter Saharjo",
+    "housenumber": "199",
+    "suburb": "Tebet",
+    "village": "Tebet Barat",
+    "city": "Jakarta Selatan",
+    "postcode": "12860",
+    "categories": [
+     "building",
+     "building.healthcare",
+     "healthcare",
+     "healthcare.hospital"
+    ],
+    "distance": 1766,
+    "place_id": "519cfbe30647b65a4059d06a257ff7e518c0f00102f9017fd69e4000000000920316525349412042726177696a6179612053616861726a6f",
+    "contact": {
+     "phone": "+62 150160;+62 21 39737890"
+    },
+    "datasource": {
+     "sourcename": "openstreetmap",
+     "attribution": "© OpenStreetMap contributors",
+     "license": "Open Database License",
+     "url": "https://www.openstreetmap.org/copyright",
+     "raw": {
+      "amenity": "hospital",
+      "name": "RSIA Brawijaya Saharjo",
+      "name:id": "Rumah Sakit Brawijaya",
+      "phone": "+62 150160;+62 21 39737890",
+      "emergency:phone": "+62 21 39729090",
+      "osm_id": 1084151423,
+      "osm_type": "w"
+     }
+    }
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     106.8480851389308,
+     -6.224576937350051
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Rumah Sakit MMC",
+    "lat": -6.2199144,
+    "lon": 106.8324139,
+    "formatted": "Rumah Sakit MMC, Jalan Epicentrum Utama Raya, Setiabudi, Jakarta Selatan 12920, Indonesia",
+    "address_line1": "Rumah Sakit MMC",
+    "address_line2": "Jalan Epicentrum Utama Raya, Setiabudi, Jakarta Selatan 12920, Indonesia",
+    "street": "Jalan Epicentrum Utama Raya",
+    "suburb": "Setiabudi",
+    "village": "Karet Kuningan",
+    "city": "Jakarta Selatan",
+    "postcode": "12920",
+    "categories": [
+     "building",
+     "building.healthcare",
+     "healthcare",
+     "healthcare.hospital"
+    ],
+    "distance": 1909,
+    "place_id": "5136c7f44246b55a40592bbd0a4533e118c0f00102f901344938070000000092030f52756d61682053616b6974204d4d43",
+    "contact": {
+     "phone": "+62 21 5203 435"
+    },
+    "datasource": {
+     "sourcename": "openstreetmap",
+     "attribution": "© OpenStreetMap contributors",
+     "license": "Open Database License",
+     "url": "https://www.openstreetmap.org/copyright",
+     "raw": {
+      "amenity": "hospital",
+      "name": "Rumah Sakit MMC",
+      "phone": "+62 21 5203 435",
+      "osm_id": 121129268,
+      "osm_type": "w"
+     }
+    }
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     106.83241342453115,
+     -6.219922140865758
+    ]
+   }
+  }
+ ]
+}

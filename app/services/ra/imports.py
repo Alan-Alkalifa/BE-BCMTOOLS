@@ -32,7 +32,7 @@ from pydantic import ValidationError
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaAssessment, RaDivision, RaLocation, User
+from ...models import RaAssessment, RaLocation, User
 from ...models.ra import KIND_INPUTS, LEVELS, RATING_TEXT_FIELDS, REASONS
 from ...schemas.ra import (
     AssessmentCreate,
@@ -47,7 +47,7 @@ from ...schemas.ra import (
 from ..auth import users as user_directory
 from ..sanitize import clean_filename, clean_text
 from ..scca.workdays import local_today
-from . import activity, assessments, divisions, locations, regions, signoff
+from . import activity, assessments, divisions, locations, regions, signoff, windows
 from .access import signer_problem
 from .calculator import hazard_issues, rate_hazard
 from .formula import active_version, load_config
@@ -981,7 +981,7 @@ def preview(
             f"The workbook's LIC is {result.lic.name}. In BCM Tools the person who imports is "
             "the LIC (the assessor).",
         )
-    division_names = {d.name.lower(): d for d in divisions.list_divisions()}
+    division_names = {d.name.lower(): d for d in divisions.list_divisions(result.kind)}
     for unit in result.occupants:
         division = division_names.get((unit.get("unit_name") or "").lower())
         if (
@@ -1201,10 +1201,7 @@ def parse_options(raw: str | None) -> ImportOptions:
 
 
 def _profile_items(result: Workbook) -> dict[str, list]:
-    division_ids = {
-        d.name.lower(): d.id
-        for d in db.session.scalars(db.select(RaDivision).where(RaDivision.is_active.is_(True)))
-    }
+    division_ids = {d.name.lower(): d.ref for d in divisions.list_divisions(result.kind)}
     occupants = []
     for unit in result.occupants:
         values = _public(unit)
@@ -1279,6 +1276,14 @@ def run_import(
             raise ValidationFailed({"assessment.licom_user_id": problem})
         has_final = location is not None and any(
             row.status == "approved" for row in location.assessments
+        )
+        # A "Windows only" reason waits for its window (or an exception): refused before the
+        # building is created.
+        windows.check_start(
+            kind,
+            plan.reason or ("annual_review" if has_final else "new_building"),
+            location,
+            name=(options.location.name if options.location else None) or result.name,
         )
         # A new building's first RA (or one picked as New building) can be back-dated this
         # year, not to an earlier year (as New assessment).

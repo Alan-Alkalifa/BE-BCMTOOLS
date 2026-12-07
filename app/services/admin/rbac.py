@@ -177,13 +177,19 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "sites.config.view": (
         "sites",
-        "Read the Sites configuration: disaster or incident per hazard, earthquakes, past"
-        " disasters",
+        "Read the Sites configuration: disaster or incident per hazard and earthquakes",
     ),
     "sites.config.manage": (
         "sites",
-        "Change the Sites configuration: disaster or incident per hazard, earthquakes, past"
-        " disasters",
+        "Change the Sites configuration: disaster or incident per hazard and earthquakes",
+    ),
+    "ra.window.exception": (
+        "ra",
+        "Open one building for one reason outside RA's assessment windows (window exceptions)",
+    ),
+    "ra_branch.window.exception": (
+        "ra",
+        "Open one branch for one reason outside RA Branch's assessment windows (window exceptions)",
     ),
     "ra.migrate": (
         "ra",
@@ -191,12 +197,14 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     "ra.config.view": (
         "ra",
-        "Read the RA configuration: hazards, guides, sign-off roles, texts, divisions, reminders",
+        "Read the RA configuration: hazards, guides, sign-off roles, texts, divisions, team"
+        " diagrams, assessment windows, reminders, access scope, past disasters, emergency places",
     ),
     "ra.config.manage": (
         "ra",
-        "Edit the draft RA configuration version, the divisions and the reminders; request the"
-        " publish",
+        "Edit the draft RA configuration version (with its divisions, team diagrams and"
+        " assessment windows), the reminders, the access scope, the past disasters and the"
+        " emergency places; request the publish",
     ),
     "ra.config.publish": (
         "ra",
@@ -237,6 +245,8 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
         "ra.config.view",
         "ra.config.manage",
         "ra.config.publish",
+        "ra.window.exception",
+        "ra_branch.window.exception",
         "ra.migrate",
     ),
     "bcm_management": (
@@ -510,6 +520,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     ),
     ("ra.manage", "Manage", "i-lucide-list-checks", "/ra/manage", "ra", 20, "ra.access"),
     ("ra.approval", "Approval", "i-lucide-badge-check", "/ra/approval", "ra", 30, "ra.access"),
+    (
+        "ra.window_exceptions",
+        "Window exceptions",
+        "i-lucide-calendar-clock",
+        "/ra/window-exceptions",
+        "ra",
+        40,
+        "ra.window.exception",
+    ),
     ("ra_branch", "RA Branch", "i-lucide-landmark", None, None, 40, None),
     (
         "ra_branch.monitoring",
@@ -537,6 +556,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "ra_branch",
         30,
         "ra_branch.access",
+    ),
+    (
+        "ra_branch.window_exceptions",
+        "Window exceptions",
+        "i-lucide-calendar-clock",
+        "/ra-branch/window-exceptions",
+        "ra_branch",
+        40,
+        "ra_branch.window.exception",
     ),
     # Sites: the building map, shared by RA and RA Branch, and the crises by their hazard's type
     # (Administration > Sites configuration > Disaster or incident): Disaster and Incident, each
