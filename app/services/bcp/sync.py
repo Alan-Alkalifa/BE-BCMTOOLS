@@ -311,10 +311,14 @@ def _refresh_template(plan: BcpPlan, target, payload: dict, added: list, actor: 
         if name.casefold() not in known:
             seq += 1
             plan.contacts.append(BcpContact(seq=seq, kind="external", name=name, source="bia"))
+    # 1.1, 1.2 after 1.0; a renewal copies the rows of the versions before it, so count only
+    # this version's rows (2.0 then 2.1).
+    version = plan.doc_version or 1
+    minor = sum(1 for row in plan.history if row.version_label.startswith(f"{version}."))
     plan.history.append(
         BcpHistory(
             seq=len(plan.history) + 1,
-            version_label=f"{plan.doc_version or 1}.{len(plan.history)}",
+            version_label=f"{version}.{minor}",
             date=local_today(),
             changed_sections=f"{template.SYNCED_FROM}{target.ref_no}",
             revised_by=actor.display_name or actor.email,

@@ -70,7 +70,10 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "Use the BCM approval board: nudge, reassign a step, approve on behalf",
     ),
     "bcp.access": ("bcp", "See the BCP menu and open the BCPs of the Groups you coordinate"),
-    "bcp.create": ("bcp", "Create the BCP of a Group you coordinate from its final BIA"),
+    "bcp.create": (
+        "bcp",
+        "Create the BCP of a Group you coordinate from its final BIA, and renew it once final",
+    ),
     "bcp.manage_all": (
         "bcp",
         "Create and change the draft BCP of any Group, not only the Groups you coordinate",

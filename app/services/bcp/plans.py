@@ -122,6 +122,21 @@ def next_ref_no(on: date) -> str:
     return f"{prefix}{number:04d}"
 
 
+def add_numbered(plan: BcpPlan) -> None:
+    """Add a new BCP with its number, taking the next free one when another took it first."""
+    for attempt in range(1, REF_NO_ATTEMPTS + 1):
+        try:
+            with db.session.begin_nested():
+                db.session.add(plan)
+                db.session.flush()
+            break
+        except IntegrityError:
+            if attempt == REF_NO_ATTEMPTS:
+                raise
+            with db.session.no_autoflush:
+                plan.ref_no = next_ref_no(local_today())
+
+
 def create(bia_id: int, actor: User) -> BcpPlan:
     bia = db.session.scalar(
         db.select(BiancaAssessment)
@@ -155,17 +170,7 @@ def create(bia_id: int, actor: User) -> BcpPlan:
     copy.workarounds(plan, version.payload)
     template.fill_defaults(plan, bia, version.payload, actor, only_empty=False)
     plan.events.append(BcpEvent(action="created", actor_id=actor.id, detail={"bia": bia.ref_no}))
-    for attempt in range(1, REF_NO_ATTEMPTS + 1):
-        try:
-            with db.session.begin_nested():
-                db.session.add(plan)
-                db.session.flush()
-            break
-        except IntegrityError:
-            if attempt == REF_NO_ATTEMPTS:
-                raise
-            with db.session.no_autoflush:
-                plan.ref_no = next_ref_no(local_today())
+    add_numbered(plan)
     audit.record("bcp.created", actor, target=plan, detail={"ref_no": plan.ref_no})
     db.session.commit()
     return plan
@@ -260,7 +265,7 @@ def events(plan: BcpPlan) -> list[dict]:
 
 
 def view(plan: BcpPlan, user: User) -> dict:
-    from . import approval
+    from . import approval, renewal
 
     cfg = config.load(plan.config_version_id)
     latest = config.active_version()
@@ -380,6 +385,15 @@ def view(plan: BcpPlan, user: User) -> dict:
         "finalised_at": _iso(plan.finalised_at),
         "invalid_reason": plan.invalid_reason,
         "no_longer_required": no_longer_required(plan),
+        # Renewal (7 Dec 2026): the final BCP this one renews, the renewal of a final one, and
+        # whether this user may start one now (and if not, why).
+        "renewal_of": renewal.ref(
+            db.session.get(BcpPlan, plan.renewal_of_id) if plan.renewal_of_id else None
+        ),
+        "renewal": renewal.ref(renewal.renewal_of(plan)) if plan.status == "final" else None,
+        "can_renew": renewal.can_renew(plan, user),
+        "renewal_refusal": renewal.refusal(plan, user) if plan.status == "final" else None,
+        "can_discard": plan.renewal_of_id is not None and can_edit(plan, user),
         "attachment": attachments.info(plan),
         # Template ver.23 tabs (Rencana 5).
         "images": images.info(plan),
@@ -450,10 +464,12 @@ def view(plan: BcpPlan, user: User) -> dict:
     }
 
 
-MANAGE_STATUSES = ("draft", "in_approval", "invalid")
+# A final BCP stays in the list: it is in force, and its renewal starts from its row (7 Dec 2026).
+MANAGE_STATUSES = ("draft", "in_approval", "final", "invalid")
 NEXT_STEP = {
     "draft": "Fill in the BCP",
     "in_approval": "Waiting for approval",
+    "final": "In force",
     "invalid": "Make a new BCP",
 }
 # A draft an approver sent back (Status Mapping BCM Modules: Draft > Need Revision / In Revision).
@@ -517,8 +533,9 @@ def drafts_query(
     sort: str | None = None,
     direction: str = "desc",
 ):
-    """Manage: the BCPs of the Groups the user coordinates that are a draft, in approval or
-    invalid (D49: until BCP Monitor exists, the submitted and invalid ones stay here, read-only).
+    """Manage: the BCPs of the Groups the user coordinates that are a draft, in approval, final
+    or invalid (D49: the submitted, final and invalid ones stay here, read-only; a final one is
+    renewed from here).
     A holder of `bcp.manage_all` sees every Group's, since they may make and change any of them."""
     query = db.select(BcpPlan).where(BcpPlan.status.in_(MANAGE_STATUSES))
     if not manages_all(user):
@@ -581,7 +598,9 @@ class _Page:
         self.items, self.total, self.page, self.per_page = items, total, page, per_page
 
 
-def summary(plan: BcpPlan) -> dict:
+def summary(plan: BcpPlan, user: User | None = None) -> dict:
+    from . import renewal
+
     cfg = config.load(plan.config_version_id)
     critical = cfg.payload["scope"]["workaround_categories"]
     coordinator = _person(plan.coordinator_id)
@@ -598,6 +617,10 @@ def summary(plan: BcpPlan) -> dict:
     # A BCP behind its BIA is synced first, even when it was returned: the sync is often why.
     if needs_sync and plan.status == "draft":
         next_step = "Review and sync"
+    renewing = renewal.renewal_of(plan) if plan.status == "final" else None
+    if renewing is not None:
+        next_step = f"Being renewed in {renewing.ref_no}"
+    renews = db.session.get(BcpPlan, plan.renewal_of_id) if plan.renewal_of_id else None
     return {
         "id": plan.id,
         "ref_no": plan.ref_no,
@@ -609,6 +632,8 @@ def summary(plan: BcpPlan) -> dict:
         "bia_ref_no": plan.bia_ref_no,
         "bia_version": bia_version(plan),
         "doc_version": plan.doc_version,
+        # For the row actions (Start renewal, Discard renewal) that need the latest revision.
+        "revision": plan.revision,
         "submitted_by": (submitter.display_name or submitter.email) if submitter else None,
         "submitted_at": _iso(plan.submitted_at),
         "critical": sum(1 for fn in plan.functions if fn.in_bia and fn.category in critical),
@@ -618,5 +643,9 @@ def summary(plan: BcpPlan) -> dict:
         "revision_state": revision,
         "needs_sync": needs_sync,
         "no_longer_required": no_longer_required(plan) is not None,
+        "renewal_of": renewal.ref(renews),
+        "renewal": renewal.ref(renewing),
+        "can_renew": user is not None and renewing is None and renewal.can_renew(plan, user),
+        "can_discard": user is not None and plan.renewal_of_id is not None and can_edit(plan, user),
         "updated_at": _iso(plan.updated_at),
     }

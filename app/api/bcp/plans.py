@@ -10,7 +10,16 @@ from ...auth import current_user, require_permission
 from ...extensions import db
 from ...models import BcpPlan, User
 from ...schemas.bcp.plan import ConditionIn, CreateIn, MoveVersionIn, SubmitIn, SummaryIn, SyncIn
-from ...services.bcp import attachments, move_version, plans, sections, submit, sync, template
+from ...services.bcp import (
+    attachments,
+    move_version,
+    plans,
+    renewal,
+    sections,
+    submit,
+    sync,
+    template,
+)
 from .. import api_bp
 from ..admin.common import _body
 
@@ -51,14 +60,15 @@ def _list_filters() -> dict:
 @api_bp.get(BASE)
 @require_permission("bcp.access")
 def bcp_plans_list():
+    actor = _actor()
     page = plans.list_drafts(
-        current_user(),
+        actor,
         page=request.args.get("page", 1, type=int),
         per_page=request.args.get("per_page", 20, type=int),
         **_list_filters(),
     )
     return jsonify(
-        items=[plans.summary(plan) for plan in page.items],
+        items=[plans.summary(plan, actor) for plan in page.items],
         total=page.total,
         page=page.page,
         per_page=page.per_page,
@@ -106,6 +116,24 @@ def bcp_plans_create():
     data = _body(CreateIn)
     actor = current_user()
     return jsonify(plans.view(plans.create(data.bia_id, actor), actor)), 201
+
+
+@api_bp.post(BASE + "/<int:plan_id>/renew")
+@require_permission("bcp.create", "bcp.manage_all")
+def bcp_plans_renew(plan_id):
+    """Start the renewal of a final BCP: a new draft with the next document version."""
+    actor = _actor()
+    draft = renewal.start(_plan(plan_id, lock=True), _body(SubmitIn).revision, actor)
+    return jsonify(plans.view(draft, actor)), 201
+
+
+@api_bp.post(BASE + "/<int:plan_id>/discard")
+@require_permission("bcp.access")
+def bcp_plans_discard_renewal(plan_id):
+    """Discard a renewal draft; the final BCP it renews stays in force."""
+    actor = _actor()
+    plan = renewal.discard(_plan(plan_id, lock=True), _body(SubmitIn).revision, actor)
+    return jsonify(plans.view(plan, actor))
 
 
 @api_bp.get(BASE + "/<int:plan_id>")

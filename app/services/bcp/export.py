@@ -21,6 +21,7 @@ COLUMNS = [
     ("Sub directorate", lambda r: r["sub_directorate"]),
     ("Status", lambda r: (r["status"] or "").replace("_", " ")),
     ("Revision", lambda r: REVISION.get(r.get("revision_state") or "")),
+    ("Renews", lambda r: (r.get("renewal_of") or {}).get("ref_no") or ""),
     ("Needs sync", lambda r: "Yes" if r["needs_sync"] else ""),
     ("No longer required", lambda r: "Yes" if r["no_longer_required"] else ""),
     ("Source BIA ref. no.", lambda r: r["bia_ref_no"]),

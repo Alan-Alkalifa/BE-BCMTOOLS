@@ -756,8 +756,8 @@ paths:
   /api/bcp/plans:
     get:
       tags: [BCP]
-      summary: List my draft BCPs (Manage)
-      description: Needs bcp.access. The drafts of the Groups the user coordinates (BCM coordinator or alternate). Each item has needs_sync, and revision_state (need_revision or in_revision, null otherwise) for a draft an approver returned for changes. Filters q (ref no, group, name), directorate, sub_directorate, sync=needed (only the BCPs behind their BIA); sort ref_no, name, org_group, directorate, bia_ref_no, updated_at with dir asc|desc.
+      summary: List my BCPs (Manage)
+      description: Needs bcp.access. The BCPs (draft, in approval, final, invalid) of the Groups the user coordinates (BCM coordinator or alternate); every Group's with bcp.manage_all. Each item has revision, needs_sync, renewal_of and renewal ({id, ref_no, doc_version, status} or null), can_renew and can_discard, and revision_state (need_revision or in_revision, null otherwise) for a draft an approver returned for changes. Filters q (ref no, group, name), directorate, sub_directorate, sync=needed (only the BCPs behind their BIA); sort ref_no, name, org_group, directorate, bia_ref_no, updated_at with dir asc|desc.
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: q, in: query, schema: { type: string } }
@@ -1175,6 +1175,52 @@ paths:
       description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft.
       security: [{ sessionCookie: [] }]
       parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
+      responses: *bcpPlanResponses
+
+  /api/bcp/plans/{plan_id}/renew:
+    post:
+      tags: [BCP]
+      summary: Start the renewal of a final BCP
+      description: Needs bcp.create and the user must be the Group's BCM coordinator or alternate (of the BCP or of its latest final BIA), or needs bcp.manage_all for any Group (403 otherwise). Makes a new draft BCP with a new ref no, the next document version and a copy of what the final one holds (functions, procedures, template tabs, history, lampiran images and appendix; not the approval evidence), linked by renewal_of. The final one stays in force until the renewal is final. 409 when the BCP is not final or not the Group's latest final one, when the Group already has a BCP being written or approved, when its latest final BIA has no business critical function, or on a stale revision. Audited as bcp.renewal_started.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses:
+        "201":
+          description: The renewal draft.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BcpPlan" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/bcp/plans/{plan_id}/discard:
+    post:
+      tags: [BCP]
+      summary: Discard a renewal draft
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, or bcp.manage_all, on a draft that renews a final BCP (409 for a first BCP or a BCP that is not a draft; 403 for someone else). The draft becomes cancelled, keeping its history; the final BCP stays in force. Requires the latest revision (409). Audited as bcp.renewal_discarded.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
       responses: *bcpPlanResponses
 
   /api/bcp/plans/{plan_id}/submit:
@@ -14222,6 +14268,11 @@ components:
         in_revision: { type: boolean, description: "A draft an approver returned for changes." }
         revision_state: { type: string, nullable: true, enum: [need_revision, in_revision], description: "A returned draft: need_revision until it is changed, then in_revision (as BCP Monitoring)." }
         last_rejection: { type: object, nullable: true, additionalProperties: true, description: "The step that returned it, who, the reason (note) and when." }
+        renewal_of: { type: object, nullable: true, additionalProperties: true, description: "The final BCP this one renews: id, ref_no, doc_version, status." }
+        renewal: { type: object, nullable: true, additionalProperties: true, description: "On a final BCP: its renewal being written or approved (id, ref_no, doc_version, status)." }
+        can_renew: { type: boolean, description: "May this user start the renewal of this final BCP now?" }
+        renewal_refusal: { type: string, nullable: true, description: "On a final BCP: why this user can't renew it now." }
+        can_discard: { type: boolean, description: "May this user discard this renewal draft?" }
     BcpScenario:
       type: object
       required: [code, name, condition_code, procedures]
