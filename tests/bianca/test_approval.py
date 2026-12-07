@@ -784,3 +784,63 @@ def test_concurrent_approval_and_reassignment_race_is_refused(client_a, monkeypa
     )
     assert row_after is not None
     assert row_after.status == "approved"
+
+
+def test_board_config_steps_self_on_behalf_block_and_history_events(client_a, outbox):
+    import io
+
+    bia = submitted(client_a)
+    # Day-0 nudge does not artificially promote Board `level` from ok to reminder,
+    # and Board response includes full config `steps` list.
+    bcm = {"email": "bcm.board2@example.co.id", "name": "Budi BCM 2"}
+    bcm_user = make_user(bcm, roles=("bcm_admin",), **GROUP)
+    deputy = {"email": "deputy2@example.co.id", "name": "Dina Deputy 2"}
+    deputy_user = make_user(deputy, roles=("bcm_user",), **GROUP)
+    sign_in(client_a, bcm, roles=("bcm_admin",))
+
+    nudge_res = client_a.post(f"/api/bianca/assessments/{bia['id']}/nudge")
+    assert nudge_res.status_code == 200
+    assert nudge_res.json["email_sent"] is True
+
+    board = client_a.get("/api/bianca/approvals/board?step=nonexistent_step").json
+    assert board["total"] == 0
+    assert [s["code"] for s in board["steps"]]
+
+    board_all = client_a.get(f"/api/bianca/approvals/board?q={bia['ref_no']}").json
+    assert board_all["items"][0]["level"] == "ok"
+
+    # Reassign current step to bcm_user: non-admin BCM user cannot approve on behalf of themselves.
+    re = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/reassign",
+        json={"user_id": bcm_user.id, "reason": "Transfer"},
+    )
+    assert re.status_code == 200
+    assert re.json["email_sent"] is True
+
+    self_ob = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/approve-on-behalf",
+        data={
+            "reason": "Self",
+            "file": (io.BytesIO(b"%PDF-1.4\n"), "self.pdf"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert self_ob.status_code == 409
+
+    # Approve step 1 -> advances to head_of; admin cannot reassign already-passed group_head step.
+    app1 = client_a.post(f"/api/bianca/assessments/{bia['id']}/approve", json={"note": "Step 1 OK"})
+    assert app1.status_code == 200
+    assert app1.json["pending_role"] == "head_of"
+    assert app1.json["email_sent"] is True
+
+    sign_in(client_a, ALAN, roles=("administrator",))
+    past_re = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/reassign",
+        json={"user_id": deputy_user.id, "reason": "Too late", "role": "group_head"},
+    )
+    assert past_re.status_code == 409
+
+    # History includes reassigned for both actor and target.
+    sign_in(client_a, bcm, roles=("bcm_admin",))
+    hist = client_a.get("/api/bianca/approvals/history").json["items"]
+    assert any(row["action"] == "reassigned" for row in hist)

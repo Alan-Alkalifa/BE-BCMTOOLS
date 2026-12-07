@@ -375,3 +375,69 @@ def test_a_participant_never_approves_their_own_bcp_step(client):
     )
     assert refused.status_code == 409
     assert "Reassign the step" in refused.json["message"]
+
+
+def test_bcp_transactional_emails_sod_inbox_and_custom_board_role(client, outbox):
+    from app.models import Permission, Role
+
+    plan, signers, coordinator = _submit_plan(client)
+    plan_id = plan["id"]
+    first_step = next(s for s in plan["signoffs"] if s["current"])
+    first_user = next(u for u in signers.values() if u.id == first_step["user_id"])
+
+    # Approve step sends transactional email to next signer + sets email_sent=True.
+    outbox.clear()
+    sign_in(client, {"email": first_user.email, "name": first_user.display_name}, roles=("viewer",))
+    app_res = client.post(f"{BASE}/{plan_id}/approve", json={"note": "Proceed"})
+    assert app_res.status_code == 200, app_res.json
+    assert app_res.json["email_sent"] is True
+    assert len(outbox) >= 1
+
+    # Custom role with only bcp.access + bcp.approval.manage (no bcp.view_all/monitor)
+    # can still open in_approval plan and call reassign/nudge.
+    perms = list(
+        db.session.scalars(
+            db.select(Permission).where(Permission.code.in_(("bcp.access", "bcp.approval.manage")))
+        )
+    )
+    board_role = Role(code="board_only_bcp", name="Board Only BCP", permissions=perms)
+    db.session.add(board_role)
+    db.session.commit()
+
+    board_person = {"email": "board.only@example.co.id", "name": "BCP Board Only"}
+    board_user = make_user(board_person, roles=("board_only_bcp",))
+    sign_in(client, board_person, roles=("board_only_bcp",))
+    nudge_res = client.post(f"{BASE}/{plan_id}/nudge")
+    assert nudge_res.status_code == 200, nudge_res.json
+
+    # Self-approve-on-behalf blocked for non-admin BCM user holding current step.
+    cur_step = next(s for s in app_res.json["signoffs"] if s["current"])
+    row = db.session.get(BcpPlan, plan_id)
+    assert row is not None
+    step_obj = next(s for s in row.signoffs if s.step_code == cur_step["code"])
+    step_obj.user_id = board_user.id
+    step_obj.name = board_user.display_name
+    db.session.commit()
+
+    self_ob = client.post(
+        f"{BASE}/{plan_id}/approve-on-behalf",
+        data={"reason": "Self", "file": (BytesIO(b"%PDF-1.4\n"), "self.pdf")},
+        content_type="multipart/form-data",
+    )
+    assert self_ob.status_code == 409
+
+    # Participant reassigned to non-prepared step does not see it in inbox or upcoming.
+    non_prep = [
+        s
+        for s in sorted(row.signoffs, key=lambda item: item.seq)
+        if s.step_group != "prepared" and s.status == "pending"
+    ]
+    assert len(non_prep) >= 2
+    row.pending_step = non_prep[0].step_code
+    non_prep[0].user_id = coordinator.id
+    non_prep[1].user_id = coordinator.id
+    db.session.commit()
+
+    sign_in(client, ALAN, roles=("bcm_user",))
+    assert all(r["id"] != plan_id for r in client.get(f"{APPROVAL_BASE}/inbox").json["items"])
+    assert all(r["id"] != plan_id for r in client.get(f"{APPROVAL_BASE}/upcoming").json["items"])

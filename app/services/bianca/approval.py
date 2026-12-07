@@ -23,6 +23,7 @@ from html import escape
 
 from flask import current_app
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from sqlalchemy import and_, or_
 from werkzeug.exceptions import Conflict, Forbidden
 
 from ...errors import ValidationFailed
@@ -36,7 +37,7 @@ from . import settings as bianca_settings
 
 logger = logging.getLogger(__name__)
 
-HISTORY_ACTIONS = ("submitted", "approved", "rejected")
+HISTORY_ACTIONS = ("submitted", "approved", "rejected", "approved_on_behalf", "reassigned")
 EMAIL_ACTION_TTL_SECONDS = 7 * 24 * 60 * 60
 EMAIL_ACTION_SALT = "bianca-email-action"
 
@@ -83,11 +84,13 @@ def signoff_rows(bia: BiancaAssessment) -> list[dict]:
     """The sign-off boxes in the order of the BIA's configuration, for the detail page."""
     cfg = config.load(bia)
     order = {role: i for i, role in enumerate(cfg.SIGNOFF_ROLES)}
+    steps_by_role = {step["code"]: step for step in cfg.SIGNOFF_STEPS}
     rows = sorted(bia.signoffs, key=lambda s: order.get(s.role, len(order)))
     return [
         {
             "role": s.role,
             "title": cfg.ROLE_TITLES.get(s.role, s.role),
+            "bcm_role": steps_by_role.get(s.role, {}).get("bcm_role"),
             "name": s.name,
             "designation": s.designation,
             "user_id": s.user_id,
@@ -106,6 +109,15 @@ def signoff_rows(bia: BiancaAssessment) -> list[dict]:
 
 
 STALE = "Someone else acted on this step at the same time. Reload the BIA and try again."
+
+
+def _lock_bia(bia_id: int) -> None:
+    """Lock the parent BIA row inside the current transaction so transitions serialize."""
+    if db.engine.dialect.name not in ("mysql", "mariadb"):
+        return
+    db.session.execute(
+        db.select(BiancaAssessment.id).where(BiancaAssessment.id == bia_id).with_for_update()
+    )
 
 
 def _claim_step(
@@ -169,9 +181,10 @@ def _next_step(bia: BiancaAssessment, after: str, cfg) -> BiancaSignoff | None:
 
 def approve(
     bia: BiancaAssessment, user: User, note: str | None = None, *, via: str | None = None
-) -> BiancaAssessment:
+) -> tuple[BiancaAssessment, bool]:
     """Approve the current step; the BIA moves to the next signer, or becomes final."""
     step = _check(bia, user)
+    _lock_bia(bia.id)
     _claim_step(
         step, step.user_id, expected_status="pending", status="approved", action_token_jti=None
     )
@@ -217,25 +230,26 @@ def approve(
         )
     db.session.flush()
     if following is not None:
-        notify_turn(bia, following, cfg)
+        sent = notify_turn(bia, following, cfg)
     else:
-        _notify_owner(
+        sent = _notify_owner(
             bia,
             f"{bia.ref_no or 'Your BIA'} is approved",
             [f"Every sign-off step approved {escape(bia.ref_no or 'the BIA')}: it is final now."],
             cfg,
         )
-    return bia
+    return bia, sent
 
 
 def reject(
     bia: BiancaAssessment, user: User, note: str | None, *, via: str | None = None
-) -> BiancaAssessment:
+) -> tuple[BiancaAssessment, bool]:
     """Return the BIA to its BCM Coordinator for changes (a reason is required)."""
     reason = (note or "").strip()
     if not reason:
         raise ValidationFailed({"note": "Say what has to change."})
     step = _check(bia, user)
+    _lock_bia(bia.id)
     _claim_step(
         step, step.user_id, expected_status="pending", status="rejected", action_token_jti=None
     )
@@ -270,7 +284,7 @@ def reject(
         status_to="draft",
     )
     db.session.flush()
-    _notify_owner(
+    sent = _notify_owner(
         bia,
         f"{bia.ref_no or 'Your BIA'} was returned for changes",
         [
@@ -282,7 +296,7 @@ def reject(
         cfg,
         link=f"/bianca/manage/{bia.id}",
     )
-    return bia
+    return bia, sent
 
 
 # --- emails ---------------------------------------------------------------------------------
@@ -434,7 +448,9 @@ def _waiting_row(bia: BiancaAssessment, step: BiancaSignoff | None, cfg=None) ->
         "signer": current.name if current else None,
         "my_step": step.role if step else None,
         "my_step_title": _step_title(bia, step.role, cfg) if step else None,
-        "submitted_by": bia.created_by.display_name if bia.created_by else None,
+        "submitted_by": (
+            (bia.created_by.display_name or bia.created_by.username) if bia.created_by else None
+        ),
         "submitted_at": bia.submitted_at.isoformat() + "Z" if bia.submitted_at else None,
         "pending_since": (
             current.pending_since.isoformat() + "Z" if current and current.pending_since else None
@@ -480,13 +496,22 @@ def upcoming(user: User) -> list[dict]:
 
 
 def history(user: User, action: str | None = None, q: str | None = None) -> list[dict]:
-    """What `user` submitted, approved or returned, the newest first."""
+    """What `user` submitted, approved, returned, reassigned or approved on behalf, newest first."""
     query = (
         db.select(BiancaApprovalEvent, BiancaAssessment)
         .join(BiancaAssessment, BiancaAssessment.id == BiancaApprovalEvent.assessment_id)
         .where(
-            BiancaApprovalEvent.actor_id == user.id,
             BiancaApprovalEvent.action.in_(HISTORY_ACTIONS),
+            or_(
+                BiancaApprovalEvent.actor_id == user.id,
+                and_(
+                    BiancaApprovalEvent.action.in_(("approved_on_behalf", "reassigned")),
+                    or_(
+                        BiancaApprovalEvent.from_user_id == user.id,
+                        BiancaApprovalEvent.to_user_id == user.id,
+                    ),
+                ),
+            ),
         )
     )
     if action in HISTORY_ACTIONS:
@@ -560,6 +585,15 @@ def _is_participant(bia: BiancaAssessment, user: User | None) -> bool:
     return user is not None and is_participant_id(bia, user.id)
 
 
+def board_step_options() -> list[dict[str, str]]:
+    """Approval step options from active BIA config for the Board step filter dropdown."""
+    cfg = config.load()
+    return [
+        {"code": step["code"], "title": step.get("title") or step["code"]}
+        for step in cfg.SIGNOFF_STEPS
+    ]
+
+
 def _bcm_step(bia: BiancaAssessment, actor: User | None) -> BiancaSignoff:
     if bia.status != "in_approval":
         raise Conflict("This BIA isn't waiting for approval.")
@@ -587,7 +621,7 @@ def board(
     now = now_utc()
     s_cfg = bianca_settings.get()
     reminder_days = int(s_cfg.get("reminder_after_days", 3))
-    escalation_days = int(s_cfg.get("escalate_after_days", 5))
+    escalation_days = int(s_cfg.get("escalate_after_days", 7))
     rows = db.session.scalars(
         db.select(BiancaAssessment)
         .where(BiancaAssessment.status == "in_approval")
@@ -612,7 +646,7 @@ def board(
         )
         if escalated_at or wait_days >= escalation_days:
             row_level = "escalated"
-        elif reminders > 0 or wait_days >= reminder_days:
+        elif wait_days >= reminder_days:
             row_level = "reminder"
         else:
             row_level = "ok"
@@ -675,6 +709,8 @@ def nudge(bia: BiancaAssessment, actor: User) -> tuple[BiancaAssessment, bool]:
     step = current_step(bia)
     if step is None or step.status != "pending":
         raise Conflict("This BIA has no sign-off step waiting.")
+    if step.user_id is None:
+        raise Conflict("This step has no assigned signer yet.")
     now = now_utc()
     if step.last_reminded_at and local(step.last_reminded_at).date() == local(now).date():
         raise Conflict("The approver was already reminded today. Try again tomorrow.")
@@ -729,12 +765,16 @@ def reassign(
 ) -> tuple[BiancaAssessment, bool]:
     """Assign/reassign a pending approval step (current or admin-picked) to another user."""
     admin = is_admin(actor)
+    _lock_bia(bia.id)
+    if db.engine.dialect.name in ("mysql", "mariadb"):
+        db.session.expire(bia, ["status", "pending_role", "signoffs"])
     if bia.status != "in_approval":
         raise Conflict("This BIA isn't waiting for approval.")
     if not admin and _is_participant(bia, actor):
         raise Forbidden(
             "You created or coordinate this BIA, so you cannot intervene in its approval."
         )
+    cfg = config.load(bia)
     if role and role != bia.pending_role:
         if not admin:
             raise Forbidden("Only an Administrator can assign another approval step.")
@@ -743,6 +783,13 @@ def reassign(
             raise ValidationFailed({"role": "Choose a valid sign-off step."})
         if step.status == "approved":
             raise Conflict("This step has already been approved.")
+        roles = list(cfg.SIGNOFF_ROLES)
+        if (
+            bia.pending_role in roles
+            and role in roles
+            and roles.index(role) < roles.index(bia.pending_role)
+        ):
+            raise Conflict("This step has already passed.")
     else:
         step = current_step(bia)
         if step is None or step.status != "pending":
@@ -758,6 +805,10 @@ def reassign(
         raise ValidationFailed({"user_id": "This user already holds the step."})
     if "bianca.access" not in rbac.permission_codes(target):
         raise ValidationFailed({"user_id": "This user does not have BIANCA access."})
+    step_cfg = next((s for s in cfg.SIGNOFF_STEPS if s["code"] == step.role), {})
+    if bcm_role := step_cfg.get("bcm_role"):
+        if problem := config.signer_problem(target.id, bcm_role):
+            raise ValidationFailed({"user_id": problem})
     if not admin and _is_participant(bia, target):
         raise ValidationFailed(
             {"user_id": "The BIA owner, coordinator or alternate cannot approve their own BIA."}
@@ -865,11 +916,14 @@ def approve_on_behalf(
         )
     approver_id = step.user_id
     approver = db.session.get(User, approver_id) if approver_id else None
+    if not is_admin(actor) and approver_id == actor.id:
+        raise Conflict("You are the assigned signer of this step. Approve it normally instead.")
     if not is_admin(actor) and _is_participant(bia, approver):
         raise Conflict(
             "This step's approver created or coordinates this BIA and can't approve it."
             " Reassign the step to someone else first."
         )
+    _lock_bia(bia.id)
     attachment = attachments.store_evidence(bia, actor, filename, data)
     _claim_step(
         step, approver_id, expected_status="pending", status="approved", action_token_jti=None
@@ -1106,9 +1160,9 @@ def execute_email_action(token: str, *, action: str | None = None, note: str | N
         raise ValidationFailed({"note": "Say what has to change."})
 
     if chosen == "approve":
-        approve(bia, signer, clean_note, via="email")
+        _, email_sent = approve(bia, signer, clean_note, via="email")
     else:
-        reject(bia, signer, clean_note, via="email")
+        _, email_sent = reject(bia, signer, clean_note, via="email")
 
     # Annotate event log with [via email] without altering formal sign-off report decision_note.
     event_action = "approved" if chosen == "approve" else "rejected"
@@ -1130,4 +1184,5 @@ def execute_email_action(token: str, *, action: str | None = None, note: str | N
         "next_step_title": _step_title(bia, bia.pending_role, cfg) if bia.pending_role else None,
         "next_signer_name": next_step_obj.name if next_step_obj else None,
         "portal_url": f"/bianca/approval/{bia.id}",
+        "email_sent": email_sent,
     }

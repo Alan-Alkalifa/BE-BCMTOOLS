@@ -335,9 +335,9 @@ def _decision() -> DecisionIn:
 def bianca_approve_assessment(bia_id: int):
     """The signer of the current step approves it: on to the next signer, or final."""
     bia = _get(bia_id)
-    approval.approve(bia, current_user(), _decision().note)
+    bia, email_sent = approval.approve(bia, current_user(), _decision().note)
     db.session.commit()
-    return jsonify(_detail(bia))
+    return jsonify({**_detail(bia), "email_sent": email_sent})
 
 
 @api_bp.post("/bianca/assessments/<int:bia_id>/reject")
@@ -345,9 +345,9 @@ def bianca_approve_assessment(bia_id: int):
 def bianca_reject_assessment(bia_id: int):
     """The signer of the current step returns the BIA to its BCM Coordinator for changes."""
     bia = _get(bia_id)
-    approval.reject(bia, current_user(), _decision().note)
+    bia, email_sent = approval.reject(bia, current_user(), _decision().note)
     db.session.commit()
-    return jsonify(_detail(bia))
+    return jsonify({**_detail(bia), "email_sent": email_sent})
 
 
 @api_bp.get("/bianca/approvals/email-action")
@@ -456,8 +456,17 @@ def _board_sort(rows: list[dict]) -> list[dict]:
         without_val = [r for r in rows if not r.get(sort)]
         with_val.sort(key=lambda r: (r[sort], r["id"]), reverse=reverse)
         return with_val + without_val
-    if sort in ("org_group", "ref_no", "step_title", "approver", "highest_category"):
-        return sorted(rows, key=lambda r: ((r.get(sort) or "").lower(), r["id"]), reverse=reverse)
+    if sort == "highest_category":
+        cat_order = {"Business Critical": 0, "Important": 1, "Others": 2}
+        with_val = [r for r in rows if r.get("highest_category") in cat_order]
+        without_val = [r for r in rows if r.get("highest_category") not in cat_order]
+        with_val.sort(key=lambda r: (cat_order[r["highest_category"]], r["id"]), reverse=reverse)
+        return with_val + without_val
+    if sort in ("org_group", "ref_no", "step_title", "approver"):
+        with_val = [r for r in rows if r.get(sort)]
+        without_val = [r for r in rows if not r.get(sort)]
+        with_val.sort(key=lambda r: (r[sort].lower(), r["id"]), reverse=reverse)
+        return with_val + without_val
     return rows
 
 
@@ -475,7 +484,10 @@ def bianca_approvals_board():
         q=request.args.get("q", "").strip() or None,
         include_steps=approval.is_admin(actor),
     )
-    return _paged(_board_sort(rows))
+    payload = _paged(_board_sort(rows))
+    body = payload.get_json()
+    body["steps"] = approval.board_step_options()
+    return jsonify(body)
 
 
 @api_bp.get("/bianca/approvals/<view>.xlsx")
@@ -561,7 +573,12 @@ def bianca_approvals_export(view: str):
                 r.get("action"),
                 r.get("role_title"),
                 r.get("note"),
-                ((r.get("assessment") or {}).get("status") or "").replace("_", " "),
+                (
+                    "in revision"
+                    if (r.get("assessment") or {}).get("in_revision")
+                    and (r.get("assessment") or {}).get("status") == "draft"
+                    else ((r.get("assessment") or {}).get("status") or "").replace("_", " ")
+                ),
             ]
             for r in rows
         ]

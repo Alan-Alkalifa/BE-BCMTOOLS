@@ -1308,3 +1308,158 @@ def test_top_filters_apply_across_overview_renewals_and_approval(client, monitor
         "/api/bianca/monitoring/step-averages?directorate=NoSuchDirectorate"
     ).json
     assert all(row["approvals"] == 0 for row in steps_filtered["items"])
+
+    # Reference dictionaries include raw_status so final/approved/valid/open filters and overview
+    # assessment category/assessed counts match as expected.
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db.session.add(
+        BiancaSignoff(
+            assessment_id=monitoring_setup["final_id"],
+            role="group_head",
+            name="Gina Final",
+            status="approved",
+            pending_since=now - timedelta(days=402),
+            decided_at=now - timedelta(days=400),
+        )
+    )
+    db.session.commit()
+
+    steps_final = client.get("/api/bianca/monitoring/step-averages?state=final").json
+    gh_final = next(row for row in steps_final["items"] if row["step"] == "group_head")
+    assert gh_final["approvals"] == 1
+    assert gh_final["average_working_days"] is not None
+
+    steps_approved = client.get("/api/bianca/monitoring/step-averages?state=approved").json
+    assert (
+        next(row for row in steps_approved["items"] if row["step"] == "group_head")["approvals"]
+        == 1
+    )
+
+    # monitoring_setup['final_id'] is overdue so state=valid excludes it, while state=open keeps
+    # pending_id; a non-overdue final BIA for an active group matches state=valid.
+    db.session.add(
+        OrganizationUnit(
+            directorate="Operations & IT",
+            sub_directorate="Digital Banking",
+            org_group="Valid Final Group",
+            is_active=True,
+        )
+    )
+    valid_bia = BiancaAssessment(
+        ref_no="BIA-2026-0999",
+        directorate="Operations & IT",
+        sub_directorate="Digital Banking",
+        org_group="Valid Final Group",
+        status="final",
+        created_at=now - timedelta(days=20),
+        submitted_at=now - timedelta(days=15),
+        finalised_at=now - timedelta(days=10),
+    )
+    db.session.add(valid_bia)
+    db.session.flush()
+    db.session.add(
+        BiancaSignoff(
+            assessment_id=valid_bia.id,
+            role="group_head",
+            name="Gina Valid",
+            status="approved",
+            pending_since=now - timedelta(days=15),
+            decided_at=now - timedelta(days=12),
+        )
+    )
+    db.session.commit()
+
+    steps_valid = client.get("/api/bianca/monitoring/step-averages?state=valid").json
+    assert (
+        next(row for row in steps_valid["items"] if row["step"] == "group_head")["approvals"] == 1
+    )
+    steps_open = client.get("/api/bianca/monitoring/step-averages?state=open").json
+    assert next(row for row in steps_open["items"] if row["step"] == "group_head")["approvals"] == 1
+
+    assert client.get("/api/bianca/monitoring/assessments?state=final").json["total"] == 2
+    assert client.get("/api/bianca/monitoring/assessments?state=valid").json["total"] == 1
+    assert client.get("/api/bianca/monitoring/assessments?state=open").json["total"] == 1
+
+    ov_assess_all = client.get("/api/bianca/monitoring/overview?basis=assessments").json
+    assert ov_assess_all["cards"]["assessed"] == 2
+    assert any(row["groups"] == 1 for row in ov_assess_all["by_category"])
+
+
+def test_monitoring_filters_distinct_groups_exports_and_scheduler_safety(
+    client, monitoring_setup, outbox, monkeypatch
+):
+    from contextlib import contextmanager
+
+    from app.services.admin import mail
+    from app.services.bianca import reminders as bia_reminders
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    # 1. Two groups sharing the same org_group name in different directorates remain distinct.
+    other_group = BiancaAssessment(
+        ref_no="BIA-2026-0888",
+        directorate="Finance Directorate",
+        sub_directorate="Treasury",
+        org_group="Core Banking Operations",
+        status="cancelled",
+        created_at=now - timedelta(days=5),
+    )
+    db.session.add(other_group)
+    db.session.commit()
+
+    reg = client.get("/api/bianca/monitoring/register").json
+    core_matches = [r for r in reg["items"] if r["group"]["name"] == "Core Banking Operations"]
+    assert len(core_matches) == 2
+    assert len({r["group"]["id"] for r in core_matches}) == 2
+
+    # Group-mode supports state=cancelled.
+    cancelled_reg = client.get("/api/bianca/monitoring/register?state=cancelled").json
+    assert cancelled_reg["total"] == 1
+    assert cancelled_reg["items"][0]["group"]["directorate"] == "Finance Directorate"
+
+    # Renewals server sorting and selected bottlenecks Excel export work cleanly.
+    ren_sorted = client.get("/api/bianca/monitoring/renewals?sort=group&dir=desc").json
+    assert ren_sorted["total"] >= 1
+    bot_xlsx = client.get(
+        f"/api/bianca/monitoring/export.xlsx?tab=bottlenecks&bia_ids={monitoring_setup['pending_id']}"
+    )
+    assert bot_xlsx.status_code == 200
+    wb = openpyxl.load_workbook(BytesIO(bot_xlsx.data))
+    ws = wb.active
+    assert ws.max_row == 6
+
+    # Detail exposes can_decide and can_renew accurately.
+    detail = client.get(f"/api/bianca/monitoring/assessments/{monitoring_setup['final_id']}").json
+    assert detail["can_decide"] is False
+    assert detail["can_renew"] is True
+
+    # Scheduler run lock skips overlapping run.
+    @contextmanager
+    def held_elsewhere():
+        yield False
+
+    real_lock = bia_reminders._run_lock
+    monkeypatch.setattr(bia_reminders, "_run_lock", held_elsewhere)
+    skipped_res = bia_reminders.run(now, ignore_window=True)
+    assert skipped_res.skipped == "Another reminder run is in progress."
+    monkeypatch.setattr(bia_reminders, "_run_lock", real_lock)
+
+    # Failed SMTP delivery never marks escalated/reminded/renewal_notice and retries on recovery.
+    pending_bia = db.session.get(BiancaAssessment, monitoring_setup["pending_id"])
+    assert pending_bia is not None
+    for s in pending_bia.signoffs:
+        if s.role == pending_bia.pending_role:
+            s.pending_since = now - timedelta(days=14)
+    db.session.commit()
+
+    def fail_smtp(_settings, _msg):
+        raise OSError("SMTP down")
+
+    good_transport = mail.transport
+    monkeypatch.setattr(mail, "transport", fail_smtp)
+    failed_res = bia_reminders.run(now, ignore_window=True)
+    assert (failed_res.escalated, failed_res.overdue_notices) == (0, 0)
+
+    monkeypatch.setattr(mail, "transport", good_transport)
+    recovered_res = bia_reminders.run(now, ignore_window=True)
+    assert recovered_res.escalated >= 1
+    assert recovered_res.overdue_notices >= 1
