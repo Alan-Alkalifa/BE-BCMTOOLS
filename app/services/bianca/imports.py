@@ -287,7 +287,7 @@ def _read_function(reading: Reading, book, index: int) -> dict | None:
     return {k: v for k, v in fn.items() if v is not None}
 
 
-def _application(reading: Reading, label: str, ref: str) -> dict | None:
+def _application(reading: Reading, label: str, ref: str, sheet: str = L.P2A) -> dict | None:
     if label.upper() == L.SYSTEM_NA:
         return {"application_name": "NA"}
     code = _label_code(label)
@@ -297,7 +297,7 @@ def _application(reading: Reading, label: str, ref: str) -> dict | None:
         None,
     )
     if app is None:
-        reading.error(f"System '{label}' isn't in the application list.", L.P2A, ref)
+        reading.error(f"System '{label}' isn't in the application list.", sheet, ref)
         return None
     return {"application_id": app.id}
 
@@ -335,12 +335,6 @@ def _read_part2a(reading: Reading, book, index: int) -> dict:
                     continue
                 row.update(system)
             rows.append({k: v for k, v in row.items() if v is not None})
-    if len(rows) > c.IT_SLOTS:
-        reading.error(
-            f"Function {index + 1} has {len(rows)} IT systems; BIANCA keeps up to {c.IT_SLOTS}.",
-            L.P2A, f"G{top}",
-        )  # fmt: skip
-        rows = rows[: c.IT_SLOTS]
     out["it_dependencies"] = rows
     return out
 
@@ -360,6 +354,94 @@ def _read_part2b(book, index: int) -> dict:
             rows.append(row)
     out["dependencies"] = rows
     return out
+
+
+def _more_function(reading: Reading, sheet_name: str, sheet, row: int, by_number: dict):
+    """The function a row of a "More" sheet is for (its number in column A), or None."""
+    raw = sheet[f"A{row}"].value
+    number = int(raw) if isinstance(raw, int | float) and raw == int(raw) else None
+    if number is None and isinstance(raw, str) and raw.strip().isdigit():
+        number = int(raw.strip())
+    if number is None:
+        reading.error("Give the function's number (Part 1, column B).", sheet_name, f"A{row}")
+        return None
+    if number not in by_number:
+        reading.error(
+            f"Function {number} has no name in Part 1 (or isn't there).", sheet_name, f"A{row}"
+        )
+        return None
+    return by_number[number]
+
+
+def _read_more(reading: Reading, book, by_number: dict[int, dict]) -> None:
+    """The "More" sheets (MoM 7 Dec): IT systems and dependencies past a function's four rows of
+    Part 2a / Pt2b, added after them. A workbook without these sheets (an older copy) has none."""
+    if L.P2A_MORE in book.sheetnames:
+        sheet = book[L.P2A_MORE]
+        cols = L.P2A_MORE_COLS
+        for r in range(L.MORE_FIRST_ROW, min(sheet.max_row, L.MORE_LAST_ROW) + 1):
+            values = {key: sheet[f"{column}{r}"].value for key, column in cols.items()}
+            values.pop("function_name")
+            number = values.pop("function")
+            listed, other = _text(values.pop("application")), _text(values.pop("application_name"))
+            rest = {k: v for k, v in values.items() if _text(v) is not None}
+            if number is None and listed is None and other is None and not rest:
+                continue
+            fn = _more_function(reading, L.P2A_MORE, sheet, r, by_number)
+            if fn is None:
+                continue
+            if (listed is None) == (other is None):
+                reading.error(
+                    "One system a row: from the list in column C, or not in the list in column D.",
+                    L.P2A_MORE, f"C{r}",
+                )  # fmt: skip
+                continue
+            item: dict = {
+                "workaround": _text(values.get("workaround")),
+                "backlog_hours": _clean("backlog_hours", values.get("backlog_hours")),
+                "system_usage": _text(values.get("system_usage")),
+                "gaps": _text(values.get("gaps")),
+            }
+            if other is not None:
+                item.update(
+                    application_name=other, is_other=True,
+                    rto=_text(values.get("rto")), rpo=_text(values.get("rpo")),
+                )  # fmt: skip
+            else:
+                system = _application(reading, listed, f"{cols['application']}{r}", L.P2A_MORE)
+                if system is None:
+                    continue
+                item.update(system)
+            fn.setdefault("it_dependencies", []).append(
+                {k: v for k, v in item.items() if v is not None}
+            )
+    if L.P2B_MORE in book.sheetnames:
+        sheet = book[L.P2B_MORE]
+        for r in range(L.MORE_FIRST_ROW, min(sheet.max_row, L.MORE_LAST_ROW) + 1):
+            row = {
+                key: _clean(key, sheet[f"{column}{r}"].value)
+                for key, column in L.P2B_MORE_COLS.items()
+                if key not in ("function", "function_name")
+            }
+            row = {k: v for k, v in row.items() if v is not None}
+            if not row and sheet[f"A{r}"].value is None:
+                continue
+            fn = _more_function(reading, L.P2B_MORE, sheet, r, by_number)
+            if fn is not None and row:
+                fn.setdefault("dependencies", []).append(row)
+    for number, fn in by_number.items():
+        if len(fn.get("it_dependencies", [])) > c.MAX_IT_SYSTEMS:
+            reading.error(
+                f"Function {number} has {len(fn['it_dependencies'])} IT systems: up to"
+                f" {c.MAX_IT_SYSTEMS}.",
+                L.P2A_MORE,
+            )
+        if len(fn.get("dependencies", [])) > c.MAX_DEPENDENCY_ROWS:
+            reading.error(
+                f"Function {number} has {len(fn['dependencies'])} rows of upstreams and"
+                f" downstreams: up to {c.MAX_DEPENDENCY_ROWS}.",
+                L.P2B_MORE,
+            )
 
 
 def _check_orphans(reading: Reading, book, index: int) -> None:
@@ -445,8 +527,11 @@ def read_workbook(
     if reading.errors:
         return reading
     _read_header(reading, book)
-    functions = [fn for i in range(c.MAX_FUNCTIONS) if (fn := _read_function(reading, book, i))]
-    reading.payload["functions"] = functions
+    by_number = {
+        i + 1: fn for i in range(c.MAX_FUNCTIONS) if (fn := _read_function(reading, book, i))
+    }
+    _read_more(reading, book, by_number)
+    reading.payload["functions"] = list(by_number.values())
     return reading
 
 

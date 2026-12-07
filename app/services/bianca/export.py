@@ -167,26 +167,8 @@ def _function(package: XlsxPackage, fn: BiancaFunction, index: int) -> None:
     p2a.set(f"{L.P2A_EXPECTED_COL}{L.p2a_row(index)}", fn.expected_mtd)
     for slot, dep in enumerate(fn.it_dependencies[: c.IT_SLOTS]):
         r = L.p2a_row(index, slot)
-        if dep.is_other:
-            values = {
-                "application_name": dep.application_name,
-                "rto": dep.rto,
-                "rpo": dep.rpo,
-                "workaround": dep.workaround,
-                "backlog_hours": dep.backlog_hours,
-                "system_usage": dep.system_usage,
-                "gaps": dep.gaps,
-            }
-            columns = L.P2A_OTHERS
-        else:
-            values = {
-                "application": _application_label(dep),
-                "workaround": dep.workaround,
-                "backlog_hours": dep.backlog_hours,
-                "system_usage": dep.system_usage,
-                "gaps": dep.gaps,
-            }
-            columns = L.P2A_LISTED
+        values = _it_values(dep)
+        columns = L.P2A_OTHERS if dep.is_other else L.P2A_LISTED
         for key, column in columns.items():
             p2a.set(f"{column}{r}", _number(values.get(key)))
 
@@ -204,6 +186,43 @@ def _function(package: XlsxPackage, fn: BiancaFunction, index: int) -> None:
         sheet = package.sheet(sheet_name)
         for key, column in columns.items():
             sheet.set(f"{column}{first + index}", _number(getattr(fn, key)))
+
+
+def _it_values(dep) -> dict:
+    """An IT system as the workbook writes it: a system of the list by its label, another one by
+    its name with its RTO and RPO."""
+    if dep.is_other:
+        return {
+            "application_name": dep.application_name,
+            "rto": dep.rto,
+            "rpo": dep.rpo,
+            "workaround": dep.workaround,
+            "backlog_hours": dep.backlog_hours,
+            "system_usage": dep.system_usage,
+            "gaps": dep.gaps,
+        }
+    return {
+        "application": _application_label(dep),
+        "workaround": dep.workaround,
+        "backlog_hours": dep.backlog_hours,
+        "system_usage": dep.system_usage,
+        "gaps": dep.gaps,
+    }
+
+
+def more_rows(functions: list[BiancaFunction]) -> dict[str, list[list[object]]]:
+    """The "More" sheets: each function's IT systems and dependencies past the four rows of
+    Part 2a / Pt2b (MoM 7 Dec), one a row, numbered as the workbook numbers the functions."""
+    it_rows, dep_rows = [], []
+    for number, fn in enumerate(functions, start=1):
+        for dep in fn.it_dependencies[c.IT_SLOTS :]:
+            values = {"function": number, "function_name": fn.name, **_it_values(dep)}
+            it_rows.append([_number(values.get(key)) for key in L.P2A_MORE_COLS])
+        for dep in fn.dependencies[c.DEPENDENCY_SLOTS :]:
+            values = {"function": number, "function_name": fn.name}
+            values.update({key: getattr(dep, key) for key in L.P2B_COLS})
+            dep_rows.append([values.get(key) for key in L.P2B_MORE_COLS])
+    return {L.P2A_MORE: it_rows, L.P2B_MORE: dep_rows}
 
 
 def pick_functions(bia: BiancaAssessment, numbers: list[int] | None) -> list[BiancaFunction]:
@@ -241,7 +260,7 @@ def build_export(bia: BiancaAssessment, numbers: list[int] | None = None) -> byt
         for index, fn in enumerate(functions):
             _function(package, fn, index)
 
-    return template.build_template(bia, cfg, fill=fill)
+    return template.build_template(bia, cfg, fill=fill, more=more_rows(functions))
 
 
 def export_filename(bia: BiancaAssessment, functions: list[BiancaFunction]) -> str:
