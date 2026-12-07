@@ -167,10 +167,10 @@ def _function(package: XlsxPackage, fn: BiancaFunction, index: int) -> None:
     p2a.set(f"{L.P2A_EXPECTED_COL}{L.p2a_row(index)}", fn.expected_mtd)
     for slot, dep in enumerate(fn.it_dependencies[: c.IT_SLOTS]):
         r = L.p2a_row(index, slot)
-        values = _it_values(dep)
+        it_values = _it_values(dep)
         columns = L.P2A_OTHERS if dep.is_other else L.P2A_LISTED
         for key, column in columns.items():
-            p2a.set(f"{column}{r}", _number(values.get(key)))
+            p2a.set(f"{column}{r}", _number(it_values.get(key)))
 
     p2b = package.sheet(L.P2B)
     p2b.set(f"{L.P2B_CAPACITY_COL}{L.p2b_row(index)}", fn.planned_capacity)

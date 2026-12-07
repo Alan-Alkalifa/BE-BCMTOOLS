@@ -360,22 +360,23 @@ def _more_sheet(name: str, rows: list[list[object]]) -> StyledSheet:
     """A "More" sheet: a title, what goes in it, the headings and one row a system (or an
     upstream and downstream), the cells to fill in yellow as in the workbook."""
     headers = L.P2A_MORE_HEADERS if name == L.P2A_MORE else L.P2B_MORE_HEADERS
-    widths = list(L.MORE_WIDTHS[name])
+    widths: list[float] = [float(width) for width in L.MORE_WIDTHS[name]]
     last = len(headers)
     end = chr(ord("A") + last - 1)
     note = L.MORE_NOTES[name]
     body = rows or [[None] * last for _ in range(BLANK_MORE_ROWS)]
+    cells: list[list[Cell | None]] = [
+        [Cell(name, "title"), *[Cell(None, "title")] * (last - 1)],
+        [Cell(note, "subtitle"), *[Cell(None, "subtitle")] * (last - 1)],
+        [Cell(header, "head") for header in headers],
+    ]
+    cells += [
+        [Cell(value, "set_by" if at == 1 else "fill_in") for at, value in enumerate(row)]
+        for row in body
+    ]
     return StyledSheet(
         name=name,
-        rows=[
-            [Cell(name, "title"), *[Cell(None, "title")] * (last - 1)],
-            [Cell(note, "subtitle"), *[Cell(None, "subtitle")] * (last - 1)],
-            [Cell(header, "head") for header in headers],
-            *[
-                [Cell(value, "set_by" if at == 1 else "fill_in") for at, value in enumerate(row)]
-                for row in body
-            ],
-        ],
+        rows=cells,
         widths=widths,
         before=L.META,
         merges=[f"A1:{end}1", f"A2:{end}2"],

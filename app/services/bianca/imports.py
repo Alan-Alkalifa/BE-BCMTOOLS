@@ -407,7 +407,7 @@ def _read_more(reading: Reading, book, by_number: dict[int, dict]) -> None:
                     application_name=other, is_other=True,
                     rto=_text(values.get("rto")), rpo=_text(values.get("rpo")),
                 )  # fmt: skip
-            else:
+            elif listed is not None:
                 system = _application(reading, listed, f"{cols['application']}{r}", L.P2A_MORE)
                 if system is None:
                     continue

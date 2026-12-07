@@ -92,9 +92,7 @@ class FunctionIn(Schema):
     it_dependencies: list[ItDependencyIn] = Field(default_factory=list, max_length=c.MAX_IT_SYSTEMS)
     # Part 2b
     planned_capacity: Percent | None = None
-    dependencies: list[DependencyIn] = Field(
-        default_factory=list, max_length=c.MAX_DEPENDENCY_ROWS
-    )
+    dependencies: list[DependencyIn] = Field(default_factory=list, max_length=c.MAX_DEPENDENCY_ROWS)
     # Part 3
     total_staff: int | None = Count
     staff_required: int | None = Count
