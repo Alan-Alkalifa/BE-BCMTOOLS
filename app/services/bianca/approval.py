@@ -375,7 +375,9 @@ def notify_turn(
     if signer is None:
         return False
     title = _step_title(bia, step.role, cfg) or step.role
-    actions = email_action_buttons(bia, step, rotate=rotate)
+    actions = (
+        None if _is_participant(bia, signer) else email_action_buttons(bia, step, rotate=rotate)
+    )
     return _send(
         signer.email,
         f"BIA {bia.ref_no or ''} waits for your sign-off".replace("  ", " "),
@@ -458,7 +460,7 @@ def inbox(user: User) -> list[dict]:
         )
         .order_by(BiancaSignoff.pending_since.asc(), BiancaAssessment.id.asc())
     ).all()
-    return [_waiting_row(bia, step) for bia, step in rows]
+    return [_waiting_row(bia, step) for bia, step in rows if not _is_participant(bia, user)]
 
 
 def upcoming(user: User) -> list[dict]:
@@ -474,7 +476,7 @@ def upcoming(user: User) -> list[dict]:
         )
         .order_by(BiancaAssessment.submitted_at.asc(), BiancaAssessment.id.asc())
     ).all()
-    return [_waiting_row(bia, step) for bia, step in rows]
+    return [_waiting_row(bia, step) for bia, step in rows if not _is_participant(bia, user)]
 
 
 def history(user: User, action: str | None = None, q: str | None = None) -> list[dict]:
@@ -534,16 +536,28 @@ def is_admin(user: User | None) -> bool:
     return user is not None and any(r.code == rbac.ADMINISTRATOR for r in user.roles)
 
 
-def _is_participant(bia: BiancaAssessment, user: User | None) -> bool:
-    """True when `user` created, coordinates or alternates this BIA (cannot act on its board)."""
-    if user is None:
-        return False
-    return user.id in {
+PARTICIPANT_SIGNER_ERROR = "The BIA owner, coordinator or alternate cannot be assigned as a signer."
+
+
+def participant_ids(bia: BiancaAssessment) -> set[int]:
+    """User IDs of the BIA's owner, BCM coordinator and listed alternates."""
+    ids = {
         bia.created_by_id,
         bia.bcm_coordinator_id,
         bia.bcm_alternate_id,
         *(row.user_id for row in bia.alternates),
     }
+    return {uid for uid in ids if uid is not None}
+
+
+def is_participant_id(bia: BiancaAssessment, user_id: int | None) -> bool:
+    """True when `user_id` created, coordinates or alternates this BIA."""
+    return user_id is not None and user_id in participant_ids(bia)
+
+
+def _is_participant(bia: BiancaAssessment, user: User | None) -> bool:
+    """True when `user` created, coordinates or alternates this BIA (cannot act on its board)."""
+    return user is not None and is_participant_id(bia, user.id)
 
 
 def _bcm_step(bia: BiancaAssessment, actor: User | None) -> BiancaSignoff:
@@ -687,7 +701,9 @@ def nudge(bia: BiancaAssessment, actor: User) -> tuple[BiancaAssessment, bool]:
     sent = False
     if signer and signer.email:
         title = _step_title(bia, step.role, cfg) or step.role
-        actions = email_action_buttons(bia, step, rotate=False)
+        actions = (
+            None if _is_participant(bia, signer) else email_action_buttons(bia, step, rotate=False)
+        )
         sent = _send(
             signer.email,
             f"Reminder from BCM: BIA {bia.ref_no or ''} waits for your sign-off".replace("  ", " "),
@@ -801,7 +817,11 @@ def reassign(
             if is_current
             else f"Administrator assigned you as signer for <b>{step_lbl}</b> on {grp_name}."
         )
-        actions = email_action_buttons(bia, step, rotate=True) if is_current else None
+        actions = (
+            email_action_buttons(bia, step, rotate=True)
+            if is_current and not _is_participant(bia, target)
+            else None
+        )
         sent = _send(
             target.email,
             f"BIA {bia.ref_no or ''} step reassigned to you".replace("  ", " "),

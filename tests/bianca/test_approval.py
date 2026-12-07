@@ -632,6 +632,10 @@ def test_a_participant_never_approves_or_rejects_their_own_bia(client_a):
     sign_in(client_a, ALAN)
     detail = client_a.get(f"/api/bianca/assessments/{bia['id']}").json
     assert detail["can_decide"] is False
+    inbox_items = client_a.get("/api/bianca/approvals/inbox").json["items"]
+    upcoming_items = client_a.get("/api/bianca/approvals/upcoming").json["items"]
+    assert all(row["id"] != bia["id"] for row in inbox_items)
+    assert all(row["id"] != bia["id"] for row in upcoming_items)
     assert client_a.post(f"/api/bianca/assessments/{bia['id']}/approve").status_code == 403
     assert (
         client_a.post(
@@ -649,6 +653,67 @@ def test_a_participant_never_approves_or_rejects_their_own_bia(client_a):
     )
     assert refused.status_code == 409
     assert "Reassign the step" in refused.json["message"]
+
+
+def test_participant_cannot_be_assigned_as_signer_on_draft_or_submit(client_a, outbox):
+    from app.services.auth import users
+
+    bia = workbook.upload(client_a, workbook.fill(workbook.template(client_a))).json
+    workbook.attach_org_structure(client_a, bia["id"])
+    alan = users.get_by_username(ALAN["email"])
+    assert alan is not None
+    gh = make_user(GH, **GROUP)
+    ho = make_user(HO, **GROUP)
+    bh = make_user(BH, **GROUP)
+    coord = make_user({"email": "coord.sod@example.co.id", "name": "Coord SoD"}, **GROUP)
+    alt = make_user({"email": "alt.sod@example.co.id", "name": "Alt SoD"}, **GROUP)
+    url = f"/api/bianca/assessments/{bia['id']}"
+
+    assert (
+        client_a.put(
+            url,
+            json={
+                "bcm_coordinator_id": coord.id,
+                "bcm_alternate_id": alt.id,
+            },
+        ).status_code
+        == 200
+    )
+
+    for bad_uid in (alan.id, coord.id, alt.id):
+        res = client_a.put(url, json={"signoff_users": {"group_head": bad_uid}})
+        assert res.status_code == 422
+        assert "cannot be assigned as a signer" in res.json["details"]["signoff_users.group_head"]
+
+    # Valid signers saved first; turning one of them into an alternate later still blocks submit.
+    valid_signers = {"group_head": gh.id, "head_of": ho.id, "bcm_head": bh.id}
+    assert client_a.put(url, json={"signoff_users": valid_signers}).status_code == 200
+    updated = client_a.put(url, json={"bcm_alternate_id": gh.id})
+    assert updated.status_code == 200
+    assert any("cannot be assigned as a signer" in p for p in updated.json["approval_problems"])
+
+    before_mail = len(outbox)
+    blocked_submit = client_a.post(f"{url}/submit")
+    assert blocked_submit.status_code == 422
+    assert "cannot be assigned as a signer" in blocked_submit.json["details"]["bia"]
+    assert len(outbox) == before_mail
+
+    # Restoring a non-signer alternate lets submission proceed cleanly.
+    assert client_a.put(url, json={"bcm_alternate_id": alt.id}).status_code == 200
+    submitted_res = client_a.post(f"{url}/submit")
+    assert submitted_res.status_code == 200, submitted_res.json
+
+    # Admin override reassigning a step to a participant does not send 403 action links.
+    outbox.clear()
+    sign_in(client_a, ALAN, roles=("administrator",))
+    reassigned = client_a.post(
+        f"{url}/reassign",
+        json={"user_id": coord.id, "reason": "Admin override"},
+    )
+    assert reassigned.status_code == 200, reassigned.json
+    assert outbox
+    html = outbox[-1].get_body(("html",)).get_content()
+    assert "/bianca/email-action?token=" not in html
 
 
 def test_concurrent_approval_and_reassignment_race_is_refused(client_a, monkeypatch):
