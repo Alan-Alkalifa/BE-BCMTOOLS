@@ -246,11 +246,12 @@ def _approvals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> 
                     note=f"Escalated after {days} working days.",
                 )
             )
-            audit.record(
-                "bianca.approval_escalated",
+            activity.record(
+                "approval_escalated",
+                bia,
                 None,
-                target=bia,
-                detail={"ref_no": bia.ref_no, "role": pending_role, "working_days": days},
+                role=pending_role,
+                working_days=days,
             )
             result.escalated += 1
 
@@ -350,6 +351,14 @@ def _renewals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> N
             bia.events.append(
                 BiancaApprovalEvent(action="renewal_notice", note=kind, created_at=now)
             )
+            activity.record(
+                "renewal_notice",
+                bia,
+                None,
+                kind=kind,
+                renewal_date=r_date_str,
+                days_left=days_left,
+            )
             result.renewal_notices += 1
         else:
             overdue_events = [e for e in notice_events if e.note == "overdue" and e.created_at]
@@ -376,6 +385,14 @@ def _renewals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> N
             )
             bia.events.append(
                 BiancaApprovalEvent(action="renewal_notice", note="overdue", created_at=now)
+            )
+            activity.record(
+                "renewal_notice",
+                bia,
+                None,
+                kind="overdue",
+                renewal_date=r_date_str,
+                days_left=days_left,
             )
             result.overdue_notices += 1
         db.session.flush()
@@ -449,6 +466,7 @@ def remind_approvals_manual(ids: list[int], actor: User | None) -> dict:
             detail={
                 "ref_no": bia.ref_no,
                 "group": bia.org_group,
+                "status": bia.status,
                 "role": pending_role,
                 "reminders_sent": step.reminders_sent,
             },
@@ -545,6 +563,7 @@ def remind_renewals_manual(ids: list[int], actor: User | None) -> dict:
             detail={
                 "ref_no": bia.ref_no,
                 "group": bia.org_group,
+                "status": bia.status,
                 "renewal_date": r_date.isoformat(),
                 "days_left": days_left,
             },

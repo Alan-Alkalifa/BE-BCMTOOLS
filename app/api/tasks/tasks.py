@@ -35,7 +35,7 @@ def tasks_list():
     rows = tasks.collect(user, permissions) if tabs else []
     own = [task for task in rows if task["module"] == module]
     shown = [row for row in own if tasks.matches(row, None, type_, level, q, view)]
-    oversees = module in tasks.overseen(permissions)
+    oversees = module in tasks.overseen(permissions, user)
     return jsonify(
         **_page(shown, lambda task: task),
         module=module,

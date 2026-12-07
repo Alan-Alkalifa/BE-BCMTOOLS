@@ -232,6 +232,24 @@ def test_failed_delivery_is_tried_again(setup, outbox, monkeypatch):
     monkeypatch.setattr(mail, "transport", good)
     result = reminders.run(at(11, 11))
     assert (result.escalated, result.reminded, result.renewal_notices) == (1, 1, 1)
+    from app.models import AuditEvent
+
+    audit_events = {
+        row.event: row
+        for row in db.session.scalars(
+            db.select(AuditEvent).where(
+                AuditEvent.event.in_(
+                    ["bcp.approval_escalated", "bcp.approval_reminded", "bcp.renewal_notice"]
+                )
+            )
+        ).all()
+    }
+    assert set(audit_events) == {
+        "bcp.approval_escalated",
+        "bcp.approval_reminded",
+        "bcp.renewal_notice",
+    }
+    assert (audit_events["bcp.approval_reminded"].detail or {}).get("auto") is True
     result = reminders.run(at(11, 12))
     assert (result.escalated, result.reminded, result.renewal_notices) == (0, 0, 0)
 

@@ -107,6 +107,7 @@ def record(
                 "ref_no": bia.ref_no,
                 "org_group": bia.org_group,
                 "directorate": bia.directorate,
+                "status": bia.status,
             }
         )
     for key, value in detail.items():
