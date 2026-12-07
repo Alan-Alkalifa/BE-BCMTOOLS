@@ -101,13 +101,13 @@ def template_missing(plan: BcpPlan, payload: dict) -> dict[str, list[str]]:
                 items.append(f"{label}: at least {need} {role['label']}.")
         leads = [p for p in members if p.crisis_role == "lead"]
         if len(leads) > 1:
-            items.append(f"Only one Ketua per team ({label}).")
+            items.append(f"Only one lead per team ({label}).")
         if leads:
             user = db.session.get(User, leads[0].user_id) if leads[0].user_id else None
             if user is None:
-                items.append(f"Ketua {label} must be a user to sign.")
+                items.append(f"The {label} lead must be a user to sign.")
             elif not user.is_active:
-                items.append(f"Ketua {label}: {leads[0].name} is no longer an active user.")
+                items.append(f"The {label} lead, {leads[0].name}, is no longer an active user.")
         for p in members:
             # Name only what is empty: a user's position is often there from their profile.
             lacking = _lacking((p.position, "position"), (p.phone_mobile, "mobile number"))
@@ -115,9 +115,9 @@ def template_missing(plan: BcpPlan, payload: dict) -> dict[str, list[str]]:
                 items.append(f"{p.name}: enter the {lacking}.")
     escalation = plan.escalation or {}
     if not _filled((escalation.get("director") or {}).get("name")):
-        items.append("Enter the director of the unit (Lampiran 5).")
+        items.append("Enter the director of the unit (Appendix 5).")
     if not _filled((escalation.get("cct_head") or {}).get("name")):
-        items.append("Enter the CCT Head of the unit (Lampiran 5).")
+        items.append("Enter the CCT Head of the unit (Appendix 5).")
     found["teams"] = items
 
     items = []

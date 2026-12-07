@@ -9,9 +9,13 @@ application and office-location masters are NOT here: they come from the databas
 # The workbook has room for 30 business functions (rows 10-69 of Part 1, two rows each).
 MAX_FUNCTIONS = 30  # the rows of the Excel template
 MAX_FUNCTIONS_WEB = 500  # the web form: no practical limit
-# Part 2a gives each function four IT-application rows, Part 2b four dependency rows.
+# Part 2a gives each function four IT-application rows, Part 2b four dependency rows: the rows
+# of the Excel template. The web and the workbook's "More" sheets take more (MoM 7 Dec), up to
+# a safe limit per function.
 IT_SLOTS = 4
 DEPENDENCY_SLOTS = 4
+MAX_IT_SYSTEMS = 50
+MAX_DEPENDENCY_ROWS = 50
 
 # Part 1 impact periods, in column order (D:K money, M:T scores).
 PERIODS = ("4 hours", "Day 1", "Day 2", "Day 3", "Week 1", "Week 2", "Week 3", "Week 4")

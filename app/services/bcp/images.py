@@ -28,9 +28,9 @@ PURPOSES = (
 # The map of the main location is optional: the template's Lampiran 8 example shows it beside
 # the alternate one (decided 5 Dec 2026).
 REQUIRED = {
-    "alt_site_map": "Upload the map of the alternate location (Lampiran 8).",
-    "alt_layout": "Upload the floor layout of the alternate location (Lampiran 9).",
-    "assembly_main": "Upload the assembly area of the main location (Lampiran 10).",
+    "alt_site_map": "Upload the map of the alternate location (Appendix 8).",
+    "alt_layout": "Upload the floor layout of the alternate location (Appendix 9).",
+    "assembly_main": "Upload the assembly area of the main location (Appendix 10).",
 }
 # The location each required image shows. A location the BIA sets to Work From Home has no
 # building, so it has no map, floor layout or assembly area to upload (D84, 7 Dec 2026).

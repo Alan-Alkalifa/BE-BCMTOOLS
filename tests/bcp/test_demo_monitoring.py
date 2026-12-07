@@ -17,7 +17,7 @@ def owner(app):
 
 def details() -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
-    for row in monitoring.load_rows(monitoring.Filters(permissions=["bcp.monitor"])):
+    for row in monitoring.load_rows(monitoring.Filters(permissions=["bcp.view_all"])):
         found.setdefault(row["status_detail"], []).append(row["org_group"])
     return found
 
@@ -44,7 +44,7 @@ def test_every_monitoring_status_has_a_group(owner):
     assert found["due_60"] == ["Fund Transfer Operations"]
     assert found["due_30"] == ["Supply Chain Financing"]
     assert found["overdue"] == ["ATM Operations"]
-    rows = monitoring.load_rows(monitoring.Filters(permissions=["bcp.monitor"]))
+    rows = monitoring.load_rows(monitoring.Filters(permissions=["bcp.view_all"]))
     assert [r["org_group"] for r in rows if r["needs_sync"]] == ["Trade Services"]
     directorates = {r["directorate"] for r in rows}
     assert len(directorates) == 3

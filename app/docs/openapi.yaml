@@ -892,7 +892,7 @@ paths:
     get:
       tags: [BCP]
       summary: Directorates, sub directorates and groups in BCP Monitoring
-      description: Needs bcp.monitor. The organisation filter choices of the BCPs (and of the Groups still waiting for a BCP) the user can see; sub directorates follow the directorate filter, groups both.
+      description: Needs bcp.access (bcp.view_all sees every BCP, bcp.monitor its own directorate, others the BCPs they take part in). The organisation filter choices of the BCPs (and of the Groups still waiting for a BCP) the user can see; sub directorates follow the directorate filter, groups both.
       security: [{ sessionCookie: [] }]
       parameters: &bcpMonitoringFilters
         - { name: q, in: query, schema: { type: string } }
@@ -915,7 +915,7 @@ paths:
     get:
       tags: [BCP]
       summary: BCP Monitoring Overview
-      description: Needs bcp.monitor. Counts per status detail in BIA Monitoring's four status groups (Draft, In Approval, Final, In Renewal), BCPs per directorate and BCPs final per month. A Group whose latest final BIA has a business critical function and no BCP counts as Waiting for Submission Task.
+      description: Needs bcp.access (bcp.view_all sees every BCP, bcp.monitor its own directorate, others the BCPs they take part in). Counts per status detail in BIA Monitoring's four status groups (Draft, In Approval, Final, In Renewal), BCPs per directorate and BCPs final per month. A Group whose latest final BIA has a business critical function and no BCP counts as Waiting for Submission Task.
       security: [{ sessionCookie: [] }]
       parameters: *bcpMonitoringFilters
       responses:
@@ -930,7 +930,7 @@ paths:
     get:
       tags: [BCP]
       summary: Final BCPs due for review
-      description: Needs bcp.monitor. Final BCPs overdue or due for review within 90 days (12 months after they became final), soonest first, with the count per bucket.
+      description: Needs bcp.access (bcp.view_all sees every BCP, bcp.monitor its own directorate, others the BCPs they take part in). Final BCPs overdue or due for review within 90 days (12 months after they became final), soonest first, with the count per bucket.
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: bucket, in: query, schema: { type: string, enum: [overdue, due_30, due_60, due_90] } }
@@ -990,7 +990,7 @@ paths:
     get:
       tags: [BCP]
       summary: The list of BCPs in Monitoring
-      description: Needs bcp.monitor. Every BCP, and each Group waiting for its first BCP (kind not_started, id null), with the page's filters. By default what needs attention comes first; sort by ref_no, org_group, status, critical, finalised_at, renewal_date or updated_at.
+      description: Needs bcp.access (bcp.view_all sees every BCP, bcp.monitor its own directorate, others the BCPs they take part in). Every BCP, and each Group waiting for its first BCP (kind not_started, id null), with the page's filters. By default what needs attention comes first; sort by ref_no, org_group, status, critical, finalised_at, renewal_date or updated_at.
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: page, in: query, schema: { type: integer, minimum: 1 } }
@@ -1009,7 +1009,7 @@ paths:
     get:
       tags: [BCP]
       summary: BCPs in approval, longest-waiting first
-      description: Needs bcp.monitor. The current sign-off step, its signer, the working days it has waited (Escalated at 7) and the working days since Submit.
+      description: Needs bcp.access (bcp.view_all sees every BCP, bcp.monitor its own directorate, others the BCPs they take part in). The current sign-off step, its signer, the working days it has waited (Escalated at 7) and the working days since Submit.
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: page, in: query, schema: { type: integer, minimum: 1 } }
@@ -1028,7 +1028,7 @@ paths:
     get:
       tags: [BCP]
       summary: Average working days per BCP sign-off step
-      description: Needs bcp.monitor. From the steps decided so far and the steps still waiting.
+      description: Needs bcp.access (bcp.view_all sees every BCP, bcp.monitor its own directorate, others the BCPs they take part in). From the steps decided so far and the steps still waiting.
       security: [{ sessionCookie: [] }]
       responses:
         "200":
@@ -1042,7 +1042,7 @@ paths:
     get:
       tags: [BCP]
       summary: Export a BCP Monitoring tab to Excel
-      description: Needs bcp.monitor. view is register (default), renewals or bottlenecks; the same rows and filters as that tab, all pages. Audited as bcp.exported.
+      description: Needs bcp.report.download. view is register (default), renewals or bottlenecks; the same rows and filters as that tab, all pages. Audited as bcp.exported.
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: view, in: query, schema: { type: string, enum: [register, renewals, bottlenecks] } }
@@ -3627,15 +3627,21 @@ paths:
         `scca.report_downloaded`). Their `target_id` is the assessment; `detail` holds `ref_no`, `application` and, by event,
         `sections` and `fields` changed, `category_from`/`category_to`, `role`, `note`, `tab` or `format`. Rows copied from the
         history recorded before this log existed have `backfilled: true`.
+        With `kind=bianca`: BIANCA activity (`bianca.*`). `assessment_id` filters one BIA.
+        With `kind=bcp`: BCP activity (`bcp.*`). `plan_id` filters one BCP.
       security:
         - sessionCookie: []
       parameters:
-        - { name: kind, in: query, schema: { type: string, enum: [auth, admin, scca, ra] } }
-        - { name: group, in: query, description: "With kind=ra: buildings, assessments, signoff, disasters, approvals or configuration.", schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [auth, admin, scca, ra, bianca, bcp] } }
+        - { name: group, in: query, description: "With kind=ra/bianca/bcp: module activity group.", schema: { type: string } }
         - { name: building_id, in: query, description: "With kind=ra: one building's activity, with its RAs and disasters.", schema: { type: integer } }
-        - { name: q, in: query, description: "Part of the ID; with kind=scca also the user's name, the reference number or the application.", schema: { type: string } }
-        - { name: assessment_id, in: query, description: "With kind=scca: one assessment's activity.", schema: { type: integer } }
-        - { name: event, in: query, description: "With kind=scca or ra: one action, e.g. approved (for scca.approved).", schema: { type: string } }
+        - { name: q, in: query, description: "Part of the ID; with kind=scca/bianca/bcp also the user's name, reference number or group/application.", schema: { type: string } }
+        - { name: assessment_id, in: query, description: "With kind=scca or bianca: one assessment's activity.", schema: { type: integer } }
+        - { name: status, in: query, description: "With kind=bianca: BIA lifecycle status or transition (changed, draft, returned, in_approval, final, deleted).", schema: { type: string } }
+        - { name: plan_id, in: query, description: "With kind=bcp: one BCP's activity.", schema: { type: integer } }
+        - { name: from, in: query, description: "Start date (WIB) for kind=bianca or bcp.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "End date (WIB) for kind=bianca or bcp.", schema: { type: string, format: date } }
+        - { name: event, in: query, description: "With kind=scca, ra, bianca or bcp: one action.", schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -13378,6 +13384,71 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bcp/plans/{plan_id}/activity:
+    get:
+      tags: [BCP]
+      summary: List a BCP's audit/activity trail
+      description: Needs `bcp.access` and visibility to the BCP (coordinator, alternate, signer, or monitoring).
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+        - { name: group, in: query, schema: { type: string } }
+        - { name: event, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        "200":
+          description: Paginated BCP activity events for the plan.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bcp/plans/{plan_id}/activity.xlsx:
+    get:
+      tags: [BCP]
+      summary: Export a BCP's filtered audit/activity trail as Excel
+      description: Needs `bcp.access` and visibility to the BCP.
+      security:
+        - sessionCookie: []
+      parameters: &bcpActivityExportParams
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+        - { name: group, in: query, schema: { type: string } }
+        - { name: event, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The BCP activity trail workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bcp/plans/{plan_id}/activity.pdf:
+    get:
+      tags: [BCP]
+      summary: Export a BCP's filtered audit/activity trail as PDF
+      description: Needs `bcp.access` and visibility to the BCP.
+      security:
+        - sessionCookie: []
+      parameters: *bcpActivityExportParams
+      responses:
+        "200":
+          description: The BCP activity trail PDF report.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/bianca/approvals/email-action:
     get:
       tags: [BIANCA]
@@ -13465,6 +13536,7 @@ paths:
       parameters:
         - { name: bia_id, in: path, required: true, schema: { type: integer } }
         - { name: group, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
         - { name: event, in: query, schema: { type: string } }
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
@@ -13486,9 +13558,10 @@ paths:
       description: Needs `bianca.access` and visibility to the BIA within monitoring scope.
       security:
         - sessionCookie: []
-      parameters:
+      parameters: &biaActivityExportParams
         - { name: bia_id, in: path, required: true, schema: { type: integer } }
         - { name: group, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
         - { name: event, in: query, schema: { type: string } }
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
@@ -13501,16 +13574,35 @@ paths:
               schema: { type: string, format: binary }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/monitoring/assessments/{bia_id}/activity.pdf:
+    get:
+      tags: [BIANCA]
+      summary: Export a BIA's filtered audit/activity trail as PDF
+      description: Needs `bianca.access` and visibility to the BIA within monitoring scope.
+      security:
+        - sessionCookie: []
+      parameters: *biaActivityExportParams
+      responses:
+        "200":
+          description: The activity trail PDF report.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/admin/audit/events.xlsx:
     get:
       tags: [Administration]
-      summary: Export the BIANCA audit trail as Excel
-      description: Needs `admin.audit.view`. The BIANCA activity under the tab's filters.
+      summary: Export the BIANCA or BCP audit trail as Excel
+      description: Needs `admin.audit.view`. Use `kind=bianca` (default) or `kind=bcp` with active filters.
       security:
         - sessionCookie: []
       parameters: &biancaAuditFilters
+        - { name: kind, in: query, schema: { type: string, enum: [bianca, bcp] } }
         - { name: assessment_id, in: query, schema: { type: integer } }
+        - { name: plan_id, in: query, schema: { type: integer } }
         - { name: group, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
         - { name: event, in: query, schema: { type: string } }
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
@@ -13526,8 +13618,8 @@ paths:
   /api/admin/audit/events.pdf:
     get:
       tags: [Administration]
-      summary: Export the BIANCA audit trail as PDF
-      description: Needs `admin.audit.view`. The BIANCA activity under the tab's filters, as a report.
+      summary: Export the BIANCA or BCP audit trail as PDF
+      description: Needs `admin.audit.view`. Use `kind=bianca` (default) or `kind=bcp` with active filters.
       security:
         - sessionCookie: []
       parameters: *biancaAuditFilters

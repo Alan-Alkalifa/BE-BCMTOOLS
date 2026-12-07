@@ -34,7 +34,14 @@ from lxml import etree
 
 from ...models.bianca import constants as c
 from ..reports.xlsx_editor import NS, XlsxPackage
-from ..reports.xlsx_template import _add_sheets, _drop_calc_chain, _full_calc_on_load, _serialise
+from ..reports.xlsx_styled import Cell, StyledSheet, add_styled_sheet, estimate_height
+from ..reports.xlsx_template import (
+    _add_sheets,
+    _drop_calc_chain,
+    _full_calc_on_load,
+    _serialise,
+    clean_text,
+)
 from . import config, location_choices, lookups, template_compact
 from . import layout as L
 
@@ -99,9 +106,12 @@ def build_template(
     org: Org,
     cfg: config.Configuration | None = None,
     fill: Callable[[XlsxPackage], None] | None = None,
+    more: dict[str, list[list[object]]] | None = None,
 ) -> bytes:
     """The workbook for `org`, with the lists of `cfg` (the active BIA configuration when
-    left out). `fill` writes a BIA into it (export.py); without it, the template is blank."""
+    left out). `fill` writes a BIA into it (export.py); without it, the template is blank.
+    `more` are the rows of the "More" sheets (IT systems and dependencies past a function's four
+    rows, export.py); the sheets are there, empty, in a blank template."""
     cfg = cfg or config.load()
     if not fits_workbook(cfg):
         return template_compact.build_template(org, cfg)  # type: ignore[arg-type]
@@ -115,7 +125,7 @@ def build_template(
     if fill is not None:
         fill(package)
     package.set_properties(title=f"BIA {org.org_group or ''}".strip(), author="BIANCA - BCM Tools")
-    return _finish(package.to_bytes(), org, cfg)
+    return _finish(package.to_bytes(), org, cfg, more or {})
 
 
 def template_filename(org: Org) -> str:
@@ -343,7 +353,47 @@ def _yes_no(root, cells: str) -> None:
 # --- the hidden BIANCA sheet, and recalculation on open -----------------------------------
 
 
-def _finish(data: bytes, org: Org, cfg: config.Configuration) -> bytes:
+BLANK_MORE_ROWS = 20  # the input rows a blank "More" sheet shows
+
+
+def _more_sheet(name: str, rows: list[list[object]]) -> StyledSheet:
+    """A "More" sheet: a title, what goes in it, the headings and one row a system (or an
+    upstream and downstream), the cells to fill in yellow as in the workbook."""
+    headers = L.P2A_MORE_HEADERS if name == L.P2A_MORE else L.P2B_MORE_HEADERS
+    widths: list[float] = [float(width) for width in L.MORE_WIDTHS[name]]
+    last = len(headers)
+    end = chr(ord("A") + last - 1)
+    note = L.MORE_NOTES[name]
+    body = rows or [[None] * last for _ in range(BLANK_MORE_ROWS)]
+    cells: list[list[Cell | None]] = [
+        [Cell(name, "title"), *[Cell(None, "title")] * (last - 1)],
+        [Cell(note, "subtitle"), *[Cell(None, "subtitle")] * (last - 1)],
+        [Cell(header, "head") for header in headers],
+    ]
+    cells += [
+        [Cell(value, "set_by" if at == 1 else "fill_in") for at, value in enumerate(row)]
+        for row in body
+    ]
+    return StyledSheet(
+        name=name,
+        rows=cells,
+        widths=widths,
+        before=L.META,
+        merges=[f"A1:{end}1", f"A2:{end}2"],
+        heights={
+            1: 28,
+            2: estimate_height(note, sum(widths), 10),
+            3: max(estimate_height(h, w) for h, w in zip(headers, widths, strict=True)),
+        },
+    )
+
+
+def _finish(
+    data: bytes,
+    org: Org,
+    cfg: config.Configuration,
+    more: dict[str, list[list[object]]] | None = None,
+) -> bytes:
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         infos = archive.infolist()
         members = {info.filename: archive.read(info) for info in infos}
@@ -360,7 +410,23 @@ def _finish(data: bytes, org: Org, cfg: config.Configuration) -> bytes:
     rows = [list(row) for row in zip(L.META_ROWS, values, strict=True)]
     # Only the hidden BIANCA sheet is added: the workbook keeps the bank's sheets, as they are.
     added = _add_sheets(members, {L.META: rows})
+    # The "More" sheets go at the end, before the hidden BIANCA one; the workbook still opens
+    # where it did (a styled sheet would make itself the one shown).
+    sheets_before = {name: members[name] for name in members if name.startswith("xl/worksheets/")}
+    opened = etree.fromstring(members["xl/workbook.xml"]).find("m:bookViews/m:workbookView", NS)
+    active_tab = opened.get("activeTab") if opened is not None else None
+    for name in (L.P2A_MORE, L.P2B_MORE):
+        part = add_styled_sheet(members, _more_sheet(name, (more or {}).get(name, [])), clean_text)
+        members[part] = re.sub(rb'\s+tabSelected="1"', b"", members[part], count=1)
+        added.append(part)
+    members.update(sheets_before)
     workbook = etree.fromstring(members["xl/workbook.xml"])
+    view = workbook.find("m:bookViews/m:workbookView", NS)
+    if view is not None:
+        if active_tab is None:
+            view.attrib.pop("activeTab", None)
+        else:
+            view.set("activeTab", active_tab)
     for sheet in workbook.iterfind("m:sheets/m:sheet", NS):
         if sheet.get("name") == L.META:
             sheet.set("state", "hidden")

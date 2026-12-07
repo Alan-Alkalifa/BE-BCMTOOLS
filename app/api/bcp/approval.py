@@ -14,9 +14,10 @@ from ...models import BcpAttachment, BcpPlan, BcpSignoff, User
 from ...schemas.bcp.plan import CommentIn, DecisionIn, ReassignIn, RejectIn
 from ...services.admin import audit
 from ...services.bcp import approval, approval_pdf, attachments, plans
+from ...services.bcp import audit_report as bcp_audit
 from ...services.scca.workdays import local_today
 from .. import api_bp
-from ..admin.common import _body
+from ..admin.common import _body, _iso, _page
 
 
 def _actor() -> User:
@@ -383,3 +384,80 @@ def bcp_plan_add_comment(plan_id):
     plan = _plan(plan_id, lock=True)
     comment = approval.add_comment(plan, _actor(), data.tab, data.body)
     return jsonify(comment=comment, items=approval.comment_rows(plan)), 201
+
+
+def _activity_filters(plan_id: int) -> bcp_audit.BcpAuditFilters:
+    return bcp_audit.BcpAuditFilters(
+        plan_id=plan_id,
+        group=(request.args.get("group") or "").strip() or None,
+        event=(request.args.get("event") or "").strip() or None,
+        date_from=_date("from"),
+        date_to=_date("to"),
+        q=(request.args.get("q") or "").strip() or None,
+    )
+
+
+def _export_plan_activity(plan_id: int, ext: str):
+    plan = _plan(plan_id)
+    filters = _activity_filters(plan_id)
+    rows = list(db.session.scalars(bcp_audit.bcp_query(filters)).all())
+    builder, mimetype = (
+        (bcp_audit.build_pdf, bcp_audit.PDF_MIME_TYPE)
+        if ext == "pdf"
+        else (bcp_audit.build_xlsx, bcp_audit.XLSX_MIME_TYPE)
+    )
+    content = builder(rows, filters, printed_by=current_user(), plan=plan)
+    response = send_file(
+        BytesIO(content),
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=bcp_audit.report_filename(ext, filters, plan),
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@api_bp.get(PLAN_BASE + "/<int:plan_id>/activity")
+@require_permission("bcp.access")
+def bcp_plan_activity(plan_id):
+    """List one BCP's filtered audit/activity trail (visible to plan participants & monitoring)."""
+    plan = _plan(plan_id)
+    filters = _activity_filters(plan_id)
+    page, meta = _page(bcp_audit.bcp_query(filters))
+    items = []
+    for row in page.items:
+        detail = dict(row.detail) if isinstance(row.detail, dict) else {}
+        detail.setdefault("ref_no", plan.ref_no)
+        if plan.org_group:
+            detail.setdefault("org_group", plan.org_group)
+        if plan.directorate:
+            detail.setdefault("directorate", plan.directorate)
+        items.append(
+            {
+                "id": row.id,
+                "event": row.event,
+                "username": row.username,
+                "actor": row.actor.name if row.actor else None,
+                "target_type": row.target_type,
+                "target_id": row.target_id,
+                "detail": detail or None,
+                "ip": row.ip,
+                "created_at": _iso(row.created_at),
+            }
+        )
+    return jsonify(items=items, **meta)
+
+
+@api_bp.get(PLAN_BASE + "/<int:plan_id>/activity.xlsx")
+@require_permission("bcp.access")
+def bcp_plan_activity_xlsx(plan_id):
+    """Export one BCP's filtered audit/activity trail as an Excel workbook."""
+    return _export_plan_activity(plan_id, "xlsx")
+
+
+@api_bp.get(PLAN_BASE + "/<int:plan_id>/activity.pdf")
+@require_permission("bcp.access")
+def bcp_plan_activity_pdf(plan_id):
+    """Export one BCP's filtered audit/activity trail as a formal PDF report."""
+    return _export_plan_activity(plan_id, "pdf")

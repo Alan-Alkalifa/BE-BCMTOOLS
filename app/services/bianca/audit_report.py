@@ -123,11 +123,69 @@ SECTION_LABELS = {
     "approval": "Approval template",
 }
 
+STATUS_LABELS = {
+    "changed": "Status changes",
+    "draft": "Draft",
+    "returned": "Returned for changes",
+    "in_approval": "In approval",
+    "final": "Final",
+    "deleted": "Deleted",
+    "cancelled": "Cancelled",
+}
+
+LEGACY_STATUS_EVENTS: dict[str, tuple[str, ...]] = {
+    "changed": (
+        "bianca.created",
+        "bianca.uploaded",
+        "bianca.renewal_started",
+        "bianca.submitted",
+        "bianca.rejected",
+        "bianca.email_rejected",
+        "bianca.finalised",
+        "bianca.deleted",
+    ),
+    "draft": (
+        "bianca.created",
+        "bianca.uploaded",
+        "bianca.updated",
+        "bianca.attached",
+        "bianca.detached",
+        "bianca.rejected",
+        "bianca.email_rejected",
+        "bianca.renewal_started",
+    ),
+    "returned": (
+        "bianca.rejected",
+        "bianca.email_rejected",
+    ),
+    "in_approval": (
+        "bianca.submitted",
+        "bianca.approved",
+        "bianca.email_approved",
+        "bianca.approved_on_behalf",
+        "bianca.reassigned",
+        "bianca.comment_added",
+        "bianca.nudged",
+        "bianca.approval_nudged",
+        "bianca.reminded",
+        "bianca.escalated",
+        "bianca.approval_escalated",
+    ),
+    "final": (
+        "bianca.finalised",
+        "bianca.renewal_notice",
+        "bianca.renewal_nudged",
+        "bianca.renewal_created",
+    ),
+    "deleted": ("bianca.deleted",),
+}
+
 
 @dataclass(slots=True)
 class BiancaAuditFilters:
     assessment_id: int | None = None
     group: str | None = None
+    status: str | None = None
     event: str | None = None
     date_from: date | None = None
     date_to: date | None = None
@@ -141,6 +199,8 @@ class BiancaAuditFilters:
             parts.append(f"BIA: {ref}{grp}")
         if self.group and self.group in BIANCA_GROUPS:
             parts.append(f"Group: {self.group}")
+        if self.status and self.status != "all":
+            parts.append(f"Status: {STATUS_LABELS.get(self.status, self.status)}")
         if self.event:
             parts.append(f"Action: {action_label(f'bianca.{self.event}')}")
         if self.date_from or self.date_to:
@@ -169,10 +229,22 @@ def _role_title(role: str | None) -> str | None:
     return c.ROLE_TITLES.get(role, role.replace("_", " ").title())
 
 
+def _status_label(value: object) -> str:
+    key = str(value)
+    return STATUS_LABELS.get(key, key.replace("_", " ").capitalize())
+
+
 def format_detail(row: AuditEvent) -> str:
     detail = row.detail if isinstance(row.detail, dict) else {}
     action = row.event.removeprefix("bianca.")
     parts: list[str] = []
+
+    status_from = detail.get("status_from")
+    status_to = detail.get("status_to")
+    if status_from and status_to:
+        parts.append(f"Status {_status_label(status_from)} → {_status_label(status_to)}")
+    elif status_to:
+        parts.append(f"Status: {_status_label(status_to)}")
 
     if sections := detail.get("sections"):
         if isinstance(sections, list):
@@ -206,7 +278,12 @@ def format_detail(row: AuditEvent) -> str:
     if isinstance(detail.get("working_days"), int):
         parts.append(f"{detail['working_days']} working days waiting")
     if isinstance(detail.get("days_left"), int):
-        parts.append(f"{detail['days_left']} days left")
+        days_left = detail["days_left"]
+        parts.append(f"{-days_left} days overdue" if days_left < 0 else f"{days_left} days left")
+    elif detail.get("kind") == "overdue":
+        parts.append("Overdue")
+    if renewal_date := detail.get("renewal_date"):
+        parts.append(f"due {renewal_date}")
     if detail.get("via") == "email" and not action.startswith("email_"):
         parts.append("via email")
     if detail.get("backfilled"):
@@ -225,6 +302,36 @@ def bianca_query(filters: BiancaAuditFilters):
     )
     if filters.group and (patterns := BIANCA_GROUPS.get(filters.group)):
         query = query.where(or_(*(AuditEvent.event.like(p) for p in patterns)))
+    if filters.status and filters.status != "all":
+        st = filters.status.strip().lower()
+        status_col = AuditEvent.detail["status"].as_string()
+        from_col = AuditEvent.detail["status_from"].as_string()
+        to_col = AuditEvent.detail["status_to"].as_string()
+        no_explicit = and_(to_col.is_(None), status_col.is_(None))
+        if st == "changed":
+            query = query.where(
+                or_(
+                    to_col.is_not(None),
+                    and_(no_explicit, AuditEvent.event.in_(LEGACY_STATUS_EVENTS["changed"])),
+                )
+            )
+        elif st == "returned":
+            query = query.where(
+                or_(
+                    and_(from_col == "in_approval", to_col == "draft"),
+                    AuditEvent.event.in_(LEGACY_STATUS_EVENTS["returned"]),
+                )
+            )
+        elif st in LEGACY_STATUS_EVENTS:
+            query = query.where(
+                or_(
+                    to_col == st,
+                    and_(to_col.is_(None), status_col == st),
+                    and_(no_explicit, AuditEvent.event.in_(LEGACY_STATUS_EVENTS[st])),
+                )
+            )
+        else:
+            query = query.where(or_(to_col == st, and_(to_col.is_(None), status_col == st)))
     if filters.event:
         clean = filters.event.removeprefix("bianca.")
         query = query.where(AuditEvent.event == f"bianca.{clean}")
@@ -320,7 +427,7 @@ def build_xlsx(
     zebra_fill = PatternFill("solid", fgColor="F8FAFC")
     bold_font = Font(bold=True)
 
-    exported_rows = rows[:EXCEL_ROW_LIMIT]
+    exported_rows = list(reversed(rows[:EXCEL_ROW_LIMIT]))
     scope_label = (
         f"{bia.ref_no or f'BIA #{bia.id}'} — {bia.org_group or '—'}"
         if bia is not None
@@ -342,7 +449,12 @@ def build_xlsx(
         ("Generated at", generated_at),
         ("Generated by", printer),
         ("Total matching events", len(rows)),
-        ("Rows included", len(exported_rows)),
+        (
+            "Rows included",
+            f"{len(exported_rows)} (latest {EXCEL_ROW_LIMIT} shown)"
+            if len(rows) > EXCEL_ROW_LIMIT
+            else len(exported_rows),
+        ),
     ]
     for label, val in meta_rows:
         append_safe(ws_sum, [label, val])

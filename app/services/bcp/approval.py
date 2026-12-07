@@ -91,6 +91,7 @@ def can_decide(plan: BcpPlan, user: User | None) -> bool:
         and step is not None
         and step.status == "pending"
         and step.user_id == user.id
+        and (step.step_group == "prepared" or not is_participant(plan, user))
     )
 
 
@@ -179,6 +180,11 @@ def _check_signer(plan: BcpPlan, user: User) -> BcpSignoff:
         raise Conflict("This BCP has no sign-off step waiting.")
     if step.user_id != user.id:
         raise Forbidden("Only the signer of the current step decides it.")
+    if step.step_group != "prepared" and is_participant(plan, user):
+        raise Forbidden(
+            "You created or coordinate this BCP, so you cannot approve or reject it."
+            " Ask BCM to reassign the step."
+        )
     return step
 
 
@@ -877,6 +883,12 @@ def approve_on_behalf(
     if not clean_reason:
         raise ValidationFailed(
             {"reason": "Say how the approver approved (e.g. by email on 12 Oct)."}
+        )
+    approver = db.session.get(User, step.user_id) if step.user_id else None
+    if not is_admin(actor) and step.step_group != "prepared" and is_participant(plan, approver):
+        raise Conflict(
+            "This step's approver created or coordinates this BCP and can't approve it."
+            " Reassign the step to someone else first."
         )
     evidence = attachments.store_evidence(plan, actor, filename, data)
     now = now_utc()

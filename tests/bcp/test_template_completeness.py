@@ -25,15 +25,15 @@ def test_new_plan_misses_what_the_template_needs(plan):  # noqa: F811
     _, body = plan
     missing = body["missing"]
     assert missing["locations"] == [
-        "Upload the map of the alternate location (Lampiran 8).",
-        "Upload the floor layout of the alternate location (Lampiran 9).",
-        "Upload the assembly area of the main location (Lampiran 10).",
+        "Upload the map of the alternate location (Appendix 8).",
+        "Upload the floor layout of the alternate location (Appendix 9).",
+        "Upload the assembly area of the main location (Appendix 10).",
     ]
     assert missing["recovery"] == []
     assert "IMT: at least 1 Ketua." in missing["teams"]
     assert "IMT: at least 1 Ketua Alternatif." in missing["teams"]
-    assert "Enter the director of the unit (Lampiran 5)." in missing["teams"]
-    assert "Enter the CCT Head of the unit (Lampiran 5)." in missing["teams"]
+    assert "Enter the director of the unit (Appendix 5)." in missing["teams"]
+    assert "Enter the CCT Head of the unit (Appendix 5)." in missing["teams"]
     assert missing["staff"][0] == "Add at least one staff member at the alternate location."
     # The minimum staff is there from the BIA's staff required; only the skills are asked.
     assert "Set the skills needed for Kliring." in missing["staff"]
@@ -66,8 +66,8 @@ def test_typed_ketua_cannot_sign(plan):  # noqa: F811
     client, body = plan
     typed = {"name": "Budi", "position": "Head", "phone_mobile": "0811", "crisis_role": "lead"}
     body = _teams(client, body, [typed], [typed])
-    assert "Ketua IMT must be a user to sign." in body["missing"]["teams"]
-    assert "Ketua RTF must be a user to sign." in body["missing"]["teams"]
+    assert "The IMT lead must be a user to sign." in body["missing"]["teams"]
+    assert "The RTF lead must be a user to sign." in body["missing"]["teams"]
     steps = {s["code"]: s for s in body["steps"]}
     assert steps["rtf_lead"]["user"] is None and steps["rtf_lead"]["from_teams"] is True
 
@@ -79,7 +79,7 @@ def test_two_ketua_in_a_team_warns(plan):  # noqa: F811
     body = _teams(
         client, body, [], [{**lead, "crisis_role": "lead"}, {**lead, "crisis_role": "lead"}]
     )
-    assert "Only one Ketua per team (RTF)." in body["missing"]["teams"]
+    assert "Only one lead per team (RTF)." in body["missing"]["teams"]
 
 
 def test_signoff_takes_ketua_from_crisis_teams(plan):  # noqa: F811
@@ -124,7 +124,7 @@ def test_a_work_from_home_alternate_needs_no_building_map_or_layout(plan):  # no
     ).json
     assert body["missing"]["locations"] == [
         "Enter the building and address of the main location.",
-        "Upload the assembly area of the main location (Lampiran 10).",
+        "Upload the assembly area of the main location (Appendix 10).",
     ]
 
 
@@ -132,8 +132,8 @@ def test_a_work_from_home_main_location_needs_no_assembly_area(plan):  # noqa: F
     client, body = plan
     body = _with_modes(client, body, main="work_from_home", alt="office")
     assert body["missing"]["locations"] == [
-        "Upload the map of the alternate location (Lampiran 8).",
-        "Upload the floor layout of the alternate location (Lampiran 9).",
+        "Upload the map of the alternate location (Appendix 8).",
+        "Upload the floor layout of the alternate location (Appendix 9).",
     ]
 
 
@@ -148,7 +148,7 @@ def test_a_hyspace_location_without_a_site_still_needs_its_building(plan):  # no
     assert (
         "Enter the building and address of the alternate location." in body["missing"]["locations"]
     )
-    assert "Upload the map of the alternate location (Lampiran 8)." in body["missing"]["locations"]
+    assert "Upload the map of the alternate location (Appendix 8)." in body["missing"]["locations"]
 
 
 def test_the_form_cannot_change_the_mode_from_the_bia(plan):  # noqa: F811
@@ -159,7 +159,7 @@ def test_the_form_cannot_change_the_mode_from_the_bia(plan):  # noqa: F811
         json={"revision": body["revision"], "main": site, "alt": site},
     ).json
     assert body["locations"]["alt"]["mode"] == "office"
-    assert "Upload the map of the alternate location (Lampiran 8)." in body["missing"]["locations"]
+    assert "Upload the map of the alternate location (Appendix 8)." in body["missing"]["locations"]
 
 
 def test_a_person_is_asked_only_for_what_is_empty(plan):  # noqa: F811

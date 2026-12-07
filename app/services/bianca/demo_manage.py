@@ -204,19 +204,22 @@ def reset(owner: User) -> int:
     return len(rows)
 
 
-def _signers(owner: User) -> dict[str, int]:
+def _signers(owner: User) -> tuple[dict[str, int], bool]:
     """The approvers of the sign-off steps the BCM Coordinator chooses (BIA configuration):
     other active users with BIANCA access, taking turns; the owner when there is nobody else."""
     users = db.session.scalars(
         db.select(User).where(User.is_active.is_(True), User.id != owner.id).order_by(User.id)
     ).all()
     people = [user.id for user in users if config.signer_problem(user.id) is None][:10]
+    used_owner_fallback = False
     if not people and config.signer_problem(owner.id) is None:
         people = [owner.id]
+        used_owner_fallback = True
     if not people:
-        return {}
+        return {}, False
     steps = [s for s in config.load().SIGNOFF_STEPS[1:] if s["signer_mode"] != "fixed"]
-    return {step["code"]: people[i % len(people)] for i, step in enumerate(steps)}
+    assigned = {step["code"]: people[i % len(people)] for i, step in enumerate(steps)}
+    return assigned, used_owner_fallback
 
 
 # A tiny placeholder for the demo BIAs' organisation structure.
@@ -232,7 +235,7 @@ def seed(owner: User, count: int = 10) -> list[BiancaAssessment]:
         raise ValidationFailed({"applications": "Add at least one active application first."})
     if not places:
         raise ValidationFailed({"locations": "Add at least one approved office location first."})
-    signers = _signers(owner)
+    signers, used_owner_fallback = _signers(owner)
     made = []
     for index in range(count):
         kind = PLAN[index % len(PLAN)]
@@ -245,6 +248,7 @@ def seed(owner: User, count: int = 10) -> list[BiancaAssessment]:
             AssessmentIn.model_validate(data),
             owner,
             input_method="excel" if index % 3 == 2 else "web",
+            enforce_signer_sod=not used_owner_fallback,
         )
         # The demo mark finds the BIA again for --reset: keep it over the master description.
         bia.group_description = data["group_description"]
@@ -254,6 +258,6 @@ def seed(owner: User, count: int = 10) -> list[BiancaAssessment]:
                 bia, owner, "demo-organisation-structure.pdf", DEMO_ORG_PDF
             )
         if kind == "submitted":
-            submit.submit(bia, owner)
+            submit.submit(bia, owner, enforce_sod=not used_owner_fallback)
         made.append(bia)
     return made
