@@ -371,6 +371,8 @@ class RaSettings(db.Model):
     mediacloud_collections: Mapped[list | None] = mapped_column(JSON)
     mediacloud_history_at: Mapped[datetime | None] = mapped_column(DateTime)
     mediacloud_history_error: Mapped[str | None] = mapped_column(Text)
+    # After HTTP 429 (or a Retry-After) no request is sent before this moment.
+    mediacloud_wait_until: Mapped[datetime | None] = mapped_column(DateTime)
     # NASA FIRMS (services/ra/firms.py): fire hotspots over Indonesia on the building map (read
     # every hour, kept 7 days, a building within firms_radius_km is listed) and each building's
     # daily count as the hazard page's history (firms_hazard, H09), the past year read once and

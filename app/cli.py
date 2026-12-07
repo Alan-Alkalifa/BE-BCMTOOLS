@@ -824,8 +824,10 @@ def ra_sync_firms(map_only: bool, history_only: bool, limit: int | None):
 def ra_sync_mediacloud(limit: int | None):
     from .services.ra import mediacloud
 
-    if not mediacloud.configured():
+    if not mediacloud.has_key():
         raise click.ClickException("Set MEDIACLOUD_API_KEY first (search.mediacloud.org).")
+    if not mediacloud.collections_of():
+        raise click.ClickException(mediacloud.NO_COLLECTION)
     result = mediacloud.sync(limit=limit)
     click.echo(
         f"Media Cloud history: {result.hazards} incident hazards read "

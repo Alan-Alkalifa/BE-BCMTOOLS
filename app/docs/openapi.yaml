@@ -16294,6 +16294,7 @@ components:
         enabled: { type: boolean, description: Switched on and a key is set. }
         switched_on: { type: boolean }
         configured: { type: boolean, description: The server has MEDIACLOUD_API_KEY. }
+        note: { type: string, nullable: true, description: "Pick at least one collection. while none is picked: nothing is read." }
         key_url: { type: string }
         every_days: { type: integer }
         collections:
@@ -16319,7 +16320,8 @@ components:
             tagged: { type: integer, description: Stories whose headline named a regency or city. }
             held_from: { type: string, format: date, nullable: true }
             ran_at: { type: string, format: date-time, nullable: true }
-            error: { type: string, nullable: true }
+            wait_until: { type: string, format: date-time, nullable: true, description: No request is sent before this moment (after HTTP 429; at least 15 minutes, or Retry-After). }
+            error: { type: string, nullable: true, description: "Media Cloud's own reason kept, e.g. HTTP 422 from Media Cloud: Must have at least one of 'ss' or 'cs' parameters." }
         source: { type: string }
         source_url: { type: string }
 

@@ -278,7 +278,7 @@ def ra_live_set_mediacloud():
 def ra_live_mediacloud_collections():
     """Media Cloud's online news collections whose name has `?q=` (2 letters at least), read
     from its directory with the server's key: id, name, number of sources."""
-    if not mediacloud.configured():
+    if not mediacloud.has_key():
         raise ValidationFailed({"q": "The server has no Media Cloud key."})
     try:
         items = mediacloud.search_collections(request.args.get("q") or "")

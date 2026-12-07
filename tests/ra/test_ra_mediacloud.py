@@ -29,6 +29,8 @@ def ra(signed_in, app, monkeypatch):
     seed_ra_formula()
     sign_in(signed_in, ALAN, roles=("bcm_admin",))
     settings = admin_config.settings()
+    # Media Cloud refuses a search without a collection, so one is picked.
+    settings.mediacloud_collections = [{"id": 1, "name": "Test collection"}]
     # Two incident hazards with keywords keep the tests short.
     settings.gdelt_keywords = {
         "H01": ["banjir"],  # a disaster: never searched
@@ -134,7 +136,7 @@ def test_each_incident_hazard_is_read_across_indonesia_since_2016(ra):
         "onlinenews-mediacloud",
     )
     assert first["q"] == "article_title:(perampokan OR rampok) AND language:id"
-    assert (first["page_size"], "cs" in first) == ("1000", False)
+    assert (first["page_size"], first["cs"]) == ("1000", "1")
     read = db.session.get(RaMediacloudHazardRead, "H16")
     assert (read.held_from, read.read_until, read.read_at) == (date(2016, 1, 1), AT.date(), AT)
     assert (read.stories, read.tagged) == (4, 3)  # the bank robbery names no city
@@ -307,3 +309,86 @@ def test_collections_are_found_by_name_in_media_clouds_directory(ra, monkeypatch
 
     monkeypatch.setattr(mediacloud, "search_collections", down)
     assert ra.get(f"{CONFIG}/collections?q=Indonesia").status_code == 502
+
+
+def test_without_a_collection_nothing_is_requested_and_one_line_says_so(ra, app):
+    settings = admin_config.settings()
+    settings.mediacloud_collections = None
+    db.session.commit()
+    fake = Fake()
+    result = mediacloud.sync(fake, at=AT)
+    assert fake.urls == [] and result.requests == 0
+    assert result.errors == ["Pick at least one collection."]
+    assert mediacloud.sync_if_due(fake, at=AT) is None and fake.urls == []
+    status = ra.get(CONFIG).json
+    assert (status["configured"], status["note"]) == (True, "Pick at least one collection.")
+    # The directory search needs only the key.
+    assert mediacloud.has_key() and not mediacloud.configured()
+
+
+def test_saving_with_the_source_on_and_no_collection_is_refused(ra):
+    response = ra.put(CONFIG, json={"enabled": True, "every_days": 7, "collections": []})
+    assert response.status_code == 422
+    assert response.json["details"]["collections"] == "Pick at least one collection."
+    assert (
+        ra.put(CONFIG, json={"enabled": False, "every_days": 7, "collections": []}).status_code
+        == 200
+    )
+
+
+def _http_error(code, body, headers=None):
+    import io
+    import urllib.error
+    from email.message import Message
+
+    message = Message()
+    for key, value in (headers or {}).items():
+        message[key] = value
+    return urllib.error.HTTPError("https://x", code, "x", message, io.BytesIO(body))
+
+
+def _read_through_http(monkeypatch, error):
+    import urllib.request
+
+    def refuse(request, timeout=0):
+        raise error
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(mediacloud.time, "sleep", lambda seconds: None)
+    return mediacloud.http_feeder()
+
+
+def test_the_reason_media_cloud_gives_is_kept_in_the_error(ra, monkeypatch):
+    note = "Must have at least one of 'ss' or 'cs' parameters"
+    body = json.dumps({"note": note}).encode()
+    feeder = _read_through_http(monkeypatch, _http_error(422, body))
+    result = mediacloud.sync(feeder, at=AT)
+    assert f"HTTP 422 from Media Cloud: {note}" in result.errors[0]
+    assert note in admin_config.settings().mediacloud_history_error
+    # Not JSON: the first 200 characters, as plain text, and never the key.
+    feeder = _read_through_http(monkeypatch, _http_error(500, (KEY + " x" * 300).encode()))
+    reason = mediacloud._reason(_http_error(500, (KEY + " x" * 300).encode()))
+    assert KEY not in reason and len(reason) <= 200
+    assert feeder is not None
+
+
+def test_requests_are_spaced_by_six_seconds():
+    assert mediacloud.PAUSE_SECONDS == 6
+
+
+def test_a_429_stops_the_run_and_the_next_run_waits(ra, monkeypatch):
+    feeder = _read_through_http(monkeypatch, _http_error(429, b"slow down"))
+    result = mediacloud.sync(feeder, at=AT)
+    assert len(result.errors) == 1 and "HTTP 429 from Media Cloud: slow down" in result.errors[0]
+    assert admin_config.settings().mediacloud_wait_until == AT + timedelta(minutes=15)
+    fake = Fake()
+    assert mediacloud.sync_if_due(fake, at=AT + timedelta(minutes=14)) is None
+    again = mediacloud.sync(fake, at=AT + timedelta(minutes=14))
+    assert fake.urls == [] and "asked to wait" in again.errors[0]
+    mediacloud.sync(fake, at=AT + timedelta(minutes=16))
+    assert fake.urls
+    # Retry-After longer than 15 minutes wins.
+    feeder = _read_through_http(monkeypatch, _http_error(429, b"", {"Retry-After": "3600"}))
+    later = AT + timedelta(hours=1)
+    mediacloud.sync(feeder, at=later)
+    assert admin_config.settings().mediacloud_wait_until == later + timedelta(hours=1)
