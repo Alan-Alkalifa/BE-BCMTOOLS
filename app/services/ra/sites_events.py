@@ -434,11 +434,23 @@ def _item(**values) -> dict:
             "started_at",
             "closed_at",
             "distance_km",
+            "radius_km",
+            "description",
             "magnitude",
             "url",
             "event_id",
         )
     }
+
+
+def _radius_km(radius_m: int) -> float:
+    """The affected radius in kilometres, to 0.1 (the table shows "5 km")."""
+    return round(radius_m / 1000, 1)
+
+
+def _description(text: str | None) -> str | None:
+    """The description as stored, at most DESCRIPTION_LIMIT characters; null when there is none."""
+    return text[:DESCRIPTION_LIMIT] if text else None
 
 
 def view(
@@ -505,6 +517,8 @@ def view(
                 started_at=_iso(row.started_at),
                 closed_at=_iso(row.closed_at),
                 distance_km=float(place.distance_km),
+                radius_km=_radius_km(row.radius_m),
+                description=_description(row.description),
                 magnitude=float(row.magnitude) if row.magnitude is not None else None,
                 url=row.url,
             )
@@ -529,6 +543,8 @@ def view(
                     started_at=_iso(event.started_at),
                     closed_at=_iso(event.closed_at) if event.status == "closed" else None,
                     distance_km=round(hit.distance_m / 1000, 2),
+                    radius_km=_radius_km(event.radius_m),
+                    description=_description(event.description),
                     magnitude=float(quake.magnitude) if quake is not None else None,
                     event_id=event.id,
                 )

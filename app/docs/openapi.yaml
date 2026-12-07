@@ -9214,6 +9214,8 @@ paths:
                                   started_at: { type: string, format: date-time }
                                   closed_at: { type: string, format: date-time, nullable: true }
                                   distance_km: { type: number }
+                                  radius_km: { type: number, description: "The affected radius in km, to 0.1." }
+                                  description: { type: string, nullable: true, maxLength: 500, description: As stored (at most 500 characters), null when there is none. }
                                   magnitude: { type: number, nullable: true }
                                   url: { type: string, nullable: true, description: Its page in the Sites app. }
                                   event_id: { type: integer, nullable: true, description: "A BCM Tools event: its id (/disasters/{id} or /incidents/{id})." }

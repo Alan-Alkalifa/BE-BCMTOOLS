@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from app.extensions import db
-from app.models import AuditEvent, RaSitesEvent
+from app.models import AuditEvent, RaCrisisEvent, RaSitesEvent
 from app.services.ra import admin_config, sites_events
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import seed_playbook, seed_ra_formula
@@ -329,6 +329,8 @@ def test_the_hazard_page_lists_the_events_that_affected_the_building(places, ra,
         "started_at": "2026-03-02T02:00:00Z",
         "closed_at": "2026-03-05T00:00:00Z",
         "distance_km": 1.25,
+        "radius_km": 3.0,
+        "description": "Banjir",
         "magnitude": 5.6,
         "url": "https://sites.example.co.id/disasters/2",
         "event_id": None,
@@ -378,3 +380,34 @@ def test_bcm_tools_own_events_count_once_with_the_sites_ones(places, ra, sites):
     assert flood["events"] == 2 and flood["nearby"]["disasters"] == 2
     mine = next(item for item in flood["items"] if item["source"] == "bcm_tools")
     assert mine["event_id"] == other["id"] and mine["url"] is None
+
+
+def test_each_event_carries_its_radius_in_km_and_its_description(places, ra, sites):
+    """Both sources: the radius to 0.1 km and the description as stored (500 characters at most);
+    a missing description is null."""
+    griya = places["griya"]["id"]
+    own = declare(ra, location_id=griya, started_at="2026-06-01T00:00:00", radius_m=5450)
+    sites["pages"] = [
+        [
+            event("DS-2026-0091", affected=[(griya, 0)], radius_m=5000, description="x" * 500),
+            event("DS-2026-0092", affected=[(griya, 0)], radius_m=1300, description=None),
+        ]
+    ]
+    sites_events.sync()
+    items = {item["ref_no"]: item for item in history(ra, griya)["hazards"]["H01"]["items"]}
+    assert items["DS-2026-0091"]["radius_km"] == 5.0
+    assert items["DS-2026-0091"]["description"] == "x" * 500
+    assert (
+        items["DS-2026-0092"]["radius_km"] == 1.3 and items["DS-2026-0092"]["description"] is None
+    )
+    mine = items[own["ref_no"]]
+    assert mine["source"] == "bcm_tools" and mine["radius_km"] == 5.5
+    row = db.session.scalar(db.select(RaCrisisEvent).filter_by(ref_no=own["ref_no"]))
+    row.description = "y" * 800
+    db.session.commit()
+    items = {item["ref_no"]: item for item in history(ra, griya)["hazards"]["H01"]["items"]}
+    assert items[own["ref_no"]]["description"] == "y" * 500
+    row.description = None
+    db.session.commit()
+    items = {item["ref_no"]: item for item in history(ra, griya)["hazards"]["H01"]["items"]}
+    assert items[own["ref_no"]]["description"] is None
