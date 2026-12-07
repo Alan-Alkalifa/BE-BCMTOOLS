@@ -297,6 +297,10 @@ def _refresh_template(plan: BcpPlan, target, payload: dict, added: list, actor: 
     for which in ("main", "alt"):
         if fresh[which]["location_id"]:
             current[which] = {**(current.get(which) or {}), **fresh[which]}
+        else:
+            # No building in the BIA (WFH, or Hyspace without a site): what the unit typed
+            # stays, but the mode follows the BIA, as it decides what the tab needs (D84).
+            current[which] = {**(current.get(which) or {}), "mode": fresh[which]["mode"]}
     plan.locations = current
     categories = payload["scope"]["workaround_categories"]
     last = max((fn.recovery_order or 0 for fn in plan.functions if fn not in added), default=0)

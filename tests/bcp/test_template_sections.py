@@ -426,6 +426,9 @@ def test_sync_keeps_a_typed_building_when_the_bia_has_none(plan):
     ).json
     assert synced["locations"]["alt"]["building"] == "Rumah Ketua"
     assert synced["locations"]["alt"]["address"] == "Jl. X"
+    # The mode follows the BIA (D84): Work From Home needs no alternate map or floor layout.
+    assert synced["locations"]["alt"]["mode"] == "work_from_home"
+    assert not any("alternate location" in item for item in synced["missing"]["locations"])
 
 
 def test_a_new_bcp_from_a_bia_without_staff_required_needs_no_fill(client):

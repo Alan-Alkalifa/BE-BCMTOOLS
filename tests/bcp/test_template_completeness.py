@@ -1,6 +1,8 @@
 """BCP > Manage: what the template ver.23 tabs still miss before Submit (D74) and the Ketua RTF/IMT
 of the Sign-off taken from the Crisis teams tab (D79)."""
 
+from app.extensions import db
+from app.models import BcpPlan
 from tests.bcp.test_template_sections import BASE, plan  # noqa: F401 (fixture)
 
 
@@ -33,7 +35,9 @@ def test_new_plan_misses_what_the_template_needs(plan):  # noqa: F811
     assert "Enter the director of the unit (Lampiran 5)." in missing["teams"]
     assert "Enter the CCT Head of the unit (Lampiran 5)." in missing["teams"]
     assert missing["staff"][0] == "Add at least one staff member at the alternate location."
-    assert "Set the minimum staff and skills of Kliring." in missing["staff"]
+    # The minimum staff is there from the BIA's staff required; only the skills are asked.
+    assert "Set the skills needed for Kliring." in missing["staff"]
+    assert not any("minimum staff" in item for item in missing["staff"])
     assert missing["contacts"] == []
     assert missing["readiness"] == []
     assert missing["document"] == ["Enter the rationale of the Proposal for Approval."]
@@ -97,3 +101,93 @@ def test_summary_rejects_plan_role_picks(plan):  # noqa: F811
         },
     )
     assert response.status_code == 422 and "signoff_users.rtf_lead" in response.json["details"]
+
+
+def _with_modes(client, body, main=None, alt=None):
+    """Set the location modes as the BIA gives them, then read the BCP again."""
+    row = db.session.get(BcpPlan, body["id"])
+    sites = dict(row.locations)
+    sites["main"] = {**sites["main"], "mode": main}
+    sites["alt"] = {**sites["alt"], "mode": alt}
+    row.locations = sites
+    db.session.commit()
+    return client.get(f"{BASE}/{body['id']}").json
+
+
+def test_a_work_from_home_alternate_needs_no_building_map_or_layout(plan):  # noqa: F811
+    client, body = plan
+    body = _with_modes(client, body, main="office", alt="work_from_home")
+    site = {"building": "", "address": ""}
+    body = client.put(
+        f"{BASE}/{body['id']}/sections/locations",
+        json={"revision": body["revision"], "main": site, "alt": site},
+    ).json
+    assert body["missing"]["locations"] == [
+        "Enter the building and address of the main location.",
+        "Upload the assembly area of the main location (Lampiran 10).",
+    ]
+
+
+def test_a_work_from_home_main_location_needs_no_assembly_area(plan):  # noqa: F811
+    client, body = plan
+    body = _with_modes(client, body, main="work_from_home", alt="office")
+    assert body["missing"]["locations"] == [
+        "Upload the map of the alternate location (Lampiran 8).",
+        "Upload the floor layout of the alternate location (Lampiran 9).",
+    ]
+
+
+def test_a_hyspace_location_without_a_site_still_needs_its_building(plan):  # noqa: F811
+    client, body = plan
+    body = _with_modes(client, body, main="office", alt="hyspace")
+    site = {"building": "", "address": ""}
+    body = client.put(
+        f"{BASE}/{body['id']}/sections/locations",
+        json={"revision": body["revision"], "main": site, "alt": site},
+    ).json
+    assert (
+        "Enter the building and address of the alternate location." in body["missing"]["locations"]
+    )
+    assert "Upload the map of the alternate location (Lampiran 8)." in body["missing"]["locations"]
+
+
+def test_the_form_cannot_change_the_mode_from_the_bia(plan):  # noqa: F811
+    client, body = plan
+    site = {"building": "", "address": "", "mode": "work_from_home"}
+    body = client.put(
+        f"{BASE}/{body['id']}/sections/locations",
+        json={"revision": body["revision"], "main": site, "alt": site},
+    ).json
+    assert body["locations"]["alt"]["mode"] == "office"
+    assert "Upload the map of the alternate location (Lampiran 8)." in body["missing"]["locations"]
+
+
+def test_a_person_is_asked_only_for_what_is_empty(plan):  # noqa: F811
+    client, body = plan
+    me = body["coordinator"]["id"]
+    lead = {"user_id": me, "name": "Alan", "crisis_role": "lead"}
+    body = _teams(
+        client,
+        body,
+        [],
+        [
+            {**lead, "position": "Head", "phone_mobile": ""},
+            {"name": "Budi", "position": "", "phone_mobile": "0811", "crisis_role": "member"},
+            {"name": "Sari", "position": "", "phone_mobile": "", "crisis_role": "member"},
+        ],
+    )
+    teams = body["missing"]["teams"]
+    assert "Alan: enter the mobile number." in teams
+    assert "Budi: enter the position." in teams
+    assert "Sari: enter the position and mobile number." in teams
+
+
+def test_staff_asks_for_the_minimum_only_when_it_is_empty(plan):  # noqa: F811
+    client, body = plan
+    kliring = next(fn for fn in body["functions"] if fn["name"] == "Kliring")
+    row = db.session.get(BcpPlan, body["id"])
+    fn = next(f for f in row.functions if f.id == kliring["id"])
+    fn.min_staff, fn.skills = None, "Kliring SKNBI"
+    db.session.commit()
+    body = client.get(f"{BASE}/{body['id']}").json
+    assert "Set the minimum staff for Kliring." in body["missing"]["staff"]

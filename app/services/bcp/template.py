@@ -328,11 +328,14 @@ def save_section(plan: BcpPlan, section: str, body, actor: User) -> BcpPlan:
     sections._editable(plan, body.revision, actor)
     if section == "locations":
         old = plan.locations or {}
+        # The site and its mode come from the BIA, never from the form: the mode decides what
+        # the tab must have (Work From Home needs no building or images, D84).
         plan.locations = {
             **{
                 which: {
                     **getattr(body, which).model_dump(),
                     "location_id": (old.get(which) or {}).get("location_id"),
+                    "mode": (old.get(which) or {}).get("mode"),
                 }
                 for which in ("main", "alt")
             },
