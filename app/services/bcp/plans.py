@@ -159,8 +159,18 @@ def can_view(plan: BcpPlan, user: User) -> bool:
     return (
         user.id in (plan.coordinator_id, plan.alternate_id, plan.created_by_id)
         or is_signer
-        or bool({"bcp.view_all", "bcp.monitor"} & set(rbac.permission_codes(user)))
+        or _monitors(plan, user)
     )
+
+
+def _monitors(plan: BcpPlan, user: User) -> bool:
+    """BCP Monitoring opens any BCP with bcp.view_all, the BCPs of one's own directorate with
+    bcp.monitor (as BIA Monitoring)."""
+    codes = set(rbac.permission_codes(user))
+    if "bcp.view_all" in codes:
+        return True
+    mine = (user.directorate or "").strip()
+    return "bcp.monitor" in codes and bool(mine) and (plan.directorate or "").strip() == mine
 
 
 def can_edit(plan: BcpPlan, user: User) -> bool:

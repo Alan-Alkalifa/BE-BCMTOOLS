@@ -177,6 +177,79 @@ OFFICES_FIRST_ROW = 4
 # App. Systems: from row 6 (NA first), B "Name (CODE)", C name, D category, E RTO, F RPO.
 APPS_FIRST_ROW = 6
 SYSTEM_NA = "NA"
+
+# --- the "More" sheets (MoM 7 Dec): past the four rows a function has in Part 2a / Pt2b ------
+# Added at the end of the workbook (the bank's sheets stay as they are): one IT system, or one
+# upstream and downstream, a row, with the function's number (Part 1, column B) in column A.
+P2A_MORE = "Part 2a More IT Dependency"
+P2B_MORE = "Pt2b More Non-IT Dependency"
+MORE_HEADER_ROW = 3
+MORE_FIRST_ROW = 4
+MORE_LAST_ROW = 3 + 30 * 50  # every function at the web's limit
+P2A_MORE_COLS = {
+    "function": "A",
+    "function_name": "B",
+    "application": "C",
+    "application_name": "D",
+    "rto": "E",
+    "rpo": "F",
+    "workaround": "G",
+    "backlog_hours": "H",
+    "system_usage": "I",
+    "gaps": "J",
+}
+P2A_MORE_HEADERS = (
+    "Function no.",
+    "Name of business function",
+    "IT application system (from the list, or NA)",
+    "IT application system not in the list",
+    "RTO (not in the list)",
+    "RPO (not in the list)",
+    "Process workaround (Yes / No)",
+    "Time to clear backlog (hours)",
+    "System usage",
+    "Workaround critical gaps",
+)
+_DEP_FIELDS = ("name", "capacity", "mtd", "sla", "outsourced", "material")
+P2B_MORE_COLS = {
+    "function": "A",
+    "function_name": "B",
+    **{
+        f"{side}_{field}": column
+        for side, columns in (("up", "CDEFGH"), ("down", "IJKLMN"))
+        for field, column in zip(_DEP_FIELDS, columns, strict=True)
+    },
+}
+_DEP_HEADERS = (
+    "Planned capacity (%)",
+    "Expected MTD",
+    "SLA",
+    "Outsourcing service provider (Yes / No)",
+    "Material services (Yes / No)",
+)
+P2B_MORE_HEADERS = (
+    "Function no.",
+    "Name of business function",
+    "Upstream",
+    *_DEP_HEADERS,
+    "Downstream",
+    *_DEP_HEADERS,
+)
+MORE_NOTES = {
+    P2A_MORE: (
+        "IT systems past the fourth of a function (Part 2a has four rows a function): one a row,"
+        " with the function's number (Part 1, column B) in column A, and the system in column C"
+        " (from the list, or NA) or column D (not in the list)."
+    ),
+    P2B_MORE: (
+        "Upstreams and downstreams past the fourth of a function (Pt2b has four rows a"
+        " function): one a row, with the function's number (Part 1, column B) in column A."
+    ),
+}
+MORE_WIDTHS = {
+    P2A_MORE: (12, 34, 40, 34, 14, 14, 18, 18, 22, 44),
+    P2B_MORE: (12, 34, 30, 16, 16, 14, 18, 18, 30, 16, 16, 14, 18, 18),
+}
 # The lists of the BIA configuration (Administration > BIA configuration), each a column of a
 # list sheet from `first row`: (sheet, column, first row, configuration list).
 CONFIG_LISTS = (

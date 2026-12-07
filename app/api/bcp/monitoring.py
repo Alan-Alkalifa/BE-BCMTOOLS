@@ -1,5 +1,6 @@
 """BCP > Monitoring endpoints: overview KPIs, renewals, the list, approval waits and the Excel
-export. A BCP opens read-only through GET /bcp/plans/<id> (plans.can_view lets bcp.monitor in)."""
+export. Every BCP user opens it (bcp.access); what each sees is scoped as BIA Monitoring's
+(monitoring._visible). A BCP opens read-only through GET /bcp/plans/<id> (plans.can_view)."""
 
 from __future__ import annotations
 
@@ -59,19 +60,19 @@ def _sort() -> tuple[str | None, str]:
 
 
 @api_bp.get(BASE + "/org-values")
-@require_permission("bcp.monitor")
+@require_permission("bcp.access")
 def bcp_monitoring_org_values():
     return jsonify(monitoring.org_values(_filters()))
 
 
 @api_bp.get(BASE + "/overview")
-@require_permission("bcp.monitor")
+@require_permission("bcp.access")
 def bcp_monitoring_overview():
     return jsonify(monitoring.overview(_filters()))
 
 
 @api_bp.get(BASE + "/renewals")
-@require_permission("bcp.monitor")
+@require_permission("bcp.access")
 def bcp_monitoring_renewals():
     page, per_page = _page()
     return jsonify(monitoring.renewals(_filters(), page=page, per_page=per_page))
@@ -97,7 +98,7 @@ def bcp_monitoring_remind_approvals():
 
 
 @api_bp.get(BASE + "/register")
-@require_permission("bcp.monitor")
+@require_permission("bcp.access")
 def bcp_monitoring_register():
     page, per_page = _page()
     sort, direction = _sort()
@@ -109,7 +110,7 @@ def bcp_monitoring_register():
 
 
 @api_bp.get(BASE + "/bottlenecks")
-@require_permission("bcp.monitor")
+@require_permission("bcp.access")
 def bcp_monitoring_bottlenecks():
     page, per_page = _page()
     sort, direction = _sort()
@@ -121,13 +122,13 @@ def bcp_monitoring_bottlenecks():
 
 
 @api_bp.get(BASE + "/bottlenecks/step-averages")
-@require_permission("bcp.monitor")
+@require_permission("bcp.access")
 def bcp_monitoring_step_averages():
     return jsonify(monitoring.step_averages(_filters()))
 
 
 @api_bp.get(BASE + "/export.xlsx")
-@require_permission("bcp.monitor")
+@require_permission("bcp.report.download")
 def bcp_monitoring_export():
     from ...services.admin import audit
     from ...services.scca.workdays import local_today

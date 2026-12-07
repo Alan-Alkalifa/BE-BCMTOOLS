@@ -668,7 +668,7 @@ paths:
     get:
       tags: [BCP]
       summary: Directorates, sub directorates and groups in BCP Monitoring
-      description: Needs bcp.monitor. The organisation filter choices of the BCPs (and of the Groups still waiting for a BCP) the user can see; sub directorates follow the directorate filter, groups both.
+      description: Needs bcp.access (bcp.view_all sees every BCP, bcp.monitor its own directorate, others the BCPs they take part in). The organisation filter choices of the BCPs (and of the Groups still waiting for a BCP) the user can see; sub directorates follow the directorate filter, groups both.
       security: [{ sessionCookie: [] }]
       parameters: &bcpMonitoringFilters
         - { name: q, in: query, schema: { type: string } }
@@ -691,7 +691,7 @@ paths:
     get:
       tags: [BCP]
       summary: BCP Monitoring Overview
-      description: Needs bcp.monitor. Counts per status detail in BIA Monitoring's four status groups (Draft, In Approval, Final, In Renewal), BCPs per directorate and BCPs final per month. A Group whose latest final BIA has a business critical function and no BCP counts as Waiting for Submission Task.
+      description: Needs bcp.access (bcp.view_all sees every BCP, bcp.monitor its own directorate, others the BCPs they take part in). Counts per status detail in BIA Monitoring's four status groups (Draft, In Approval, Final, In Renewal), BCPs per directorate and BCPs final per month. A Group whose latest final BIA has a business critical function and no BCP counts as Waiting for Submission Task.
       security: [{ sessionCookie: [] }]
       parameters: *bcpMonitoringFilters
       responses:
@@ -706,7 +706,7 @@ paths:
     get:
       tags: [BCP]
       summary: Final BCPs due for review
-      description: Needs bcp.monitor. Final BCPs overdue or due for review within 90 days (12 months after they became final), soonest first, with the count per bucket.
+      description: Needs bcp.access (bcp.view_all sees every BCP, bcp.monitor its own directorate, others the BCPs they take part in). Final BCPs overdue or due for review within 90 days (12 months after they became final), soonest first, with the count per bucket.
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: bucket, in: query, schema: { type: string, enum: [overdue, due_30, due_60, due_90] } }
@@ -766,7 +766,7 @@ paths:
     get:
       tags: [BCP]
       summary: The list of BCPs in Monitoring
-      description: Needs bcp.monitor. Every BCP, and each Group waiting for its first BCP (kind not_started, id null), with the page's filters. By default what needs attention comes first; sort by ref_no, org_group, status, critical, finalised_at, renewal_date or updated_at.
+      description: Needs bcp.access (bcp.view_all sees every BCP, bcp.monitor its own directorate, others the BCPs they take part in). Every BCP, and each Group waiting for its first BCP (kind not_started, id null), with the page's filters. By default what needs attention comes first; sort by ref_no, org_group, status, critical, finalised_at, renewal_date or updated_at.
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: page, in: query, schema: { type: integer, minimum: 1 } }
@@ -785,7 +785,7 @@ paths:
     get:
       tags: [BCP]
       summary: BCPs in approval, longest-waiting first
-      description: Needs bcp.monitor. The current sign-off step, its signer, the working days it has waited (Escalated at 7) and the working days since Submit.
+      description: Needs bcp.access (bcp.view_all sees every BCP, bcp.monitor its own directorate, others the BCPs they take part in). The current sign-off step, its signer, the working days it has waited (Escalated at 7) and the working days since Submit.
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: page, in: query, schema: { type: integer, minimum: 1 } }
@@ -804,7 +804,7 @@ paths:
     get:
       tags: [BCP]
       summary: Average working days per BCP sign-off step
-      description: Needs bcp.monitor. From the steps decided so far and the steps still waiting.
+      description: Needs bcp.access (bcp.view_all sees every BCP, bcp.monitor its own directorate, others the BCPs they take part in). From the steps decided so far and the steps still waiting.
       security: [{ sessionCookie: [] }]
       responses:
         "200":
@@ -818,7 +818,7 @@ paths:
     get:
       tags: [BCP]
       summary: Export a BCP Monitoring tab to Excel
-      description: Needs bcp.monitor. view is register (default), renewals or bottlenecks; the same rows and filters as that tab, all pages. Audited as bcp.exported.
+      description: Needs bcp.report.download. view is register (default), renewals or bottlenecks; the same rows and filters as that tab, all pages. Audited as bcp.exported.
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: view, in: query, schema: { type: string, enum: [register, renewals, bottlenecks] } }
