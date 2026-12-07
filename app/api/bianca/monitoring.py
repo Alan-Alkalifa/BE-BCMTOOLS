@@ -228,6 +228,7 @@ def _activity_filters(bia_id: int) -> audit_report.BiancaAuditFilters:
     return audit_report.BiancaAuditFilters(
         assessment_id=bia_id,
         group=_text("group"),
+        status=_text("status"),
         event=_text("event"),
         date_from=_date("from"),
         date_to=_date("to"),
@@ -267,21 +268,37 @@ def bianca_monitoring_assessment_activity(bia_id: int):
     )
 
 
+def _export_assessment_activity(bia_id: int, ext: str):
+    bia = _visible_bia_or_404(bia_id)
+    filters = _activity_filters(bia_id)
+    rows = list(db.session.scalars(audit_report.bianca_query(filters)).all())
+    builder, mimetype = (
+        (audit_report.build_pdf, audit_report.PDF_MIME_TYPE)
+        if ext == "pdf"
+        else (audit_report.build_xlsx, audit_report.XLSX_MIME_TYPE)
+    )
+    content = builder(rows, filters, printed_by=current_user(), bia=bia)
+    return send_file(
+        BytesIO(content),
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=audit_report.report_filename(ext, filters, bia),
+        max_age=0,
+    )
+
+
 @api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/activity.xlsx")
 @require_permission("bianca.access")
 def bianca_monitoring_assessment_activity_xlsx(bia_id: int):
     """Export one BIA's filtered audit/activity trail as an Excel workbook."""
-    bia = _visible_bia_or_404(bia_id)
-    filters = _activity_filters(bia_id)
-    rows = list(db.session.scalars(audit_report.bianca_query(filters)).all())
-    content = audit_report.build_xlsx(rows, filters, printed_by=current_user(), bia=bia)
-    return send_file(
-        BytesIO(content),
-        mimetype=audit_report.XLSX_MIME_TYPE,
-        as_attachment=True,
-        download_name=audit_report.report_filename("xlsx", filters, bia),
-        max_age=0,
-    )
+    return _export_assessment_activity(bia_id, "xlsx")
+
+
+@api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/activity.pdf")
+@require_permission("bianca.access")
+def bianca_monitoring_assessment_activity_pdf(bia_id: int):
+    """Export one BIA's filtered audit/activity trail as a PDF report."""
+    return _export_assessment_activity(bia_id, "pdf")
 
 
 @api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/export")

@@ -14,12 +14,14 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import (
     AuditEvent,
+    BcpPlan,
     BiancaAssessment,
     EmailOutbox,
     SccaAssessment,
     User,
 )
 from ...services.admin import mail
+from ...services.bcp import audit_report as bcp_audit
 from ...services.bianca import audit_report as bianca_audit
 from .. import api_bp
 from .common import _iso, _page
@@ -90,11 +92,38 @@ def _bianca_filters() -> bianca_audit.BiancaAuditFilters:
     return bianca_audit.BiancaAuditFilters(
         assessment_id=request.args.get("assessment_id", type=int),
         group=request.args.get("group", "").strip() or None,
+        status=request.args.get("status", "").strip() or None,
         event=request.args.get("event", "").strip() or None,
         date_from=_parse_date("from"),
         date_to=_parse_date("to"),
         q=request.args.get("q", "").strip() or None,
     )
+
+
+def _bcp_filters() -> bcp_audit.BcpAuditFilters:
+    return bcp_audit.BcpAuditFilters(
+        plan_id=request.args.get("plan_id", type=int),
+        group=request.args.get("group", "").strip() or None,
+        event=request.args.get("event", "").strip() or None,
+        date_from=_parse_date("from"),
+        date_to=_parse_date("to"),
+        q=request.args.get("q", "").strip() or None,
+    )
+
+
+def _bcp_detail(row: AuditEvent, plans_by_id: dict[int, BcpPlan]) -> dict | None:
+    detail = dict(row.detail) if isinstance(row.detail, dict) else {}
+    if (
+        row.target_type == "bcp_plans"
+        and row.target_id
+        and (plan := plans_by_id.get(row.target_id))
+    ):
+        detail.setdefault("ref_no", plan.ref_no)
+        if plan.org_group:
+            detail.setdefault("org_group", plan.org_group)
+        if plan.directorate:
+            detail.setdefault("directorate", plan.directorate)
+    return detail or None
 
 
 @api_bp.get("/admin/audit/events")
@@ -131,18 +160,22 @@ def admin_audit_events():
         query = _ra_activity(query, term)
     elif kind == "bianca":
         query = bianca_audit.bianca_query(_bianca_filters())
+    elif kind == "bcp":
+        query = bcp_audit.bcp_query(_bcp_filters())
     else:
-        # Sign-in and admin activity; SCCA, RA and BIANCA activity have their own views.
+        # Sign-in and admin activity; SCCA, RA, BIANCA and BCP activity have their own views.
         query = query.where(
             AuditEvent.event.not_like("scca.%"),
             AuditEvent.event.not_like("ra.%"),
             AuditEvent.event.not_like("bianca.%"),
+            AuditEvent.event.not_like("bcp.%"),
         )
         if kind in {"auth", "admin"}:
             query = query.where(AuditEvent.event.like(f"{kind}.%"))
         if term:
             query = query.where(AuditEvent.username.ilike(f"%{term}%"))
     page, meta = _page(query)
+    plans_by_id = bcp_audit.load_plans_map(page.items) if kind == "bcp" else {}
     return jsonify(
         items=[
             {
@@ -152,7 +185,7 @@ def admin_audit_events():
                 "actor": row.actor.name if row.actor else None,
                 "target_type": row.target_type,
                 "target_id": row.target_id,
-                "detail": row.detail,
+                "detail": _bcp_detail(row, plans_by_id) if kind == "bcp" else row.detail,
                 "ip": row.ip,
                 "created_at": _iso(row.created_at),
             }
@@ -162,46 +195,59 @@ def admin_audit_events():
     )
 
 
+def _export_audit(ext: str):
+    kind = (request.args.get("kind") or "bianca").strip().lower()
+    if kind == "bcp":
+        filters = _bcp_filters()
+        rows = list(db.session.scalars(bcp_audit.bcp_query(filters)).all())
+        plan = db.session.get(BcpPlan, filters.plan_id) if filters.plan_id is not None else None
+        content = (
+            bcp_audit.build_pdf(rows, filters, printed_by=current_user(), plan=plan)
+            if ext == "pdf"
+            else bcp_audit.build_xlsx(rows, filters, printed_by=current_user(), plan=plan)
+        )
+        mimetype = bcp_audit.PDF_MIME_TYPE if ext == "pdf" else bcp_audit.XLSX_MIME_TYPE
+        filename = bcp_audit.report_filename(ext, filters, plan)
+    elif kind == "bianca":
+        bianca_filters = _bianca_filters()
+        rows = list(db.session.scalars(bianca_audit.bianca_query(bianca_filters)).all())
+        bia = (
+            db.session.get(BiancaAssessment, bianca_filters.assessment_id)
+            if bianca_filters.assessment_id is not None
+            else None
+        )
+        content = (
+            bianca_audit.build_pdf(rows, bianca_filters, printed_by=current_user(), bia=bia)
+            if ext == "pdf"
+            else bianca_audit.build_xlsx(rows, bianca_filters, printed_by=current_user(), bia=bia)
+        )
+        mimetype = bianca_audit.PDF_MIME_TYPE if ext == "pdf" else bianca_audit.XLSX_MIME_TYPE
+        filename = bianca_audit.report_filename(ext, bianca_filters, bia)
+    else:
+        raise ValidationFailed({"kind": "Export supports bianca or bcp."})
+    response = send_file(
+        BytesIO(content),
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=filename,
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @api_bp.get("/admin/audit/events.xlsx")
 @require_permission("admin.audit.view")
 def admin_audit_events_xlsx():
-    """Export BIANCA audit trail events matching active filters as an Excel workbook."""
-    filters = _bianca_filters()
-    rows = db.session.scalars(bianca_audit.bianca_query(filters)).all()
-    bia = (
-        db.session.get(BiancaAssessment, filters.assessment_id)
-        if filters.assessment_id is not None
-        else None
-    )
-    content = bianca_audit.build_xlsx(rows, filters, printed_by=current_user(), bia=bia)
-    return send_file(
-        BytesIO(content),
-        mimetype=bianca_audit.XLSX_MIME_TYPE,
-        as_attachment=True,
-        download_name=bianca_audit.report_filename("xlsx", filters, bia),
-        max_age=0,
-    )
+    """Export BIANCA or BCP audit trail events matching active filters as an Excel workbook."""
+    return _export_audit("xlsx")
 
 
 @api_bp.get("/admin/audit/events.pdf")
 @require_permission("admin.audit.view")
 def admin_audit_events_pdf():
-    """Export BIANCA audit trail events matching active filters as a formal PDF report."""
-    filters = _bianca_filters()
-    rows = db.session.scalars(bianca_audit.bianca_query(filters)).all()
-    bia = (
-        db.session.get(BiancaAssessment, filters.assessment_id)
-        if filters.assessment_id is not None
-        else None
-    )
-    content = bianca_audit.build_pdf(rows, filters, printed_by=current_user(), bia=bia)
-    return send_file(
-        BytesIO(content),
-        mimetype=bianca_audit.PDF_MIME_TYPE,
-        as_attachment=True,
-        download_name=bianca_audit.report_filename("pdf", filters, bia),
-        max_age=0,
-    )
+    """Export BIANCA or BCP audit trail events matching active filters as a formal PDF report."""
+    return _export_audit("pdf")
 
 
 @api_bp.get("/admin/audit/emails")

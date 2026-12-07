@@ -68,6 +68,7 @@ def can_decide(bia: BiancaAssessment, user: User | None) -> bool:
         and step is not None
         and step.status == "pending"
         and step.user_id == user.id
+        and not _is_participant(bia, user)
     )
 
 
@@ -104,6 +105,41 @@ def signoff_rows(bia: BiancaAssessment) -> list[dict]:
 # --- deciding -------------------------------------------------------------------------------
 
 
+STALE = "Someone else acted on this step at the same time. Reload the BIA and try again."
+
+
+def _claim_step(
+    step: BiancaSignoff,
+    signer_id: int | None,
+    *,
+    expected_status: str | None = "pending",
+    **values,
+) -> None:
+    """Take a sign-off step atomically so concurrent decisions or reassignments cannot both win."""
+    filters = [
+        BiancaSignoff.id == step.id,
+        (
+            BiancaSignoff.status == expected_status
+            if expected_status is not None
+            else BiancaSignoff.status.is_(None)
+        ),
+        (
+            BiancaSignoff.user_id == signer_id
+            if signer_id is not None
+            else BiancaSignoff.user_id.is_(None)
+        ),
+    ]
+    claimed = db.session.execute(
+        db.update(BiancaSignoff)
+        .where(*filters)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:  # type: ignore[attr-defined]
+        db.session.rollback()
+        raise Conflict(STALE)
+
+
 def _check(bia: BiancaAssessment, user: User) -> BiancaSignoff:
     if bia.status != "in_approval":
         raise Conflict("This BIA isn't waiting for approval.")
@@ -112,6 +148,11 @@ def _check(bia: BiancaAssessment, user: User) -> BiancaSignoff:
         raise Conflict("This BIA has no sign-off step waiting.")
     if step.user_id != user.id:
         raise Forbidden("Only the signer of the current step decides it.")
+    if _is_participant(bia, user):
+        raise Forbidden(
+            "You created or coordinate this BIA, so you cannot approve or reject it."
+            " Ask BCM to reassign the step."
+        )
     return step
 
 
@@ -131,8 +172,12 @@ def approve(
 ) -> BiancaAssessment:
     """Approve the current step; the BIA moves to the next signer, or becomes final."""
     step = _check(bia, user)
+    _claim_step(
+        step, step.user_id, expected_status="pending", status="approved", action_token_jti=None
+    )
     cfg = config.load(bia)
     now = now_utc()
+    prev_status = bia.status
     step.status = "approved"
     step.decided_at = now
     step.decision_note = (note or "").strip() or None
@@ -159,9 +204,17 @@ def approve(
         role=step.role,
         note=activity.short(step.decision_note),
         via=via,
+        status=prev_status,
     )
     if bia.status == "final":
-        activity.record("finalised", bia, user, role=step.role)
+        activity.record(
+            "finalised",
+            bia,
+            user,
+            role=step.role,
+            status_from=prev_status,
+            status_to="final",
+        )
     db.session.flush()
     if following is not None:
         notify_turn(bia, following, cfg)
@@ -183,8 +236,12 @@ def reject(
     if not reason:
         raise ValidationFailed({"note": "Say what has to change."})
     step = _check(bia, user)
+    _claim_step(
+        step, step.user_id, expected_status="pending", status="rejected", action_token_jti=None
+    )
     cfg = config.load(bia)
     now = now_utc()
+    prev_status = bia.status
     step.status = "rejected"
     step.decided_at = now
     step.decision_note = reason
@@ -209,6 +266,8 @@ def reject(
         role=step.role,
         note=activity.short(reason),
         via=via,
+        status_from=prev_status,
+        status_to="draft",
     )
     db.session.flush()
     _notify_owner(
@@ -316,7 +375,9 @@ def notify_turn(
     if signer is None:
         return False
     title = _step_title(bia, step.role, cfg) or step.role
-    actions = email_action_buttons(bia, step, rotate=rotate)
+    actions = (
+        None if _is_participant(bia, signer) else email_action_buttons(bia, step, rotate=rotate)
+    )
     return _send(
         signer.email,
         f"BIA {bia.ref_no or ''} waits for your sign-off".replace("  ", " "),
@@ -399,7 +460,7 @@ def inbox(user: User) -> list[dict]:
         )
         .order_by(BiancaSignoff.pending_since.asc(), BiancaAssessment.id.asc())
     ).all()
-    return [_waiting_row(bia, step) for bia, step in rows]
+    return [_waiting_row(bia, step) for bia, step in rows if not _is_participant(bia, user)]
 
 
 def upcoming(user: User) -> list[dict]:
@@ -415,7 +476,7 @@ def upcoming(user: User) -> list[dict]:
         )
         .order_by(BiancaAssessment.submitted_at.asc(), BiancaAssessment.id.asc())
     ).all()
-    return [_waiting_row(bia, step) for bia, step in rows]
+    return [_waiting_row(bia, step) for bia, step in rows if not _is_participant(bia, user)]
 
 
 def history(user: User, action: str | None = None, q: str | None = None) -> list[dict]:
@@ -475,16 +536,28 @@ def is_admin(user: User | None) -> bool:
     return user is not None and any(r.code == rbac.ADMINISTRATOR for r in user.roles)
 
 
-def _is_participant(bia: BiancaAssessment, user: User | None) -> bool:
-    """True when `user` created, coordinates or alternates this BIA (cannot act on its board)."""
-    if user is None:
-        return False
-    return user.id in {
+PARTICIPANT_SIGNER_ERROR = "The BIA owner, coordinator or alternate cannot be assigned as a signer."
+
+
+def participant_ids(bia: BiancaAssessment) -> set[int]:
+    """User IDs of the BIA's owner, BCM coordinator and listed alternates."""
+    ids = {
         bia.created_by_id,
         bia.bcm_coordinator_id,
         bia.bcm_alternate_id,
         *(row.user_id for row in bia.alternates),
     }
+    return {uid for uid in ids if uid is not None}
+
+
+def is_participant_id(bia: BiancaAssessment, user_id: int | None) -> bool:
+    """True when `user_id` created, coordinates or alternates this BIA."""
+    return user_id is not None and user_id in participant_ids(bia)
+
+
+def _is_participant(bia: BiancaAssessment, user: User | None) -> bool:
+    """True when `user` created, coordinates or alternates this BIA (cannot act on its board)."""
+    return user is not None and is_participant_id(bia, user.id)
 
 
 def _bcm_step(bia: BiancaAssessment, actor: User | None) -> BiancaSignoff:
@@ -628,7 +701,9 @@ def nudge(bia: BiancaAssessment, actor: User) -> tuple[BiancaAssessment, bool]:
     sent = False
     if signer and signer.email:
         title = _step_title(bia, step.role, cfg) or step.role
-        actions = email_action_buttons(bia, step, rotate=False)
+        actions = (
+            None if _is_participant(bia, signer) else email_action_buttons(bia, step, rotate=False)
+        )
         sent = _send(
             signer.email,
             f"Reminder from BCM: BIA {bia.ref_no or ''} waits for your sign-off".replace("  ", " "),
@@ -688,6 +763,15 @@ def reassign(
             {"user_id": "The BIA owner, coordinator or alternate cannot approve their own BIA."}
         )
     previous_id = step.user_id
+    prev_status = step.status
+    _claim_step(
+        step,
+        previous_id,
+        expected_status=prev_status,
+        user_id=target.id,
+        status="pending",
+        action_token_jti=None,
+    )
     previous = db.session.get(User, previous_id) if previous_id else None
     now = now_utc()
     is_current = step.role == bia.pending_role
@@ -733,7 +817,11 @@ def reassign(
             if is_current
             else f"Administrator assigned you as signer for <b>{step_lbl}</b> on {grp_name}."
         )
-        actions = email_action_buttons(bia, step, rotate=True) if is_current else None
+        actions = (
+            email_action_buttons(bia, step, rotate=True)
+            if is_current and not _is_participant(bia, target)
+            else None
+        )
         sent = _send(
             target.email,
             f"BIA {bia.ref_no or ''} step reassigned to you".replace("  ", " "),
@@ -775,11 +863,20 @@ def approve_on_behalf(
         raise ValidationFailed(
             {"reason": "Say how the approver approved (e.g. by email on 12 Oct)."}
         )
-    attachment = attachments.store_evidence(bia, actor, filename, data)
-    cfg = config.load(bia)
-    now = now_utc()
     approver_id = step.user_id
     approver = db.session.get(User, approver_id) if approver_id else None
+    if not is_admin(actor) and _is_participant(bia, approver):
+        raise Conflict(
+            "This step's approver created or coordinates this BIA and can't approve it."
+            " Reassign the step to someone else first."
+        )
+    attachment = attachments.store_evidence(bia, actor, filename, data)
+    _claim_step(
+        step, approver_id, expected_status="pending", status="approved", action_token_jti=None
+    )
+    cfg = config.load(bia)
+    now = now_utc()
+    prev_status = bia.status
     step.status = "approved"
     step.decided_at = now
     step.decision_note = clean_reason
@@ -814,9 +911,17 @@ def approve_on_behalf(
         approver=approver.display_name if approver else None,
         attachment_name=attachment.filename,
         note=activity.short(clean_reason),
+        status=prev_status,
     )
     if bia.status == "final":
-        activity.record("finalised", bia, actor, role=step.role)
+        activity.record(
+            "finalised",
+            bia,
+            actor,
+            role=step.role,
+            status_from=prev_status,
+            status_to="final",
+        )
     db.session.flush()
     title = _step_title(bia, step.role, cfg) or step.role
     if approver and approver.email:
@@ -926,6 +1031,13 @@ def _resolve_email_action(
             403,
             "signer_inactive",
             "Your account is no longer active or authorized for BIANCA approval.",
+        )
+    if _is_participant(bia, signer):
+        raise EmailActionError(
+            403,
+            "signer_participant",
+            "You created or coordinate this BIA, so you cannot approve or reject it."
+            " Ask BCM to reassign the step.",
         )
     return bia, step, signer, intent
 

@@ -338,3 +338,40 @@ def test_approval_metadata_comments_and_summary_pdf(client):
     assert board["items"][0]["can_act"] is False
     assert board["items"][0]["can_nudge"] is True
     assert client.post(f"{BASE}/{plan_id}/nudge").status_code == 200
+
+
+def test_a_participant_never_approves_their_own_bcp_step(client):
+    from app.models import BcpSignoff
+
+    plan, _signers, coordinator = _submit_plan(client)
+    plan_id = plan["id"]
+    plan_row = db.session.get(BcpPlan, plan_id)
+    assert plan_row is not None
+    step = db.session.scalar(
+        db.select(BcpSignoff)
+        .where(
+            BcpSignoff.plan_id == plan_id,
+            BcpSignoff.step_group != "prepared",
+            BcpSignoff.status == "pending",
+        )
+        .order_by(BcpSignoff.seq.asc())
+    )
+    assert step is not None
+    plan_row.pending_step = step.step_code
+    step.user_id = coordinator.id
+    db.session.commit()
+
+    sign_in(client, ALAN, roles=("bcm_user",))
+    detail = client.get(f"/api/bcp/plans/{plan_id}").json
+    assert detail["can_decide"] is False
+    assert client.post(f"{BASE}/{plan_id}/approve", json={"note": "Self"}).status_code == 403
+    assert client.post(f"{BASE}/{plan_id}/reject", json={"note": "Self return"}).status_code == 403
+
+    sign_in(client, RINA, roles=("bcm_admin",))
+    refused = client.post(
+        f"{BASE}/{plan_id}/approve-on-behalf",
+        data={"reason": "On behalf", "file": (BytesIO(b"%PDF-1.4\nevid"), "memo.pdf")},
+        content_type="multipart/form-data",
+    )
+    assert refused.status_code == 409
+    assert "Reassign the step" in refused.json["message"]

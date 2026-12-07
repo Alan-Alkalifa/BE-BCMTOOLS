@@ -140,7 +140,8 @@ def bianca_list_assessments():
 @require_permission("bianca.create")
 def bianca_create_assessment():
     bia = assessments.create(_body(), current_user())
-    activity.log(bia, "created", current_user())
+    activity.log(bia, "created", current_user(), mirror_audit=False)
+    activity.record("created", bia, current_user(), status_to=bia.status)
     db.session.commit()
     return jsonify(_detail(bia)), 201
 
@@ -168,7 +169,7 @@ def bianca_update_assessment(bia_id: int):
 @require_permission("bianca.access")
 def bianca_delete_assessment(bia_id: int):
     bia = _get(bia_id, edit=True)
-    activity.record("deleted", bia, current_user())
+    activity.record("deleted", bia, current_user(), status_from=bia.status, status_to="deleted")
     assessments.delete(bia)
     db.session.commit()
     return "", 204
