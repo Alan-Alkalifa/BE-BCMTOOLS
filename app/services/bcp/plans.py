@@ -372,6 +372,7 @@ def view(plan: BcpPlan, user: User) -> dict:
         "comments": approval.comment_rows(plan),
         "thresholds": approval.thresholds(),
         "in_revision": plan.in_revision,
+        "revision_state": revision_state(plan),
         "last_rejection": approval.last_rejection(plan),
         "signoffs": approval.signoff_rows(plan),
         "pending_step": plan.pending_step,
@@ -455,6 +456,19 @@ NEXT_STEP = {
     "in_approval": "Waiting for approval",
     "invalid": "Make a new BCP",
 }
+# A draft an approver sent back (Status Mapping BCM Modules: Draft > Need Revision / In Revision).
+REVISION_NEXT_STEP = {
+    "need_revision": "Revise as the approver asked",
+    "in_revision": "Finish the revision and resubmit",
+}
+
+
+def revision_state(plan: BcpPlan) -> str | None:
+    """`need_revision` (returned, unchanged since), `in_revision` (changed since) or None, worked
+    out as BCP Monitoring does so both pages say the same."""
+    from . import monitoring
+
+    return monitoring.revision_state(plan)
 
 
 def latest_final_for(plan: BcpPlan) -> BiancaAssessment | None:
@@ -578,6 +592,10 @@ def summary(plan: BcpPlan) -> dict:
     submitter = (
         db.session.get(User, submitted.actor_id) if submitted and submitted.actor_id else None
     )
+    revision = revision_state(plan)
+    if revision:
+        next_step = REVISION_NEXT_STEP[revision]
+    # A BCP behind its BIA is synced first, even when it was returned: the sync is often why.
     if needs_sync and plan.status == "draft":
         next_step = "Review and sync"
     return {
@@ -597,6 +615,7 @@ def summary(plan: BcpPlan) -> dict:
         "coordinator": coordinator["name"] if coordinator else None,
         "config_code": cfg.code,
         "next_step": next_step,
+        "revision_state": revision,
         "needs_sync": needs_sync,
         "no_longer_required": no_longer_required(plan) is not None,
         "updated_at": _iso(plan.updated_at),

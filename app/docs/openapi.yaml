@@ -757,7 +757,7 @@ paths:
     get:
       tags: [BCP]
       summary: List my draft BCPs (Manage)
-      description: Needs bcp.access. The drafts of the Groups the user coordinates (BCM coordinator or alternate). Each item has needs_sync. Filters q (ref no, group, name), directorate, sub_directorate, sync=needed (only the BCPs behind their BIA); sort ref_no, name, org_group, directorate, bia_ref_no, updated_at with dir asc|desc.
+      description: Needs bcp.access. The drafts of the Groups the user coordinates (BCM coordinator or alternate). Each item has needs_sync, and revision_state (need_revision or in_revision, null otherwise) for a draft an approver returned for changes. Filters q (ref no, group, name), directorate, sub_directorate, sync=needed (only the BCPs behind their BIA); sort ref_no, name, org_group, directorate, bia_ref_no, updated_at with dir asc|desc.
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: q, in: query, schema: { type: string } }
@@ -14219,6 +14219,9 @@ components:
           properties:
             can_edit: { type: boolean }
             can_view: { type: boolean }
+        in_revision: { type: boolean, description: "A draft an approver returned for changes." }
+        revision_state: { type: string, nullable: true, enum: [need_revision, in_revision], description: "A returned draft: need_revision until it is changed, then in_revision (as BCP Monitoring)." }
+        last_rejection: { type: object, nullable: true, additionalProperties: true, description: "The step that returned it, who, the reason (note) and when." }
     BcpScenario:
       type: object
       required: [code, name, condition_code, procedures]

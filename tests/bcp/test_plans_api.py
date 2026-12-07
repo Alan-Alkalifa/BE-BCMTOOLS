@@ -380,3 +380,74 @@ def test_export_to_excel(coordinator):
     assert header[:3] == ["Current BCP ref. no.", "BCP name", "Group"]
     assert "BIA version" in header and "Submitted by" in header
     assert len(values) == 6 and values[5][0].startswith("BCP-")
+
+
+def _returned(plan_id: int, note: str) -> None:
+    """An approver returned the BCP for changes two hours ago (as approval.reject leaves it)."""
+    from datetime import timedelta
+
+    from app.models import BcpEvent, BcpPlan, BcpSignoff
+    from app.services.scca.workdays import now_utc
+
+    at = now_utc() - timedelta(hours=2)
+    row = db.session.get(BcpPlan, plan_id)
+    row.signoffs.append(
+        BcpSignoff(
+            seq=1,
+            step_code="head_of",
+            step_group="approval",
+            title="Approval by: Head of terkait",
+            signer_mode="chosen",
+            name="Rina Head",
+            status="rejected",
+            decided_at=at,
+            note=note,
+        )
+    )
+    row.events.append(BcpEvent(action="rejected", created_at=at, detail={"note": note}))
+    db.session.commit()
+
+
+def test_a_returned_draft_says_who_returned_it_and_why_until_it_is_resubmitted(coordinator):
+    client, user = coordinator
+    plan = created(client, user)
+    _returned(plan["id"], "Lengkapi Kondisi 2")
+
+    row = client.get(BASE).json["items"][0]
+    assert row["status"] == "draft" and row["revision_state"] == "need_revision"
+    assert row["next_step"] == "Revise as the approver asked"
+    detail = client.get(f"{BASE}/{plan['id']}").json
+    assert detail["in_revision"] is True and detail["revision_state"] == "need_revision"
+    assert detail["last_rejection"]["by"] == "Rina Head"
+    assert detail["last_rejection"]["note"] == "Lengkapi Kondisi 2"
+
+    # Once the coordinator changes it, it is In revision, as BCP Monitoring says.
+    saved = client.put(
+        f"{BASE}/{plan['id']}/summary", json={"revision": detail["revision"], "name": "BCP Trade"}
+    )
+    assert saved.status_code == 200 and saved.json["revision_state"] == "in_revision"
+    row = client.get(BASE).json["items"][0]
+    assert row["revision_state"] == "in_revision"
+    assert row["next_step"] == "Finish the revision and resubmit"
+
+
+def test_a_draft_never_returned_has_no_revision_state(coordinator):
+    client, user = coordinator
+    plan = created(client, user)
+    row = client.get(BASE).json["items"][0]
+    assert row["revision_state"] is None and row["next_step"] == "Fill in the BCP"
+    assert client.get(f"{BASE}/{plan['id']}").json["revision_state"] is None
+
+
+def test_export_shows_the_revision_state(coordinator):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    client, user = coordinator
+    plan = created(client, user)
+    _returned(plan["id"], "Lengkapi Kondisi 2")
+    sheet = load_workbook(BytesIO(client.get(f"{BASE}/export.xlsx").data)).active
+    values = [[cell.value for cell in row] for row in sheet.iter_rows()]
+    header = values[4]
+    assert values[5][header.index("Revision")] == "Need revision"
