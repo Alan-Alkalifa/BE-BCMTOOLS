@@ -14,8 +14,11 @@ from ...models import OrganizationUnit, User
 
 FIELDS = ("directorate", "sub_directorate", "org_group")
 # Where a unit's current name and place came from: an LDAP list, HR's list, a manual change, or
-# the BIA's own unit (made in Master data before 2026-12-02; never closed by an import).
+# the BIA's own unit (made in Master data before 2026-12-02).
 ORIGINS = ("ldap", "hr", "manual", "bia")
+# Units an import never proposes to close: named by a person (Add, Edit, Record change) or the
+# BIA's own. Renaming a BIA unit by hand makes it `manual`, so it stays kept (Sentry, 8 Dec 2026).
+KEPT_FROM_IMPORTS = ("manual", "bia")
 
 
 def path_of(row):

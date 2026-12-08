@@ -90,6 +90,19 @@ def test_a_full_file_closes_what_it_leaves_out_but_not_bia_units(app):
     assert (row["kind"], row["previous"]["org_group"]) == ("closed", "Tax")
 
 
+def test_a_file_never_closes_a_unit_a_person_named(app):
+    from app.services.bianca import org_changes
+
+    _unit("Bank", "Ops", "Net")
+    _unit("Bank", "Ops", "Added", origin="manual")
+    _unit("Bank", "Ops", "BiaOnly", origin="bia")
+    # A BIA unit renamed by hand (Edit or Record change) becomes `manual` and stays kept.
+    org_changes.record(("Bank", "Ops", "BiaOnly"), ("Bank", "Ops", "BiaRenamed"))
+    db.session.commit()
+    imp = _upload([("Bank", "Ops", "Net", "")])
+    assert org_imports.preview(imp) == []
+
+
 def test_a_closed_directorate_is_one_row(app):
     _unit("Old", "A", "B")
     _unit("Bank")

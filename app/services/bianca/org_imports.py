@@ -13,7 +13,8 @@ The preview compares the file with the units available in the structure, level b
   (same parent) or moved; the units under it are then compared under its new name;
 - a name the history says was renamed, moved or closed, and that the structure no longer has,
   is `stale`: the file is older than the structure, and nothing is proposed for it;
-- what is left is `closed` (never the BIA's own units) or `new`. A closed unit closes the units
+- what is left is `closed` (never a unit a person named or the BIA's own:
+  `organization.KEPT_FROM_IMPORTS`) or `new`. A closed unit closes the units
   under it, so they are not listed. When one closed and one new unit share a parent, the closed
   one suggests the new one as its rename (`suggested_pair`); a person decides.
 """
@@ -354,8 +355,8 @@ def compare(
         added_closed: dict[tuple, dict] = {}
         for key in only_ours:
             _system_key, path, to_path, row = ours[key]
-            if row.origin == "bia":
-                continue  # the BIA's own unit: an import never closes it
+            if row.origin in organization.KEPT_FROM_IMPORTS:
+                continue  # named by a person or the BIA's own: an import never closes it
             closed.add(key)
             added_closed[key] = add("closed", level, path, EMPTY, to_path)
         added_new: dict[tuple, dict] = {}
