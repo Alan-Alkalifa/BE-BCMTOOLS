@@ -220,16 +220,46 @@ def test_reject_returns_to_draft_and_resubmit_starts_again(signed_in, mails):
     assert mails[-1]["to"] == ["alan@example.co.id", "rina@example.co.id"]
     assert "RTO is wrong" in mails[-1]["html"]
 
-    # A rejected draft reads In revision everywhere until it is resubmitted.
-    assert body["in_revision"] is True
+    # A rejected draft reads Need revision until a change is saved, then In revision, until
+    # it is resubmitted; the two never show together.
+    assert (body["revision_state"], body["need_revision"], body["in_revision"]) == (
+        "need_revision",
+        True,
+        False,
+    )
     sign_in(signed_in, RINA)
-    listed = signed_in.get("/api/scca/assessments?mine=1&status=draft").json["items"]
-    assert [(row["id"], row["in_revision"]) for row in listed] == [(draft["id"], True)]
-    assert signed_in.put(url(draft), json={"country": "Indonesia"}).status_code == 200
+
+    def listed():
+        rows = signed_in.get("/api/scca/assessments?mine=1&status=draft").json["items"]
+        monitoring = signed_in.get("/api/scca/monitoring/overview").json["cards"]
+        register = {
+            status: signed_in.get(f"/api/scca/monitoring/register?status={status}").json["total"]
+            for status in ("need_revision", "in_revision")
+        }
+        # Monitoring agrees with Manage, and counts the draft in one state only.
+        state = rows[0]["revision_state"]
+        assert register == {
+            "need_revision": int(state == "need_revision"),
+            "in_revision": int(state == "in_revision"),
+        }
+        assert (monitoring["need_revision"], monitoring["in_revision"]) == (
+            register["need_revision"],
+            register["in_revision"],
+        )
+        return [(row["id"], row["revision_state"], row["in_revision"]) for row in rows]
+
+    assert listed() == [(draft["id"], "need_revision", False)]
+    # A comment is not a change.
+    signed_in.post(url(draft, "comments"), json={"body": "Looking at it", "tab": "details"})
+    assert listed() == [(draft["id"], "need_revision", False)]
+    assert signed_in.put(url(draft), json={"vendor_name": "Revised Vendor"}).status_code == 200
+    assert listed() == [(draft["id"], "in_revision", True)]
+    record = signed_in.get(url(draft)).json
+    assert (record["need_revision"], record["in_revision"]) == (False, True)
     again = signed_in.post(url(draft, "submit")).json
     assert again["pending_role"] == "system_user_lead"
     assert {s["status"] for s in again["signoffs"]} == {"pending"}
-    assert again["in_revision"] is False
+    assert (again["revision_state"], again["in_revision"]) == (None, False)
 
 
 def test_there_is_no_recall_once_submitted(signed_in, mails):

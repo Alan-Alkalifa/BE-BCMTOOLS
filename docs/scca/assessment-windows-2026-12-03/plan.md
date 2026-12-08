@@ -1,5 +1,7 @@
 # SCCA assessment windows — plan (3 Dec 2026)
 
+> **8 Dec 2026:** the planned go-live date described here was removed (field, submit check and column). See `docs/scca/manage-monitoring-refresh-2026-12-08/`.
+
 Source: PRD "SCCA assessment windows" (claude.ai doc and project note
 `claude/SCCA_Assessment_Windows_PRD_2026-12-03.md`). Goal: reduce reviewer workload by limiting
 when Annual review and New application SCCAs can be **started**, while System change stays open

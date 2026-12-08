@@ -28,6 +28,7 @@ from ...services.scca import (
     assessments,
     dr,
     reports,
+    revision,
     scope,
     signers,
     windows,
@@ -58,7 +59,6 @@ HEADER_FIELDS = (
     "business_days",
     "business_hours",
     "due_date",
-    "planned_go_live",
     "override_type",
     "override_category",
     "justification",
@@ -203,7 +203,7 @@ def _result(source: Result | SccaAssessment) -> dict:
     return {name: _json(value) for name, value in fields.items()}
 
 
-def _summary(assessment: SccaAssessment) -> dict:
+def _summary(assessment: SccaAssessment, states: dict[int, str] | None = None) -> dict:
     return {
         "id": assessment.id,
         "ref_no": assessment.ref_no,
@@ -218,7 +218,7 @@ def _summary(assessment: SccaAssessment) -> dict:
         "final_category": assessment.final_category,
         "is_complete": assessment.calculated_at is not None,
         "status": assessment.status,
-        "in_revision": assessment.in_revision,
+        **revision.fields(revision.state(assessment, states)),
         "migrated": assessment.migrated_at is not None,
         "pending_role": assessment.pending_role,
         "pending_step": role_title(assessment.pending_role, assessment) or None,
@@ -291,7 +291,7 @@ def _ref(assessment: SccaAssessment | None) -> dict | None:
         "id": assessment.id,
         "ref_no": assessment.ref_no,
         "status": assessment.status,
-        "in_revision": assessment.in_revision,
+        **revision.fields(revision.state(assessment)),
         "finalised_at": _json(assessment.finalised_at),
     }
 
@@ -399,7 +399,7 @@ def _detail(assessment: SccaAssessment) -> dict:
         **_pick(assessment, APPROVAL_FIELDS),
         "dr_decision": dr.current(assessment),
         "window": window,
-        "in_revision": assessment.in_revision,
+        **revision.fields(revision.state(assessment)),
         "migrated": _migrated(assessment),
         "assessor_user": _person(assessment.created_by),
         "contributor": _person(assessment.contributor),
@@ -578,8 +578,9 @@ def scca_list_assessments():
         sort=request.args.get("sort") or None,
         direction="asc" if request.args.get("dir") == "asc" else "desc",
     )
+    known = revision.states_for(page.items)
     return jsonify(
-        items=[_summary(a) for a in page.items],
+        items=[_summary(a, known) for a in page.items],
         page=page.page,
         per_page=page.per_page,
         total=page.total,
@@ -620,7 +621,8 @@ def scca_export_assessments():
         sort=request.args.get("sort") or None,
         direction="asc" if request.args.get("dir") == "asc" else "desc",
     )
-    rows = [_summary(a) for a in page.items]
+    known = revision.states_for(page.items)
+    rows = [_summary(a, known) for a in page.items]
     role_labels = {
         "assessor": "Assessor",
         "contributor": "Contributor",
@@ -632,9 +634,7 @@ def scca_export_assessments():
         ("Application code", lambda r: r["application_code"]),
         (
             "Status",
-            lambda r: (
-                "in revision" if r.get("in_revision") else (r["status"] or "").replace("_", " ")
-            ),
+            lambda r: revision.status_text(r["status"], r.get("revision_state")),
         ),
         ("Assessment reason", lambda r: (r["assessment_reason"] or "").replace("_", " ")),
         ("Renews SCCA ref. no.", lambda r: (r["renewal_of"] or {}).get("ref_no")),
@@ -725,7 +725,7 @@ def scca_search_applications():
                         "id": last.id,
                         "ref_no": last.ref_no,
                         "status": last.status,
-                        "in_revision": last.in_revision,
+                        **revision.fields(revision.state(last)),
                         "assessment_date": _json(last.assessment_date),
                         "due_date": _json(last.due_date),
                     }

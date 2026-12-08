@@ -26,7 +26,6 @@ APPLICATION = {
     "application_name": "CC Omni",
     "assessment_reason": "new_application",
     "assessment_date": "2026-03-01",
-    "planned_go_live": (local_today() + timedelta(days=180)).isoformat(),
     "application_owner": "Cards",
     "it_support": "IT Support",
     "business_stakeholders": "Retail",
@@ -592,9 +591,6 @@ def test_recovery_hours_cover_the_necessary_and_other_bands(signed_in):
 
 
 def test_the_assessment_date_can_be_back_dated_within_this_year_only(signed_in):
-    from datetime import timedelta
-
-    from app.services.scca.workdays import local_today
 
     today = local_today()
     bad = signed_in.post(
