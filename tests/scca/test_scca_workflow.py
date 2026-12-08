@@ -176,6 +176,27 @@ def test_monitoring_counts_applications_and_agrees_with_its_views(signed_in, mai
     assert len(bottlenecks["step_averages"]) == 9
     assert sum(r["applications"] for r in overview["by_category"]) == 1
 
+    # The overview panels: each card is the row count of its filter, and the Draft parts add
+    # up to the Draft total.
+    def count(status):
+        return signed_in.get(f"/api/scca/monitoring/register?status={status}").json["total"]
+
+    for status in ("waiting_submission", "need_revision", "in_revision", "in_approval"):
+        assert cards[status] == count(status), status
+    parts = cards["waiting_submission"] + cards["need_revision"] + cards["in_revision"]
+    assert parts == cards["drafts"]
+    assert cards["waiting_submission"] == 2
+    assert cards["escalated"] == count("escalated") == 0
+    assert cards["overdue"] == count("overdue") == 1
+    assert cards["due_30"] == count("due_30") == 0
+    assert cards["due_90"] == count("due_90") == 0
+    assert cards["active"] == count("final") == 1
+    # Categories in the active configuration's order, with their labels.
+    assert [row["category"] for row in overview["by_category"]] == [
+        item["code"] for item in signed_in.get("/api/scca/monitoring/org-values").json["categories"]
+    ]
+    assert all(row["label"] for row in overview["by_category"])
+
     assert "sub_directorate" in omni and "sub_directorate" in renewals["items"][0]
     by_name = signed_in.get("/api/scca/monitoring/register?sort=application_name&dir=desc").json
     names = [r["application_name"] for r in by_name["items"]]
@@ -193,6 +214,8 @@ def test_monitoring_counts_applications_and_agrees_with_its_views(signed_in, mai
     assert export.status_code == 200
     sheet = openpyxl.load_workbook(io.BytesIO(export.data)).active
     assert sheet["A1"].value == "SCCA Renewals due"
+    headers = [cell.value for cell in sheet[5]]
+    assert headers[2:5] == ["Directorate", "Sub directorate", "Department"]
     assert (
         sheet["A5"].value == "Application name" and sheet["A6"].value == final["application_name"]
     )

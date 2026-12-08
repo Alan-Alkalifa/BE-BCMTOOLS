@@ -1,6 +1,6 @@
 """SCCA assessment windows (PRD 3 Dec 2026): reason availability, campaign windows in the
 configuration version, window exceptions, read-only drafts after the window and its grace
-days, the Annual review cut-off, the planned go-live date, window emails and the rollout."""
+days, the Annual review cut-off, window emails and the rollout."""
 
 from datetime import timedelta
 
@@ -17,7 +17,7 @@ from app.services.scca import reminders, window_notices, windows
 from app.services.scca.formula import active_version
 from app.services.scca.workdays import local_today, now_utc
 from tests.conftest import ALAN, RINA, make_user, sign_in
-from tests.scca.scca_seed import SAMPLE_APPLICATION, add_application, give_final
+from tests.scca.scca_seed import add_application, give_final
 from tests.scca.test_scca_approval import mails, ready, url  # noqa: F401
 from tests.scca.test_scca_config import BASE, BOB, as_admin, publish, start_draft
 from tests.scca.test_scca_scope import CITRA, DIMAS, DINA, apps, header, people
@@ -145,24 +145,6 @@ def test_approval_continues_after_the_window_closes(signed_in, monkeypatch):
     assert signed_in.post(url(created, "submit")).status_code == 200
     later(monkeypatch, 10)
     assert signed_in.get(url(created)).json["window"]["phase"] is None
-
-
-# --- planned go-live ------------------------------------------------------------------------
-
-
-def test_a_new_application_needs_a_planned_go_live_date_to_submit(signed_in):
-    created = ready(signed_in, planned_go_live=None)
-    refused = signed_in.post(url(created, "submit"))
-    assert refused.status_code == 422
-    assert "planned go-live" in str(refused.json["details"])
-
-    past = (TODAY - timedelta(days=1)).isoformat()
-    signed_in.put(url(created), json={"planned_go_live": past})
-    refused = signed_in.post(url(created, "submit"))
-    assert "has passed" in str(refused.json["details"])
-
-    signed_in.put(url(created), json={"planned_go_live": SAMPLE_APPLICATION["planned_go_live"]})
-    assert signed_in.post(url(created, "submit")).status_code == 200
 
 
 # --- Annual review cut-off and System change ---------------------------------------------------

@@ -38,9 +38,9 @@ from ...models.scca import (
     RECOVERY_KIND_LABELS,
 )
 from ..admin import applications
-from . import access, activity, assessments, dr, notifications, scope, signers, windows
+from . import access, activity, assessments, dr, notifications, signers, windows
 from . import config as scca_config
-from .workdays import local, local_today
+from .workdays import local
 
 MAX_NOTE = 2_000
 
@@ -108,14 +108,6 @@ def submit_problems(assessment: SccaAssessment) -> dict[str, str]:
         problems["override"] = "Fix the upgrade/downgrade on Result and sign-off: " + " ".join(
             override.values()
         )
-    cfg = scca_config.for_assessment(assessment)
-    if scope.reason_kind(cfg, assessment.assessment_reason) == "new":
-        if assessment.planned_go_live is None:
-            problems["planned_go_live"] = "Enter the planned go-live date on the Application tab."
-        elif assessment.planned_go_live < local_today():
-            problems["planned_go_live"] = (
-                "The planned go-live date has passed. Enter the new go-live date before submitting."
-            )
     if assessment.calculated_at is None:
         count = len(assessment.formula_version.questions)
         problems["answers"] = f"Rate all {count} questions before submitting."

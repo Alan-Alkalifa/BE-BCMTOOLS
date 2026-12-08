@@ -3473,7 +3473,7 @@ paths:
         - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
-        - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: status, in: query, description: "The application's state, grouped like the overview panels. Draft: `draft` (all), `waiting_submission`, `need_revision` (rejected, no change saved since), `in_revision` (a change saved since the rejection). In approval: `in_approval` (all), `escalated`. Renewal: `overdue`, `due_30`, `due_90` (the latest final SCCA's renewal date). Final: `final` (Active).", schema: { type: string, enum: [draft, waiting_submission, need_revision, in_revision, in_approval, escalated, overdue, due_30, due_90, final] } }
         - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
         - { name: directorate, in: query, description: "The application owner's directorate.", schema: { type: string } }
         - { name: sub_directorate, in: query, description: "The application owner's sub directorate.", schema: { type: string } }
@@ -3492,13 +3492,21 @@ paths:
                   cards:
                     type: object
                     properties:
-                      applications_assessed: { type: integer }
+                      drafts: { type: integer, description: "Draft panel total: waiting_submission + need_revision + in_revision." }
+                      waiting_submission: { type: integer }
+                      need_revision: { type: integer }
+                      in_revision: { type: integer }
                       in_approval: { type: integer }
-                      drafts: { type: integer }
-                      overdue_renewals: { type: integer }
-                      due_in_90_days: { type: integer }
-                      stuck_approvals: { type: integer }
-                  by_category: { type: array, items: { type: object, properties: { category: { type: string }, applications: { type: integer } } } }
+                      escalated: { type: integer }
+                      overdue: { type: integer }
+                      due_30: { type: integer }
+                      due_90: { type: integer }
+                      active: { type: integer, description: "Applications with a final SCCA." }
+                      applications_assessed: { type: integer, description: "Same as active (earlier name)." }
+                      overdue_renewals: { type: integer, description: "Same as overdue (earlier name)." }
+                      due_in_90_days: { type: integer, description: "due_30 + due_90 (earlier name)." }
+                      stuck_approvals: { type: integer, description: "Same as escalated (earlier name)." }
+                  by_category: { type: array, description: "The active SCCA configuration's categories, in its order.", items: { type: object, properties: { category: { type: string }, label: { type: string }, applications: { type: integer } } } }
                   finalised_per_month: { type: array, items: { type: object, properties: { month: { type: string, example: "2026-10" }, sccas: { type: integer } } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -3530,7 +3538,7 @@ paths:
         - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
-        - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: status, in: query, description: "The application's state, grouped like the overview panels. Draft: `draft` (all), `waiting_submission`, `need_revision` (rejected, no change saved since), `in_revision` (a change saved since the rejection). In approval: `in_approval` (all), `escalated`. Renewal: `overdue`, `due_30`, `due_90` (the latest final SCCA's renewal date). Final: `final` (Active).", schema: { type: string, enum: [draft, waiting_submission, need_revision, in_revision, in_approval, escalated, overdue, due_30, due_90, final] } }
         - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
         - { name: directorate, in: query, description: "The application owner's directorate.", schema: { type: string } }
         - { name: sub_directorate, in: query, description: "The application owner's sub directorate.", schema: { type: string } }
@@ -3546,8 +3554,8 @@ paths:
   /api/scca/monitoring/org-values:
     get:
       tags: [SCCA monitoring]
-      summary: Directorates, sub directorates, divisions and departments in scope
-      description: "The values of the application owners of the SCCAs the user's Monitoring covers, for the filters."
+      summary: Categories, directorates, sub directorates, divisions and departments in scope
+      description: "The categories of the active SCCA configuration (code and label, in its order) and the values of the application owners of the SCCAs the user's Monitoring covers, for the filters."
       security:
         - sessionCookie: []
       responses:
@@ -3558,6 +3566,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  categories: { type: array, items: { type: object, properties: { code: { type: string }, label: { type: string } } } }
                   directorates: { type: array, items: { type: string } }
                   sub_directorates: { type: array, items: { type: string } }
                   divisions: { type: array, items: { type: string } }
@@ -3687,7 +3696,7 @@ paths:
         - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
-        - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: status, in: query, description: "The application's state, grouped like the overview panels. Draft: `draft` (all), `waiting_submission`, `need_revision` (rejected, no change saved since), `in_revision` (a change saved since the rejection). In approval: `in_approval` (all), `escalated`. Renewal: `overdue`, `due_30`, `due_90` (the latest final SCCA's renewal date). Final: `final` (Active).", schema: { type: string, enum: [draft, waiting_submission, need_revision, in_revision, in_approval, escalated, overdue, due_30, due_90, final] } }
         - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
         - { name: directorate, in: query, description: "The application owner's directorate.", schema: { type: string } }
         - { name: sub_directorate, in: query, description: "The application owner's sub directorate.", schema: { type: string } }
@@ -3711,7 +3720,7 @@ paths:
         - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
-        - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: status, in: query, description: "The application's state, grouped like the overview panels. Draft: `draft` (all), `waiting_submission`, `need_revision` (rejected, no change saved since), `in_revision` (a change saved since the rejection). In approval: `in_approval` (all), `escalated`. Renewal: `overdue`, `due_30`, `due_90` (the latest final SCCA's renewal date). Final: `final` (Active).", schema: { type: string, enum: [draft, waiting_submission, need_revision, in_revision, in_approval, escalated, overdue, due_30, due_90, final] } }
         - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
         - { name: directorate, in: query, description: "The application owner's directorate.", schema: { type: string } }
         - { name: sub_directorate, in: query, description: "The application owner's sub directorate.", schema: { type: string } }
@@ -3737,7 +3746,7 @@ paths:
         - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
-        - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: status, in: query, description: "The application's state, grouped like the overview panels. Draft: `draft` (all), `waiting_submission`, `need_revision` (rejected, no change saved since), `in_revision` (a change saved since the rejection). In approval: `in_approval` (all), `escalated`. Renewal: `overdue`, `due_30`, `due_90` (the latest final SCCA's renewal date). Final: `final` (Active).", schema: { type: string, enum: [draft, waiting_submission, need_revision, in_revision, in_approval, escalated, overdue, due_30, due_90, final] } }
         - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
         - { name: directorate, in: query, description: "The application owner's directorate.", schema: { type: string } }
         - { name: sub_directorate, in: query, description: "The application owner's sub directorate.", schema: { type: string } }
@@ -3958,7 +3967,7 @@ paths:
         - { name: from, in: query, description: "Assessment date from (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: to, in: query, description: "Assessment date to (YYYY-MM-DD).", schema: { type: string, format: date } }
         - { name: category, in: query, description: "One or more categories, repeated or comma-separated.", schema: { type: string } }
-        - { name: status, in: query, description: "The application's state: has a final SCCA, or an open draft / approval.", schema: { type: string, enum: [draft, in_approval, final] } }
+        - { name: status, in: query, description: "The application's state, grouped like the overview panels. Draft: `draft` (all), `waiting_submission`, `need_revision` (rejected, no change saved since), `in_revision` (a change saved since the rejection). In approval: `in_approval` (all), `escalated`. Renewal: `overdue`, `due_30`, `due_90` (the latest final SCCA's renewal date). Final: `final` (Active).", schema: { type: string, enum: [draft, waiting_submission, need_revision, in_revision, in_approval, escalated, overdue, due_30, due_90, final] } }
         - { name: department, in: query, description: "The application owner's department.", schema: { type: string } }
         - { name: directorate, in: query, description: "The application owner's directorate.", schema: { type: string } }
         - { name: sub_directorate, in: query, description: "The application owner's sub directorate.", schema: { type: string } }
@@ -14942,7 +14951,6 @@ components:
         ref_no: { type: string, readOnly: true, example: SCCA-2026-0001 }
         application_code: { type: string, example: CCOMNI }
         application_name: { type: string, example: CC Omni Channel }
-        planned_go_live: { type: string, format: date, nullable: true, description: "New application: required to submit, and not in the past." }
         assessment_reason:
           type: string
           example: new_application
@@ -15087,6 +15095,9 @@ components:
         final_category: { allOf: [{ $ref: "#/components/schemas/SccaCategory" }], nullable: true }
         is_complete: { type: boolean, description: "Every question is rated." }
         status: { type: string, enum: [draft, in_approval, final] }
+        revision_state: { type: string, nullable: true, enum: [need_revision, in_revision], description: "A draft a signer rejected: need_revision until a change to its content is saved, then in_revision until it is submitted again. Comments and reassignments are not changes." }
+        need_revision: { type: boolean, description: "revision_state is need_revision." }
+        in_revision: { type: boolean, description: "revision_state is in_revision (never true together with need_revision)." }
         pending_role: { type: string, nullable: true, description: "The sign-off step waiting for a decision." }
         pending_step: { type: string, nullable: true, example: Reviewed by BCM Reviewer }
         waiting_for_me: { type: boolean }

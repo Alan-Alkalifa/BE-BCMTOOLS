@@ -96,8 +96,6 @@ class AssessmentUpdate(Schema):
     assessment_reason: Medium | None = None
     assessment_date: date | None = None
     due_date: date | None = None
-    # New application: when it goes live (required before Submit, not in the past).
-    planned_go_live: date | None = None
     application_owner: Name | None = None
     it_support: Name | None = None
     business_stakeholders: Long | None = None
