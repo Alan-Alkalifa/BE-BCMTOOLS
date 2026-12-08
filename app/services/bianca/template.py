@@ -13,8 +13,10 @@ which openpyxl drops) stay as BCM made them. On download:
   lookups that read them follow their new length.
 - The Sign Off Page gets the Group the template is for (Directorate, Sub Directorate, Group),
   a floor box under each building, and Yes / No drop-downs for the risk assessment questions.
-- Links to other people's files (a SharePoint workbook, an old local file) are removed, and
-  Excel recalculates every formula when the file is opened.
+- Links to other people's files (a SharePoint workbook, an old local file) are removed. Every
+  formula's result is written into the file (reports/formula_engine.py), so it shows also where
+  nothing recalculates (Protected View, a preview, a phone), and Excel recalculates them all
+  when the file is opened.
 - A hidden `BIANCA` sheet marks the file as BIANCA's template and carries its Group and the
   BIA configuration version it was made with (the upload reader recognises the file by it,
   whatever the file is called, and checks the cells against that version's lists).
@@ -34,7 +36,13 @@ from lxml import etree
 
 from ...models.bianca import constants as c
 from ..reports.xlsx_editor import NS, XlsxPackage
-from ..reports.xlsx_template import _add_sheets, _drop_calc_chain, _full_calc_on_load, _serialise
+from ..reports.xlsx_template import (
+    XlsxTemplate,
+    _add_sheets,
+    _drop_calc_chain,
+    _full_calc_on_load,
+    _serialise,
+)
 from . import config, location_choices, lookups, template_compact
 from . import layout as L
 
@@ -115,7 +123,10 @@ def build_template(
     if fill is not None:
         fill(package)
     package.set_properties(title=f"BIA {org.org_group or ''}".strip(), author="BIANCA - BCM Tools")
-    return _finish(package.to_bytes(), org, cfg)
+    finished = _finish(package.to_bytes(), org, cfg)
+    # The formulas' results, cached in the file (a formula the evaluator doesn't know keeps the
+    # template's own; Excel works everything out again on open).
+    return XlsxTemplate(finished).fill({}, lenient=True)
 
 
 def template_filename(org: Org) -> str:

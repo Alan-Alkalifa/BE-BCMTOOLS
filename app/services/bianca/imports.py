@@ -201,7 +201,10 @@ def _read_header(reading: Reading, book) -> None:
     data["ra_completed"] = _yes_no(raw)
     if raw and data["ra_completed"] is None:
         reading.error("Pick Yes or No.", L.RA, L.RA_COMPLETED_CELL)
+    blocks = _blocks(book)
     for name, (sheet, ref) in L.NOTE_CELLS.items():
+        if sheet in blocks:  # below the blocks, which may have grown
+            ref = L.note_ref(sheet, blocks[sheet])
         data[name] = _value(book[sheet], ref)
     # Someone in the user directory (by email, else NIK) is linked as if picked on the web.
     person = lookups.find_person(data.get("bcm_coordinator_email"), data.get("bcm_coordinator_nik"))
@@ -256,14 +259,22 @@ def _cells(sheet, row: int, columns) -> list:
     return [sheet[f"{column}{row}"].value for column in columns]
 
 
-def _read_function(reading: Reading, book, index: int) -> dict | None:
+def _blocks(book) -> dict[str, L.Blocks]:
+    """Each function's rows in Part 2a and Pt2b: four in the template, more where the export
+    or whoever filled the workbook added rows to a function's block (found by the names Excel
+    moves with the rows)."""
+    names = {name: defined.attr_text for name, defined in book.defined_names.items()}
+    return {sheet: L.blocks_from_names(sheet, names) for sheet in (L.P2A, L.P2B)}
+
+
+def _read_function(reading: Reading, book, index: int, blocks: dict[str, L.Blocks]) -> dict | None:
     from .reference import imported_frequency
 
     p1 = book[L.P1]
     row = L.p1_row(index)
     name = _value(p1, f"{L.P1_NAME_COL}{row}")
     if name is None:
-        _check_orphans(reading, book, index)
+        _check_orphans(reading, book, index, blocks)
         return None
 
     def numbers(values):
@@ -276,8 +287,8 @@ def _read_function(reading: Reading, book, index: int) -> dict | None:
         "customer_scores": numbers(_cells(p1, row + 1, L.P1_SCORE_COLS)),
         "suggested_mtd": _value(p1, f"{L.P1_SUGGESTED_COL}{row}"),
     }
-    fn.update(_read_part2a(reading, book, index))
-    fn.update(_read_part2b(book, index))
+    fn.update(_read_part2a(reading, book, index, blocks[L.P2A]))
+    fn.update(_read_part2b(book, index, blocks[L.P2B]))
     for sheet_name, first, columns in ((L.P3, L.P3_FIRST_ROW, L.P3_COLS),
                                        (L.P4, L.P4_FIRST_ROW, L.P4_COLS)):  # fmt: skip
         sheet = book[sheet_name]
@@ -287,7 +298,7 @@ def _read_function(reading: Reading, book, index: int) -> dict | None:
     return {k: v for k, v in fn.items() if v is not None}
 
 
-def _application(reading: Reading, label: str, ref: str) -> dict | None:
+def _application(reading: Reading, label: str, ref: str, sheet: str = L.P2A) -> dict | None:
     if label.upper() == L.SYSTEM_NA:
         return {"application_name": "NA"}
     code = _label_code(label)
@@ -297,18 +308,17 @@ def _application(reading: Reading, label: str, ref: str) -> dict | None:
         None,
     )
     if app is None:
-        reading.error(f"System '{label}' isn't in the application list.", L.P2A, ref)
+        reading.error(f"System '{label}' isn't in the application list.", sheet, ref)
         return None
     return {"application_id": app.id}
 
 
-def _read_part2a(reading: Reading, book, index: int) -> dict:
+def _read_part2a(reading: Reading, book, index: int, blocks: L.Blocks) -> dict:
     sheet = book[L.P2A]
-    top = L.p2a_row(index)
+    top = blocks.row(index)
     out: dict = {"expected_mtd": _value(sheet, f"{L.P2A_EXPECTED_COL}{top}")}
     rows = []
-    for slot in range(c.IT_SLOTS):
-        r = L.p2a_row(index, slot)
+    for r in blocks.rows(index):
         for columns, others in ((L.P2A_LISTED, False), (L.P2A_OTHERS, True)):
             values = {key: sheet[f"{column}{r}"].value for key, column in columns.items()}
             key = "application_name" if others else "application"
@@ -335,25 +345,18 @@ def _read_part2a(reading: Reading, book, index: int) -> dict:
                     continue
                 row.update(system)
             rows.append({k: v for k, v in row.items() if v is not None})
-    if len(rows) > c.IT_SLOTS:
-        reading.error(
-            f"Function {index + 1} has {len(rows)} IT systems; BIANCA keeps up to {c.IT_SLOTS}.",
-            L.P2A, f"G{top}",
-        )  # fmt: skip
-        rows = rows[: c.IT_SLOTS]
     out["it_dependencies"] = rows
     return out
 
 
-def _read_part2b(book, index: int) -> dict:
+def _read_part2b(book, index: int, blocks: L.Blocks) -> dict:
     sheet = book[L.P2B]
-    top = L.p2b_row(index)
+    top = blocks.row(index)
     out: dict = {
         "planned_capacity": _clean("planned_capacity", sheet[f"{L.P2B_CAPACITY_COL}{top}"].value)
     }
     rows = []
-    for slot in range(c.DEPENDENCY_SLOTS):
-        r = L.p2b_row(index, slot)
+    for r in blocks.rows(index):
         row = {key: _clean(key, sheet[f"{column}{r}"].value) for key, column in L.P2B_COLS.items()}
         row = {k: v for k, v in row.items() if v is not None}
         if row:
@@ -362,15 +365,104 @@ def _read_part2b(book, index: int) -> dict:
     return out
 
 
-def _check_orphans(reading: Reading, book, index: int) -> None:
+def _more_function(reading: Reading, sheet_name: str, sheet, row: int, by_number: dict):
+    """The function a row of a "More" sheet is for (its number in column A), or None."""
+    raw = sheet[f"A{row}"].value
+    number = int(raw) if isinstance(raw, int | float) and raw == int(raw) else None
+    if number is None and isinstance(raw, str) and raw.strip().isdigit():
+        number = int(raw.strip())
+    if number is None:
+        reading.error("Give the function's number (Part 1, column B).", sheet_name, f"A{row}")
+        return None
+    if number not in by_number:
+        reading.error(
+            f"Function {number} has no name in Part 1 (or isn't there).", sheet_name, f"A{row}"
+        )
+        return None
+    return by_number[number]
+
+
+def _read_more(reading: Reading, book, by_number: dict[int, dict]) -> None:
+    """The "More" sheets of the exports of 7 Dec: IT systems and dependencies past a function's
+    four rows of Part 2a / Pt2b, added after them. Exports now grow the blocks instead (MoM 8
+    Dec), and a workbook without these sheets has none; the limits are checked either way."""
+    if L.P2A_MORE in book.sheetnames:
+        sheet = book[L.P2A_MORE]
+        cols = L.P2A_MORE_COLS
+        for r in range(L.MORE_FIRST_ROW, min(sheet.max_row, L.MORE_LAST_ROW) + 1):
+            values = {key: sheet[f"{column}{r}"].value for key, column in cols.items()}
+            values.pop("function_name")
+            number = values.pop("function")
+            listed, other = _text(values.pop("application")), _text(values.pop("application_name"))
+            rest = {k: v for k, v in values.items() if _text(v) is not None}
+            if number is None and listed is None and other is None and not rest:
+                continue
+            fn = _more_function(reading, L.P2A_MORE, sheet, r, by_number)
+            if fn is None:
+                continue
+            if (listed is None) == (other is None):
+                reading.error(
+                    "One system a row: from the list in column C, or not in the list in column D.",
+                    L.P2A_MORE, f"C{r}",
+                )  # fmt: skip
+                continue
+            item: dict = {
+                "workaround": _text(values.get("workaround")),
+                "backlog_hours": _clean("backlog_hours", values.get("backlog_hours")),
+                "system_usage": _text(values.get("system_usage")),
+                "gaps": _text(values.get("gaps")),
+            }
+            if other is not None:
+                item.update(
+                    application_name=other, is_other=True,
+                    rto=_text(values.get("rto")), rpo=_text(values.get("rpo")),
+                )  # fmt: skip
+            elif listed is not None:
+                system = _application(reading, listed, f"{cols['application']}{r}", L.P2A_MORE)
+                if system is None:
+                    continue
+                item.update(system)
+            fn.setdefault("it_dependencies", []).append(
+                {k: v for k, v in item.items() if v is not None}
+            )
+    if L.P2B_MORE in book.sheetnames:
+        sheet = book[L.P2B_MORE]
+        for r in range(L.MORE_FIRST_ROW, min(sheet.max_row, L.MORE_LAST_ROW) + 1):
+            row = {
+                key: _clean(key, sheet[f"{column}{r}"].value)
+                for key, column in L.P2B_MORE_COLS.items()
+                if key not in ("function", "function_name")
+            }
+            row = {k: v for k, v in row.items() if v is not None}
+            if not row and sheet[f"A{r}"].value is None:
+                continue
+            fn = _more_function(reading, L.P2B_MORE, sheet, r, by_number)
+            if fn is not None and row:
+                fn.setdefault("dependencies", []).append(row)
+    for number, fn in by_number.items():
+        if len(fn.get("it_dependencies", [])) > c.MAX_IT_SYSTEMS:
+            reading.error(
+                f"Function {number} has {len(fn['it_dependencies'])} IT systems: up to"
+                f" {c.MAX_IT_SYSTEMS}.",
+                L.P2A,
+            )
+        if len(fn.get("dependencies", [])) > c.MAX_DEPENDENCY_ROWS:
+            reading.error(
+                f"Function {number} has {len(fn['dependencies'])} rows of upstreams and"
+                f" downstreams: up to {c.MAX_DEPENDENCY_ROWS}.",
+                L.P2B,
+            )
+
+
+def _check_orphans(reading: Reading, book, index: int, blocks: dict[str, L.Blocks]) -> None:
     """Data on a function whose name (Part 1, column C) is empty."""
     row = L.p1_row(index)
     places = [
         (L.P1, [f"{col}{row}" for col in (*L.P1_LOSS_COLS, *L.P1_SCORE_COLS, L.P1_SUGGESTED_COL)]
          + [f"{col}{row + 1}" for col in L.P1_SCORE_COLS]),
-        (L.P2A, [f"{col}{L.p2a_row(index, s)}" for s in range(c.IT_SLOTS)
+        (L.P2A, [f"{col}{r}" for r in blocks[L.P2A].rows(index)
                  for col in ("E", *L.P2A_LISTED.values(), *L.P2A_OTHERS.values())]),
-        (L.P2B, [f"{col}{L.p2b_row(index, s)}" for s in range(c.DEPENDENCY_SLOTS)
+        (L.P2B, [f"{col}{r}" for r in blocks[L.P2B].rows(index)
                  for col in (L.P2B_CAPACITY_COL, *L.P2B_COLS.values())]),
         (L.P3, [f"{col}{L.P3_FIRST_ROW + index}" for col in L.P3_COLS.values()]),
         (L.P4, [f"{col}{L.P4_FIRST_ROW + index}" for col in L.P4_COLS.values()]),
@@ -445,8 +537,14 @@ def read_workbook(
     if reading.errors:
         return reading
     _read_header(reading, book)
-    functions = [fn for i in range(c.MAX_FUNCTIONS) if (fn := _read_function(reading, book, i))]
-    reading.payload["functions"] = functions
+    blocks = _blocks(book)
+    by_number = {
+        i + 1: fn
+        for i in range(c.MAX_FUNCTIONS)
+        if (fn := _read_function(reading, book, i, blocks))
+    }
+    _read_more(reading, book, by_number)
+    reading.payload["functions"] = list(by_number.values())
     return reading
 
 

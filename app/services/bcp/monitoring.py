@@ -121,9 +121,19 @@ class Filters:
 
 
 def can_monitor_all(permissions: list[str] | None) -> bool:
+    """Every BCP: bcp.view_all (BCM admin and management), as BIA Monitoring's bianca.view_all."""
     if permissions is None:
         return True
-    return "bcp.monitor" in permissions or "bcp.view_all" in permissions
+    return "bcp.view_all" in permissions
+
+
+def can_monitor_directorate(permissions: list[str] | None) -> bool:
+    """The BCPs of one's own directorate: bcp.monitor without bcp.view_all."""
+    return (
+        permissions is not None
+        and "bcp.monitor" in permissions
+        and "bcp.view_all" not in permissions
+    )
 
 
 # --- One BCP's status -------------------------------------------------------------------------
@@ -343,6 +353,7 @@ def _plan_row(plan: BcpPlan, names: _Names, categories: dict, now: datetime, new
         "coordinator_id": plan.coordinator_id,
         "alternate_id": plan.alternate_id,
         "created_by_id": plan.created_by_id,
+        "signer_ids": [uid for s in plan.signoffs for uid in (s.user_id, s.on_behalf_by_id) if uid],
         "submitted_by": names(submitted.actor_id) if submitted else None,
         "submitted_at": _iso(plan.submitted_at),
         "finalised_at": _iso(plan.finalised_at),
@@ -402,6 +413,7 @@ def _waiting_row(bia, critical: int, names: _Names) -> dict:
         "coordinator_id": bia.bcm_coordinator_id,
         "alternate_id": bia.bcm_alternate_id,
         "created_by_id": None,
+        "signer_ids": [],
         "submitted_by": None,
         "submitted_at": None,
         "finalised_at": None,
@@ -430,12 +442,24 @@ def _waiting_row(bia, critical: int, names: _Names) -> dict:
 
 
 def _visible(row: dict, filters: Filters) -> bool:
+    """As BIA Monitoring: every BCP with bcp.view_all; one's own directorate with bcp.monitor;
+    otherwise the BCPs one takes part in (coordinator, alternate, maker or signer), and the
+    Groups waiting for a BCP one coordinates."""
     if can_monitor_all(filters.permissions):
         return True
     user = filters.user
     if user is None:
         return False
-    return user.id in (row["coordinator_id"], row["alternate_id"], row["created_by_id"])
+    if user.id in (row["coordinator_id"], row["alternate_id"], row["created_by_id"]):
+        return True
+    if user.id in row["signer_ids"]:
+        return True
+    mine = (user.directorate or "").strip()
+    return (
+        can_monitor_directorate(filters.permissions)
+        and bool(mine)
+        and (row["directorate"] or "").strip() == mine
+    )
 
 
 def load_rows(filters: Filters, now: datetime | None = None) -> list[dict]:
@@ -553,7 +577,9 @@ def _paginate(items: list, page: int, per_page: int) -> dict:
 def _clean(row: dict) -> dict:
     """What the page reads (the ids used for visibility stay on the server)."""
     return {
-        k: v for k, v in row.items() if k not in ("coordinator_id", "alternate_id", "created_by_id")
+        k: v
+        for k, v in row.items()
+        if k not in ("coordinator_id", "alternate_id", "created_by_id", "signer_ids")
     }
 
 

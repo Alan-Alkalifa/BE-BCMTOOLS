@@ -213,7 +213,12 @@ PEOPLE = {"bcm_coordinator": "BCM Coordinator", "bcm_alternate": "Alternate BCM 
 
 
 def create(
-    data: AssessmentIn, user: User, input_method: str = "web", configuration=None
+    data: AssessmentIn,
+    user: User,
+    input_method: str = "web",
+    configuration=None,
+    *,
+    enforce_signer_sod: bool = True,
 ) -> BiancaAssessment:
     if not any(name in data.model_fields_set for name in ORG_FIELDS) and not user.org_group:
         problem = own_group_problem((None, None, None), user)
@@ -233,7 +238,7 @@ def create(
         updated_by_id=user.id,
     )
     db.session.add(bia)
-    apply(bia, data)
+    apply(bia, data, enforce_signer_sod=enforce_signer_sod)
     db.session.flush()
     return bia
 
@@ -250,7 +255,7 @@ def delete(bia: BiancaAssessment) -> None:
     db.session.delete(bia)
 
 
-def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
+def apply(bia: BiancaAssessment, data: AssessmentIn, *, enforce_signer_sod: bool = True) -> None:
     """Copy what was sent onto the BIA. Fields left out are kept; `functions`, when sent,
     replaces the whole list."""
     sent = data.model_fields_set
@@ -320,6 +325,13 @@ def apply(bia: BiancaAssessment, data: AssessmentIn) -> None:
             setattr(bia, floor, None)
         elif value is not None and lookups.location_by_id(value) is None:
             errors[field] = f"{label} doesn't exist."
+    if enforce_signer_sod and "signoff_users" in sent and data.signoff_users is not None:
+        from . import approval
+
+        blocked = approval.participant_ids(bia)
+        for code, uid in data.signoff_users.items():
+            if uid is not None and uid in blocked:
+                errors[f"signoff_users.{code}"] = approval.PARTICIPANT_SIGNER_ERROR
     if errors:
         raise ValidationFailed(errors)
     if "functions" in sent and data.functions is not None:

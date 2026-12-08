@@ -78,11 +78,21 @@ def bianca_monitoring_overview():
 @require_permission("bianca.access")
 def bianca_monitoring_renewals():
     page, per_page = _page_args()
-    return jsonify(monitoring.renewals(_filters(), page=page, per_page=per_page))
+    sort = _text("sort")
+    direction = (_text("dir") or "asc").lower()
+    return jsonify(
+        monitoring.renewals(
+            _filters(),
+            page=page,
+            per_page=per_page,
+            sort=sort,
+            direction="desc" if direction == "desc" else "asc",
+        )
+    )
 
 
 @api_bp.post("/bianca/monitoring/renewals/generate")
-@require_permission("bianca.create")
+@require_permission("bianca.create", "bianca.approval.manage")
 def bianca_monitoring_generate_renewals():
     body = request.get_json(silent=True) or {}
     raw_ids = body.get("ids")
@@ -228,6 +238,7 @@ def _activity_filters(bia_id: int) -> audit_report.BiancaAuditFilters:
     return audit_report.BiancaAuditFilters(
         assessment_id=bia_id,
         group=_text("group"),
+        status=_text("status"),
         event=_text("event"),
         date_from=_date("from"),
         date_to=_date("to"),
@@ -239,7 +250,7 @@ def _activity_filters(bia_id: int) -> audit_report.BiancaAuditFilters:
 @require_permission("bianca.access")
 def bianca_monitoring_assessment_detail(bia_id: int):
     bia = _visible_bia_or_404(bia_id)
-    return jsonify(monitoring.assessment_detail(bia, current_user()))
+    return jsonify(monitoring.assessment_detail(bia, current_user(), current_permissions()))
 
 
 @api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/activity")
@@ -267,21 +278,37 @@ def bianca_monitoring_assessment_activity(bia_id: int):
     )
 
 
+def _export_assessment_activity(bia_id: int, ext: str):
+    bia = _visible_bia_or_404(bia_id)
+    filters = _activity_filters(bia_id)
+    rows = list(db.session.scalars(audit_report.bianca_query(filters)).all())
+    builder, mimetype = (
+        (audit_report.build_pdf, audit_report.PDF_MIME_TYPE)
+        if ext == "pdf"
+        else (audit_report.build_xlsx, audit_report.XLSX_MIME_TYPE)
+    )
+    content = builder(rows, filters, printed_by=current_user(), bia=bia)
+    return send_file(
+        BytesIO(content),
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=audit_report.report_filename(ext, filters, bia),
+        max_age=0,
+    )
+
+
 @api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/activity.xlsx")
 @require_permission("bianca.access")
 def bianca_monitoring_assessment_activity_xlsx(bia_id: int):
     """Export one BIA's filtered audit/activity trail as an Excel workbook."""
-    bia = _visible_bia_or_404(bia_id)
-    filters = _activity_filters(bia_id)
-    rows = list(db.session.scalars(audit_report.bianca_query(filters)).all())
-    content = audit_report.build_xlsx(rows, filters, printed_by=current_user(), bia=bia)
-    return send_file(
-        BytesIO(content),
-        mimetype=audit_report.XLSX_MIME_TYPE,
-        as_attachment=True,
-        download_name=audit_report.report_filename("xlsx", filters, bia),
-        max_age=0,
-    )
+    return _export_assessment_activity(bia_id, "xlsx")
+
+
+@api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/activity.pdf")
+@require_permission("bianca.access")
+def bianca_monitoring_assessment_activity_pdf(bia_id: int):
+    """Export one BIA's filtered audit/activity trail as a PDF report."""
+    return _export_assessment_activity(bia_id, "pdf")
 
 
 @api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/export")
@@ -314,7 +341,11 @@ def bianca_monitoring_export_xlsx():
     )
     db.session.commit()
     if tab == "bottlenecks":
-        content = monitoring.export_bottlenecks_xlsx(_filters())
+        raw_bot_ids = request.args.get("bia_ids", "").strip()
+        bot_ids = (
+            {int(x) for x in raw_bot_ids.split(",") if x.strip().isdigit()} if raw_bot_ids else None
+        )
+        content = monitoring.export_bottlenecks_xlsx(_filters(), bia_ids=bot_ids)
         return send_file(
             BytesIO(content),
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

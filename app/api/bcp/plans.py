@@ -229,6 +229,7 @@ def bcp_bcm_role_candidates(role):
     sign-off steps limited to it (D73). Unlike BIA's list, no BIANCA access is required."""
     from ...models import User
     from ...models.bianca.bcm_role import BCM_ROLES, BcmRoleAssignment
+    from ...services.admin import rbac
 
     if role not in BCM_ROLES:
         raise NotFound()
@@ -241,6 +242,8 @@ def bcp_bcm_role_candidates(role):
             User.is_active.is_(True),
         )
     )
+    if (request.args.get("permission") or "").strip() == "bcp.access":
+        query = query.where(User.id.in_(rbac.users_with("bcp.access")))
     if term := (request.args.get("q") or "").strip():
         like = f"%{term}%"
         query = query.where(

@@ -63,6 +63,13 @@ def _p(value: object, style: ParagraphStyle = TEXT) -> Paragraph:
 def _dt(dt) -> str:
     if dt is None:
         return "—"
+    if isinstance(dt, str):
+        from datetime import datetime
+
+        try:
+            dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
+        except ValueError:
+            return dt[:16].replace("T", " ")
     return local(dt).strftime("%d %b %Y %H:%M WIB")
 
 
@@ -202,9 +209,11 @@ def build_summary_pdf(plan: BcpPlan, *, printed_by: User | None = None) -> bytes
             Paragraph("RTO Alert", HEAD_TEXT),
         ]
     ]
+    shown_fn_count = 0
     for fn in sorted(plan.functions, key=lambda item: item.seq):
         if not fn.in_bia and fn.category not in critical_cats:
             continue
+        shown_fn_count += 1
         rto_warn = (
             "Over MTD"
             if any(
@@ -254,7 +263,7 @@ def build_summary_pdf(plan: BcpPlan, *, printed_by: User | None = None) -> bytes
     story.extend(
         [
             _band(
-                f"2. Business Functions ({len(plan.functions)}) & "
+                f"2. Business Functions ({shown_fn_count}) & "
                 f"Active Workaround Conditions ({len(active_conditions)})"
             ),
             fn_tbl,
@@ -284,7 +293,7 @@ def build_summary_pdf(plan: BcpPlan, *, printed_by: User | None = None) -> bytes
         )
         note_parts = []
         if step.get("decided_at"):
-            note_parts.append(step["decided_at"][:16].replace("T", " "))
+            note_parts.append(_dt(step["decided_at"]))
         if step.get("on_behalf_by"):
             note_parts.append(f"On behalf by {step['on_behalf_by']}")
         if step.get("note"):
@@ -335,7 +344,7 @@ def build_summary_pdf(plan: BcpPlan, *, printed_by: User | None = None) -> bytes
                     _p(row["tab_label"]),
                     _p(row["author"]),
                     _p(row["body"]),
-                    _p((row.get("created_at") or "")[:16].replace("T", " ") or "—"),
+                    _p(_dt(row.get("created_at"))),
                 ]
             )
         comm_tbl = Table(comm_rows, colWidths=[40 * mm, 44 * mm, WIDTH - 120 * mm, 36 * mm])

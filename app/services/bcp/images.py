@@ -18,9 +18,9 @@ from ..scca.workdays import now_utc
 PURPOSES = ("alt_site_map", "alt_layout", "assembly_main", "assembly_alt", "workaround_flow")
 # Lampiran 8, 9 and 10 (main location) are part of the template; the rest is optional (D79).
 REQUIRED = {
-    "alt_site_map": "Upload the map of the alternate location (Lampiran 8).",
-    "alt_layout": "Upload the floor layout of the alternate location (Lampiran 9).",
-    "assembly_main": "Upload the assembly area of the main location (Lampiran 10).",
+    "alt_site_map": "Upload the map of the alternate location (Appendix 8).",
+    "alt_layout": "Upload the floor layout of the alternate location (Appendix 9).",
+    "assembly_main": "Upload the assembly area of the main location (Appendix 10).",
 }
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 SIGNATURES = {b"\x89PNG\r\n\x1a\n": ("image/png", "png"), b"\xff\xd8\xff": ("image/jpeg", "jpg")}
