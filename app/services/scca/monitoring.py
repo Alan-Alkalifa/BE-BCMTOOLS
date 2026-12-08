@@ -810,10 +810,12 @@ def write_workbook(
     return buffer.getvalue(), len(rows)
 
 
-def export(view: str, filters: Filters, rows: list[dict] | None = None) -> tuple[bytes, int]:
+def export(
+    view: str, filters: Filters, rows: list[dict] | None = None, filter_text: str | None = None
+) -> tuple[bytes, int]:
     title, columns = APPLICATION_SCCAS if view == "application_sccas" else EXPORTS[view]
     if rows is None:
         rows = {"register": register, "renewals": renewals, "bottlenecks": bottlenecks}[view](
             filters
         )
-    return write_workbook(title, filters.describe(), columns, rows)
+    return write_workbook(title, filter_text or filters.describe(), columns, rows)
