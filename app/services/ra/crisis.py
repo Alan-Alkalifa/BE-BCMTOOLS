@@ -1,13 +1,13 @@
-"""Crisis events on the location map.
+"""Events on the location map.
 
-A crisis is a hazard (H01-H33) happening at a point, normally a location's pin, with the
+An event is a hazard (H01-H33) happening at a point, normally a location's pin, with the
 radius of the affected area. Every active, pinned location (head office building or branch)
-inside the radius is affected; for each of them the crisis shows BCM's guidebook steps, the
+inside the radius is affected; for each of them the event shows BCM's guidebook steps, the
 location's own RA data for that hazard, its contacts and call tree, and the nearest places
-outside the area to move to. Open crises show on the map for everyone until they are closed;
-every change is kept in the crisis history.
+outside the area to move to. Open events show on the map for everyone until they are closed;
+every change is kept in the event history.
 
-Each hazard is a disaster or an incident (`hazard_types`, a live setting), so a crisis is a
+Each hazard is a disaster or an incident (`hazard_types`, a live setting), so an event is a
 disaster or an incident by its hazard; each has its own menu (Monitoring, Manage, Approval).
 """
 
@@ -102,7 +102,7 @@ def noun(event: RaCrisisEvent, types: dict[str, str] | None = None) -> str:
 
 
 def _of_type(type_: str):
-    """The condition for the crises of `type_` (an unknown hazard code is an incident)."""
+    """The condition for the events of `type_` (an unknown hazard code is an incident)."""
     disasters = [code for code, value in hazard_types().items() if value == "disaster"]
     column = RaCrisisEvent.hazard_code
     return column.in_(disasters) if type_ == "disaster" else column.not_in(disasters)
@@ -211,7 +211,7 @@ def open_events(type_: str | None = None) -> list[RaCrisisEvent]:
 
 
 def monitoring(type_: str, year: int, places: list[RaLocation] | None = None) -> dict:
-    """Disaster (or Incident) > Monitoring: the crises of `type_` started in `year` by status,
+    """Disaster (or Incident) > Monitoring: the events of `type_` started in `year` by status,
     month and hazard (every hazard of the type, with zeros), the places affected now by the
     open ones, and the years that have any."""
     known = hazards()
@@ -515,7 +515,7 @@ class Nearby:
 
 
 def affected(event: RaCrisisEvent, places: list[RaLocation] | None = None) -> list[Nearby]:
-    """Active pinned locations within the radius, nearest first. The crisis's own location is
+    """Active pinned locations within the radius, nearest first. The event's own location is
     always affected, even without a pin."""
     lat, lng = float(event.latitude), float(event.longitude)
     found = {}

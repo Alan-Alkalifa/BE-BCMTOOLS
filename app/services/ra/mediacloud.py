@@ -19,11 +19,16 @@ Metro, Palu, ...) count only after "Kota", "Kabupaten", "di", "ke" or "dari", ca
 Disasters come from BNPB's DIBI, GDACS and NASA FIRMS. The keywords are the ones GDELT's map
 uses (Sites configuration > Past disasters), so one list per hazard serves both.
 
-Media Cloud allows 4,000 requests a week. `flask ra run-reminders` (every 30 minutes) calls
-`sync_if_due`, which pages through each hazard's stories a quarter at a time, from 1 Jan 2016 the
-first time and then from the last day read (MEDIACLOUD_BATCH requests per run, 10, a pause
-between requests), the hazards never read first. Each hazard is read again every
-mediacloud_every_days days once its history is in.
+Media Cloud's search refuses a request that names no collection (HTTP 422), so nothing is read,
+and no request is sent, until at least one collection is picked in RA configuration.
+
+Media Cloud allows 4,000 requests a week. `flask ra sync-mediacloud --if-due` (the scheduler,
+every 10 minutes) calls `sync_if_due`, which pages through each hazard's stories a quarter at a
+time, from 1 Jan 2016 the first time and then from the last day read (MEDIACLOUD_BATCH requests
+per run, 10, PAUSE_SECONDS between requests: about 10 a minute, as Media Cloud's own client), the
+hazards never read first.
+Each hazard is read again every mediacloud_every_days days once its history is in. HTTP 429 stops
+the run; the next one waits at least WAIT_AFTER_429, or the Retry-After Media Cloud sends.
 """
 
 from __future__ import annotations
@@ -69,8 +74,16 @@ TIMEOUT = 60
 HISTORY_START = date(2016, 1, 1)
 # Requests a run: 48 runs a day stay under Media Cloud's 4,000 requests a week.
 BATCH = 10
-PAUSE_SECONDS = 1.0
+# About 10 requests a minute, as Media Cloud's own client.
+PAUSE_SECONDS = 6.0
 RETRY_AFTER = timedelta(hours=6)
+# After HTTP 429 no hazard is read for this long (or for the Retry-After Media Cloud sends, up to
+# MAX_WAIT).
+WAIT_AFTER_429 = timedelta(minutes=15)
+MAX_WAIT = timedelta(hours=24)
+RATE_LIMITED = "HTTP 429"
+NO_COLLECTION = "Pick at least one collection."
+REASON_LIMIT = 200
 WINDOW_DAYS = 92
 PAGE_SIZE = 1000
 MAX_PAGES = 60
@@ -80,6 +93,14 @@ MAX_COLLECTIONS = 20
 
 # URL -> the answer's bytes.
 Feeder = Callable[[str], bytes]
+
+
+class RateLimited(RuntimeError):
+    """Media Cloud answered HTTP 429; `wait` is how long to leave it alone."""
+
+    def __init__(self, message: str, wait: timedelta):
+        super().__init__(message)
+        self.wait = wait
 
 
 @dataclass
@@ -107,8 +128,14 @@ def api_key() -> str:
     return (current_app.config.get("MEDIACLOUD_API_KEY") or "").strip()
 
 
-def configured() -> bool:
+def has_key() -> bool:
     return bool(api_key())
+
+
+def configured() -> bool:
+    """A key and at least one collection: without a collection Media Cloud refuses every search,
+    so nothing is read."""
+    return has_key() and bool(collections_of())
 
 
 def picked_collections(settings=None) -> list[dict]:
@@ -180,13 +207,46 @@ def http_feeder(timeout: int | None = None, pause: float = PAUSE_SECONDS) -> Fee
         except urllib.error.HTTPError as error:
             if error.code in (401, 403):
                 raise RuntimeError(f"Media Cloud refused the key (HTTP {error.code}).") from None
-            raise RuntimeError(f"HTTP {error.code} from Media Cloud.") from None
+            reason = _reason(error)
+            message = f"HTTP {error.code} from Media Cloud" + (f": {reason}" if reason else ".")
+            if error.code == 429:
+                raise RateLimited(message, _wait_after(error.headers)) from None
+            raise RuntimeError(message) from None
         except urllib.error.URLError as error:
             raise RuntimeError(f"Media Cloud could not be reached ({error.reason}).") from None
         finally:
             last["at"] = time.monotonic()
 
     return read
+
+
+def _reason(error: urllib.error.HTTPError) -> str:
+    """Why Media Cloud refused, from its answer: the "note" of a JSON body, else the first
+    characters of the body, as plain text. Never the key."""
+    try:
+        text = error.read(4096).decode("utf-8", "replace").strip()
+    except Exception:  # noqa: BLE001 (the reason is a courtesy; the status code is enough)
+        return ""
+    note = None
+    try:
+        data = json.loads(text)
+        note = data.get("note") if isinstance(data, dict) else None
+    except ValueError:
+        pass
+    reason = " ".join(str(note if isinstance(note, str) and note.strip() else text).split())
+    if api_key():
+        reason = reason.replace(api_key(), "[key]")
+    return reason[:REASON_LIMIT].rstrip()
+
+
+def _wait_after(headers) -> timedelta:
+    """How long to wait after HTTP 429: at least WAIT_AFTER_429, longer when Media Cloud sends a
+    Retry-After in seconds."""
+    try:
+        seconds = int(str(headers.get("Retry-After") or "").strip())
+    except (ValueError, AttributeError):
+        seconds = 0
+    return min(max(WAIT_AFTER_429, timedelta(seconds=max(seconds, 0))), MAX_WAIT)
 
 
 def search_url(path: str, q: str, start: date, end: date, **extra) -> str:
@@ -358,7 +418,13 @@ def due_hazards(at: datetime, settings=None) -> list[str]:
         if row is None:
             due.append((0, datetime.min, code))
             continue
-        if row.tried_at and row.error and at - row.tried_at < RETRY_AFTER:
+        # A hazard that failed waits; HTTP 429 is waited out for every hazard at once instead.
+        if (
+            row.tried_at
+            and row.error
+            and not row.error.startswith(RATE_LIMITED)
+            and at - row.tried_at < RETRY_AFTER
+        ):
             continue
         if row.read_until is None or row.read_until < at.date() - timedelta(days=1):
             due.append((1, row.read_at or datetime.min, code))
@@ -496,12 +562,22 @@ def read_hazard(
 def sync(
     feeder: Feeder | None = None, at: datetime | None = None, limit: int | None = None
 ) -> SyncResult:
-    """Read the hazards due with `limit` (MEDIACLOUD_BATCH) requests at most. A refused key or
-    the weekly quota stops the run."""
+    """Read the hazards due with `limit` (MEDIACLOUD_BATCH) requests at most. Nothing is sent
+    without a collection or while Media Cloud asked to be left alone (HTTP 429). A refused key or
+    HTTP 429 stops the run."""
     at = at or now()
+    result = SyncResult()
+    settings = admin_config.settings()
+    if not collections_of(settings):
+        result.errors.append(NO_COLLECTION)
+        return result
+    if settings.mediacloud_wait_until and at < settings.mediacloud_wait_until:
+        result.errors.append(
+            f"Media Cloud asked to wait: not before {_iso(settings.mediacloud_wait_until)}."
+        )
+        return result
     feeder = feeder or http_feeder()
     limit = limit or current_app.config.get("MEDIACLOUD_BATCH", BATCH)
-    result = SyncResult()
     match = city_matcher()
     for code in due_hazards(at):
         if result.requests >= limit:
@@ -512,8 +588,11 @@ def sync(
         except Exception as error:  # noqa: BLE001 (kept on the hazard, shown in configuration)
             db.session.rollback()
             result.requests += 1
-            result.errors.append(f"{code}: {str(error)[:200]}")
-            if "refused the key" in str(error) or "HTTP 429" in str(error):
+            result.errors.append(f"{code}: {str(error)[: REASON_LIMIT + 60]}")
+            if isinstance(error, RateLimited):
+                admin_config.settings().mediacloud_wait_until = at + error.wait
+                break
+            if "refused the key" in str(error) or str(error).startswith(RATE_LIMITED):
                 break
     settings = admin_config.settings()
     settings.mediacloud_history_at = at
@@ -524,11 +603,16 @@ def sync(
 
 def sync_if_due(feeder: Feeder | None = None, at: datetime | None = None) -> SyncResult | None:
     """The scheduled read (MEDIACLOUD_SCHEDULED, off in tests), while Media Cloud is on with a
-    key and hazards are due."""
+    key and a collection, not asked to wait, and hazards are due."""
     at = at or now()
     if feeder is None and not current_app.config.get("MEDIACLOUD_SCHEDULED", True):
         return None
-    if not admin_config.settings().mediacloud_enabled or not configured() or not due_hazards(at):
+    settings = admin_config.settings()
+    if not settings.mediacloud_enabled or not configured():
+        return None
+    if settings.mediacloud_wait_until and at < settings.mediacloud_wait_until:
+        return None
+    if not due_hazards(at):
         return None
     return sync(feeder, at)
 
@@ -627,7 +711,9 @@ def status_view(settings=None, at: datetime | None = None) -> dict:
     return {
         "enabled": bool(settings.mediacloud_enabled) and configured(),
         "switched_on": bool(settings.mediacloud_enabled),
-        "configured": configured(),
+        # The server has a key (the collections are picked below).
+        "configured": has_key(),
+        "note": None if collections_of(settings) else NO_COLLECTION,
         "key_url": KEY_URL,
         "every_days": settings.mediacloud_every_days,
         "collections": picked_collections(settings),
@@ -649,6 +735,7 @@ def status_view(settings=None, at: datetime | None = None) -> dict:
             "tagged": sum(row.tagged or 0 for row in reads),
             "held_from": _iso(min((row.held_from for row in reads if row.held_from), default=None)),
             "ran_at": _iso(settings.mediacloud_history_at),
+            "wait_until": _iso(settings.mediacloud_wait_until),
             "error": settings.mediacloud_history_error,
         },
         "source": SOURCE,
@@ -657,8 +744,8 @@ def status_view(settings=None, at: datetime | None = None) -> dict:
 
 
 def set_settings(data, actor: User | None) -> dict:
-    """On or off, how often each hazard is read again, and the collections searched (none:
-    every source, Indonesian language). New collections read every hazard again from 2016."""
+    """On or off, how often each hazard is read again, and the collections searched (at least one
+    while it is on). New collections read every hazard again from 2016."""
     chosen: dict[int, str | None] = {}
     for item in data.collections:
         chosen.setdefault(int(item.id), (item.name or "").strip()[:255] or None)
@@ -666,6 +753,8 @@ def set_settings(data, actor: User | None) -> dict:
         raise ValidationFailed(
             {"collections": f"Pick Media Cloud collections, at most {MAX_COLLECTIONS}."}
         )
+    if data.enabled and not chosen:
+        raise ValidationFailed({"collections": NO_COLLECTION})
     picked = [{"id": key, "name": name} for key, name in sorted(chosen.items())]
     row = admin_config.settings()
     before = status_view(row)

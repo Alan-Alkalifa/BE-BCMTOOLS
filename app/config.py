@@ -18,6 +18,14 @@ def _required(name: str) -> str:
     return value
 
 
+def _sites_url(deployed: bool) -> str:
+    """SITES_URL without a trailing slash; on a server it must be https."""
+    url = os.getenv("SITES_URL", "").strip().rstrip("/")
+    if url and deployed and not url.startswith("https://"):
+        raise RuntimeError("SITES_URL must start with https://")
+    return url
+
+
 def _database_uri() -> str:
     if url := os.getenv("DATABASE_URL"):
         return url
@@ -66,6 +74,14 @@ def load_config() -> dict:
         # SPAPM's Sites app pulls the buildings and hazards with this key
         # (GET /api/integrations/sites/buildings, services/ra/sites_export.py). Empty: off.
         "SITES_SYNC_KEY": os.getenv("SITES_SYNC_KEY", ""),
+        # The Sites app's disasters and incidents for the RA hazard page's historical review
+        # (services/ra/sites_events.py): its backend's base URL (https; empty: off), the key
+        # it calls BCMTOOLS_SYNC_KEY (default: SITES_SYNC_KEY, the same shared secret).
+        "SITES_URL": _sites_url(deployed),
+        "SITES_PULL_KEY": os.getenv("SITES_PULL_KEY") or os.getenv("SITES_SYNC_KEY", ""),
+        "SITES_TIMEOUT_SECONDS": int(os.getenv("SITES_TIMEOUT_SECONDS", "20")),
+        "SITES_EVENTS_SCHEDULED": os.getenv("SITES_EVENTS_SCHEDULED", "true").lower()
+        in ("1", "true", "yes"),
         # Passwords arrive sealed (encrypted in the body, services/auth/sealing.py). `required`
         # refuses plain ones; `optional` (local default) also takes them, for tests and scripts.
         "SEAL_SECRETS": os.getenv("SEAL_SECRETS", "required" if deployed else "optional").lower(),
