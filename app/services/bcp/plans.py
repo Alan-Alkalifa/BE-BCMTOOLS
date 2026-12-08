@@ -3,7 +3,8 @@ open or change it.
 
 A Group needs a BCP when its latest final BIA has a business function in a category the BCP
 configuration's scope requires (Business Critical by default). Only that BIA's BCM coordinator
-or alternate makes and edits the BCP (D27); a Group has one running BCP at most. A holder of
+or alternate makes and edits the BCP (D27); a Group has one BCP at most (draft, in approval or
+final; a final one changes only through its renewal), however many final BIAs it has. A holder of
 `bcp.manage_all` (BCM Admin and the Administrator, decision 5 Dec 2026 replacing D39's "BCM Admin
 only reads") may do both for every Group.
 """
@@ -16,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import Conflict, Forbidden, NotFound
 
 from ...extensions import db
-from ...models import BcpEvent, BcpPlan, BiancaAssessment, User
+from ...models import BcpEvent, BcpPlan, BiancaAssessment, OrganizationUnit, User
 from ...models.bcp.plan import ENDED
 from ..admin import audit, rbac
 from ..scca.workdays import local_today
@@ -56,11 +57,33 @@ def critical_count(bia: BiancaAssessment, categories: list[str] | None = None) -
     return sum(1 for fn in bia.functions if fn.category in categories)
 
 
-def active_plan_for(path: tuple[str, str, str]) -> BcpPlan | None:
+def active_plan_for(path: tuple[str, str, str], *, lock: bool = False) -> BcpPlan | None:
+    """The Group's BCP that isn't ended: being written, in approval or in force (final)."""
     query = db.select(BcpPlan).where(BcpPlan.status.not_in(ENDED))
     for field, value in zip(PATH, path, strict=True):
         query = query.where(_normalised(getattr(BcpPlan, field)) == value)
-    return db.session.scalar(query.limit(1))
+    query = query.order_by(BcpPlan.id.desc()).limit(1)
+    if lock:
+        # A locking read sees the BCPs committed since this request began: a plain read keeps
+        # MySQL's snapshot from before the wait, and would miss the BCP another request just made.
+        query = query.with_for_update()
+    return db.session.scalar(query)
+
+
+def _lock_group(path: tuple[str, str, str]) -> None:
+    """Make BCP creation of one Group wait its turn: lock the Group's unit of the organization
+    structure. The BIA lock alone isn't enough while a Group can have two final BIAs (each
+    coordinator would lock a different one and both make a BCP)."""
+    db.session.scalar(
+        db.select(OrganizationUnit.id)
+        .where(
+            *(
+                getattr(OrganizationUnit, field) == value
+                for field, value in zip(PATH, path, strict=True)
+            )
+        )
+        .with_for_update()
+    )
 
 
 MANAGE_ALL = "bcp.manage_all"
@@ -155,8 +178,13 @@ def create(bia_id: int, actor: User) -> BcpPlan:
         raise Conflict("This BIA is not the Group's latest final BIA.")
     if not critical_count(bia):
         raise Conflict("This Group has no business critical function in its final BIA.")
-    if active_plan_for(path_of(bia)):
-        raise Conflict("This Group already has a BCP.")
+    _lock_group(path_of(bia))
+    if existing := active_plan_for(path_of(bia), lock=True):
+        if existing.status == "final":
+            raise Conflict(
+                f"This Group already has a BCP: {existing.ref_no} is in force. Renew it instead."
+            )
+        raise Conflict(f"This Group already has a BCP: {existing.ref_no} is being written.")
     version = config.active_version() or config.seed()
     plan = BcpPlan(
         ref_no=next_ref_no(local_today()),

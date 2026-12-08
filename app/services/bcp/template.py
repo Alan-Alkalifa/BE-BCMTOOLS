@@ -18,6 +18,7 @@ from ...extensions import db
 from ...models import (
     BcpContact,
     BcpEvent,
+    BcpFunction,
     BcpHistory,
     BcpPerson,
     BcpPlan,
@@ -96,6 +97,52 @@ def _applications(plan: BcpPlan) -> str:
             if app.get("name") and app["name"] not in names:
                 names.append(app["name"])
     return ", ".join(names)
+
+
+# Kondisi 2 (template ver.23): the systems each business function runs on. Other System (B)
+# starts with the function's applications in the BIA; the coordinator moves the core one to
+# Core System (A), which stays to type (decided 8 Dec 2026).
+SYSTEMS_CONDITION, OTHER_SYSTEM = "k2_system_network", "other_system"
+NO_APPLICATION = {"", "na", "n/a", "-"}
+
+
+def application_names(fn: BcpFunction) -> list[str]:
+    """The function's applications as the BIA lists them, without the "NA" placeholder."""
+    names: list[str] = []
+    for app in fn.apps or []:
+        name = (app.get("name") or "").strip()
+        if name.casefold() not in NO_APPLICATION and name not in names:
+            names.append(name)
+    return names
+
+
+def prefill_systems(functions: list[BcpFunction], payload: dict) -> bool:
+    """Fill an empty Other System (B) of Kondisi 2 with each function's BIA applications, when
+    the configuration has that condition and column active. Returns whether anything was filled."""
+    condition = next(
+        (
+            c
+            for c in payload["workaround"]["conditions"]
+            if c["code"] == SYSTEMS_CONDITION and c.get("active", True)
+        ),
+        None,
+    )
+    columns = (condition or {}).get("columns") or []
+    if not any(col["code"] == OTHER_SYSTEM and col.get("active", True) for col in columns):
+        return False
+    filled = False
+    for fn in functions:
+        names = application_names(fn)
+        current = dict((fn.fields or {}).get(SYSTEMS_CONDITION) or {})
+        if not names or (current.get(OTHER_SYSTEM) or "").strip():
+            continue
+        # A new dict, so the JSON column sees the change.
+        fn.fields = {
+            **(fn.fields or {}),
+            SYSTEMS_CONDITION: {**current, OTHER_SYSTEM: ", ".join(names)},
+        }
+        filled = True
+    return filled
 
 
 def fill_defaults(
@@ -197,6 +244,8 @@ def fill_defaults(
             row.seq = seq
             plan.readiness.append(row)
         filled.append("readiness")
+    if prefill_systems(list(plan.functions), payload):
+        filled.append(SYSTEMS_CONDITION)
     if not (only_empty and _has_first_version(plan)):
         # The first row of the cover's history, before any row a sync added.
         for row in plan.history:
@@ -321,6 +370,19 @@ def _replace(collection: list, keep, rows: list) -> None:
     collection.extend(rows)
 
 
+# A building the BIA picked from the master: its name and address stay as the BIA has them
+# (changed in the BIA, then Review and sync), so the BCP never names another building (decided
+# 8 Dec 2026). A site typed by hand (Hyspace without a site) keeps what the form sends.
+FROM_MASTER = ("building", "address")
+
+
+def _saved_site(old: dict, sent) -> dict:
+    site = {**sent.model_dump(), "location_id": old.get("location_id"), "mode": old.get("mode")}
+    if old.get("location_id"):
+        site.update({key: old.get(key, "") for key in FROM_MASTER})
+    return site
+
+
 def save_section(plan: BcpPlan, section: str, body, actor: User) -> BcpPlan:
     """Save one template tab: lists are replaced in the order sent (desain §7)."""
     if section not in SECTIONS:
@@ -329,14 +391,10 @@ def save_section(plan: BcpPlan, section: str, body, actor: User) -> BcpPlan:
     if section == "locations":
         old = plan.locations or {}
         # The site and its mode come from the BIA, never from the form: the mode decides what
-        # the tab must have (Work From Home needs no building or images, D84).
+        # the tab must have (Work From Home needs no building or images, D88).
         plan.locations = {
             **{
-                which: {
-                    **getattr(body, which).model_dump(),
-                    "location_id": (old.get(which) or {}).get("location_id"),
-                    "mode": (old.get(which) or {}).get("mode"),
-                }
+                which: _saved_site(old.get(which) or {}, getattr(body, which))
                 for which in ("main", "alt")
             },
             "assembly_note_main": body.assembly_note_main,

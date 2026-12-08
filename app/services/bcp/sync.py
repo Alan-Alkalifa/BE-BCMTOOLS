@@ -244,6 +244,8 @@ def run(plan: BcpPlan, revision: int, bia_id: int, actor: User) -> BcpPlan:
         fn = BcpFunction(**values, in_bia=True, fields={}, min_staff=values.get("staff_required"))
         plan.functions.append(fn)
         added.append(fn)
+    # A function new in the BIA starts, as on create, with its applications as Other System.
+    template.prefill_systems(added, change["payload"])
     for fn in change["removed"]:
         fn.in_bia = False
     for item in change["rows"]:
@@ -299,7 +301,7 @@ def _refresh_template(plan: BcpPlan, target, payload: dict, added: list, actor: 
             current[which] = {**(current.get(which) or {}), **fresh[which]}
         else:
             # No building in the BIA (WFH, or Hyspace without a site): what the unit typed
-            # stays, but the mode follows the BIA, as it decides what the tab needs (D84).
+            # stays, but the mode follows the BIA, as it decides what the tab needs (D88).
             current[which] = {**(current.get(which) or {}), "mode": fresh[which]["mode"]}
     plan.locations = current
     categories = payload["scope"]["workaround_categories"]

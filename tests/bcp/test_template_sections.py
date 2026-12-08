@@ -169,7 +169,7 @@ def _bodies(body):
     return {
         "locations": (
             {"main": site, "alt": {**site, "building": "Gedung B"}, "layout_note": "8 PC"},
-            lambda v: v["locations"]["alt"]["building"] == "Gedung B",
+            lambda v: v["locations"]["alt"]["floor_room"] == "Lt. 2 - R. Rapat",
         ),
         "recovery": (
             {
@@ -259,6 +259,27 @@ def test_saving_locations_keeps_the_building_link(plan):
         f"{BASE}/{body['id']}/sections/locations", json={"revision": body["revision"], **value}
     ).json
     assert saved["locations"]["main"]["location_id"] == linked
+    # The BIA's office building stays as the BIA has it; the unit's own details are saved.
+    main = saved["locations"]["main"]
+    assert (main["building"], main["address"]) == ("Graha CIMB Niaga", "Jl. Jend. Sudirman Kav. 58")
+    assert main["floor_room"] == "Lt. 2 - R. Rapat"
+
+
+def test_a_site_typed_by_hand_keeps_what_the_coordinator_enters(plan):
+    # Hyspace without a site: the BIA names no building, so the coordinator types it.
+    client, body = plan
+    row = db.session.get(BcpPlan, body["id"])
+    row.locations = {
+        **row.locations,
+        "alt": {**row.locations["alt"], "location_id": None, "mode": "hyspace", "building": ""},
+    }
+    db.session.commit()
+    body = client.get(f"{BASE}/{body['id']}").json
+    value, _ = _bodies(body)["locations"]
+    saved = client.put(
+        f"{BASE}/{body['id']}/sections/locations", json={"revision": body["revision"], **value}
+    ).json
+    assert saved["locations"]["alt"]["building"] == "Gedung B"
 
 
 def test_unknown_crisis_role_and_function_are_rejected(plan):
@@ -426,7 +447,7 @@ def test_sync_keeps_a_typed_building_when_the_bia_has_none(plan):
     ).json
     assert synced["locations"]["alt"]["building"] == "Rumah Ketua"
     assert synced["locations"]["alt"]["address"] == "Jl. X"
-    # The mode follows the BIA (D84): Work From Home needs no alternate map or floor layout.
+    # The mode follows the BIA (D88): Work From Home needs no alternate map or floor layout.
     assert synced["locations"]["alt"]["mode"] == "work_from_home"
     assert not any("alternate location" in item for item in synced["missing"]["locations"])
 

@@ -45,6 +45,8 @@ def test_new_plan_misses_what_the_template_needs(plan):  # noqa: F811
 
 def test_missing_building_and_recovery_are_listed(plan):  # noqa: F811
     client, body = plan
+    # A building from the master can't be emptied on the form: this one is typed by hand.
+    body = _with_modes(client, body, main="office", alt="office", linked=False)
     site = {"building": "", "address": ""}
     body = client.put(
         f"{BASE}/{body['id']}/sections/locations",
@@ -103,12 +105,16 @@ def test_summary_rejects_plan_role_picks(plan):  # noqa: F811
     assert response.status_code == 422 and "signoff_users.rtf_lead" in response.json["details"]
 
 
-def _with_modes(client, body, main=None, alt=None):
-    """Set the location modes as the BIA gives them, then read the BCP again."""
+def _with_modes(client, body, main=None, alt=None, *, linked=True):
+    """Set the location modes as the BIA gives them, then read the BCP again. `linked=False`:
+    no office building from the master, so the coordinator types building and address."""
     row = db.session.get(BcpPlan, body["id"])
     sites = dict(row.locations)
     sites["main"] = {**sites["main"], "mode": main}
     sites["alt"] = {**sites["alt"], "mode": alt}
+    if not linked:
+        for which in ("main", "alt"):
+            sites[which] = {**sites[which], "location_id": None}
     row.locations = sites
     db.session.commit()
     return client.get(f"{BASE}/{body['id']}").json
@@ -116,7 +122,7 @@ def _with_modes(client, body, main=None, alt=None):
 
 def test_a_work_from_home_alternate_needs_no_building_map_or_layout(plan):  # noqa: F811
     client, body = plan
-    body = _with_modes(client, body, main="office", alt="work_from_home")
+    body = _with_modes(client, body, main="office", alt="work_from_home", linked=False)
     site = {"building": "", "address": ""}
     body = client.put(
         f"{BASE}/{body['id']}/sections/locations",
@@ -139,7 +145,7 @@ def test_a_work_from_home_main_location_needs_no_assembly_area(plan):  # noqa: F
 
 def test_a_hyspace_location_without_a_site_still_needs_its_building(plan):  # noqa: F811
     client, body = plan
-    body = _with_modes(client, body, main="office", alt="hyspace")
+    body = _with_modes(client, body, main="office", alt="hyspace", linked=False)
     site = {"building": "", "address": ""}
     body = client.put(
         f"{BASE}/{body['id']}/sections/locations",
