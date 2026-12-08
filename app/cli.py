@@ -461,7 +461,6 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         firms,
         gdacs,
         gdelt,
-        mediacloud,
         outbreaks,
         reminders,
         sites_events,
@@ -500,16 +499,6 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         if news is not None:
             click.echo(
                 f"Read {news.pairs} cities and hazards from GDELT ({len(news.errors)} not read)."
-            )
-    try:
-        stories = mediacloud.sync_if_due(at=now)
-    except Exception as error:  # noqa: BLE001
-        click.echo(f"Media Cloud history not read: {error}", err=True)
-    else:
-        if stories is not None:
-            click.echo(
-                f"Read {stories.hazards} incident hazards from Media Cloud in "
-                f"{stories.requests} requests ({len(stories.errors)} not read)."
             )
     try:
         fires = firms.sync_if_due(at=now)
@@ -821,9 +810,27 @@ def ra_sync_firms(map_only: bool, history_only: bool, limit: int | None):
     "MEDIACLOUD_API_KEY.",
 )
 @click.option("--limit", type=int, default=None, help="Requests to make (default 10).")
-def ra_sync_mediacloud(limit: int | None):
+@click.option(
+    "--if-due",
+    is_flag=True,
+    help="The scheduled read (every 10 minutes): only while Media Cloud is on, not asked to "
+    "wait and hazards are due; silent otherwise.",
+)
+def ra_sync_mediacloud(limit: int | None, if_due: bool):
     from .services.ra import mediacloud
 
+    if if_due:
+        try:
+            due = mediacloud.sync_if_due()
+        except Exception as error:  # noqa: BLE001 (the scheduler loop goes on)
+            click.echo(f"Media Cloud history not read: {error}", err=True)
+            return
+        if due is not None:
+            click.echo(
+                f"Read {due.hazards} incident hazards from Media Cloud in "
+                f"{due.requests} requests ({len(due.errors)} not read)."
+            )
+        return
     if not mediacloud.has_key():
         raise click.ClickException("Set MEDIACLOUD_API_KEY first (search.mediacloud.org).")
     if not mediacloud.collections_of():

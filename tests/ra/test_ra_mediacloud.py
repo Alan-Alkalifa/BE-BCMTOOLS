@@ -392,3 +392,24 @@ def test_a_429_stops_the_run_and_the_next_run_waits(ra, monkeypatch):
     later = AT + timedelta(hours=1)
     mediacloud.sync(feeder, at=later)
     assert admin_config.settings().mediacloud_wait_until == later + timedelta(hours=1)
+
+
+def test_the_scheduler_reads_media_cloud_on_its_own(ra, app, monkeypatch):
+    """`flask ra sync-mediacloud --if-due` is the scheduler's read (every 10 minutes); the
+    30-minute `flask ra run-reminders` no longer reads Media Cloud."""
+    fake = Fake()
+    monkeypatch.setattr(mediacloud, "http_feeder", lambda *args, **kwargs: fake)
+    runner = app.test_cli_runner()
+    # Off in tests (MEDIACLOUD_SCHEDULED): silent, nothing sent.
+    result = runner.invoke(args=["ra", "sync-mediacloud", "--if-due"])
+    assert result.exit_code == 0 and result.output == "" and fake.urls == []
+    monkeypatch.setitem(app.config, "MEDIACLOUD_SCHEDULED", True)
+    runner.invoke(args=["ra", "run-reminders", "--ignore-window"])
+    assert fake.urls == []
+    result = runner.invoke(args=["ra", "sync-mediacloud", "--if-due"])
+    assert result.exit_code == 0 and "incident hazards from Media Cloud" in result.output
+    assert fake.urls
+    # Nothing due right after: silent again.
+    fake.urls.clear()
+    result = runner.invoke(args=["ra", "sync-mediacloud", "--if-due"])
+    assert result.exit_code == 0 and result.output == "" and fake.urls == []

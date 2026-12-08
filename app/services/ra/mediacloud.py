@@ -22,10 +22,11 @@ uses (Sites configuration > Past disasters), so one list per hazard serves both.
 Media Cloud's search refuses a request that names no collection (HTTP 422), so nothing is read,
 and no request is sent, until at least one collection is picked in RA configuration.
 
-Media Cloud allows 4,000 requests a week. `flask ra run-reminders` (every 30 minutes) calls
-`sync_if_due`, which pages through each hazard's stories a quarter at a time, from 1 Jan 2016 the
-first time and then from the last day read (MEDIACLOUD_BATCH requests per run, 10, PAUSE_SECONDS
-between requests: about 10 a minute, as Media Cloud's own client), the hazards never read first.
+Media Cloud allows 4,000 requests a week. `flask ra sync-mediacloud --if-due` (the scheduler,
+every 10 minutes) calls `sync_if_due`, which pages through each hazard's stories a quarter at a
+time, from 1 Jan 2016 the first time and then from the last day read (MEDIACLOUD_BATCH requests
+per run, 10, PAUSE_SECONDS between requests: about 10 a minute, as Media Cloud's own client), the
+hazards never read first.
 Each hazard is read again every mediacloud_every_days days once its history is in. HTTP 429 stops
 the run; the next one waits at least WAIT_AFTER_429, or the Retry-After Media Cloud sends.
 """
