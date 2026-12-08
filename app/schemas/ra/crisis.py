@@ -1,4 +1,4 @@
-"""Crisis events on the location map and the crisis playbook."""
+"""Events on the location map and the event playbook."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -180,6 +180,14 @@ class GdacsSettingsIn(Schema):
         default_factory=lambda: ["EQ", "TC", "FL", "VO", "DR", "WF"], max_length=10
     )
     hazards: dict[str, str | None] = Field(default_factory=dict, max_length=10)
+
+
+class SitesEventsSettingsIn(Schema):
+    """RA configuration > Past disasters > Disasters and incidents from Sites: read or not, and
+    every how many minutes (the reminders run, every 30 minutes, reads when due)."""
+
+    enabled: bool = True
+    every_minutes: int = Field(30, ge=30, le=1440)
 
 
 class NearbyEmergencySettingsIn(Schema):

@@ -14,7 +14,7 @@ scope, the past disasters and the emergency places are live and not part of a ve
 - Publishing takes two people: one with `ra.config.manage` requests it, another with
   `ra.config.publish` approves it. The active version of the kind then retires.
 - Assessments keep the version they were created on; new ones use the active version.
-- Hazard codes are kept (crises and the guidebook refer to them); a new hazard gets the next
+- Hazard codes are kept (events and the guidebook refer to them); a new hazard gets the next
   free code. The risk matrix is not edited here.
 
 Every change is in the audit log: ra.config_draft_started, ra.config_changed,
@@ -403,7 +403,7 @@ def set_hazards(version: RaFormulaVersion, data: HazardsIn, actor: User | None):
         raise ValidationFailed(errors)
 
     # Codes are unique per kind across versions, so a removed code is never reused for
-    # another hazard (crises and the guidebook refer to hazards by code).
+    # another hazard (events and the guidebook refer to hazards by code).
     used_codes = set(
         db.session.scalars(
             db.select(RaHazard.code)
