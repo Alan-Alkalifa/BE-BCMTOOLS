@@ -296,13 +296,14 @@ def _interdependency_section(data: ReportData) -> list:
         Paragraph(notes, SMALL),
         Spacer(0, 6),
     ]
-    widths = [22, 100, 52, 64, 58, 38, 40, 44, 52, 52, 140]
+    widths = [22, 92, 50, 62, 44, 54, 36, 38, 42, 50, 50, 124]
     widths.append(WIDTH - sum(widths))
     head = [
         "No.",
         "Application Name",
         "Application Code",
-        "SCCA Ref",
+        "SCCA REF. NO.",
+        "FINAL DATE",
         "System Criticality Category",
         "RTO (hours)",
         "RPO",
@@ -334,10 +335,12 @@ def _interdependency_section(data: ReportData) -> list:
     )
     for title, items in blocks:
         index = len(rows)
-        rows.append([_p(title, BOLD)] + [""] * 11)
+        rows.append([_p(title, BOLD)] + [""] * (len(head) - 1))
         style += [("SPAN", (0, index), (-1, index)), ("BACKGROUND", (0, index), (-1, index), LIGHT)]
         if not items:
-            rows.append([_p("—", CENTER)] + [_p("No systems recorded.", SMALL)] + [""] * 10)
+            rows.append(
+                [_p("—", CENTER)] + [_p("No systems recorded.", SMALL)] + [""] * (len(head) - 2)
+            )
             style.append(("SPAN", (1, len(rows) - 1), (-1, len(rows) - 1)))
         for number, item in enumerate(items, start=1):
             rows.append(
@@ -345,7 +348,8 @@ def _interdependency_section(data: ReportData) -> list:
                     _p(number, CENTER),
                     _p(item["name"]),
                     _p(item["code"] or "—"),
-                    _p(_scca_ref(item)),
+                    _p(item["scca_ref"] or "—"),
+                    _p((item["scca_final_date"] or "—") if item["scca_ref"] else "—"),
                     _p(item["criticality_category"]),
                     _p(hours_text(item["rto"])),
                     _p(item["rpo"]),
@@ -363,13 +367,6 @@ def _interdependency_section(data: ReportData) -> list:
 
 
 # --- SCC_Result ------------------------------------------------------------------------------
-
-
-def _scca_ref(item: dict) -> str:
-    if not item["scca_ref"]:
-        return "—"
-    when = f"\nFinal {item['scca_final_date']}" if item["scca_final_date"] else ""
-    return f"{item['scca_ref']}{when}"
 
 
 def _gap_section(data: ReportData) -> list:

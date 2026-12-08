@@ -334,24 +334,23 @@ def _a3_references(data: ReportData, add, band, a: float, b: float, c: float) ->
     if not any(getattr(data, group) for group in groups):
         return
     add()
-    band("A3 interdependency: application, code and SCCA ref")
+    band("A3 interdependency: application, SCCA REF. NO. and FINAL DATE")
     add(
-        Cell("Direction", "head"),
         Cell("Application name (code)", "head"),
-        Cell("SCCA ref (final date)", "head"),
+        Cell("SCCA REF. NO.", "head"),
+        Cell("FINAL DATE", "head"),
         height=22,
     )
     for group in groups:
         for number, item in enumerate(getattr(data, group), start=1):
-            name = item["system_name"]
+            name = f"{group.capitalize()} {number}: {item['system_name']}"
             ref = item["scca_ref"] or "—"
-            if item["scca_ref"] and item["scca_final_date"]:
-                ref = f"{ref} (final {item['scca_final_date']})"
+            final_date = (item["scca_final_date"] or "—") if item["scca_ref"] else "—"
             add(
-                Cell(f"{group.capitalize()} {number}", "label"),
-                Cell(name, "text"),
+                Cell(name, "label"),
                 Cell(ref, "text"),
-                height=max(estimate_height(name, b), estimate_height(ref, c)),
+                Cell(final_date, "text"),
+                height=max(estimate_height(name, a * 0.85), estimate_height(ref, b)),
             )
 
 

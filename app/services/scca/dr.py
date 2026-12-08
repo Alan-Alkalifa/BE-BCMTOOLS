@@ -19,7 +19,9 @@ PROPOSED = "proposed"
 NOT_REQUIRED = "not_required"
 ACCEPTANCE_MODES = ("assessor", "owner_signoff")
 LEGACY_MODES = ("not_assessed", "bcm_may_run")
-NO_DR_TYPES = {"", "none", "no dr", "n/a", "na"}
+# The Final row's DR capacity when it has no DR (the row has no DR type field: its DR capacity
+# list is 100%, 50% - 50% or NA).
+NO_DR_VALUES = {"", "none", "no dr", "n/a", "na", "0", "0%"}
 
 CHARACTERISTIC_FIELDS = (
     "data_sync",
@@ -408,14 +410,28 @@ def submit_problem(assessment) -> str | None:
     if assessment.dr_alt_process is True and not (assessment.dr_alt_process_note or "").strip():
         return "Describe the alternate business process on the Recovery tab."
     if assessment.dr_business_accepts is True:
-        if not (assessment.dr_accept_note or "").strip():
-            return "Write the justification of the business acceptance on the Recovery tab."
-        if (
-            config_of(assessment.formula_version)["settings"].get("acceptance_mode") == "assessor"
-            and not (assessment.dr_accepted_by or "").strip()
-        ):
-            return "Name the business owner who accepted running without DR on the Recovery tab."
+        if not meaningful(assessment.dr_accept_note):
+            return (
+                "Write the justification of the business acceptance on the Recovery tab"
+                f" (at least {MIN_TEXT} letters or digits)."
+            )
+        if config_of(assessment.formula_version)["settings"].get(
+            "acceptance_mode"
+        ) == "assessor" and not meaningful(assessment.dr_accepted_by):
+            return (
+                "Name the business owner who accepted running without DR on the Recovery tab"
+                f" (at least {MIN_TEXT} letters or digits)."
+            )
     return None
+
+
+# A placeholder such as "-" or "n/a" is not a justification or a name.
+MIN_TEXT = 3
+
+
+def meaningful(text: str | None) -> bool:
+    """At least MIN_TEXT letters or digits."""
+    return sum(1 for char in text or "" if char.isalnum()) >= MIN_TEXT
 
 
 # --- reports ---------------------------------------------------------------------------------
@@ -531,13 +547,29 @@ def _upper_hours(text: str | None) -> float | None:
     return float(numbers[-1]) if numbers else None
 
 
-def gap_messages(assessment, final_rto: str | None, final_dr_type: str | None) -> list[str]:
+def no_dr_message(decision: dict, final_dr_capacity: str | None) -> str:
+    """The DR gap with its cause: why the tree proposes DR, and what the Final row says."""
+    cause = (decision.get("reason") or "").strip().rstrip(".")
+    if len(cause) > 1 and cause[1].islower():
+        cause = cause[0].lower() + cause[1:]
+    shown = (final_dr_capacity or "").strip()
+    final = f'is "{shown}"' if shown else "is empty"
+    because = f" because {cause}" if cause else ""
+    return (
+        f"DR is proposed by the DR Decision Tree{because}, but the Final DR capacity {final}."
+        " Pick a DR capacity on the Final row, or review the DR answers."
+    )
+
+
+def gap_messages(assessment, final_rto: str | None, final_dr_capacity: str | None) -> list[str]:
+    """The automatic DR gaps of the Final row. Only a proposed DR has any: No alternate process
+    and Yes the business accepts means DR is not required, so no gap."""
     decision = current(assessment)
     if not decision or decision["status"] != "complete" or decision["outcome"] != PROPOSED:
         return []
     messages: list[str] = []
-    if (final_dr_type or "").strip().lower() in NO_DR_TYPES:
-        messages.append("DR is proposed by the DR Decision Tree but the Final row has no DR.")
+    if (final_dr_capacity or "").strip().lower() in NO_DR_VALUES:
+        messages.append(no_dr_message(decision, final_dr_capacity))
     row = decision.get("suggested")
     rto = _first_number(final_rto)
     settings = config_of(assessment.formula_version)["settings"]

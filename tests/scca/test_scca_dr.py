@@ -156,19 +156,50 @@ def test_gap_messages():
         dr_business_accepts=None,
         dr_decision=None,
     )
-    assert dr.gap_messages(assessment, "2", "Hot DR") == []
-    assert dr.gap_messages(assessment, "2.5", "Hot DR") == [
+    assert dr.gap_messages(assessment, "2", "100%") == []
+    assert dr.gap_messages(assessment, "2.5", "100%") == [
         "Final RTO 2.5 h is longer than the Gold target of 2 h."
     ]
-    both = dr.gap_messages(assessment, "3", "Hot DR")
+    both = dr.gap_messages(assessment, "3", "100%")
     assert both == [
         "Final RTO 3 h is longer than 70% of the Critical MTD (2.8 h).",
         "Final RTO 3 h is longer than the Gold target of 2 h.",
     ]
-    assert dr.gap_messages(assessment, "1", "None") == [
-        "DR is proposed by the DR Decision Tree but the Final row has no DR."
+    # The message names its cause: why DR is proposed, and what the Final row says.
+    assert dr.gap_messages(assessment, "1", "NA") == [
+        "DR is proposed by the DR Decision Tree because DR is mandatory for Critical"
+        ' (Lampiran 8), but the Final DR capacity is "NA". Pick a DR capacity on the Final'
+        " row, or review the DR answers."
     ]
-    assert dr.gap_messages(assessment, "1", None)  # empty type counts as no DR
+    assert "Final DR capacity is empty" in dr.gap_messages(assessment, "1", None)[0]
+    # No alternate process and the business accepts: DR is not required, so no gap.
+    accepted = SimpleNamespace(**{**assessment.__dict__, "final_category": "Important"})
+    accepted.dr_alt_process, accepted.dr_business_accepts = False, True
+    assert dr.gap_messages(accepted, "1", "NA") == []
+
+
+def test_a_placeholder_is_not_a_justification_or_a_name():
+    assert not dr.meaningful("-")
+    assert not dr.meaningful(" n/a ")
+    assert not dr.meaningful(None)
+    assert dr.meaningful("Ops")
+    assert dr.meaningful("Budi S.")
+    accepted = SimpleNamespace(
+        status="draft",
+        final_category="Important",
+        formula_version=version(),
+        dr_alt_process=False,
+        dr_alt_process_note=None,
+        dr_business_accepts=True,
+        dr_accept_note="-",
+        dr_accepted_by="-",
+        dr_decision=None,
+    )
+    assert "justification" in dr.submit_problem(accepted)
+    accepted.dr_accept_note = "Branches can queue payments for a day"
+    assert "business owner" in dr.submit_problem(accepted)
+    accepted.dr_accepted_by = "Desy"
+    assert dr.submit_problem(accepted) is None
 
 
 def test_a_draft_stores_the_decision_and_clears_answers_the_tree_does_not_ask(signed_in):
@@ -258,7 +289,7 @@ def test_reports_carry_the_a3_columns_and_the_dr_decision(signed_in):
     pdf = PdfReader(io.BytesIO(download(signed_in, assessment_id, "pdf").data))
     text = " ".join(" ".join(page.extract_text() for page in pdf.pages).split())
     assert "Application Code" in text
-    assert "SCCA Ref" in text
+    assert "SCCA REF. NO." in text and "FINAL DATE" in text
     assert "DR Decision" in text
     assert "Suggested DR" in text
     assert "Lampiran 8-10" in text

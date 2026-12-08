@@ -119,8 +119,6 @@ class SccaAssessment(db.Model):
         ForeignKey("scca_window_exceptions.id", ondelete="SET NULL")
     )
     edit_until: Mapped[date | None] = mapped_column(Date)
-    # New application: the planned go-live date (required before Submit, not in the past).
-    planned_go_live: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
@@ -149,11 +147,6 @@ class SccaAssessment(db.Model):
     events: Mapped[list["SccaApprovalEvent"]] = relationship(
         order_by="SccaApprovalEvent.id", cascade="all, delete-orphan"
     )
-
-    @property
-    def in_revision(self) -> bool:
-        """A draft a signer rejected, not resubmitted yet (Submit resets the sign-off rows)."""
-        return self.status == "draft" and any(row.status == "rejected" for row in self.signoffs)
 
 
 class SccaAnswer(db.Model):

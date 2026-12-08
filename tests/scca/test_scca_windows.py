@@ -1,8 +1,8 @@
 """SCCA assessment windows (PRD 3 Dec 2026): reason availability, campaign windows in the
 configuration version, window exceptions, read-only drafts after the window and its grace
-days, the Annual review cut-off, the planned go-live date, window emails and the rollout."""
+days, the Annual review cut-off, window emails and the rollout."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 from app.extensions import db
 from app.models import (
@@ -17,7 +17,7 @@ from app.services.scca import reminders, window_notices, windows
 from app.services.scca.formula import active_version
 from app.services.scca.workdays import local_today, now_utc
 from tests.conftest import ALAN, RINA, make_user, sign_in
-from tests.scca.scca_seed import SAMPLE_APPLICATION, add_application, give_final
+from tests.scca.scca_seed import add_application, give_final
 from tests.scca.test_scca_approval import mails, ready, url  # noqa: F401
 from tests.scca.test_scca_config import BASE, BOB, as_admin, publish, start_draft
 from tests.scca.test_scca_scope import CITRA, DIMAS, DINA, apps, header, people
@@ -145,24 +145,6 @@ def test_approval_continues_after_the_window_closes(signed_in, monkeypatch):
     assert signed_in.post(url(created, "submit")).status_code == 200
     later(monkeypatch, 10)
     assert signed_in.get(url(created)).json["window"]["phase"] is None
-
-
-# --- planned go-live ------------------------------------------------------------------------
-
-
-def test_a_new_application_needs_a_planned_go_live_date_to_submit(signed_in):
-    created = ready(signed_in, planned_go_live=None)
-    refused = signed_in.post(url(created, "submit"))
-    assert refused.status_code == 422
-    assert "planned go-live" in str(refused.json["details"])
-
-    past = (TODAY - timedelta(days=1)).isoformat()
-    signed_in.put(url(created), json={"planned_go_live": past})
-    refused = signed_in.post(url(created, "submit"))
-    assert "has passed" in str(refused.json["details"])
-
-    signed_in.put(url(created), json={"planned_go_live": SAMPLE_APPLICATION["planned_go_live"]})
-    assert signed_in.post(url(created, "submit")).status_code == 200
 
 
 # --- Annual review cut-off and System change ---------------------------------------------------
@@ -571,7 +553,28 @@ def test_yearly_windows_are_checked_in_every_year(signed_in):
     too_long = {**q1, "ends_on": "2028-01-01"}  # would overlap its own next run
     refused = signed_in.put(f"{BASE}/V4.3/windows", json={"windows": [too_long]})
     assert "shorter than a year" in refused.json["details"]["windows.0.ends_on"]
+    # Dates near the end of the calendar are refused (a yearly run or the grace end would pass
+    # 9999-12-31): 422 with the field, never a 500.
+    far = {**q1, "starts_on": "9999-12-01", "ends_on": "9999-12-31"}
+    refused = signed_in.put(f"{BASE}/V4.3/windows", json={"windows": [far]})
+    assert refused.status_code == 422, refused.status_code
+    assert set(refused.json["details"]) >= {"windows.0.starts_on", "windows.0.ends_on"}
     q3 = {**q1, "name": "Q3 every year", "starts_on": "2027-07-01", "ends_on": "2027-09-30"}
     saved = signed_in.put(f"{BASE}/V4.3/windows", json={"windows": [q1, q3]})
     assert saved.status_code == 200, saved.json
     assert [w["repeat_yearly"] for w in saved.json["windows"]] == [True, True]
+
+
+def test_window_dates_never_overflow_on_older_rows():
+    """A row saved before the 2000-2100 check: the next run and the grace end stay on the last
+    date instead of raising."""
+    from types import SimpleNamespace
+
+    from app.services.scca import windows as svc
+
+    row = SimpleNamespace(
+        starts_on=date(9999, 12, 1), ends_on=date(9999, 12, 31), repeat_yearly=True, grace_days=90
+    )
+    assert svc.spans(row, 9999, 10000)[-1] == (date.max, date.max)
+    assert svc.grace_end(row) == date.max
+    assert svc._shift(date(2028, 2, 29), 1) == date(2029, 2, 28)

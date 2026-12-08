@@ -461,9 +461,9 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         firms,
         gdacs,
         gdelt,
-        mediacloud,
         outbreaks,
         reminders,
+        sites_events,
     )
 
     now = datetime.fromisoformat(now_text) if now_text else None
@@ -501,16 +501,6 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
                 f"Read {news.pairs} cities and hazards from GDELT ({len(news.errors)} not read)."
             )
     try:
-        stories = mediacloud.sync_if_due(at=now)
-    except Exception as error:  # noqa: BLE001
-        click.echo(f"Media Cloud history not read: {error}", err=True)
-    else:
-        if stories is not None:
-            click.echo(
-                f"Read {stories.hazards} incident hazards from Media Cloud in "
-                f"{stories.requests} requests ({len(stories.errors)} not read)."
-            )
-    try:
         fires = firms.sync_if_due(at=now)
     except Exception as error:  # noqa: BLE001
         click.echo(f"FIRMS history not read: {error}", err=True)
@@ -530,6 +520,13 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
                 f"GDACS history: {alerts.read} alerts read ({alerts.new} new) in "
                 f"{alerts.pages} requests."
             )
+    try:
+        events = sites_events.sync_if_due(at=now)
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"Sites disasters and incidents not read: {error}", err=True)
+    else:
+        if events is not None:
+            click.echo(sites_events.summary(events))
     result = reminders.run(now, ignore_window=ignore_window)
     waiting = (
         f"{result.approvals_reminded} approval reminders, "
@@ -543,6 +540,21 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
         f"{result.window_notices} window emails."
     )
+
+
+@ra_group.command(
+    "sync-sites-events",
+    help="Read the disasters and incidents declared in the Sites app now (SITES_URL and the "
+    "shared key): what changed since the last good read, or everything with --full.",
+)
+@click.option("--full", is_flag=True, help="Read everything in the review years.")
+def ra_sync_sites_events(full: bool):
+    from .services.ra import sites_events
+
+    result = sites_events.sync(full=full)
+    click.echo(sites_events.summary(result))
+    if result.errors:
+        raise SystemExit(1)
 
 
 @ra_group.command(
@@ -798,18 +810,38 @@ def ra_sync_firms(map_only: bool, history_only: bool, limit: int | None):
     "MEDIACLOUD_API_KEY.",
 )
 @click.option("--limit", type=int, default=None, help="Requests to make (default 10).")
-def ra_sync_mediacloud(limit: int | None):
+@click.option(
+    "--if-due",
+    is_flag=True,
+    help="The scheduled read (every 10 minutes): only while Media Cloud is on, not asked to "
+    "wait and hazards are due; silent otherwise.",
+)
+def ra_sync_mediacloud(limit: int | None, if_due: bool):
     from .services.ra import mediacloud
 
-    if not mediacloud.configured():
+    if if_due:
+        try:
+            due = mediacloud.sync_if_due()
+        except Exception as error:  # noqa: BLE001 (the scheduler loop goes on)
+            click.echo(f"Media Cloud history not read: {error}", err=True)
+            return
+        if due is not None:
+            click.echo(
+                f"Read {due.hazards} incident hazards from Media Cloud in "
+                f"{due.requests} requests ({len(due.errors)} not read)."
+            )
+        return
+    if not mediacloud.has_key():
         raise click.ClickException("Set MEDIACLOUD_API_KEY first (search.mediacloud.org).")
+    if not mediacloud.collections_of():
+        raise click.ClickException(mediacloud.NO_COLLECTION)
     result = mediacloud.sync(limit=limit)
     click.echo(
         f"Media Cloud history: {result.hazards} incident hazards read "
         f"in {result.requests} requests."
     )
-    for error in result.errors:
-        click.echo(f"Not read: {error}", err=True)
+    for problem in result.errors:
+        click.echo(f"Not read: {problem}", err=True)
 
 
 @ra_group.command(

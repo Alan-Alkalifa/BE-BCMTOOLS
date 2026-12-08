@@ -13,7 +13,7 @@ from ...auth import current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import SccaAssessment, SccaAttachment
-from ...models.scca import ATTACHMENT_MAX_BYTES, CATEGORIES, STATUSES
+from ...models.scca import ATTACHMENT_MAX_BYTES, CATEGORIES
 from ...schemas.scca.assessment import BulkNudgeIn, GenerateIn, ReassignIn, SccaSettingsIn
 from ...services.admin import audit
 from ...services.auth import users as user_service
@@ -81,7 +81,7 @@ def _categories() -> tuple[str, ...]:
     )
 
 
-MONITORING_STATUSES = (*STATUSES, "need_revision", "in_revision")
+MONITORING_STATUSES = monitoring.STATUS_FILTERS
 
 
 def _filters(directorate_scope: bool = False) -> monitoring.Filters:

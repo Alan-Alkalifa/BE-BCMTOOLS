@@ -1,4 +1,4 @@
-"""The crisis playbook: BCM's standard steps per hazard, in three phases (right away,
+"""The event playbook: BCM's standard steps per hazard, in three phases (right away,
 within the first hours, recovery). The module ships starter steps; they show as not reviewed
 until someone with ra.manage saves the hazard's steps."""
 

@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints
+from pydantic import AfterValidator, Field, StringConstraints
 
 from ...models.scca import CATEGORIES, NOTE_KINDS, SIGNER_MODES
 from ..common import Long, Medium, Name, Schema, text
@@ -79,6 +79,20 @@ class StepsIn(Schema):
     steps: list[StepIn] = Field(min_length=1, max_length=20)
 
 
+# Window dates stay in a sensible range, so a yearly window's next runs and its grace end
+# never pass the last date Python can hold (9999-12-31).
+WINDOW_FIRST_YEAR, WINDOW_LAST_YEAR = 2000, 2100
+
+
+def _window_day(value: date) -> date:
+    if not WINDOW_FIRST_YEAR <= value.year <= WINDOW_LAST_YEAR:
+        raise ValueError(f"Pick a date from {WINDOW_FIRST_YEAR} to {WINDOW_LAST_YEAR}.")
+    return value
+
+
+WindowDay = Annotated[date, AfterValidator(_window_day)]
+
+
 class WindowIn(Schema):
     """An assessment window. `key` is sent back for a window that already exists (it keeps the
     campaign the same across versions); a new window has none."""
@@ -86,11 +100,11 @@ class WindowIn(Schema):
     key: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
     reasons: list[Code] = Field(min_length=1, max_length=20)
-    starts_on: date
-    ends_on: date
+    starts_on: WindowDay
+    ends_on: WindowDay
     grace_days: int = Field(default=0, ge=0, le=90)
     reminder_days: list[int] = Field(default_factory=lambda: [30, 14, 3], max_length=10)
-    due_by: date | None = None
+    due_by: WindowDay | None = None
     # Every year on the same days (Q1 each year, say), from this year on.
     repeat_yearly: bool = False
 
