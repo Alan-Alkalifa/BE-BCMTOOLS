@@ -27,10 +27,10 @@
     {"code":"staff_others","label":"Others","min_level":null,"max_level":null,"active":true,"requires_note":true}
   ],
   "signoff_steps": [
-    {"code":"bcm_coordinator","title":"BCM Coordinator / RTF (Prepared by)","required":true,"signer_mode":"creator","user_id":null},
-    {"code":"group_head","title":"Group Head / IMT (Acknowledged by)","required":true,"signer_mode":"chosen","user_id":null},
-    {"code":"head_of","title":"Head of (Approved by)","required":true,"signer_mode":"chosen","user_id":null},
-    {"code":"bcm_head","title":"BCM Head (Received by)","required":true,"signer_mode":"chosen","user_id":null}
+    {"code":"bcm_coordinator","title":"Prepared by BCM Coordinator / RTF","required":true,"signer_mode":"creator","user_id":null},
+    {"code":"group_head","title":"Acknowledged by Group Head / IMT","required":true,"signer_mode":"chosen","user_id":null},
+    {"code":"head_of","title":"Approved by Head of","required":true,"signer_mode":"chosen","user_id":null},
+    {"code":"bcm_head","title":"Received by BCM Head","required":true,"signer_mode":"chosen","user_id":null}
   ],
   "guides": {
     "suggested_mtd":"Select the first period with loss > IDR 4 billion, regulatory score 3 or customer score 3; otherwise select 4 weeks.",
