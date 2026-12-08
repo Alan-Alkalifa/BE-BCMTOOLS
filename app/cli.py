@@ -840,8 +840,8 @@ def ra_sync_mediacloud(limit: int | None, if_due: bool):
         f"Media Cloud history: {result.hazards} incident hazards read "
         f"in {result.requests} requests."
     )
-    for error in result.errors:
-        click.echo(f"Not read: {error}", err=True)
+    for problem in result.errors:
+        click.echo(f"Not read: {problem}", err=True)
 
 
 @ra_group.command(

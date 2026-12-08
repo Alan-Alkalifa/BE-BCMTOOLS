@@ -26,6 +26,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from typing import Any
 from urllib.request import Request, urlopen
 
 from flask import current_app
@@ -476,7 +477,7 @@ def view(
     from_year, to_year, start, end = year_range(from_year, to_year, at)
     version = active_version(location.kind)
     codes = {hazard.code for hazard in version.hazards} if version is not None else set()
-    base = {
+    base: dict[str, Any] = {
         "enabled": bool(settings.sites_events_enabled),
         "configured": configured(),
         "read_at": _iso(settings.sites_events_read_at),
