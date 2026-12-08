@@ -392,7 +392,8 @@ def _many(owner: User, now: datetime, number: int) -> list[str]:
         db.session.commit()
         line(
             plan,
-            f"step {approved + 1}, waiting {wait} working days, {reminded} reminders (Waiting for Approval)",
+            f"step {approved + 1}, waiting {wait} working days, {reminded} reminders"
+            " (Waiting for Approval)",
         )
     for org, group, wait in (
         (FINANCE, "Payroll Processing", 9),
