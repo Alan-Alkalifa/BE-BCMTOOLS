@@ -29,3 +29,16 @@ Built and tested. Not committed: the files are written to the working tree.
   overflow `grace_end`. Window dates (start, end, due-by) are now limited to 2000-2100 (422 on
   the field). `_shift` and `grace_end` also stop at `date.max` for rows saved before the check,
   as the shared RA helper already did. Tests in `test_scca_windows.py`.
+
+## Export check (8 Dec 2026)
+New `tests/scca/test_scca_exports_match.py` (56 tests on the demo seed) reads every export back
+and compares it, cell by cell and in order, with the list or record on screen:
+Monitoring Register (14 filter/sort cases), Renewals (7, incl. each KPI card), Bottlenecks (3),
+Register > SCCA(s) for all 18 applications, Manage (6 x 2 roles), Approval My inbox (3),
+My history (6), BCM board (7), and the final SCCA report as Excel and PDF for every final SCCA.
+
+Fixed (10 of these tests fail without the fix):
+- Exports now follow the on-screen column sort (Register, Renewals, Bottlenecks, Inbox, Board).
+- Renewals export keeps the KPI card filter (`bucket`) and names it in the Filters line.
+- My history "Status now" reads Need revision / In revision for a rejected draft (API
+  `revision_state` on history rows; screen badge and Excel).

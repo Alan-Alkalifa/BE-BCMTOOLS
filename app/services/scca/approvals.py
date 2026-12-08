@@ -16,7 +16,7 @@ from ...models import (
     User,
 )
 from . import config as scca_config
-from . import monitoring
+from . import monitoring, revision
 from .roles import role_title
 from .workdays import now_utc, working_days_between
 
@@ -212,8 +212,12 @@ def history(
             ).lower()
         ]
     items.sort(key=lambda row: row["at"] or datetime.min, reverse=True)
+    # Status now: Need revision or In revision for a rejected draft, as everywhere else.
+    sccas = {assessment.id: assessment for _, assessment in [*events, *comments]}
+    known = revision.states_for(sccas.values())
     for row in items:
         row["at"] = _iso(row["at"])
+        row.update(revision.fields(revision.state(sccas[row["id"]], known)))
     return items
 
 
