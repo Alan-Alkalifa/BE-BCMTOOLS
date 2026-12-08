@@ -19,6 +19,12 @@ leaves two starting points, both coordinated by OWNER:
    under "Waiting to start" in BCP > Manage at once, for trying the BCP without the BIA approval.
 
 `reset(owner)` removes 4 and 5 and the BCPs made from them; the masters stay for other demos.
+
+`--group auto` or `--group NAME` first puts a Group on OWNER's profile (decided 8 Dec 2026, so a
+new machine needs no visit to Administration > Users): `auto` keeps OWNER's Group when it is free,
+else takes the first free Group of the organization structure; NAME is a Group of the structure,
+its directorate and sub directorate looked up. Free: no BIA in progress and no BCP that isn't
+ended, so the draft BIA can go all the way to its BCP. Audited as any profile change.
 """
 
 from __future__ import annotations
@@ -34,9 +40,11 @@ from ...models import (
     BiancaItDependency,
     User,
 )
+from ...models.bcp.plan import ENDED
 from ...schemas.bianca.assessment import AssessmentIn
 from ..admin import rbac
-from ..bianca import assessments, attachments, demo_manage, lookups
+from ..auth import users
+from ..bianca import assessments, attachments, demo_manage, lookups, organization
 from ..scca.workdays import now_utc
 from . import config
 from .demo import DIRECTORATE, SUB_DIRECTORATE, _category, _ensure_signer
@@ -63,6 +71,75 @@ FUNCTIONS = (
 
 class WalkthroughError(Exception):
     """Why the mock data can't be made, in words for the operator."""
+
+
+PATH = ("directorate", "sub_directorate", "org_group")
+# A BIA that no longer takes a Group's place: a new draft may be made beside it.
+BIA_DONE = ("final", "cancelled", "invalid")
+AUTO = "auto"
+
+
+def _path(row) -> tuple[str, str, str]:
+    directorate, sub_directorate, org_group = ((getattr(row, f) or "").strip() for f in PATH)
+    return directorate, sub_directorate, org_group
+
+
+def _shown(path: tuple[str, str, str]) -> str:
+    return " › ".join(part for part in path if part)
+
+
+def _groups() -> list[tuple[str, str, str]]:
+    """The Groups of the organization structure (active units with a Group name)."""
+    return sorted(path for path in organization.available_units() if path[2])
+
+
+def _busy() -> set[tuple]:
+    """Groups (compared as `organization.key`) with a BIA in progress or a BCP not ended."""
+    bias = db.session.scalars(
+        db.select(BiancaAssessment).where(BiancaAssessment.status.not_in(BIA_DONE))
+    )
+    bcps = db.session.scalars(db.select(BcpPlan).where(BcpPlan.status.not_in(ENDED)))
+    return {organization.key(_path(row)) for row in (*bias, *bcps)}
+
+
+def _pick_group(owner: User, wanted: str) -> tuple[str, str, str]:
+    busy = _busy()
+    groups = _groups()
+    if wanted.strip().casefold() == AUTO:
+        current = _path(owner)
+        if current[2] and current in groups and organization.key(current) not in busy:
+            return current
+        free = [path for path in groups if organization.key(path) not in busy]
+        if not free:
+            raise WalkthroughError(
+                "Every Group of the organization structure has a BIA in progress or a BCP."
+                " Add a Group in Administration > Organization structure, or run with --reset."
+            )
+        return free[0]
+    found = [path for path in groups if path[2].casefold() == wanted.strip().casefold()]
+    if not found:
+        raise WalkthroughError(
+            f"No Group named {wanted.strip()} in the organization structure. Use --group auto."
+        )
+    if len(found) > 1:
+        names = "; ".join(_shown(path) for path in found)
+        raise WalkthroughError(f"{wanted.strip()} is in more than one place ({names}).")
+    if organization.key(found[0]) in busy:
+        raise WalkthroughError(
+            f"{_shown(found[0])} already has a BIA in progress or a BCP. Choose another Group,"
+            " or use --group auto."
+        )
+    return found[0]
+
+
+def set_group(owner: User, wanted: str) -> str:
+    """Put the Group `wanted` (or a free one, for `auto`) on OWNER's profile, as Administration
+    > Users would (audited). Returns the line for the command's output."""
+    path = _pick_group(owner, wanted)
+    if path == _path(owner):
+        return f"Profile Group kept: {_shown(path)}"
+    users.update(owner, dict(zip(PATH, path, strict=True)), None, owner)
+    return f"Profile Group set to {_shown(path)}"
 
 
 def _buildings() -> tuple[list, str | None]:
@@ -199,8 +276,9 @@ def _final_bia(owner: User, places: list, apps: dict[str, Application]) -> Bianc
     return bia
 
 
-def seed(owner: User) -> list[str]:
-    """Make the walkthrough data. Returns one line per thing made, for the command's output."""
+def seed(owner: User, group: str | None = None) -> list[str]:
+    """Make the walkthrough data. Returns one line per thing made, for the command's output.
+    `group`: "auto" or a Group name to put on OWNER's profile first (None leaves it as it is)."""
     codes = rbac.permission_codes(owner)
     missing = [c for c in ("bianca.create", "bcp.access", "bcp.create") if c not in codes]
     if missing:
@@ -209,7 +287,7 @@ def seed(owner: User) -> list[str]:
         )
     if walkthrough_bias():
         raise WalkthroughError("The walkthrough data is already there. Run with --reset first.")
-    out = []
+    out = [set_group(owner, group)] if group else []
     config.seed()
     places, made_places = _buildings()
     if not places:

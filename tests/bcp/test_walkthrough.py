@@ -96,3 +96,77 @@ def test_the_command_seeds_refuses_twice_and_resets(buildings, app):
         Application.application_code.startswith("WALK-")
     )
     assert db.session.scalar(count) == 4
+
+
+# --- --group: the Group on the owner's profile, set by the command (8 Dec 2026) ----------------
+
+BUSY = ("Finance", "Financial Control", "Accounting")
+FREE = ("Finance", "Financial Control", "Tax")
+TWIN = ("Risk Management", "Operational Risk", "Tax")
+
+
+@pytest.fixture
+def structure(buildings):
+    from app.services.bianca import organization
+
+    for path in (BUSY, FREE):
+        organization.ensure_units(path)
+    db.session.commit()
+
+
+def test_group_auto_puts_a_free_group_on_the_profile_and_makes_its_draft(structure):
+    from tests.bcp.factories import make_final_bia
+
+    make_user(RINA, roles=("viewer",))
+    owner = make_user(ALAN, roles=("bcm_user",))
+    # A Group with a BIA in progress is skipped: its draft could never become a BCP.
+    make_final_bia(owner, group=BUSY, status="draft", ref_no="BIA-2026-0100")
+    lines = walkthrough.seed(owner, "auto")
+    assert lines[0] == "Profile Group set to Finance › Financial Control › Tax"
+    assert (owner.directorate, owner.sub_directorate, owner.org_group) == FREE
+    assert any("ready to Submit" in line for line in lines)
+    assert [bia.org_group for bia in walkthrough.draft_bias(owner)] == ["Tax"]
+
+
+def test_group_auto_keeps_the_owners_group_when_it_is_free(structure):
+    make_user(RINA, roles=("viewer",))
+    owner = make_user(ALAN, roles=("bcm_user",), **dict(zip(GROUP, FREE, strict=True)))
+    lines = walkthrough.seed(owner, "auto")
+    assert lines[0] == "Profile Group kept: Finance › Financial Control › Tax"
+
+
+def test_group_by_name_looks_up_its_directorate(structure):
+    make_user(RINA, roles=("viewer",))
+    owner = make_user(ALAN, roles=("bcm_user",))
+    walkthrough.seed(owner, "tax")
+    assert (owner.directorate, owner.sub_directorate, owner.org_group) == FREE
+
+
+def test_group_by_name_refuses_a_busy_unknown_or_ambiguous_group(structure):
+    from app.services.bianca import organization
+    from tests.bcp.factories import make_final_bia
+
+    make_user(RINA, roles=("viewer",))
+    owner = make_user(ALAN, roles=("bcm_user",))
+    make_final_bia(owner, group=BUSY, status="draft", ref_no="BIA-2026-0100")
+    with pytest.raises(walkthrough.WalkthroughError, match="already has a BIA in progress"):
+        walkthrough.set_group(owner, "Accounting")
+    with pytest.raises(walkthrough.WalkthroughError, match="No Group named Payroll"):
+        walkthrough.set_group(owner, "Payroll")
+    organization.ensure_units(TWIN)
+    db.session.commit()
+    with pytest.raises(walkthrough.WalkthroughError, match="in more than one place"):
+        walkthrough.set_group(owner, "Tax")
+    assert owner.org_group is None
+
+
+def test_the_command_takes_the_group_option(structure, app):
+    make_user(RINA, roles=("viewer",))
+    make_user(ALAN, roles=("bcm_user",))
+    runner = app.test_cli_runner()
+    result = runner.invoke(
+        args=["bcp", "seed-walkthrough", "--owner", ALAN["email"], "--group", "auto"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Profile Group set to Finance › Financial Control" in result.output
+    assert "ready to Submit" in result.output

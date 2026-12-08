@@ -1076,7 +1076,13 @@ def bcp_seed_demo(owner, reset):
 )
 @click.option("--owner", required=True, help="Email (or username) of the account you test with.")
 @click.option("--reset", is_flag=True, help="Delete the walkthrough BIAs and their BCPs first.")
-def bcp_seed_walkthrough(owner, reset):
+@click.option(
+    "--group",
+    default=None,
+    help="Put a Group on OWNER's profile first: 'auto' (OWNER's own when free, else the first free"
+    " Group of the organization structure) or a Group name. Leave out to keep the profile.",
+)
+def bcp_seed_walkthrough(owner, reset, group):
     from .models import User
     from .services.auth import users
     from .services.bcp import walkthrough
@@ -1091,7 +1097,7 @@ def bcp_seed_walkthrough(owner, reset):
     if reset:
         click.echo(f"Removed {walkthrough.reset(user)} walkthrough BIAs and their BCPs.")
     try:
-        lines = walkthrough.seed(user)
+        lines = walkthrough.seed(user, group)
     except (walkthrough.WalkthroughError, SampleError) as error:
         db.session.rollback()
         raise click.ClickException(str(error)) from error
