@@ -240,10 +240,19 @@ def apply(items: list, at: datetime, known_ids: set[int], result: SyncResult) ->
                 places.setdefault(location_id, distance)
             else:
                 result.skipped_buildings += 1
-        row.locations = [
-            RaSitesEventLocation(location_id=location_id, distance_km=distance)
-            for location_id, distance in places.items()
-        ]
+        # Updated in place: replacing the list would insert the new rows before the old ones are
+        # deleted, and MySQL refuses the duplicate (event, building) pair.
+        current = {place.location_id: place for place in row.locations}
+        for location_id, place in current.items():
+            if location_id not in places:
+                row.locations.remove(place)
+        for location_id, distance in places.items():
+            if location_id in current:
+                current[location_id].distance_km = distance
+            else:
+                row.locations.append(
+                    RaSitesEventLocation(location_id=location_id, distance_km=distance)
+                )
         listed.add(values["ref_no"])
         result.saved += 1
     return listed

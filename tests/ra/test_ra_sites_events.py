@@ -165,6 +165,20 @@ def test_changes_since_the_last_read_upsert_delete_and_replace_the_buildings(pla
     assert stored("DS-2026-0002") is None
 
 
+def test_reading_an_event_again_keeps_its_buildings_and_updates_their_distance(places, sites):
+    """The same (event, building) pair read twice is updated in place: MySQL's unique key refuses
+    a replacement that inserts before it deletes."""
+    griya, near = places["griya"]["id"], places["near"]["id"]
+    sites["pages"] = [[event("DS-2026-0001", affected=[(griya, 0), (near, 2.0)])]]
+    sites_events.sync(full=True, at=AT - timedelta(hours=1))
+    first = {p.location_id: p.id for p in stored("DS-2026-0001").locations}
+    sites["pages"] = [[event("DS-2026-0001", affected=[(griya, 0.5)])]]
+    sites_events.sync(full=True)
+    places_now = {p.location_id: p for p in stored("DS-2026-0001").locations}
+    assert list(places_now) == [griya] and float(places_now[griya].distance_km) == 0.5
+    assert places_now[griya].id == first[griya]
+
+
 def test_a_full_read_removes_what_the_sites_app_no_longer_lists(places, sites):
     sites["pages"] = [[event("DS-2026-0001"), event("DS-2026-0002")]]
     sites_events.sync()
