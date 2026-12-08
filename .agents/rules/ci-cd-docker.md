@@ -44,7 +44,8 @@ Use the `ci-cd-and-automation` skill for any change here. Guide: `docs/ci-cd.md`
 - `deploy/compose.server.yaml` is what DEV and PROD run, through `scripts/server/deploy.sh`
   only. Keep its hardening: `cap_drop: [ALL]`, `no-new-privileges`, `init: true` on the
   scheduler, pinned `mysql`/`redis` images, logs capped, ports on 127.0.0.1.
-- The scheduler loop (BMKG poll every 2 minutes; SCCA, RA and BIA reminders every 15th run) is
+- The scheduler loop (BMKG poll every 2 minutes; SCCA, RA and BIA reminders every 15th run; Media Cloud's
+  history every 5th run) is
   in `compose.yaml` and `deploy/compose.server.yaml`; change both together.
 - `deploy.sh` order stays: pull → backup → migrate once → start → health and version → smoke →
   watch (`MONITOR_SECONDS`) → keep, or start the previous tag. CI's `image` job runs this script

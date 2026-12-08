@@ -108,7 +108,7 @@ CALL_TREE_FIELDS = (
     "user_id",
 )
 
-# Crisis events on the location map. A crisis is a hazard (H01-H33, the codes both workbooks
+# Events on the location map. An event is a hazard (H01-H33, the codes both workbooks
 # share) happening at a point, affecting every pinned location within its radius.
 # A declared disaster waits for approval (pending) until someone else approves it (open) or
 # rejects it (rejected).
@@ -123,8 +123,8 @@ CRISIS_MAX_RADIUS_M = 200_000
 # row is a disaster when it is in DISASTER_CATEGORY (Natural disasters, H01-H09), else an incident.
 CRISIS_TYPES = ("disaster", "incident")
 DISASTER_CATEGORY = "NAT"
-# The crisis guidebook ("playbook" in tables and the API): BCM's standard steps per hazard,
+# The event guidebook ("playbook" in tables and the API): BCM's standard steps per hazard,
 # in three phases.
 PLAYBOOK_PHASES = ("immediate", "stabilise", "recover")
-# How many alternate places (outside the affected area) a crisis suggests per location.
+# How many alternate places (outside the affected area) an event suggests per location.
 ALTERNATE_COUNT = 3

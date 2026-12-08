@@ -160,7 +160,7 @@ PLAYBOOK = json.loads(
 
 
 def seed_playbook() -> None:
-    """The starter crisis playbook (not reviewed), as migration 8f3c2d6e1a94 loads it."""
+    """The starter event playbook (not reviewed), as migration 8f3c2d6e1a94 loads it."""
     for code, phases in PLAYBOOK.items():
         playbook = RaPlaybook(hazard_code=code, reviewed=False)
         for order, phase in enumerate(PLAYBOOK_PHASES):

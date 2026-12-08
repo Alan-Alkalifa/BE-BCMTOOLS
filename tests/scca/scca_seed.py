@@ -89,7 +89,6 @@ SAMPLE_APPLICATION = {
     "assessment_reason": "new_application",
     "assessment_date": "2026-09-16",
     # Required before Submit for a New application, and never in the past.
-    "planned_go_live": (local_today() + timedelta(days=180)).isoformat(),
     "application_owner": "Digital Branch Banking & Contact Center - Desy Marina Hutajulu",
     "it_support": "Customer Engagement Development",
     "business_stakeholders": "Contact Center CIMB Niaga, Application Architect",
@@ -302,7 +301,7 @@ def give_final(
 ):
     """A minimal final SCCA of `application` (the reason rules need one before an Annual review
     or a System change); renewal date in two years unless given."""
-    from datetime import datetime, timedelta
+    from datetime import datetime
 
     from app.extensions import db
     from app.models import SccaAssessment
