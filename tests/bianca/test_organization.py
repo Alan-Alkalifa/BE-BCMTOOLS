@@ -39,12 +39,17 @@ def test_build_hierarchy_without_hr_users(client):
     sign_in(client, ALAN, roles=("administrator",))
     menu = client.get("/api/me/menu").json["items"]
     admin = next(item for item in menu if item["code"] == "admin")
+    # Administration > Organization structure, no longer under Master data (2026-12-02).
+    organization = next(i for i in admin["children"] if i["code"] == "admin.organization")
+    assert organization["route"] == "/admin/organization"
     master = next(item for item in admin["children"] if item["code"] == "admin.masterdata")
     assert master["route"] is None
-    organization = next(
-        item for item in master["children"] if item["code"] == "masterdata.structure"
-    )
-    assert organization["route"] == "/masterdata/organization"
+    assert "masterdata.structure" not in [item["code"] for item in master["children"]]
+    # Who read the structure under Master data still sees it.
+    sign_in(client, RINA, roles=("bcm_admin",))
+    admin = next(i for i in client.get("/api/me/menu").json["items"] if i["code"] == "admin")
+    assert "admin.organization" in [item["code"] for item in admin["children"]]
+    sign_in(client, ALAN, roles=("administrator",))
 
     path = {}
     for field, name in [("directorate", "New"), ("sub_directorate", "Area"), ("org_group", "Team")]:
@@ -74,9 +79,11 @@ def test_edit_manual_hierarchy_preserves_bia_snapshot_and_hides_inactive_childre
     assert edited.status_code == 200, edited.json
     assert lookups.org_exists("Renamed", "Area", "Team")
     assert not lookups.org_exists("New", "Area", "Team")
+    # The BIA keeps the path it was made with; the rename made the running BIA invalid (D19).
+    kept = client.get(f"/api/bianca/assessments/{bia.json['id']}").json
+    assert kept["directorate"] == "New" and kept["status"] == "invalid"
     updated = client.put(f"/api/bianca/assessments/{bia.json['id']}", json=original)
-    assert updated.status_code == 200, updated.json
-    assert updated.json["directorate"] == "New"
+    assert updated.status_code == 409, updated.json
     assert client.post("/api/bianca/assessments", json=original).status_code == 422
     renamed = {"directorate": "Renamed"}
     inactive = client.put(API, json={"path": renamed, "unit": {**renamed, "is_active": False}})
@@ -103,8 +110,9 @@ def test_hr_mapping_and_excel_export(client):
     sheet = openpyxl.load_workbook(io.BytesIO(export.data))["Group"]
     assert sheet["C2"].value == "HRG"
     assert sheet["H2"].value == "=1+1" and sheet["H2"].data_type == "s"
+    # The structure is its own data (2026-12-02): a unit stays when its last person leaves.
     make_user(RINA, is_active=False)
-    assert not lookups.org_exists("Bank", "Operations", "HR Group")
+    assert lookups.org_exists("Bank", "Operations", "HR Group")
     sign_in(client, ALAN, roles=("bcm_user",))
     assert client.get(f"{API}/export.xlsx").status_code == 403
 

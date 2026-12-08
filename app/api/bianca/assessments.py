@@ -46,6 +46,11 @@ def _get(bia_id: int, edit: bool = False) -> BiancaAssessment:
         abort(404)
     if edit:
         if not assessments.can_edit(bia, current_user()):
+            if assessments.is_owner(bia, current_user()) and bia.status == "invalid":
+                raise Conflict(
+                    "This BIA is invalid after an organization change. Start a new BIA for"
+                    " the unit."
+                )
             if assessments.is_owner(bia, current_user()) and bia.status != "draft":
                 raise Conflict("Only a draft can be changed.")
             abort(403)
@@ -69,8 +74,13 @@ def bianca_list_assessments():
     )
     user = current_user()
     status = request.args.get("status")
-    if status in c.STATUSES:
-        query = query.where(BiancaAssessment.status == status)
+    statuses = [status] if status in c.STATUSES else []
+    # Manage lists the drafts with the ones an organization change made invalid (D19); an older
+    # frontend leaves `include` out and keeps the drafts only.
+    if status == "draft" and request.args.get("include") == "invalid":
+        statuses.append("invalid")
+    if statuses:
+        query = query.where(BiancaAssessment.status.in_(statuses))
     if request.args.get("mine") in {"1", "true"}:
         query = query.where(BiancaAssessment.created_by_id == user.id)
     if request.args.get("scope") == "manage":

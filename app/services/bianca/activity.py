@@ -36,6 +36,7 @@ LABELS = {
     "finalised": "Final",
     "reassigned": "Reassigned",
     "nudged": "Reminded",
+    "invalidated": "Invalid after an organization change",
 }
 
 IGNORED_COLUMNS = {

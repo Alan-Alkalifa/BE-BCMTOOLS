@@ -5,14 +5,8 @@ import io
 from openpyxl import load_workbook
 
 from app.extensions import db
-from app.models import BiancaAssessment, OrganizationDetected, OrganizationUnit
-from tests.conftest import (
-    ALAN,
-    RINA,
-    assert_search_filters_filled,
-    make_user,
-    sign_in,
-)
+from app.models import BiancaAssessment, OrganizationUnit
+from tests.conftest import ALAN, RINA, make_user, sign_in
 
 API = "/api/masterdata/organization"
 OPS = {"directorate": "Bank", "sub_directorate": "Ops", "org_group": "Net"}
@@ -59,9 +53,10 @@ def test_a_recorded_move_takes_the_details_but_not_the_bia(client):
     }
     after = rows[("Bank", "Infra", "Net")]
     assert after["code"] == "NET" and after["owner"]["id"] == owner.id
-    assert after["waiting_hr"] is True and after["source"] == "hr"
-    assert rows[("Bank", "Ops", "Net")]["code"] is None
-    assert rows[("Bank", "Ops", "Net")]["employees"] == 3
+    assert after["origin"] == "manual" and after["available"] is True
+    # The structure moved the unit; the people stay where HR has them until HR catches up.
+    assert after["employees"] == 0
+    assert ("Bank", "Ops", "Net") not in rows
     assert client.get(f"/api/bianca/assessments/{bia.json['id']}").json["sub_directorate"] == "Ops"
 
     history = changes(client)
@@ -139,66 +134,40 @@ def _pending(client):
     return client.get(f"{API}/detected").json["items"]
 
 
-def test_an_hr_import_proposes_a_group_move(client):
-    for n in range(10):
-        make_user(
-            {"email": f"p{n}@example.co.id", "name": f"Person {n}"}, employee_id=str(n), **OPS
-        )
-    for n in range(10, 12):
-        make_user(
-            {"email": f"p{n}@example.co.id", "name": f"Person {n}"},
-            employee_id=str(n),
-            **{**OPS, "org_group": "Pay"},
-        )
-    sign_in(client, ALAN, roles=("administrator",))
-    rows = [(n, ("Bank", "Infra", "Net") if n < 8 else ("Bank", "Ops", "Net")) for n in range(10)]
-    rows += [(n, ("Bank", "Ops", "Pay")) for n in range(10, 12)]
+def _units(client):
+    return {
+        (r["directorate"], r["sub_directorate"], r["org_group"]): r
+        for r in client.get(API, query_string={"details": 1}).json["items"]
+    }
 
-    assert _import(client, rows, dry_run=True)["detected"] == 0
+
+def test_users_import_no_longer_changes_the_structure(client):
+    people(1, **OPS)
+    sign_in(client, ALAN, roles=("administrator",))
+    result = _import(client, [(1, ("Bank", "Ops", "Net")), (2, ("Bank", "Ops", "Lab"))])
+    assert ("Bank", "Ops", "Lab") not in _units(client)
     assert _pending(client) == []
-    assert _import(client, rows)["detected"] == 2
-    found = {(item["kind"], item["level"]): item for item in _pending(client)}
-    move = found[("move", "org_group")]
-    assert move["previous"] == OPS and move["current"] == path("Bank", "Infra", "Net")
-    assert (move["people_moved"], move["people_total"]) == (8, 10)
-    assert ("new", "sub_directorate") in found
-    # No running BIA on the moved group; a new unit reaches none by definition.
-    assert move["bia_impact"] == 0
-    assert found[("new", "sub_directorate")]["bia_impact"] is None
+    assert result["detected"] == 0 and result["unit_warnings"] == 1
+    remarks = {row["email"]: row["remark"] for row in result["rows"]}
+    assert remarks["p2@example.co.id"] == "Unit not in the organization structure"
+    assert remarks["p1@example.co.id"] != "Unit not in the organization structure"
 
-    # The same import again finds nothing new; nothing is added twice.
-    _import(client, rows)
-    assert db.session.query(OrganizationDetected).count() == 2
 
-    sign_in(client, RINA)
-    assert client.post(f"{API}/detected/{move['id']}/confirm", json={}).status_code == 403
+def test_a_unit_without_people_stays_in_the_structure(client):
     sign_in(client, ALAN, roles=("administrator",))
-    confirmed = client.post(
-        f"{API}/detected/{move['id']}/confirm", json={"effective_date": "2026-11-01"}
-    )
-    assert confirmed.status_code == 201, confirmed.json
-    assert confirmed.json["source"] == "hr_import" and confirmed.json["kind"] == "move"
-    assert client.post(f"{API}/detected/{move['id']}/confirm", json={}).status_code == 409
-    other = found[("new", "sub_directorate")]
-    assert client.post(f"{API}/detected/{other['id']}/dismiss").status_code == 200
-    assert _pending(client) == []
-    assert [item["source"] for item in changes(client)] == ["hr_import"]
+    for unit in (path("New"), path("New", "Area"), path("New", "Area", "Team")):
+        assert client.post(API, json=unit).status_code == 201
+    team = _units(client)[("New", "Area", "Team")]
+    assert team["origin"] == "manual" and team["employees"] == 0 and team["available"] is True
 
 
-def test_an_hr_import_proposes_a_sub_directorate_rename_once(client):
-    for n in range(4):
-        group = "Net" if n < 2 else "Pay"
-        make_user(
-            {"email": f"p{n}@example.co.id", "name": f"Person {n}"},
-            employee_id=str(n),
-            **{**OPS, "org_group": group},
-        )
+def test_closing_a_directorate_closes_everything_under_it(client):
+    people(1, **OPS)
     sign_in(client, ALAN, roles=("administrator",))
-    rows = [(n, ("Bank", "Operations", "Net" if n < 2 else "Pay")) for n in range(4)]
-    assert _import(client, rows)["detected"] == 1
-    (item,) = _pending(client)
-    assert item["kind"] == "rename" and item["level"] == "sub_directorate"
-    assert item["current"] == path("Bank", "Operations")
+    assert client.post(f"{API}/changes", json={"previous": path("Bank")}).status_code == 201
+    units = _units(client)
+    assert [units[key]["available"] for key in sorted(units)] == [False, False, False]
+    assert [item["kind"] for item in changes(client)] == ["closed"]
 
 
 def test_reading_and_exporting_the_history_needs_master_data_access(client):
@@ -221,40 +190,6 @@ def test_reading_and_exporting_the_history_needs_master_data_access(client):
     sign_in(client, RINA)
     assert client.get(f"{API}/changes").status_code == 403
     assert client.post(f"{API}/changes", json={"current": path("C")}).status_code == 403
-
-
-def test_the_workbook_demo_shows_five_detected_changes(client):
-    from app.services.bianca import org_demo
-
-    org_demo.seed()
-    db.session.commit()
-    assert_search_filters_filled("demo.org.%@example.co.id")
-    sign_in(client, ALAN, roles=("administrator",))
-    assert len(changes(client)) == 3
-    response = client.post(
-        "/api/admin/users/import",
-        data={"file": (io.BytesIO(org_demo.reorganised_file()), "HR_reorganisasi_demo.xlsx")},
-        content_type="multipart/form-data",
-    )
-    assert response.status_code == 200, response.json
-    assert response.json["detected"] == 5
-    rows = {
-        (r["directorate"], r["sub_directorate"], r["org_group"]): r
-        for r in client.get(API, query_string={"details": 1}).json["items"]
-    }
-    left = rows[(org_demo.OPS, org_demo.IT, "")]
-    assert left["left_hr"] is True and left["waiting_hr"] is False and left["code"] == "IT"
-    found = sorted((item["kind"], item["level"]) for item in _pending(client))
-    assert found == [
-        ("closed", "org_group"),
-        ("move", "org_group"),
-        ("new", "org_group"),
-        ("new", "sub_directorate"),
-        ("rename", "sub_directorate"),
-    ]
-    org_demo.reset()
-    db.session.commit()
-    assert changes(client) == [] and _pending(client) == []
 
 
 def test_a_change_finds_the_running_bias_and_calls_the_bia_hook(client, monkeypatch):
@@ -285,23 +220,8 @@ def test_a_change_finds_the_running_bias_and_calls_the_bia_hook(client, monkeypa
     assert [(kind, sorted(b.id for b in found)) for kind, found in calls] == [
         ("rename", sorted([bias[0]["id"], bias[2]["id"]]))
     ]
-    # The hook is the BIA module's: on its own it leaves the BIAs as they are.
+    # With the hook replaced, the BIAs stay as they are (test_org_impact.py tests the real one).
     assert db.session.get(BiancaAssessment, bias[0]["id"]).status == "draft"
-
-
-def test_the_first_import_and_known_changes_are_not_proposed(client):
-    sign_in(client, ALAN, roles=("administrator",))
-    rows = [(n, ("Bank", "Ops", "Net")) for n in range(3)]
-    assert _import(client, rows)["detected"] == 0
-
-    # An administrator made the unit and recorded the move before HR caught up.
-    assert client.post(API, json=path("Bank", "Infra")).status_code == 201
-    assert client.post(API, json=path("Bank", "Infra", "Lab")).status_code == 201
-    moved = {"previous": OPS, "current": path("Bank", "Infra", "Net")}
-    assert client.post(f"{API}/changes", json=moved).status_code == 201
-    rows = [(n, ("Bank", "Infra", "Net")) for n in range(3)] + [(9, ("Bank", "Infra", "Lab"))]
-    _import(client, rows)
-    assert _pending(client) == []
 
 
 def test_bcm_admin_keeps_the_structure(client):

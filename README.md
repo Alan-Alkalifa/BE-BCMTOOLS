@@ -20,6 +20,7 @@ The companion frontend lives in a separate repository (`bcm-frontend`). In every
 - [API reference](#api-reference)
 - [SCCA module](#scca-module)
 - [RA module](#ra-module)
+- [BIA, BCP and Organization structure](#bia-bcp-and-organization-structure)
 - [Database and migrations](#database-and-migrations)
 - [Testing and linting](#testing-and-linting)
 - [Docker images](#docker-images)
@@ -1551,6 +1552,38 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET` / `PUT` / `DELETE` | `/api/admin/ra-config/versions/{code}/diagrams` (`/{diagram}`) | A version's team charts; replaced or reset in the draft |
 | `GET` | `/api/admin/ra-config/divisions`, `/diagrams?kind=` | Deprecated: RA HO's divisions, a module's charts, of the active version (writes answer 409) |
 | `GET` / `PUT` | `/api/admin/ra-config/settings` | The reminder rules |
+
+## BIA, BCP and Organization structure
+
+Three modules that work together: the **Organization structure** names the units, a **BIA**
+(namespace `bianca`) rates each Group's business functions, and a Group whose final BIA has a
+business critical function needs a **BCP**. The step-by-step guides, diagrams and known gaps of
+each module are in the shared `docs/dev-plan/modul/` folder of the BCM Tools workspace (Indonesian, written
+from this code; not in this repository).
+
+| Module | Code | Statuses | Permissions |
+| --- | --- | --- | --- |
+| Organization structure | `app/api/admin/organization.py`, `organization_imports.py` (`/api/masterdata/organization*`); `app/services/bianca/organization.py`, `org_changes.py`, `org_imports.py` | Unit active or closed; import `preview` → `confirmed` or `discarded` | `masterdata.access`, `masterdata.organization.manage` |
+| BIA | `app/api/bianca/` (assessments and approval, imports, monitoring, config, settings, Master MTD, BCM roles); `app/services/bianca/` | `draft` → `in_approval` → `final` (a returned BIA is a draft with `in_revision`) | `bianca.*`, `masterdata.mtd.*`, `masterdata.bcm_roles.*` |
+| BCP | `app/api/bcp/` (plans, approval, monitoring, config, settings, scenario master); `app/services/bcp/` | `draft` → `in_approval` → `final`; `invalid` when the organization changes; `cancelled` and `superseded` are reserved and not set yet | `bcp.*`, `masterdata.bcp_scenario.*` |
+
+- **Configuration.** BIA and BCP each have versioned configurations (one active, at most one
+  draft, publication approved by a second person). A BIA or BCP keeps the version it was made
+  with. The BCP baseline V1 is Template BCP Unit Kerja ver.23 (`app/services/bcp/data/template_v23.json`).
+  Reminders and escalation are live settings, not versioned.
+- **Organization changes.** A recorded change calls `org_impact.structure_changed` in both
+  modules: BCP marks the unit's draft and in-approval BCPs Invalid
+  (`app/services/bcp/org_impact.py`); the BIA hook (`app/services/bianca/org_impact.py`) does nothing
+  yet.
+- **Approval.** One sign-off step after another, from the version's approval template; only the
+  step's user decides; BCM can remind, reassign and approve on behalf with evidence. A BIA signer
+  can also decide from the email (a signed single-use link, valid 7 days); BCP sends no turn
+  emails yet, only reminders and escalation.
+- **Commands.** `flask bianca seed-config`, `flask bcp seed-config` (idempotent baselines);
+  `flask bianca run-reminders`, `flask bcp run-reminders` (run by the scheduler, see
+  `compose.yaml`); demo data: `flask bianca seed-demo`, `flask bianca seed-org-demo [--file PATH]`,
+  `flask bcp seed-demo --owner EMAIL`, `flask bcp seed-monitoring-demo --owner EMAIL`.
+- **Tests:** `tests/bianca/`, `tests/bcp/`.
 
 ## Database and migrations
 

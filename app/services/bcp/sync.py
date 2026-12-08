@@ -244,6 +244,8 @@ def run(plan: BcpPlan, revision: int, bia_id: int, actor: User) -> BcpPlan:
         fn = BcpFunction(**values, in_bia=True, fields={}, min_staff=values.get("staff_required"))
         plan.functions.append(fn)
         added.append(fn)
+    # A function new in the BIA starts, as on create, with its applications as Other System.
+    template.prefill_systems(added, change["payload"])
     for fn in change["removed"]:
         fn.in_bia = False
     for item in change["rows"]:
@@ -297,6 +299,10 @@ def _refresh_template(plan: BcpPlan, target, payload: dict, added: list, actor: 
     for which in ("main", "alt"):
         if fresh[which]["location_id"]:
             current[which] = {**(current.get(which) or {}), **fresh[which]}
+        else:
+            # No building in the BIA (WFH, or Hyspace without a site): what the unit typed
+            # stays, but the mode follows the BIA, as it decides what the tab needs (D88).
+            current[which] = {**(current.get(which) or {}), "mode": fresh[which]["mode"]}
     plan.locations = current
     categories = payload["scope"]["workaround_categories"]
     last = max((fn.recovery_order or 0 for fn in plan.functions if fn not in added), default=0)
@@ -311,10 +317,14 @@ def _refresh_template(plan: BcpPlan, target, payload: dict, added: list, actor: 
         if name.casefold() not in known:
             seq += 1
             plan.contacts.append(BcpContact(seq=seq, kind="external", name=name, source="bia"))
+    # 1.1, 1.2 after 1.0; a renewal copies the rows of the versions before it, so count only
+    # this version's rows (2.0 then 2.1).
+    version = plan.doc_version or 1
+    minor = sum(1 for row in plan.history if row.version_label.startswith(f"{version}."))
     plan.history.append(
         BcpHistory(
             seq=len(plan.history) + 1,
-            version_label=f"{plan.doc_version or 1}.{len(plan.history)}",
+            version_label=f"{version}.{minor}",
             date=local_today(),
             changed_sections=f"{template.SYNCED_FROM}{target.ref_no}",
             revised_by=actor.display_name or actor.email,

@@ -15,6 +15,7 @@ from .bcm_role import BcmRoleAssignment
 from .config import BiancaConfigVersion
 from .mtd import BiancaMtd
 from .org_change import OrganizationChange, OrganizationDetected
+from .org_import import OrganizationImport, OrganizationImportUnit
 from .organization import OrganizationUnit
 
 __all__ = [
@@ -31,6 +32,8 @@ __all__ = [
     "BiancaItDependency",
     "BiancaSignoff",
     "OrganizationChange",
+    "OrganizationImport",
+    "OrganizationImportUnit",
     "OrganizationDetected",
     "OrganizationUnit",
 ]

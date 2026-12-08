@@ -1,5 +1,6 @@
 """BCP > Manage: the lampiran images of the template (Rencana 5): the map, floor layout and
-assembly areas of the locations (Lampiran 8-10) and the workaround workflow (Lampiran 15).
+assembly areas of the locations (Lampiran 8-10, with an optional map of the main location)
+and the workaround workflow (Lampiran 15).
 
 PNG or JPEG, checked from the content, 5 MB at most, one per purpose. Saved at once, without a
 new revision (as the BCP appendix), so unsaved edits on the open tab stay.
@@ -15,19 +16,46 @@ from ...models import BcpAttachment, BcpEvent, BcpPlan, User
 from ..admin import audit
 from ..scca.workdays import now_utc
 
-PURPOSES = ("alt_site_map", "alt_layout", "assembly_main", "assembly_alt", "workaround_flow")
+PURPOSES = (
+    "alt_site_map",
+    "main_site_map",
+    "alt_layout",
+    "assembly_main",
+    "assembly_alt",
+    "workaround_flow",
+)
 # Lampiran 8, 9 and 10 (main location) are part of the template; the rest is optional (D79).
+# The map of the main location is optional: the template's Lampiran 8 example shows it beside
+# the alternate one (decided 5 Dec 2026).
 REQUIRED = {
     "alt_site_map": "Upload the map of the alternate location (Appendix 8).",
     "alt_layout": "Upload the floor layout of the alternate location (Appendix 9).",
     "assembly_main": "Upload the assembly area of the main location (Appendix 10).",
 }
+# The location each required image shows. A location the BIA sets to Work From Home has no
+# building, so it has no map, floor layout or assembly area to upload (D88, 7 Dec 2026).
+SITE_OF = {"alt_site_map": "alt", "alt_layout": "alt", "assembly_main": "main"}
+WORK_FROM_HOME = "work_from_home"
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 SIGNATURES = {b"\x89PNG\r\n\x1a\n": ("image/png", "png"), b"\xff\xd8\xff": ("image/jpeg", "jpg")}
 
 
 def present(plan: BcpPlan) -> set[str]:
     return {row.purpose for row in plan.attachments if row.purpose in PURPOSES}
+
+
+def works_from_home(plan: BcpPlan, which: str) -> bool:
+    """Is the BCP's main ("main") or alternate ("alt") location Work From Home (from the BIA)?"""
+    return ((plan.locations or {}).get(which) or {}).get("mode") == WORK_FROM_HOME
+
+
+def required(plan: BcpPlan) -> dict[str, str]:
+    """The images this BCP must have before Submit, with the message when one is missing."""
+    return {
+        purpose: message
+        for purpose, message in REQUIRED.items()
+        if not works_from_home(plan, SITE_OF[purpose])
+    }
 
 
 def image(plan: BcpPlan, purpose: str) -> BcpAttachment | None:

@@ -74,7 +74,7 @@ def test_attachment_checks_content_and_size(plan):
 
 def test_attachment_needs_edit_rights(plan, client):
     client, body = plan
-    sign_in(client, RINA, roles=("bcm_admin",))
+    sign_in(client, RINA, roles=("bcm_management",))
     assert client.get(f"{BASE}/{body['id']}").status_code == 200
     assert upload(client, body["id"], docx(), "x.docx").status_code == 403
     assert client.delete(f"{BASE}/{body['id']}/attachment").status_code == 403

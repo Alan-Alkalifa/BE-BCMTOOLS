@@ -308,8 +308,9 @@ paths:
         Needs `masterdata.organization.manage`. The kind is derived from the two paths: only a
         current path is `new`, only a previous one `closed`, the same parent `rename`, another
         parent `move`. A rename, move or closing carries the unit's details (code, assigned
-        user, description) and those of the units under it to the new path, and passes the
-        running BIAs of those units to the BIA module's hook (`org_impact.structure_changed`).
+        user, description) and those of the units under it to the new path. The running BIAs
+        and BCPs (Draft, In approval) of those units become `invalid` with the change as their
+        `invalid_reason` and their waiting sign-off steps closed (D19, D39); final ones stay.
       security: [{ sessionCookie: [] }]
       parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
       requestBody:
@@ -431,6 +432,229 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/masterdata/organization/imports:
+    get:
+      tags: [BIANCA]
+      summary: Organization unit list imports
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`. Administration >
+        Organization structure > Imports: every HR (and later LDAP) unit list uploaded, newest
+        first. Never returns the file itself.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [preview, confirmed, discarded] }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: A page of imports.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/OrganizationImport" }
+                  page: { type: integer }
+                  per_page: { type: integer }
+                  total: { type: integer }
+                  pages: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [BIANCA]
+      summary: Upload the HR unit list
+      description: |
+        Needs `masterdata.organization.manage`. The file (.xlsx or .csv, 10 MB at most) has the
+        columns Directorate, Sub Directorate, Group and Code, one row per unit, and is the whole
+        structure: a unit it leaves out is proposed closed. Nothing changes until someone
+        confirms. Only `source=hr` is accepted until the LDAP export arrives (stage 3). 409 when
+        an import from the same source is still waiting.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, effective_date]
+              properties:
+                source: { type: string, enum: [hr], default: hr }
+                file: { type: string, format: binary }
+                effective_date: { type: string, format: date }
+                reference: { type: string, maxLength: 255, description: The SK or memo number. }
+      responses:
+        "201":
+          description: The import, a preview with the changes it brings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationImportPreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/organization/imports/template.xlsx:
+    get:
+      tags: [BIANCA]
+      summary: Download the unit list template
+      description: Needs `masterdata.access` or `masterdata.organization.manage`.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: The template workbook.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/masterdata/organization/imports/{import_id}:
+    get:
+      tags: [BIANCA]
+      summary: One import and its preview
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`. `rows` lists the changes
+        while the import is a preview, and is empty once it is confirmed or discarded.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: import_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The import.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationImportPreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/masterdata/organization/imports/{import_id}/preview:
+    post:
+      tags: [BIANCA]
+      summary: Preview an import with pairs
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`. Changes nothing. The
+        preview as confirming would apply it when `pairs` join closed and new rows: each pair
+        is one rename or move row (with `pair`), and the units under it are compared under the
+        new name. 422 when a pair does not join a closed and a new row on the same level.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { name: import_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pairs:
+                  type: array
+                  items:
+                    type: object
+                    required: [closed, new]
+                    properties:
+                      closed: { type: string }
+                      new: { type: string }
+      responses:
+        "200":
+          description: The import and its rows with the pairs applied.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationImportPreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/organization/imports/{import_id}/confirm:
+    post:
+      tags: [BIANCA]
+      summary: Confirm an import
+      description: |
+        Needs `masterdata.organization.manage`. Applies the preview's rows level by level, each
+        recorded in the change history with the import's effective date and reference. `skip`
+        lists the keys of rows left unchecked (the units under a skipped new or renamed unit are
+        left out too, and so are moves into them); `pairs` joins a closed row and a new row into
+        one rename or move, and a skipped closed key unchecks its pair. Stale
+        rows are never applied. 409 when the import was already handled, or when a change was
+        recorded after the preview (upload the file again).
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { name: import_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                skip:
+                  type: array
+                  items: { type: string }
+                pairs:
+                  type: array
+                  items:
+                    type: object
+                    required: [closed, new]
+                    properties:
+                      closed: { type: string }
+                      new: { type: string }
+      responses:
+        "200":
+          description: The confirmed import.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationImportPreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/organization/imports/{import_id}/discard:
+    post:
+      tags: [BIANCA]
+      summary: Discard an import
+      description: Needs `masterdata.organization.manage`. The structure does not change.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { name: import_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The discarded import.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationImportPreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/masterdata/organization/imports/{import_id}/file:
+    get:
+      tags: [BIANCA]
+      summary: Download the original file of an import
+      description: Needs `masterdata.organization.manage`. The file exactly as it was uploaded.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: import_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The uploaded file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/masterdata/organization/impact:
     get:
       tags: [BIANCA]
@@ -532,8 +756,8 @@ paths:
   /api/bcp/plans:
     get:
       tags: [BCP]
-      summary: List my draft BCPs (Manage)
-      description: Needs bcp.access. The drafts of the Groups the user coordinates (BCM coordinator or alternate). Each item has needs_sync. Filters q (ref no, group, name), directorate, sub_directorate, sync=needed (only the BCPs behind their BIA); sort ref_no, name, org_group, directorate, bia_ref_no, updated_at with dir asc|desc.
+      summary: List my BCPs (Manage)
+      description: Needs bcp.access. The BCPs (draft, in approval, final, invalid) of the Groups the user coordinates (BCM coordinator or alternate); every Group's with bcp.manage_all. Each item has revision, needs_sync, renewal_of and renewal ({id, ref_no, doc_version, status} or null), can_renew and can_discard, and revision_state (need_revision or in_revision, null otherwise) for a draft an approver returned for changes. Filters q (ref no, group, name), directorate, sub_directorate, sync=needed (only the BCPs behind their BIA); sort ref_no, name, org_group, directorate, bia_ref_no, updated_at with dir asc|desc.
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: q, in: query, schema: { type: string } }
@@ -560,7 +784,7 @@ paths:
     post:
       tags: [BCP]
       summary: Create the BCP of a Group from its latest final BIA
-      description: Needs bcp.create, and the user must be the BIA's BCM coordinator or alternate. The BIA must be the Group's latest final BIA with a business critical function, and the Group must not have a running BCP (409 otherwise). Copies the BIA's summary and the scenario procedures of the active BCP configuration.
+      description: Needs bcp.create and the user must be the BIA's BCM coordinator or alternate, or needs bcp.manage_all (BCM Admin, Administrator) for any Group. The BIA must be the Group's latest final BIA with a business critical function, and the Group must not have a running BCP (409 otherwise). Copies the BIA's summary and the scenario procedures of the active BCP configuration.
       security: [{ sessionCookie: [] }]
       parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
       requestBody:
@@ -953,6 +1177,52 @@ paths:
       parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
       responses: *bcpPlanResponses
 
+  /api/bcp/plans/{plan_id}/renew:
+    post:
+      tags: [BCP]
+      summary: Start the renewal of a final BCP
+      description: Needs bcp.create and the user must be the Group's BCM coordinator or alternate (of the BCP or of its latest final BIA), or needs bcp.manage_all for any Group (403 otherwise). Makes a new draft BCP with a new ref no, the next document version and a copy of what the final one holds (functions, procedures, template tabs, history, lampiran images and appendix; not the approval evidence), linked by renewal_of. The final one stays in force until the renewal is final. 409 when the BCP is not final or not the Group's latest final one, when the Group already has a BCP being written or approved, when its latest final BIA has no business critical function, or on a stale revision. Audited as bcp.renewal_started.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses:
+        "201":
+          description: The renewal draft.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BcpPlan" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/bcp/plans/{plan_id}/discard:
+    post:
+      tags: [BCP]
+      summary: Discard a renewal draft
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate, or bcp.manage_all, on a draft that renews a final BCP (409 for a first BCP or a BCP that is not a draft; 403 for someone else). The draft becomes cancelled, keeping its history; the final BCP stays in force. Requires the latest revision (409). Audited as bcp.renewal_discarded.
+      security: [{ sessionCookie: [] }]
+      parameters: [*bcpPlanId, { $ref: "#/components/parameters/CsrfToken" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses: *bcpPlanResponses
+
   /api/bcp/plans/{plan_id}/submit:
     post:
       tags: [BCP]
@@ -1016,11 +1286,11 @@ paths:
   /api/bcp/plans/{plan_id}/images/{purpose}:
     parameters:
       - *bcpPlanId
-      - { name: purpose, in: path, required: true, schema: { type: string, enum: [alt_site_map, alt_layout, assembly_main, assembly_alt, workaround_flow] } }
+      - { name: purpose, in: path, required: true, schema: { type: string, enum: [alt_site_map, main_site_map, alt_layout, assembly_main, assembly_alt, workaround_flow] } }
     post:
       tags: [BCP]
       summary: Upload a lampiran image (PNG or JPEG, 5 MB at most)
-      description: Needs bcp.access; only the Group's BCM coordinator or alternate, on a draft. Lampiran 8 (alt_site_map), 9 (alt_layout), 10 (assembly_main, assembly_alt) and 15 (workaround_flow); the first three are required before Submit. The type is checked from the content (422); a body over 6 MB is refused unread (413). Replaces the image of that purpose; does not change the revision.
+      description: Needs bcp.access; only the Group's BCM coordinator or alternate or a holder of bcp.manage_all, on a draft. Lampiran 8 (alt_site_map; main_site_map optional), 9 (alt_layout), 10 (assembly_main, assembly_alt) and 15 (workaround_flow); the first three are required before Submit. The type is checked from the content (422); a body over 6 MB is refused unread (413). Replaces the image of that purpose; does not change the revision.
       security: [{ sessionCookie: [] }]
       parameters: [{ $ref: "#/components/parameters/CsrfToken" }]
       requestBody:
@@ -2739,6 +3009,10 @@ paths:
                       unchanged: { type: integer }
                       skip: { type: integer }
                       error: { type: integer }
+                  detected: { type: integer, description: Always 0 since 2026-12-02. }
+                  unit_warnings:
+                    type: integer
+                    description: Rows whose unit the organization structure does not have.
                   rows:
                     type: array
                     items:
@@ -2752,6 +3026,9 @@ paths:
                         remark: { type: string }
                         user_id: { type: integer, nullable: true }
                         changes: { type: array, items: { type: string } }
+                        unit_warning:
+                          type: boolean
+                          description: The row's unit is not in the organization structure (also counted in unit_warnings).
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -11974,7 +12251,9 @@ paths:
       summary: List BIAs
       description: |
         The BIAs the user may open: their own and those of their Group; `bianca.view_all` opens all.
-        Filters: `status` (draft, in_approval, final), `mine`, `q`, `page`, `per_page`. Needs `bianca.access`.
+        Filters: `status` (draft, in_approval, final, invalid), `include=invalid` (with `status=draft`: the
+        invalid BIAs too, as Manage lists them), `mine`, `q`, `page`, `per_page`. Needs `bianca.access`.
+        An `invalid` BIA (its unit renamed, moved or closed while it ran) is read-only and has `invalid_reason`.
       security:
         - sessionCookie: []
       responses:
@@ -12042,7 +12321,7 @@ paths:
       summary: Update a BIA draft
       description: |
         Only the fields sent change; `functions`, when sent, replaces the whole list. Only the creator edits,
-        and only a draft (`409` otherwise). Needs `bianca.access`.
+        and only a draft (`409` otherwise, with its own message for an `invalid` BIA). Needs `bianca.access`.
       security:
         - sessionCookie: []
       parameters:
@@ -13159,6 +13438,47 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/bcp/plans/{plan_id}/document.docx:
+    get:
+      tags: [BCP]
+      summary: Download the BCP as Word (Template BCP Unit Kerja ver.23)
+      description: >-
+        Needs `bcp.report.download` and access to the BCP. Only a final BCP has a Word (409
+        otherwise); the download is audited as `bcp.exported`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The BCP document, filled into the bank's Word template.
+          content:
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/bcp/plans/{plan_id}/document.pdf:
+    get:
+      tags: [BCP]
+      summary: Download the BCP as PDF
+      description: >-
+        Needs `bcp.report.download` and access to the BCP. A BCP that is not final prints with a
+        DRAFT mark on every page; the download is audited as `bcp.exported`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The BCP document as PDF, in the order of the Word.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/bcp/plans/{plan_id}/approval-summary.pdf:
     get:
       tags: [BCP]
@@ -14085,8 +14405,71 @@ components:
             owner: { $ref: "#/components/schemas/OrganizationOwner" }
             source: { type: string, enum: [hr, bia] }
             current_hr: { type: boolean }
+            origin:
+              type: string
+              enum: [ldap, hr, manual, bia]
+              description: Who last set the unit (an LDAP or HR import, a person, the BIA).
             is_active: { type: boolean }
             available: { type: boolean }
+    OrganizationImport:
+      type: object
+      properties:
+        id: { type: integer }
+        source: { type: string, enum: [hr, ldap] }
+        file_name: { type: string }
+        effective_date: { type: string, format: date }
+        reference: { type: string, nullable: true }
+        status: { type: string, enum: [preview, confirmed, discarded] }
+        counts:
+          type: object
+          description: Rows per kind, `unchanged`, and after confirm `applied` and `skipped`.
+          additionalProperties: { type: integer }
+        uploaded_by: { $ref: "#/components/schemas/OrganizationPerson" }
+        uploaded_at: { type: string, format: date-time, nullable: true }
+        confirmed_by: { $ref: "#/components/schemas/OrganizationPerson" }
+        confirmed_at: { type: string, format: date-time, nullable: true }
+    OrganizationPerson:
+      type: object
+      nullable: true
+      properties:
+        id: { type: integer }
+        name: { type: string }
+    OrganizationImportPreview:
+      allOf:
+        - { $ref: "#/components/schemas/OrganizationImport" }
+        - type: object
+          properties:
+            rows:
+              type: array
+              items: { $ref: "#/components/schemas/OrganizationImportRow" }
+    OrganizationImportRow:
+      type: object
+      properties:
+        key: { type: string, description: Sent back in `skip` and `pairs` at confirm. }
+        kind: { type: string, enum: [rename, move, code, stale, closed, new] }
+        level: { type: string, enum: [directorate, sub_directorate, org_group] }
+        previous: { $ref: "#/components/schemas/OrganizationPath" }
+        current: { $ref: "#/components/schemas/OrganizationPath" }
+        code: { type: string, nullable: true }
+        previous_code: { type: string, nullable: true }
+        stale:
+          type: object
+          nullable: true
+          description: The recorded change that ended this name, and where the unit is now.
+          properties:
+            kind: { type: string, enum: [rename, move, closed] }
+            effective_date: { type: string, format: date }
+            reference: { type: string, nullable: true }
+            system: { $ref: "#/components/schemas/OrganizationPath" }
+        suggested_pair: { type: string, nullable: true, description: The new row this closed one may be. }
+        pair:
+          type: object
+          nullable: true
+          description: The closed and new row keys a person joined into this rename or move.
+          properties:
+            closed: { type: string }
+            new: { type: string }
+        bia_impact: { type: integer, nullable: true, description: Running BIAs a rename, move or closing reaches. }
     OrganizationOwner:
       type: object
       nullable: true
@@ -14134,6 +14517,14 @@ components:
           properties:
             can_edit: { type: boolean }
             can_view: { type: boolean }
+        in_revision: { type: boolean, description: "A draft an approver returned for changes." }
+        revision_state: { type: string, nullable: true, enum: [need_revision, in_revision], description: "A returned draft: need_revision until it is changed, then in_revision (as BCP Monitoring)." }
+        last_rejection: { type: object, nullable: true, additionalProperties: true, description: "The step that returned it, who, the reason (note) and when." }
+        renewal_of: { type: object, nullable: true, additionalProperties: true, description: "The final BCP this one renews: id, ref_no, doc_version, status." }
+        renewal: { type: object, nullable: true, additionalProperties: true, description: "On a final BCP: its renewal being written or approved (id, ref_no, doc_version, status)." }
+        can_renew: { type: boolean, description: "May this user start the renewal of this final BCP now?" }
+        renewal_refusal: { type: string, nullable: true, description: "On a final BCP: why this user can't renew it now." }
+        can_discard: { type: boolean, description: "May this user discard this renewal draft?" }
     BcpScenario:
       type: object
       required: [code, name, condition_code, procedures]

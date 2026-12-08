@@ -1,4 +1,8 @@
-"""Organizational units added in Master data, alongside the live HR hierarchy."""
+"""The organization structure in effect: one row per unit at every level (Directorate, Sub
+Directorate, Group), from LDAP, HR's corrections, a manual change or the BIA (`origin`).
+
+Until 2026-12-02 the structure was read from the users' HR fields and these rows only held
+extra details (`hr_overlay`); that column is kept for older builds but no longer read."""
 
 from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
@@ -23,3 +27,8 @@ class OrganizationUnit(db.Model):
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     is_active: Mapped[bool] = mapped_column(default=True)
     hr_overlay: Mapped[bool] = mapped_column(default=False)
+    # ldap | hr | manual | bia (services/bianca/organization.py ORIGINS).
+    origin: Mapped[str] = mapped_column(String(8), default="manual", server_default="manual")
+    updated_by_import_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bianca_organization_imports.id", ondelete="SET NULL")
+    )

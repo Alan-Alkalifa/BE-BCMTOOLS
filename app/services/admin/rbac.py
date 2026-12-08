@@ -70,7 +70,14 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "Use the BCM approval board: nudge, reassign a step, approve on behalf",
     ),
     "bcp.access": ("bcp", "See the BCP menu and open the BCPs of the Groups you coordinate"),
-    "bcp.create": ("bcp", "Create the BCP of a Group you coordinate from its final BIA"),
+    "bcp.create": (
+        "bcp",
+        "Create the BCP of a Group you coordinate from its final BIA, and renew it once final",
+    ),
+    "bcp.manage_all": (
+        "bcp",
+        "Create and change the draft BCP of any Group, not only the Groups you coordinate",
+    ),
     "bcp.view_all": ("bcp", "Open every BCP, read-only"),
     "bcp.monitor": (
         "bcp",
@@ -314,11 +321,13 @@ BIANCA_GRANTS: dict[str, tuple[str, ...]] = {
 }
 
 # BCP permissions of the default roles (the Administrator holds every permission). BCM admins
-# and management read every BCP but don't write one: the Group's BCM coordinator does (D39).
-# The migration that adds BCP Manage grants the same to existing databases.
+# create and change any Group's BCP, beside its BCM coordinator (decision 5 Dec 2026, replacing
+# D39's "BCM Admin only reads"); BCM management reads every BCP. The migrations that add BCP
+# Manage and bcp.manage_all grant the same to existing databases.
 BCP_GRANTS: dict[str, tuple[str, ...]] = {
     "bcm_admin": (
         "bcp.access",
+        "bcp.manage_all",
         "bcp.view_all",
         "bcp.approval.manage",
         "bcp.report.download",
@@ -766,6 +775,17 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         50,
         "admin.audit.view",
     ),
+    # Organization structure: LDAP data with HR's corrections, no longer a Master data entry
+    # (2026-12-02). Same permission as before, so who read it there still does.
+    (
+        "admin.organization",
+        "Organization structure",
+        "i-lucide-network",
+        "/admin/organization",
+        "admin",
+        44,
+        "masterdata.access",
+    ),
     ("admin.masterdata", "Master data", "i-lucide-database", None, "admin", 45, None),
     (
         "masterdata.bcm_roles",
@@ -775,15 +795,6 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "admin.masterdata",
         25,
         "masterdata.bcm_roles.view",
-    ),
-    (
-        "masterdata.structure",
-        "Organization structure",
-        "i-lucide-network",
-        "/masterdata/organization",
-        "admin.masterdata",
-        20,
-        "masterdata.access",
     ),
     (
         "masterdata.building",
@@ -940,10 +951,11 @@ class MenuNode:
 # them back (its own DEFAULT_MENUS) doesn't keep them: Location > Disasters (d1f6b3a8e5c2) and
 # Location > Buildings (e4b8d2f6a1c3), Sites > Guidebook (d9b2f5a7c3e1),
 # Administration > Master building (e7d1b4f9a6c2), now under Master data, and the Master data
-# entries other than Organization structure, Mapping BCM Roles, Master building and Master MTD:
+# entries other than Mapping BCM Roles, Master building and Master MTD:
 # the Overview page and the shortcuts to Applications and the BIA configuration (each has its
 # own menu under Administration). Master MTD (masterdata.mtd) is a master of its own, not one
-# of those shortcuts.
+# of those shortcuts. Master data > Organization structure (masterdata.structure) is now
+# Administration > Organization structure (admin.organization, 2026-12-02).
 RETIRED_MENUS = (
     "locations.crises",
     "locations.register",
@@ -959,6 +971,7 @@ RETIRED_MENUS = (
     "masterdata.risk",
     "masterdata.usage",
     "masterdata.capacity",
+    "masterdata.structure",
 )
 # Groups that sit under another group (code -> parent). `sync` moves them back there when they
 # are found at the top level (e.g. added by an older build); a move inside the group is kept.
