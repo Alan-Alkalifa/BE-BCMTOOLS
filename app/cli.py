@@ -1061,9 +1061,9 @@ def bcp_run_reminders(now_text: str | None, ignore_window: bool):
 
 @bcp_group.command(
     "seed-monitoring-demo",
-    help="Create dummy BCPs for BCP > Monitoring: one Group per status (draft, need/in revision,"
-    " in approval, escalated, full approved, expired, cancelled, invalid, due in 90/60/30 days,"
-    " overdue), coordinated by OWNER. Not in production.",
+    help="Create dummy BCPs for BCP > Monitoring, coordinated by OWNER: several Groups per status"
+    " (draft, need/in revision, in approval, escalated, full approved, expired, cancelled,"
+    " invalid, due in 90/60/30 days, overdue) over five directorates. Not in production.",
 )
 @click.option("--owner", required=True, help="Email (or username) of the account you demo with.")
 @click.option("--reset", is_flag=True, help="Delete this dummy data first.")
@@ -1078,7 +1078,8 @@ def bcp_run_reminders(now_text: str | None, ignore_window: bool):
     is_flag=True,
     help="With --remind-to: an escalation too. Escalations and overdue notices also copy BCM.",
 )
-def bcp_seed_monitoring_demo(owner, reset, remind_to, with_escalation):
+@click.option("--few", is_flag=True, help="Only one Group per status (18 Groups).")
+def bcp_seed_monitoring_demo(owner, reset, remind_to, with_escalation, few):
     from .models import User
     from .services.auth import users
     from .services.bcp import demo_monitoring
@@ -1095,7 +1096,7 @@ def bcp_seed_monitoring_demo(owner, reset, remind_to, with_escalation):
         raise click.ClickException("--with-escalation goes with --remind-to.")
     try:
         target = demo_monitoring.reminder_target(remind_to) if remind_to else None
-        lines = demo_monitoring.seed(user, target, with_escalation)
+        lines = demo_monitoring.seed(user, target, with_escalation, many=not few)
     except ValueError as error:
         raise click.ClickException(str(error)) from error
     click.echo(f"Dummy BCPs for {user.display_name or user.email}:")

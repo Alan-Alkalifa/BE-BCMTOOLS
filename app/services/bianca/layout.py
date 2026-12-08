@@ -9,6 +9,8 @@ the cells below.
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...models.bianca import constants as c
@@ -137,11 +139,86 @@ P2B_COLS = {
 
 
 def p2a_row(index: int, slot: int = 0) -> int:
+    """The template's row (four a function); an export or a filled workbook may have more."""
     return P2A_FIRST_ROW + index * c.IT_SLOTS + slot
 
 
 def p2b_row(index: int, slot: int = 0) -> int:
     return P2B_FIRST_ROW + index * c.DEPENDENCY_SLOTS + slot
+
+
+# A function's block in Part 2a / Pt2b has four rows in the template and grows with its IT systems
+# or upstreams / downstreams (MoM 8 Dec): an export inserts the rows, and so may whoever fills
+# the workbook in Excel. The blocks are found by the defined names on their first row, which
+# Excel moves with the rows; the sheet's justification box comes three rows after the last block.
+BLOCK_NAMES = {P2A: "MTD_{}", P2B: "Planned_Capacity{}"}
+NOTE_NAMES = {P2A: "Justification_RTO", P2B: "Planned_Capacity_Justification_Section"}
+NOTE_GAP = 3
+_NAMED_ROW = re.compile(r"!\$?[A-Z]{1,3}\$?(\d+)$")
+
+
+SLOTS = {P2A: c.IT_SLOTS, P2B: c.DEPENDENCY_SLOTS}
+FIRST_ROWS = {P2A: P2A_FIRST_ROW, P2B: P2B_FIRST_ROW}
+
+
+@dataclass(frozen=True)
+class Blocks:
+    """The first row and the number of rows of each function's block on Part 2a or Pt2b."""
+
+    sheet: str
+    starts: tuple[int, ...]
+    sizes: tuple[int, ...]
+
+    def row(self, index: int, slot: int = 0) -> int:
+        return self.starts[index] + slot
+
+    def rows(self, index: int) -> range:
+        return range(self.starts[index], self.starts[index] + self.sizes[index])
+
+    @property
+    def last_row(self) -> int:
+        return self.starts[-1] + self.sizes[-1] - 1
+
+
+def template_blocks(sheet: str, sizes: list[int] | None = None) -> Blocks:
+    """The blocks of `sheet` with these sizes (the template's four rows when left out)."""
+    sizes = sizes or [SLOTS[sheet]] * c.MAX_FUNCTIONS
+    starts, at = [], FIRST_ROWS[sheet]
+    for size in sizes:
+        starts.append(at)
+        at += size
+    return Blocks(sheet, tuple(starts), tuple(sizes))
+
+
+def named_row(reference: str | None) -> int | None:
+    """The row a defined name points at ("'Part 2a ...'!$E$10" -> 10), None if it's broken."""
+    match = _NAMED_ROW.search((reference or "").strip()) if reference else None
+    return int(match.group(1)) if match and "#REF" not in reference.upper() else None  # type: ignore[union-attr]
+
+
+def blocks_from_names(sheet: str, names: dict[str, str | None]) -> Blocks:
+    """The blocks of a filled workbook, from its defined names (name -> reference). A workbook
+    whose names don't make sense is read as the template is laid out."""
+    starts = [
+        named_row(names.get(BLOCK_NAMES[sheet].format(i + 1))) for i in range(c.MAX_FUNCTIONS)
+    ]
+    note = named_row(names.get(NOTE_NAMES[sheet]))
+    if any(start is None for start in starts) or note is None:
+        return template_blocks(sheet)
+    ends = [*starts[1:], note - NOTE_GAP + 1]
+    sizes = [end - start for start, end in zip(starts, ends, strict=True)]  # type: ignore[operator]
+    if any(size < 1 for size in sizes):
+        return template_blocks(sheet)
+    return Blocks(sheet, tuple(starts), tuple(sizes))  # type: ignore[arg-type]
+
+
+def note_ref(sheet: str, blocks: Blocks) -> str:
+    """The justification box of Part 2a / Pt2b, below its blocks."""
+    _sheet, ref = NOTE_CELLS[_NOTE_FIELDS[sheet]]
+    return f"{ref.rstrip('0123456789')}{blocks.last_row + NOTE_GAP}"
+
+
+_NOTE_FIELDS = {P2A: "justification_rto", P2B: "justification_dependency"}
 
 
 # --- Part 3 and Part 4: one row per function -----------------------------------------------
@@ -178,12 +255,11 @@ OFFICES_FIRST_ROW = 4
 APPS_FIRST_ROW = 6
 SYSTEM_NA = "NA"
 
-# --- the "More" sheets (MoM 7 Dec): past the four rows a function has in Part 2a / Pt2b ------
-# Added at the end of the workbook (the bank's sheets stay as they are): one IT system, or one
-# upstream and downstream, a row, with the function's number (Part 1, column B) in column A.
+# --- the "More" sheets of the exports of 7 Dec (read back only; exports now grow the blocks) --
+# One IT system, or one upstream and downstream, a row, with the function's number (Part 1,
+# column B) in column A.
 P2A_MORE = "Part 2a More IT Dependency"
 P2B_MORE = "Pt2b More Non-IT Dependency"
-MORE_HEADER_ROW = 3
 MORE_FIRST_ROW = 4
 MORE_LAST_ROW = 3 + 30 * 50  # every function at the web's limit
 P2A_MORE_COLS = {
@@ -198,18 +274,6 @@ P2A_MORE_COLS = {
     "system_usage": "I",
     "gaps": "J",
 }
-P2A_MORE_HEADERS = (
-    "Function no.",
-    "Name of business function",
-    "IT application system (from the list, or NA)",
-    "IT application system not in the list",
-    "RTO (not in the list)",
-    "RPO (not in the list)",
-    "Process workaround (Yes / No)",
-    "Time to clear backlog (hours)",
-    "System usage",
-    "Workaround critical gaps",
-)
 _DEP_FIELDS = ("name", "capacity", "mtd", "sla", "outsourced", "material")
 P2B_MORE_COLS = {
     "function": "A",
@@ -219,36 +283,6 @@ P2B_MORE_COLS = {
         for side, columns in (("up", "CDEFGH"), ("down", "IJKLMN"))
         for field, column in zip(_DEP_FIELDS, columns, strict=True)
     },
-}
-_DEP_HEADERS = (
-    "Planned capacity (%)",
-    "Expected MTD",
-    "SLA",
-    "Outsourcing service provider (Yes / No)",
-    "Material services (Yes / No)",
-)
-P2B_MORE_HEADERS = (
-    "Function no.",
-    "Name of business function",
-    "Upstream",
-    *_DEP_HEADERS,
-    "Downstream",
-    *_DEP_HEADERS,
-)
-MORE_NOTES = {
-    P2A_MORE: (
-        "IT systems past the fourth of a function (Part 2a has four rows a function): one a row,"
-        " with the function's number (Part 1, column B) in column A, and the system in column C"
-        " (from the list, or NA) or column D (not in the list)."
-    ),
-    P2B_MORE: (
-        "Upstreams and downstreams past the fourth of a function (Pt2b has four rows a"
-        " function): one a row, with the function's number (Part 1, column B) in column A."
-    ),
-}
-MORE_WIDTHS = {
-    P2A_MORE: (12, 34, 40, 34, 14, 14, 18, 18, 22, 44),
-    P2B_MORE: (12, 34, 30, 16, 16, 14, 18, 18, 30, 16, 16, 14, 18, 18),
 }
 # The lists of the BIA configuration (Administration > BIA configuration), each a column of a
 # list sheet from `first row`: (sheet, column, first row, configuration list).
