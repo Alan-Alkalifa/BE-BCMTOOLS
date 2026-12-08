@@ -33,7 +33,7 @@ REQUIRED = {
     "assembly_main": "Upload the assembly area of the main location (Appendix 10).",
 }
 # The location each required image shows. A location the BIA sets to Work From Home has no
-# building, so it has no map, floor layout or assembly area to upload (D84, 7 Dec 2026).
+# building, so it has no map, floor layout or assembly area to upload (D88, 7 Dec 2026).
 SITE_OF = {"alt_site_map": "alt", "alt_layout": "alt", "assembly_main": "main"}
 WORK_FROM_HOME = "work_from_home"
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
