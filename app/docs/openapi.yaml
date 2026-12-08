@@ -3026,6 +3026,9 @@ paths:
                         remark: { type: string }
                         user_id: { type: integer, nullable: true }
                         changes: { type: array, items: { type: string } }
+                        unit_warning:
+                          type: boolean
+                          description: The row's unit is not in the organization structure (also counted in unit_warnings).
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }

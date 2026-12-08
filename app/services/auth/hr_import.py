@@ -79,6 +79,13 @@ class Row:
     remark: str
     user_id: int | None = None
     changes: list[str] = field(default_factory=list)
+    # The row's unit is missing from the structure. Kept apart from `remark`, which a later
+    # notice on the same row may extend, so the count of unit warnings stays right.
+    unit_warning: bool = False
+
+    def note(self, text: str) -> None:
+        """Set the remark to `text`, after the unit warning when the row has one."""
+        self.remark = f"{NOT_IN_STRUCTURE}; {text}" if self.unit_warning else text
 
 
 def _key(header) -> str:
@@ -173,7 +180,7 @@ def run(filename: str, data: bytes, actor: User | None, dry_run: bool) -> dict:
             seen_nips.add(nip)
         place = tuple(values.get(field) or "" for field in organization.FIELDS)
         if place[0] and organization.key(place) not in structure:
-            row.remark = NOT_IN_STRUCTURE
+            row.unit_warning, row.remark = True, NOT_IN_STRUCTURE
         user = (
             db.session.scalars(db.select(User).filter_by(employee_id=nip)).first() if nip else None
         ) or users.get_by_username(email)
@@ -196,7 +203,8 @@ def run(filename: str, data: bytes, actor: User | None, dry_run: bool) -> dict:
                 else None
             )
             if owner is not None and owner is not user:
-                row.action, row.remark = "error", f"NIP {nip} belongs to {owner.name}"
+                row.action = "error"
+                row.note(f"NIP {nip} belongs to {owner.name}")
                 continue
             for column in ("display_name", *HR_FIELDS):
                 value = values.get(column)
@@ -208,7 +216,7 @@ def run(filename: str, data: bytes, actor: User | None, dry_run: bool) -> dict:
                 if user.id is not None and not users.can_manage(actor, user):
                     # The ID is how a password reset reaches the user: changing a more
                     # privileged user's ID would let the importer take over their account.
-                    row.remark = f"Email not changed: {users.NOT_YOURS}"
+                    row.note(f"Email not changed: {users.NOT_YOURS}")
                 else:
                     row.changes.append("email")
                     if not dry_run:
@@ -227,7 +235,7 @@ def run(filename: str, data: bytes, actor: User | None, dry_run: bool) -> dict:
         action: sum(1 for row in rows if row.action == action)
         for action in ("create", "update", "unchanged", "skip", "error")
     }
-    unit_warnings = sum(1 for row in rows if row.remark == NOT_IN_STRUCTURE)
+    unit_warnings = sum(1 for row in rows if row.unit_warning)
     if not dry_run:
         audit.record(
             "admin.users_imported",
