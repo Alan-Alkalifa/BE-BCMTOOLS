@@ -53,7 +53,6 @@ from ...schemas.scca.config import (
     WindowsIn,
 )
 from ..admin import audit
-from ..assessment_windows import window_errors
 from . import config as scca_config
 from . import dr, signers
 from .calculator import DIMENSIONS, calculate

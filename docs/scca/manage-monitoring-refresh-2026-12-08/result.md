@@ -21,3 +21,11 @@ Built and tested. Not committed: the files are written to the working tree.
 ## Deviation from the PRD
 - The PRD says "Final DR type"; the Final row has no DR type, so the gap sits under Final DR
   capacity.
+
+## Follow-ups (8 Dec 2026)
+- CI lint: removed the unused `window_errors` import from `app/services/scca/admin_config.py`.
+- Review finding confirmed and fixed: a yearly window in year 9999 made `PUT .../windows` fail
+  with a 500 (`_shift` went past 9999-12-31), and a late-9999 end date plus grace days would
+  overflow `grace_end`. Window dates (start, end, due-by) are now limited to 2000-2100 (422 on
+  the field). `_shift` and `grace_end` also stop at `date.max` for rows saved before the check,
+  as the shared RA helper already did. Tests in `test_scca_windows.py`.

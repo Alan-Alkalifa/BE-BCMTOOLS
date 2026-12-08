@@ -105,11 +105,15 @@ def live_windows() -> list[SccaAssessmentWindow]:
 
 
 def _shift(day: date, years: int) -> date:
-    """The same day `years` later (29 Feb becomes 28 Feb)."""
+    """The same day `years` later (29 Feb becomes 28 Feb). Past the last year Python can hold
+    it stays on date.max (the API keeps window dates to 2000-2100; this guards older rows)."""
+    year = day.year + years
+    if year > date.max.year:
+        return date.max
     try:
-        return day.replace(year=day.year + years)
+        return day.replace(year=year)
     except ValueError:
-        return day.replace(year=day.year + years, day=28)
+        return day.replace(year=year, day=28)
 
 
 @dataclass(frozen=True)
@@ -220,7 +224,10 @@ def next_window(reason: str, today: date | None = None, windows=None) -> Occurre
 
 def grace_end(window) -> date:
     """A window's (or a run's) last day to change and submit a draft started in it."""
-    return window.ends_on + timedelta(days=window.grace_days or 0)
+    try:
+        return window.ends_on + timedelta(days=window.grace_days or 0)
+    except OverflowError:  # an end date near 9999-12-31 (older rows; the API refuses them now)
+        return date.max
 
 
 def occurrence_of(assessment: SccaAssessment) -> Occurrence | None:
