@@ -168,28 +168,75 @@ def test_filters_and_org_values(setup):
     assert values["groups"] == ["Payment Operations", "Trade Operations"]
 
 
-def test_permissions(setup):
+RETAIL = ("Retail Banking", "Branch Network", "ATM Operations")
+BUDI = {"email": "budi@example.co.id", "name": "Budi"}
+
+
+def test_every_bcp_user_opens_monitoring_scoped(setup):
+    """Bug report 4 Dec: the menu shows for the User role; each sees their own (as BIA)."""
     client, coordinator = setup
     plan = new_plan(client, coordinator)
-    assert client.get(f"{BASE}/overview").status_code == 403
+    budi = make_user(BUDI, roles=("bcm_user",))
+    make_final_bia(budi, group=RETAIL, ref_no="BIA-2026-0002")
+    # bcm_user (bcp.access): only the Groups they coordinate.
+    assert [r["org_group"] for r in rows(client)] == ["Trade Operations"]
+    assert client.get(f"{BASE}/overview").json["cards"]["total"] == 1
+    assert client.get(f"{BASE}/export.xlsx").status_code == 200
+    assert client.post(f"{BASE}/bottlenecks/remind", json={"ids": [plan.id]}).status_code == 403
+    # viewer: opens it, nothing of theirs, no export.
+    sign_in(client, {"email": "v@example.co.id", "name": "V"}, roles=("viewer",))
+    assert client.get(f"{BASE}/register").json["total"] == 0
+    assert client.get(f"{BASE}/export.xlsx").status_code == 403
+    # BCM management (bcp.view_all): every BCP, and opens it read-only.
     sign_in(client, RINA, roles=("bcm_management",))
-    assert client.get(f"{BASE}/overview").status_code == 200
-    # Monitoring opens any BCP read-only.
+    assert {r["org_group"] for r in rows(client)} == {"Trade Operations", "ATM Operations"}
     opened = client.get(f"/api/bcp/plans/{plan.id}")
     assert opened.status_code == 200 and opened.json["permissions"]["can_edit"] is False
 
 
-def test_coordinator_with_monitor_sees_only_their_groups(setup, app):
+def test_menu_is_for_every_bcp_user(app):
+    from app.models import Menu
+
+    menu = db.session.scalar(db.select(Menu).where(Menu.code == "bcp.monitoring"))
+    assert menu.permission.code == "bcp.access"
+
+
+def test_scope_by_directorate_and_signer(setup, app):
     client, coordinator = setup
-    new_plan(client, coordinator)
-    other = make_user({"email": "budi@example.co.id", "name": "Budi"}, roles=("bcm_user",))
-    make_final_bia(other, group=OTHER, ref_no="BIA-2026-0002")
+    plan = new_plan(client, coordinator)
+    budi = make_user(BUDI, roles=("bcm_user",))
+    make_final_bia(budi, group=RETAIL, ref_no="BIA-2026-0002")
     from app.services.bcp import monitoring
 
-    seen = monitoring.load_rows(monitoring.Filters(user=coordinator, permissions=["bcp.monitor"]))
-    assert len(seen) == 2
-    mine = monitoring.load_rows(monitoring.Filters(user=coordinator, permissions=["bcp.access"]))
-    assert [r["org_group"] for r in mine] == ["Trade Operations"]
+    def seen(user, *codes):
+        return sorted(
+            r["org_group"]
+            for r in monitoring.load_rows(monitoring.Filters(user=user, permissions=list(codes)))
+        )
+
+    # bcp.monitor without bcp.view_all: one's own directorate, whoever coordinates it.
+    ops = make_user(
+        {"email": "ops@example.co.id", "name": "Ops"},
+        roles=("viewer",),
+        directorate="Operations, Technology, Analytics & AI",
+    )
+    assert seen(ops, "bcp.access", "bcp.monitor") == ["Trade Operations"]
+    assert seen(ops, "bcp.access", "bcp.view_all") == ["ATM Operations", "Trade Operations"]
+    assert seen(budi, "bcp.access") == ["ATM Operations"]
+    # A signer of a BCP sees it too.
+    plan.signoffs.append(
+        BcpSignoff(
+            seq=1,
+            step_code="rcu_head",
+            step_group="approval",
+            title="RCU Head",
+            signer_mode="chosen",
+            user_id=budi.id,
+            status=None,
+        )
+    )
+    db.session.commit()
+    assert seen(budi, "bcp.access") == ["ATM Operations", "Trade Operations"]
 
 
 def test_export(setup):

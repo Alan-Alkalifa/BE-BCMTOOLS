@@ -795,6 +795,9 @@ def bianca_lookups():
     return jsonify(
         **payload,
         personnel_grades=cfg.GRADES,
+        # it_slots / dependency_slots are the workbook's rows a function; the web takes up to these.
+        max_it_systems=c.MAX_IT_SYSTEMS,
+        max_dependency_rows=c.MAX_DEPENDENCY_ROWS,
         config_version_id=cfg.version_id,
         config_version=cfg.code,
         signer_profiles=config.signer_profiles(signer_ids),
