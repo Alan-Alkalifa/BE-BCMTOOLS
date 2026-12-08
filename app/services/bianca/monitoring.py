@@ -31,7 +31,7 @@ from ...models.bianca import constants as c
 from ..admin import rbac
 from ..sanitize import append_safe
 from ..scca.workdays import local_today, now_utc, working_days_between
-from . import assessments, attachments, comments, config, lookups
+from . import approval, assessments, attachments, comments, config, lookups, renewal
 from . import calculator as calc
 from . import settings as bianca_settings
 from .reference import ATTESTATION, REFERENCE_GUIDES
@@ -127,9 +127,16 @@ def can_view_assessment(
     )
 
 
-def _group_id(name: str) -> int:
-    """Deterministic positive integer ID from a group name so URLs and modals stay stable."""
-    digest = hashlib.sha256(name.strip().lower().encode("utf-8")).hexdigest()[:7]
+def _group_id(name: str, directorate: str = "", sub_directorate: str = "") -> int:
+    """Deterministic positive integer ID from an org path so URLs and modals stay unique."""
+    clean_d = "" if directorate in ("", "—") else directorate.strip().lower()
+    clean_s = "" if sub_directorate in ("", "—") else sub_directorate.strip().lower()
+    key = (
+        f"{clean_d}|{clean_s}|{name.strip().lower()}"
+        if (clean_d or clean_s)
+        else name.strip().lower()
+    )
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:7]
     return int(digest, 16) % 900_000 + 1
 
 
@@ -409,6 +416,7 @@ def _ref_dict(
         "assessment_date": a_date.isoformat() if a_date else None,
         "reason": reason,
         "status": _status_ui(bia),
+        "raw_status": bia.status,
         "is_returned": in_rev,
         "revision_state": rev_state,
         "status_group": s_group,
@@ -549,40 +557,38 @@ def _load_group_rows(filters: Filters) -> list[dict]:
         query.order_by(BiancaAssessment.created_at.desc(), BiancaAssessment.id.desc())
     ).all()
 
-    by_group: dict[str, list[BiancaAssessment]] = defaultdict(list)
-    org_meta: dict[str, tuple[str, str]] = {}
+    by_group: dict[tuple[str, str, str], list[BiancaAssessment]] = defaultdict(list)
     for bia in bias:
+        clean_d = (bia.directorate or "—").strip() or "—"
+        clean_s = (bia.sub_directorate or "—").strip() or "—"
         g_name = (bia.org_group or "Unassigned Group").strip()
-        by_group[g_name].append(bia)
-        if g_name not in org_meta:
-            org_meta[g_name] = (
-                (bia.directorate or "—").strip(),
-                (bia.sub_directorate or "—").strip(),
-            )
+        by_group[(clean_d, clean_s, g_name)].append(bia)
 
     # Include active user groups that have no BIA yet when monitoring all or one's own directorate.
     if can_all or (can_dir and user_dir):
         paths = lookups.organization_paths()
         for d_name, s_name, g_name in db.session.execute(db.select(paths)):
-            clean_d = (d_name or "").strip()
+            clean_d = (d_name or "—").strip() or "—"
             if not can_all and clean_d != user_dir:
                 continue
+            clean_s = (s_name or "—").strip() or "—"
             clean_g = (g_name or "").strip()
-            if clean_g and clean_g not in by_group:
-                by_group[clean_g] = []
-                org_meta[clean_g] = (clean_d or "—", (s_name or "—").strip())
+            if clean_g and (clean_d, clean_s, clean_g) not in by_group:
+                by_group[(clean_d, clean_s, clean_g)] = []
 
     active_paths = _active_org_paths()
     users_by_org, dir_leaders, sub_leaders = _load_user_directory()
     org_codes = _load_org_codes()
-    allowed_org_users = None if can_all else set(by_group.keys())
+    allowed_org_users = None if can_all else {k[2] for k in by_group.keys()}
 
     today = local_today()
     now = now_utc()
     escalation_days = int(bianca_settings.get().get("escalate_after_days", ESCALATION_DAYS))
     rows: list[dict] = []
-    for seq, g_name in enumerate(sorted(by_group.keys()), 1):
-        group_bias = by_group[g_name]
+    sorted_keys = sorted(by_group.keys(), key=lambda k: (k[2].lower(), k[0].lower(), k[1].lower()))
+    for seq, key in enumerate(sorted_keys, 1):
+        directorate, sub_directorate, g_name = key
+        group_bias = by_group[key]
         # Chronological order to assign 'new_group' to the first BIA and 'annual_review' after.
         chrono = list(reversed(group_bias))
         reasons: dict[int, str] = {}
@@ -593,9 +599,8 @@ def _load_group_rows(filters: Filters) -> list[dict]:
         open_bia = next((b for b in group_bias if b.status in ("draft", "in_approval")), None)
         latest_bia = group_bias[0] if group_bias else None
 
-        directorate, sub_directorate = org_meta.get(g_name, ("—", "—"))
         group_info = {
-            "id": _group_id(g_name),
+            "id": _group_id(g_name, directorate, sub_directorate),
             "code": org_codes.get(g_name) or _group_code(g_name, seq),
             "name": g_name,
             "directorate": directorate,
@@ -666,6 +671,15 @@ def _load_group_rows(filters: Filters) -> list[dict]:
             else []
         )
 
+        can_generate = bool(approved_ref and not approved_expired and open_ref is None)
+        if (
+            can_generate
+            and approved_bia is not None
+            and filters.user is not None
+            and filters.permissions is not None
+        ):
+            can_generate = renewal.can_start(approved_bia, filters.user, filters.permissions)
+
         rows.append(
             {
                 "group": group_info,
@@ -681,7 +695,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                 "alt_coordinator": alt_coord,
                 "group_users": group_users,
                 "directorate_users": directorate_users,
-                "can_generate": bool(approved_ref and not approved_expired and open_ref is None),
+                "can_generate": can_generate,
                 "history": history_refs,
             }
         )
@@ -796,7 +810,9 @@ def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
             return False
         if st == "expired" and not (app_row and app_row.get("status_detail") == "expired"):
             return False
-        if st == "cancelled":
+        if st == "cancelled" and not any(
+            h.get("status_detail") == "cancelled" for h in (row.get("history") or ())
+        ):
             return False
         if st == "open" and not open_row:
             return False
@@ -883,9 +899,32 @@ def _build_bottlenecks(filters: Filters, allowed_group_ids: set[int]) -> list[di
     items: list[dict] = []
     for seq, bia in enumerate(rows, 1):
         g_name = (bia.org_group or "Unassigned Group").strip()
-        gid = _group_id(g_name)
+        d_name = (bia.directorate or "—").strip() or "—"
+        s_name = (bia.sub_directorate or "—").strip() or "—"
+        gid = _group_id(g_name, d_name, s_name)
         if gid not in allowed_group_ids:
             continue
+        if filters.directorate and d_name != filters.directorate:
+            continue
+        if filters.sub_directorate and s_name != filters.sub_directorate:
+            continue
+        if filters.org_group and g_name != filters.org_group:
+            continue
+        if filters.date_from or filters.date_to:
+            a_date = _assessment_date(bia)
+            if a_date is None:
+                continue
+            if filters.date_from and a_date < filters.date_from:
+                continue
+            if filters.date_to and a_date > filters.date_to:
+                continue
+        bia_cfg = config.load(bia)
+        if filters.category:
+            cat = calc.highest_category([fn.category for fn in bia.functions], bia_cfg)
+            if filters.category == "none" and cat is not None:
+                continue
+            if filters.category != "none" and cat != filters.category:
+                continue
         pending_role = bia.pending_role or "group_head"
         signoff = next((s for s in bia.signoffs if s.role == pending_role), None)
         wait_since_dt = (
@@ -908,7 +947,6 @@ def _build_bottlenecks(filters: Filters, allowed_group_ids: set[int]) -> list[di
         else:
             level = "ok"
 
-        bia_cfg = config.load(bia)
         signer_name = signoff.name if signoff and signoff.name else None
         step_title = _step_title(pending_role, bia_cfg) or pending_role
         signer_title = signoff.designation if signoff and signoff.designation else step_title
@@ -1142,6 +1180,7 @@ def _overview_by_assessments(
         ],
         "approved_per_month": [{"month": k, "assessments": month_counts[k]} for k in months],
         "available_years": sorted(years_seen, reverse=True),
+        "escalation_days": int(bianca_settings.get().get("escalate_after_days", ESCALATION_DAYS)),
     }
 
 
@@ -1360,6 +1399,7 @@ def overview(filters: Filters) -> dict:
         ],
         "approved_per_month": [{"month": k, "assessments": month_counts[k]} for k in months],
         "available_years": sorted(years_seen, reverse=True),
+        "escalation_days": int(bianca_settings.get().get("escalate_after_days", ESCALATION_DAYS)),
     }
 
 
@@ -1384,7 +1424,25 @@ def _bottleneck_state_matches(row: dict, state: str | None) -> bool:
     return state in ("in_signoff", "in_approval", "open")
 
 
-def renewals(filters: Filters, page: int = 1, per_page: int = 20) -> dict:
+def _sort_renewals(items: list[dict], sort_key: str | None, direction: str) -> list[dict]:
+    if not sort_key:
+        return sorted(items, key=lambda r: r["renewal_date"] or "9999-12-31")
+    reverse = (direction or "asc").lower() == "desc"
+    if sort_key == "days_left":
+        with_val = [r for r in items if r.get("days_left") is not None]
+        without_val = [r for r in items if r.get("days_left") is None]
+        with_val.sort(key=lambda r: (r["days_left"], r["group"]["name"].lower()), reverse=reverse)
+        return with_val + without_val
+    return _sort_register(items, sort_key, direction)
+
+
+def renewals(
+    filters: Filters,
+    page: int = 1,
+    per_page: int = 20,
+    sort: str | None = None,
+    direction: str = "asc",
+) -> dict:
     all_rows = _load_group_rows(filters)
     matching = [
         r
@@ -1394,7 +1452,6 @@ def renewals(filters: Filters, page: int = 1, per_page: int = 20) -> dict:
         and _matches(r, filters, renewals_only=True)
         and _renewal_state_matches(r, filters.state)
     ]
-    matching.sort(key=lambda r: r["renewal_date"] or "9999-12-31")
     counts = {
         "overdue": sum(1 for r in matching if r["bucket"] == "overdue"),
         "due_30": sum(1 for r in matching if r["bucket"] == "due_30"),
@@ -1406,6 +1463,7 @@ def renewals(filters: Filters, page: int = 1, per_page: int = 20) -> dict:
         if filters.bucket in ("overdue", "due_30", "due_60", "due_90")
         else matching
     )
+    bucket_rows = _sort_renewals(bucket_rows, sort, direction)
     out = _paginate(bucket_rows, page, per_page)
     out["counts"] = counts
     return out
@@ -1534,6 +1592,8 @@ def _assessment_matches(item: dict, group_row: dict, filters: Filters) -> bool:
             item.get("ref_no") or "",
             item.get("assessor") or group_row.get("assessor") or "",
             group_row.get("alt_coordinator") or "",
+            *(u["name"] for u in group_row.get("group_users") or ()),
+            *(u["name"] for u in group_row.get("directorate_users") or ()),
         ]
         if not any(needle in v.lower() for v in hay if v):
             return False
@@ -2084,7 +2144,8 @@ def _bottlenecks_by_group(filters: Filters, rows: list[dict]) -> dict[int, list[
     allowed_ids = {r["group"]["id"] for r in rows}
     by_gid: dict[int, list[dict]] = defaultdict(list)
     for b in _build_bottlenecks(filters, allowed_ids):
-        by_gid[b["group"]["id"]].append(b)
+        if _bottleneck_state_matches(b, filters.state):
+            by_gid[b["group"]["id"]].append(b)
     return by_gid
 
 
@@ -2620,7 +2681,9 @@ def _detail_gaps(bia: BiancaAssessment) -> dict[str, list[str]]:
     return gaps.gap_list(bia)
 
 
-def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
+def assessment_detail(
+    bia: BiancaAssessment, user: User | None = None, permissions: list[str] | None = None
+) -> dict:
     """Serialize a BiancaAssessment in the rich 6-tab monitoring detail format."""
     cfg = config.load(bia)
     labels = _list_label_maps(cfg)
@@ -2633,6 +2696,8 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
     older_exists = db.session.scalar(
         db.select(BiancaAssessment.id)
         .where(
+            BiancaAssessment.directorate == bia.directorate,
+            BiancaAssessment.sub_directorate == bia.sub_directorate,
             BiancaAssessment.org_group == bia.org_group,
             BiancaAssessment.id < bia.id,
         )
@@ -2909,6 +2974,8 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         latest_final_id = db.session.scalar(
             db.select(BiancaAssessment.id)
             .where(
+                BiancaAssessment.directorate == bia.directorate,
+                BiancaAssessment.sub_directorate == bia.sub_directorate,
                 BiancaAssessment.org_group == bia.org_group,
                 BiancaAssessment.status == "final",
             )
@@ -2928,6 +2995,16 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         escalation_days=escalation_days,
         expired=is_expired,
         days_left=detail_days_left,
+    )
+    open_renewal_row = renewal.open_draft_of_group(bia) if bia.status == "final" else None
+    can_renew = bool(
+        bia.status == "final"
+        and not is_expired
+        and not is_superseded
+        and open_renewal_row is None
+        and user is not None
+        and permissions is not None
+        and renewal.can_start(bia, user, permissions)
     )
     return {
         "id": bia.id,
@@ -2950,6 +3027,17 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         "status_detail": s_detail,
         "status_detail_label": s_detail_lbl,
         "can_edit": assessments.can_edit(bia, user),
+        "can_decide": approval.can_decide(bia, user),
+        "can_renew": can_renew,
+        "open_renewal": (
+            {
+                "id": open_renewal_row.id,
+                "ref_no": open_renewal_row.ref_no or f"BIA-{open_renewal_row.id}",
+                "status": open_renewal_row.status,
+            }
+            if open_renewal_row is not None
+            else None
+        ),
         "current_signoff_role": role,
         "current_step_title": _step_title(role, cfg),
         "highest_category": calc.highest_category([fn.category for fn in bia.functions], cfg),
@@ -3006,7 +3094,7 @@ def assessment_detail(bia: BiancaAssessment, user: User | None = None) -> dict:
         },
         "gaps": _detail_gaps(bia),
         "group": {
-            "id": _group_id(g_name),
+            "id": _group_id(g_name, bia.directorate or "—", bia.sub_directorate or "—"),
             "code": org_codes.get(g_name) or _group_code(g_name, 1),
             "name": g_name,
             "directorate": bia.directorate or "—",
@@ -3404,9 +3492,11 @@ def export_renewals_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
     )
 
 
-def export_bottlenecks_xlsx(filters: Filters) -> bytes:
+def export_bottlenecks_xlsx(filters: Filters, bia_ids: set[int] | None = None) -> bytes:
     """Export BIAs waiting in approval (bottlenecks) as an Excel workbook."""
     rows = _filtered_bottlenecks(filters)
+    if bia_ids:
+        rows = [r for r in rows if r["id"] in bia_ids]
     level_labels = {
         "ok": "In Approval",
         "reminder": "In Approval (Reminder due)",
