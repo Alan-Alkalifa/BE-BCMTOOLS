@@ -75,20 +75,27 @@ def test_bianca_audit_trail_scoping_and_excel_pdf_reports(client_a):
     sum_values = [
         cell.value for row in ws_sum.iter_rows() for cell in row if cell.value is not None
     ]
-    assert "Breakdown by Action" in sum_values
+    assert "Breakdown by Activity" in sum_values
     assert "Event Code" not in sum_values
     assert any("CIMB Niaga" in str(v) for v in sum_values)
     ws_log = wb["Audit Trail"]
     log_headers = [ws_log.cell(4, c).value for c in range(1, ws_log.max_column + 1)]
-    assert "Action" in log_headers
+    for expected in ("Created at (WIB)", "Task", "Activity", "Status", "Name"):
+        assert expected in log_headers
+    assert "When" not in log_headers
+    assert "Actor" not in log_headers
     assert "Event Code" not in log_headers
     exported_refs = {ws_log.cell(row_idx, 3).value for row_idx in range(5, ws_log.max_row + 1)}
     assert exported_refs == {bia1["ref_no"]}
     assert bia2["ref_no"] not in exported_refs
     # Audit Trail Excel sheet is ordered chronologically (earliest event on top)
-    actions = [ws_log.cell(row_idx, 6).value for row_idx in range(5, ws_log.max_row + 1)]
-    assert actions[0] == "Uploaded Excel workbook"
-    assert actions[-1] == "Downloaded BIA PDF report"
+    tasks = [ws_log.cell(row_idx, 6).value for row_idx in range(5, ws_log.max_row + 1)]
+    activities = [ws_log.cell(row_idx, 7).value for row_idx in range(5, ws_log.max_row + 1)]
+    statuses = [ws_log.cell(row_idx, 8).value for row_idx in range(5, ws_log.max_row + 1)]
+    assert tasks[0] == "BIA Workbook Import"
+    assert activities[0] == "Uploaded BIA Excel workbook"
+    assert statuses[0] == "Success"
+    assert activities[-1] == "Downloaded BIA PDF report"
 
     # PDF report scoped by assessment_id produces valid PDF scoped to bia1
     pdf_res = client_a.get(f"/api/admin/audit/events.pdf?kind=bianca&assessment_id={bia1['id']}")
@@ -227,7 +234,19 @@ def test_bianca_status_changes_recorded_and_filterable(client_a):
     assert sub_row is not None and sub_row.detail
     assert sub_row.detail["status_from"] == "draft"
     assert sub_row.detail["status_to"] == "in_approval"
+    assert bianca_audit.task_label(sub_row) == "Sign-off Workflow Submission"
+    assert bianca_audit.row_status(sub_row) == "Success"
     assert "Status Draft → In approval" in bianca_audit.format_detail(sub_row)
+    assert "Next signer: Group Head" in bianca_audit.format_detail(sub_row)
+
+    rej_row = db.session.scalar(
+        db.select(AuditEvent)
+        .where(AuditEvent.target_id == bia_id, AuditEvent.event == "bianca.rejected")
+        .order_by(AuditEvent.id.desc())
+    )
+    assert rej_row is not None
+    assert bianca_audit.task_label(rej_row) == "Revision Return Review — Group Head"
+    assert bianca_audit.row_status(rej_row) == "Success"
 
     # Admin global endpoint accepts ?status= too
     admin_final = client_a.get(
@@ -235,3 +254,75 @@ def test_bianca_status_changes_recorded_and_filterable(client_a):
     )
     assert admin_final.status_code == 200
     assert [row["event"] for row in admin_final.json["items"]] == ["bianca.finalised"]
+
+
+def test_bianca_failed_upload_and_email_recorded_with_reason(client_a):
+    from app.services.bianca import attachments
+    from app.services.bianca import audit_report as bianca_audit
+
+    bia = workbook.upload(client_a, workbook.fill(workbook.template(client_a))).json
+    bia_id = bia["id"]
+
+    # 1. Oversized org structure file (> 10 MB) -> 422 AND failed audit row with reason
+    oversized = b"%PDF-1.4\n" + b"0" * (attachments.MAX_BYTES + 16)
+    big_res = client_a.post(
+        f"/api/bianca/assessments/{bia_id}/org-structure",
+        data={"file": (BytesIO(oversized), "huge-chart.png")},
+        content_type="multipart/form-data",
+    )
+    assert big_res.status_code == 422
+
+    # 2. Unsupported file content -> 422 AND failed audit row
+    bad_res = client_a.post(
+        f"/api/bianca/assessments/{bia_id}/org-structure",
+        data={"file": (BytesIO(b"MZ_NOT_ALLOWED"), "bad.exe")},
+        content_type="multipart/form-data",
+    )
+    assert bad_res.status_code == 422
+
+    # 2b. Submitting without organisation structure -> 422 AND failed submit audit row with reason
+    fail_submit_res = client_a.post(f"/api/bianca/assessments/{bia_id}/submit")
+    assert fail_submit_res.status_code == 422
+
+    # 3. Manual reminder without active SMTP -> failed email audit row with reason
+    sub_bia = submitted(client_a)
+    sign_in(client_a, RINA, roles=("administrator",))
+    nudge_res = client_a.post(f"/api/bianca/assessments/{sub_bia['id']}/nudge")
+    assert nudge_res.status_code == 200
+
+    failed_upload_res = client_a.get(
+        f"/api/admin/audit/events?kind=bianca&assessment_id={bia_id}&status=failed"
+    )
+    assert failed_upload_res.status_code == 200
+    failed_items = failed_upload_res.json["items"]
+    assert len(failed_items) == 3
+    assert [row["event"] for row in failed_items][0] == "bianca.submitted"
+    assert sum(1 for row in failed_items if row["event"] == "bianca.attached") == 2
+    reasons = [row["detail"]["error"] for row in failed_items]
+    assert any("10 MB" in reason for reason in reasons)
+    assert any("organisation structure" in reason.lower() for reason in reasons)
+
+    attached_failed = db.session.scalar(
+        db.select(AuditEvent)
+        .where(AuditEvent.target_id == bia_id, AuditEvent.event == "bianca.attached")
+        .order_by(AuditEvent.id.desc())
+    )
+    assert attached_failed is not None
+    assert bianca_audit.row_status(attached_failed) == "Failed"
+    assert "Reason:" in bianca_audit.format_detail(attached_failed)
+
+    failed_mail_res = client_a.get(
+        f"/api/admin/audit/events?kind=bianca&assessment_id={sub_bia['id']}&status=failed"
+    )
+    assert failed_mail_res.status_code == 200
+    mail_items = failed_mail_res.json["items"]
+    assert any(row["event"] in ("bianca.nudged", "bianca.email_failed") for row in mail_items)
+    email_failed_row = db.session.scalar(
+        db.select(AuditEvent)
+        .where(AuditEvent.target_id == sub_bia["id"], AuditEvent.event == "bianca.email_failed")
+        .order_by(AuditEvent.id.desc())
+    )
+    assert email_failed_row is not None
+    assert bianca_audit.row_status(email_failed_row) == "Failed"
+    assert "Email Notification Delivery" in bianca_audit.task_label(email_failed_row)
+    assert "Reason:" in bianca_audit.format_detail(email_failed_row)

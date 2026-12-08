@@ -180,7 +180,17 @@ def bianca_delete_assessment(bia_id: int):
 def bianca_submit_assessment(bia_id: int):
     """Sends a complete draft to approval (422 while anything required is empty)."""
     bia = _get(bia_id)
-    submit.submit(bia, current_user())
+    try:
+        submit.submit(bia, current_user())
+    except ValidationFailed as err:
+        activity.record_failure(
+            "submitted",
+            bia,
+            current_user(),
+            error=" ".join(err.details.values()),
+            persist=True,
+        )
+        raise
     db.session.commit()
     return jsonify(_detail(bia))
 
@@ -194,12 +204,31 @@ def bianca_upload_org_structure(bia_id: int):
     """Attach the Group's current organisation structure to a draft (replaces the one it had)."""
     bia = _get(bia_id, edit=True)
     upload = request.files.get("file")
+    filename = upload.filename if upload else None
     data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
     if len(data) > attachments.MAX_BYTES:
-        raise ValidationFailed({"file": "Use a file of 10 MB or less."})
-    row = attachments.store_org_structure(
-        bia, current_user(), upload.filename if upload else None, data
-    )
+        message = "Use a file of 10 MB or less."
+        activity.record_failure(
+            "attached",
+            bia,
+            current_user(),
+            filename=filename,
+            error=message,
+            persist=True,
+        )
+        raise ValidationFailed({"file": message})
+    try:
+        row = attachments.store_org_structure(bia, current_user(), filename, data)
+    except ValidationFailed as err:
+        activity.record_failure(
+            "attached",
+            bia,
+            current_user(),
+            filename=filename,
+            error=" ".join(err.details.values()),
+            persist=True,
+        )
+        raise
     activity.log(bia, "attached", current_user(), row.filename, mirror_audit=False)
     activity.record("attached", bia, current_user(), filename=row.filename)
     db.session.commit()
@@ -682,16 +711,39 @@ def bianca_reassign_assessment(bia_id: int):
 def bianca_approve_on_behalf(bia_id: int):
     bia = db.get_or_404(BiancaAssessment, bia_id)
     upload = request.files.get("file")
+    filename = upload.filename if upload else ""
     data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
     if len(data) > attachments.MAX_BYTES:
-        raise ValidationFailed({"file": "Use a file of 10 MB or less."})
-    bia, email_sent = approval.approve_on_behalf(
-        bia,
-        current_user(),
-        request.form.get("reason"),
-        upload.filename if upload else "",
-        data,
-    )
+        message = "Use a file of 10 MB or less."
+        activity.record_failure(
+            "approved_on_behalf",
+            bia,
+            current_user(),
+            role=bia.pending_role,
+            attachment_name=filename or None,
+            error=message,
+            persist=True,
+        )
+        raise ValidationFailed({"file": message})
+    try:
+        bia, email_sent = approval.approve_on_behalf(
+            bia,
+            current_user(),
+            request.form.get("reason"),
+            filename,
+            data,
+        )
+    except ValidationFailed as err:
+        activity.record_failure(
+            "approved_on_behalf",
+            bia,
+            current_user(),
+            role=bia.pending_role,
+            attachment_name=filename or None,
+            error=" ".join(err.details.values()),
+            persist=True,
+        )
+        raise
     db.session.commit()
     return jsonify({**_detail(bia), "email_sent": email_sent})
 

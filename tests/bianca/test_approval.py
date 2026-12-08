@@ -526,7 +526,7 @@ def test_email_action_approve_reject_and_token_invalidation(app, client_a, outbo
     email_to, email_html, approve_tok, reject_tok, export_tok = latest_email_tokens()
     assert GH["email"] in email_to
     assert "Approve BIA" in email_html
-    assert "Return for changes" in email_html
+    assert "Return for Revision" in email_html
     assert "Download Excel" in email_html
 
     # Anonymous browser client (never signed in)
@@ -707,15 +707,19 @@ def test_participant_cannot_be_assigned_as_signer_on_draft_or_submit(client_a, o
         == 200
     )
 
-    for bad_uid in (alan.id, coord.id, alt.id):
+    for bad_uid in (alan.id, coord.id):
         res = client_a.put(url, json={"signoff_users": {"group_head": bad_uid}})
         assert res.status_code == 422
         assert "cannot be assigned as a signer" in res.json["details"]["signoff_users.group_head"]
 
-    # Valid signers saved first; turning one of them into an alternate later still blocks submit.
+    # An alternate is allowed to be assigned as a sign-off approver.
+    alt_signer = client_a.put(url, json={"signoff_users": {"group_head": alt.id}})
+    assert alt_signer.status_code == 200
+
+    # Valid signers saved first; turning one of them into the coordinator later still blocks submit.
     valid_signers = {"group_head": gh.id, "head_of": ho.id, "bcm_head": bh.id}
     assert client_a.put(url, json={"signoff_users": valid_signers}).status_code == 200
-    updated = client_a.put(url, json={"bcm_alternate_id": gh.id})
+    updated = client_a.put(url, json={"bcm_coordinator_id": gh.id})
     assert updated.status_code == 200
     assert any("cannot be assigned as a signer" in p for p in updated.json["approval_problems"])
 
@@ -725,8 +729,8 @@ def test_participant_cannot_be_assigned_as_signer_on_draft_or_submit(client_a, o
     assert "cannot be assigned as a signer" in blocked_submit.json["details"]["bia"]
     assert len(outbox) == before_mail
 
-    # Restoring a non-signer alternate lets submission proceed cleanly.
-    assert client_a.put(url, json={"bcm_alternate_id": alt.id}).status_code == 200
+    # Restoring a non-signer coordinator lets submission proceed cleanly.
+    assert client_a.put(url, json={"bcm_coordinator_id": coord.id}).status_code == 200
     submitted_res = client_a.post(f"{url}/submit")
     assert submitted_res.status_code == 200, submitted_res.json
 
