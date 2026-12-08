@@ -57,6 +57,7 @@ class XlsxTemplate:
             self.members = {info.filename: archive.read(info) for info in archive.infolist()}
             self.infos = archive.infolist()
         self.sheet_parts = self._sheet_parts()
+        self.names: dict[tuple[str | None, str], str] = {}
         self.values, self.formulas = self._read_cells()
 
     @classmethod
@@ -78,7 +79,14 @@ class XlsxTemplate:
         book = openpyxl.load_workbook(io.BytesIO(self.data), data_only=False)
         values: dict[CellKey, object] = {}
         formulas: dict[CellKey, str] = {}
+        # The defined names formulas use (the workbook's, then each sheet's own).
+        for name, defined in book.defined_names.items():
+            if defined.attr_text:
+                self.names[(None, name.upper())] = defined.attr_text
         for sheet in book.worksheets:
+            for name, defined in sheet.defined_names.items():
+                if defined.attr_text:
+                    self.names[(sheet.title, name.upper())] = defined.attr_text
             for row in sheet.iter_rows():
                 for cell in row:
                     value = cell.value
@@ -111,13 +119,16 @@ class XlsxTemplate:
         inputs: Mapping[CellKey, object],
         extra_sheets: Mapping[str, list[list[object]]] | None = None,
         styled_sheets: Sequence[StyledSheet] = (),
+        lenient: bool = False,
     ) -> bytes:
         """Return a copy of the workbook with `inputs` written and all formulas re-cached.
 
         A value of None clears the cell (its style stays). Writing to a formula cell
         replaces the formula with the value. `extra_sheets` appends plain sheets after the
         template's (name -> rows of values), for data the template has no cell for;
-        `styled_sheets` adds designed sheets, each in front of the sheet it names.
+        `styled_sheets` adds designed sheets, each in front of the sheet it names. With
+        `lenient`, a formula the evaluator can't work out keeps the value it had (Excel works it
+        out on open) instead of failing the whole file.
         """
         inputs = {(sheet, normalise_ref(ref)): value for (sheet, ref), value in inputs.items()}
         for sheet, _ref in inputs:
@@ -132,7 +143,7 @@ class XlsxTemplate:
                 values.pop(key, None)
             else:
                 values[key] = _engine_value(value)
-        results = Workbook(values, formulas).evaluate_all()
+        results = Workbook(values, formulas, self.names).evaluate_all(skip_unsupported=lenient)
 
         members = dict(self.members)
         by_sheet: dict[str, dict[str, tuple[str, object]]] = {}
