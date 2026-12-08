@@ -73,7 +73,7 @@ def template_missing(plan: BcpPlan, payload: dict) -> dict[str, list[str]]:
     items = []
     for which, label in (("main", "main"), ("alt", "alternate")):
         site = sites.get(which) or {}
-        # Work From Home has no building or address, as in the BIA (D84). A Hyspace location
+        # Work From Home has no building or address, as in the BIA (D88). A Hyspace location
         # without a site in the BIA still needs one here: people must know where to go.
         if images.works_from_home(plan, which):
             continue
@@ -108,6 +108,8 @@ def template_missing(plan: BcpPlan, payload: dict) -> dict[str, list[str]]:
                 items.append(f"The {label} lead must be a user to sign.")
             elif not user.is_active:
                 items.append(f"The {label} lead, {leads[0].name}, is no longer an active user.")
+            elif problem := signers.access_problem(user):
+                items.append(f"The {label} lead: {problem}.")
         for p in members:
             # Name only what is empty: a user's position is often there from their profile.
             lacking = _lacking((p.position, "position"), (p.phone_mobile, "mobile number"))

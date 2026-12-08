@@ -62,6 +62,14 @@ def _label(user: User | None) -> str:
     return (user.display_name or user.email or "The signer") if user else "The signer"
 
 
+def access_problem(user: User) -> str | None:
+    """A signer approves on the BCP approval page, which needs BCP access: without it the step
+    would wait until BCM moves it to someone else (found trying the whole flow, 8 Dec 2026)."""
+    if "bcp.access" in rbac.permission_codes(user):
+        return None
+    return f"{_label(user)} has no access to BCP, so can't open the approval"
+
+
 def role_problem(user_id: int, bcm_role: str | None) -> str | None:
     """Why `user_id` can't sign a step limited to `bcm_role` (None when it can)."""
     if not bcm_role:
@@ -91,6 +99,8 @@ def user_problem(
     user = _user(user_id)
     if user is None or not user.is_active:
         return f"{_label(user)} is no longer an active user"
+    if problem := access_problem(user):
+        return problem
     if problem := role_problem(user.id, step.get("bcm_role")):
         return problem
     if (

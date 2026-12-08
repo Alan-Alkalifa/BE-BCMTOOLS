@@ -33,6 +33,7 @@ from ...models import (
     BiancaAssessment,
     BiancaFunction,
     BiancaItDependency,
+    Role,
     User,
 )
 from ...schemas.bcp.plan import (
@@ -200,19 +201,22 @@ def _ensure_signer(owner: User) -> User | None:
     for name, value in HEAD_OFFICE.items():
         setattr(user, name, value)
     user.is_active = True
+    # A signer approves on the BCP approval page: the Viewer role gives BCP access.
     db.session.flush()
+    viewer = db.session.scalar(db.select(Role).filter_by(code="viewer"))
+    if viewer is not None and signers.access_problem(user):
+        rbac.set_user_roles(user, [viewer.id], None)
     return user
 
 
 def _signers(owner: User, codes: list[str]) -> dict[str, int]:
-    users = list(
-        db.session.scalars(
-            db.select(User.id)
-            .where(User.is_active.is_(True), User.id != owner.id)
-            .order_by(User.id)
-            .limit(len(codes))
-        )
-    ) or [owner.id]
+    """Other active users who can open the BCP approval, taking turns; the owner otherwise."""
+    others = db.session.scalars(
+        db.select(User).where(User.is_active.is_(True), User.id != owner.id).order_by(User.id)
+    )
+    users = [user.id for user in others if signers.access_problem(user) is None][: len(codes)] or [
+        owner.id
+    ]
     return {code: users[index % len(users)] for index, code in enumerate(codes)}
 
 

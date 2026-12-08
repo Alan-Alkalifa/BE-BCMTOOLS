@@ -258,6 +258,23 @@ def test_coordinator_cannot_sign_a_review_or_approval_step(plan):
     assert steps["rtf_lead"]["user"]["id"] == me
 
 
+def test_a_signer_without_bcp_access_is_refused_because_they_could_not_approve(plan):
+    client, body = plan
+    outsider = make_user({"email": "no.bcp@example.co.id", "name": "No Access"}, roles=())
+    refused = save_summary(client, body, signoff_users={"head_of": outsider.id})
+    assert refused.status_code == 422
+    assert "no access to BCP" in refused.json["details"]["signoff_users.head_of"]
+
+
+def test_a_crisis_team_lead_without_bcp_access_is_listed_as_missing(plan):
+    client, body = plan
+    outsider = make_user({"email": "no.bcp@example.co.id", "name": "No Access"}, roles=())
+    sign_in(client, ALAN, roles=("bcm_user",))
+    body = complete_template(client, body, rtf_lead=outsider.id)
+    missing = [item for items in body["missing"].values() for item in items]
+    assert any("RTF lead" in item and "no access to BCP" in item for item in missing), missing
+
+
 def test_a_bcm_admin_who_changed_the_bcp_cannot_also_sign_a_review_or_approval_step(plan):
     client, body = plan
     admin = sign_in(client, RINA, roles=("bcm_admin",))
