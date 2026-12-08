@@ -37,7 +37,9 @@ def _plan(plan_id: int, *, lock: bool = False) -> BcpPlan:
     plan = db.session.scalar(query)
     if plan is None:
         raise NotFound()
-    if not plans.can_view(plan, _actor()):
+    if not plans.can_view(plan, _actor()) and not (
+        plan.status == "in_approval" and "bcp.approval.manage" in current_permissions()
+    ):
         raise Forbidden("Only the Group's BCM coordinator, signers, or BCM can open this BCP.")
     return plan
 
@@ -265,8 +267,8 @@ def bcp_approval_board_export():
 def bcp_plans_approve(plan_id):
     actor = current_user()
     data = _body(DecisionIn) if request.data else DecisionIn()
-    plan = approval.approve(_plan(plan_id, lock=True), actor, data.note)
-    return jsonify(plans.view(plan, actor))
+    plan, email_sent = approval.approve(_plan(plan_id, lock=True), actor, data.note)
+    return jsonify({**plans.view(plan, actor), "email_sent": email_sent})
 
 
 @api_bp.post(PLAN_BASE + "/<int:plan_id>/reject")
@@ -274,8 +276,8 @@ def bcp_plans_approve(plan_id):
 def bcp_plans_reject(plan_id):
     actor = current_user()
     data = _body(RejectIn)
-    plan = approval.reject(_plan(plan_id, lock=True), actor, data.note)
-    return jsonify(plans.view(plan, actor))
+    plan, email_sent = approval.reject(_plan(plan_id, lock=True), actor, data.note)
+    return jsonify({**plans.view(plan, actor), "email_sent": email_sent})
 
 
 @api_bp.post(PLAN_BASE + "/<int:plan_id>/reassign")
@@ -283,10 +285,10 @@ def bcp_plans_reject(plan_id):
 def bcp_plans_reassign(plan_id):
     actor = current_user()
     data = _body(ReassignIn)
-    plan = approval.reassign(
+    plan, email_sent = approval.reassign(
         _plan(plan_id, lock=True), actor, data.user_id, data.reason, data.step_code
     )
-    return jsonify(plans.view(plan, actor))
+    return jsonify({**plans.view(plan, actor), "email_sent": email_sent})
 
 
 @api_bp.post(PLAN_BASE + "/<int:plan_id>/approve-on-behalf")
@@ -297,10 +299,10 @@ def bcp_plans_approve_on_behalf(plan_id):
     upload = request.files.get("file")
     data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
     reason = request.form.get("reason")
-    plan = approval.approve_on_behalf(
+    plan, email_sent = approval.approve_on_behalf(
         _plan(plan_id, lock=True), actor, reason, upload.filename if upload else None, data
     )
-    return jsonify(plans.view(plan, actor))
+    return jsonify({**plans.view(plan, actor), "email_sent": email_sent})
 
 
 @api_bp.post(PLAN_BASE + "/<int:plan_id>/nudge")

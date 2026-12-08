@@ -78,11 +78,21 @@ def bianca_monitoring_overview():
 @require_permission("bianca.access")
 def bianca_monitoring_renewals():
     page, per_page = _page_args()
-    return jsonify(monitoring.renewals(_filters(), page=page, per_page=per_page))
+    sort = _text("sort")
+    direction = (_text("dir") or "asc").lower()
+    return jsonify(
+        monitoring.renewals(
+            _filters(),
+            page=page,
+            per_page=per_page,
+            sort=sort,
+            direction="desc" if direction == "desc" else "asc",
+        )
+    )
 
 
 @api_bp.post("/bianca/monitoring/renewals/generate")
-@require_permission("bianca.create")
+@require_permission("bianca.create", "bianca.approval.manage")
 def bianca_monitoring_generate_renewals():
     body = request.get_json(silent=True) or {}
     raw_ids = body.get("ids")
@@ -240,7 +250,7 @@ def _activity_filters(bia_id: int) -> audit_report.BiancaAuditFilters:
 @require_permission("bianca.access")
 def bianca_monitoring_assessment_detail(bia_id: int):
     bia = _visible_bia_or_404(bia_id)
-    return jsonify(monitoring.assessment_detail(bia, current_user()))
+    return jsonify(monitoring.assessment_detail(bia, current_user(), current_permissions()))
 
 
 @api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/activity")
@@ -331,7 +341,11 @@ def bianca_monitoring_export_xlsx():
     )
     db.session.commit()
     if tab == "bottlenecks":
-        content = monitoring.export_bottlenecks_xlsx(_filters())
+        raw_bot_ids = request.args.get("bia_ids", "").strip()
+        bot_ids = (
+            {int(x) for x in raw_bot_ids.split(",") if x.strip().isdigit()} if raw_bot_ids else None
+        )
+        content = monitoring.export_bottlenecks_xlsx(_filters(), bia_ids=bot_ids)
         return send_file(
             BytesIO(content),
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

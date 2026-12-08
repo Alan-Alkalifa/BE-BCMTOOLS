@@ -9,11 +9,14 @@ are required. Safe to run repeatedly: nothing is sent twice.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from html import escape
 
 from flask import current_app
+from sqlalchemy import text
 
 from ...extensions import db
 from ...models import BiancaApprovalEvent, BiancaAssessment, User
@@ -111,24 +114,53 @@ def _body(
     )
 
 
+RUN_LOCK = "bcm_tools.bianca_reminders"
+
+
+@contextmanager
+def _run_lock() -> Iterator[bool]:
+    """Ensure only one reminder run executes at a time across processes."""
+    if db.engine.dialect.name not in ("mysql", "mariadb"):
+        yield True
+        return
+    conn = db.engine.connect()
+    try:
+        got = conn.execute(text("SELECT GET_LOCK(:name, 0)"), {"name": RUN_LOCK}).scalar()
+        try:
+            yield bool(got)
+        finally:
+            if got:
+                conn.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": RUN_LOCK})
+    finally:
+        conn.close()
+
+
 def run(now: datetime | None = None, *, ignore_window: bool = False) -> RunResult:
-    now = now or now_utc()
-    cfg = bianca_settings.get()
     result = RunResult()
+    with _run_lock() as mine:
+        if not mine:
+            result.skipped = "Another reminder run is in progress."
+            return result
+        db.session.commit()
+        _run(now or now_utc(), ignore_window, result)
+    return result
+
+
+def _run(now: datetime, ignore_window: bool, result: RunResult) -> None:
+    cfg = bianca_settings.get()
     if not cfg.get("reminders_enabled", True):
         result.skipped = "Reminders are off in BIA settings."
-        return result
+        return
     start_hr = int(cfg.get("window_start_hour", 8))
     end_hr = int(cfg.get("window_end_hour", 17))
     if not ignore_window and not in_window(now, start_hr, end_hr):
         result.skipped = "Outside the sending window."
-        return result
+        return
 
     bcm = bcm_users()
     _approvals(now, cfg, bcm, result)
     _renewals(now, cfg, bcm, result)
     db.session.commit()
-    return result
 
 
 def _coordinator_email(bia: BiancaAssessment) -> str | None:
@@ -166,7 +198,11 @@ def _send_signer_reminder(
     action_label = "Open BIA in Monitoring"
     if step.user and step.user.email:
         recipients.append(step.user.email)
-        actions = approval.email_action_buttons(bia, step, rotate=False)
+        actions = (
+            None
+            if approval._is_participant(bia, step.user)
+            else approval.email_action_buttons(bia, step, rotate=False)
+        )
         base = current_app.config.get("PUBLIC_BASE_URL", "http://localhost:3000").rstrip("/")
         action_url = f"{base}/bianca/approval/{bia.id}"
         action_label = "Review full BIA in BCM Tools"
@@ -195,15 +231,21 @@ def _send_signer_reminder(
 def _approvals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> None:
     reminder_after = int(cfg.get("reminder_after_days", 3))
     reminder_every = int(cfg.get("reminder_every_days", 2))
-    escalate_after = int(cfg.get("escalate_after_days", 5))
+    escalate_after = int(cfg.get("escalate_after_days", 7))
     escalate_sup = bool(cfg.get("escalate_to_supervisor", True))
     extra_emails = list(cfg.get("extra_escalation_emails") or [])
+    require_delivery = mail.active_provider() is not None
 
-    waiting = db.session.scalars(
-        db.select(BiancaAssessment).where(BiancaAssessment.status == "in_approval")
-    ).all()
+    waiting_ids = list(
+        db.session.scalars(
+            db.select(BiancaAssessment.id).where(BiancaAssessment.status == "in_approval")
+        ).all()
+    )
 
-    for bia in waiting:
+    for bia_id in waiting_ids:
+        bia = db.session.get(BiancaAssessment, bia_id)
+        if bia is None or bia.status != "in_approval":
+            continue
         pending_role = bia.pending_role or "group_head"
         step = next((s for s in bia.signoffs if s.role == pending_role), None)
         if step is None:
@@ -224,7 +266,7 @@ def _approvals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> 
             coord_email = _coordinator_email(bia)
             if coord_email:
                 recipients.append(coord_email)
-            _deliver(
+            esc_sent = _deliver(
                 recipients,
                 f"Escalated BIA approval ({days} working days): {_title(bia)}",
                 _body(
@@ -238,59 +280,63 @@ def _approvals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> 
                 ),
                 related=bia,
             )
-            step.escalated_at = now
-            bia.events.append(
-                BiancaApprovalEvent(
-                    action="escalated",
-                    role=pending_role,
-                    note=f"Escalated after {days} working days.",
+            if esc_sent or not require_delivery:
+                step.escalated_at = now
+                bia.events.append(
+                    BiancaApprovalEvent(
+                        action="escalated",
+                        role=pending_role,
+                        note=f"Escalated after {days} working days.",
+                    )
                 )
-            )
-            activity.record(
-                "approval_escalated",
-                bia,
-                None,
-                role=pending_role,
-                working_days=days,
-            )
-            result.escalated += 1
+                activity.record(
+                    "approval_escalated",
+                    bia,
+                    None,
+                    role=pending_role,
+                    working_days=days,
+                )
+                result.escalated += 1
 
         # 2. Check reminder
         if days < reminder_after:
+            db.session.commit()
             continue
         due = (step.reminders_sent or 0) == 0 or (
             step.last_reminded_at is not None
             and working_days_between(step.last_reminded_at, now) >= reminder_every
         )
         if not due:
+            db.session.commit()
             continue
 
-        _send_signer_reminder(
+        rem_sent = _send_signer_reminder(
             bia,
             step,
             bia_cfg,
             f"This BIA has been waiting <b>{days} working days</b> for your sign-off "
             f"at step <b>{role_label}</b>.",
         )
-        step.reminders_sent = (step.reminders_sent or 0) + 1
-        step.last_reminded_at = now
-        bia.events.append(
-            BiancaApprovalEvent(
-                action="reminded",
-                role=pending_role,
-                note=f"Reminder #{step.reminders_sent} sent ({days} working days).",
+        if rem_sent or not require_delivery:
+            step.reminders_sent = (step.reminders_sent or 0) + 1
+            step.last_reminded_at = now
+            bia.events.append(
+                BiancaApprovalEvent(
+                    action="reminded",
+                    role=pending_role,
+                    note=f"Reminder #{step.reminders_sent} sent ({days} working days).",
+                )
             )
-        )
-        activity.record(
-            "reminded",
-            bia,
-            None,
-            role=pending_role,
-            working_days=days,
-            count=step.reminders_sent,
-        )
-        result.reminded += 1
-        db.session.flush()
+            activity.record(
+                "reminded",
+                bia,
+                None,
+                role=pending_role,
+                working_days=days,
+                count=step.reminders_sent,
+            )
+            result.reminded += 1
+        db.session.commit()
 
 
 def _renewals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> None:
@@ -300,6 +346,7 @@ def _renewals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> N
     )
     overdue_repeat = max(1, int(cfg.get("overdue_repeat_days", 30)))
     extra_emails = list(cfg.get("extra_escalation_emails") or [])
+    require_delivery = mail.active_provider() is not None
 
     group_rows = monitoring._load_group_rows(monitoring.Filters())
     for row in group_rows:
@@ -335,7 +382,7 @@ def _renewals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> N
             kind = f"renewal_{min(applicable)}"
             if kind in sent_kinds:
                 continue
-            _deliver(
+            sent = _deliver(
                 coord_emails,
                 f"BIA renewal due in {days_left} days: {_title(bia)}",
                 _body(
@@ -348,28 +395,31 @@ def _renewals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> N
                 ),
                 related=bia,
             )
-            bia.events.append(
-                BiancaApprovalEvent(action="renewal_notice", note=kind, created_at=now)
-            )
-            activity.record(
-                "renewal_notice",
-                bia,
-                None,
-                kind=kind,
-                renewal_date=r_date_str,
-                days_left=days_left,
-            )
-            result.renewal_notices += 1
+            if sent or not require_delivery:
+                bia.events.append(
+                    BiancaApprovalEvent(action="renewal_notice", note=kind, created_at=now)
+                )
+                activity.record(
+                    "renewal_notice",
+                    bia,
+                    None,
+                    kind=kind,
+                    renewal_date=r_date_str,
+                    days_left=days_left,
+                )
+                result.renewal_notices += 1
         else:
             overdue_events = [e for e in notice_events if e.note == "overdue" and e.created_at]
-            last_overdue = overdue_events[-1] if overdue_events else None
+            last_overdue = (
+                max(overdue_events, key=lambda e: e.created_at) if overdue_events else None
+            )
             if (
                 last_overdue is not None
                 and (today - local(last_overdue.created_at).date()).days < overdue_repeat
             ):
                 continue
             recipients = coord_emails + [u.email for u in bcm if u.email] + extra_emails
-            _deliver(
+            sent = _deliver(
                 recipients,
                 f"Overdue BIA annual review ({-days_left} days overdue): {_title(bia)}",
                 _body(
@@ -383,19 +433,20 @@ def _renewals(now: datetime, cfg: dict, bcm: list[User], result: RunResult) -> N
                 ),
                 related=bia,
             )
-            bia.events.append(
-                BiancaApprovalEvent(action="renewal_notice", note="overdue", created_at=now)
-            )
-            activity.record(
-                "renewal_notice",
-                bia,
-                None,
-                kind="overdue",
-                renewal_date=r_date_str,
-                days_left=days_left,
-            )
-            result.overdue_notices += 1
-        db.session.flush()
+            if sent or not require_delivery:
+                bia.events.append(
+                    BiancaApprovalEvent(action="renewal_notice", note="overdue", created_at=now)
+                )
+                activity.record(
+                    "renewal_notice",
+                    bia,
+                    None,
+                    kind="overdue",
+                    renewal_date=r_date_str,
+                    days_left=days_left,
+                )
+                result.overdue_notices += 1
+        db.session.commit()
 
 
 def remind_approvals_manual(ids: list[int], actor: User | None) -> dict:
@@ -441,7 +492,7 @@ def remind_approvals_manual(ids: list[int], actor: User | None) -> dict:
         )
         sender_name = escape((actor.display_name or actor.email) if actor else "BCM Administration")
 
-        _send_signer_reminder(
+        sent = _send_signer_reminder(
             bia,
             step,
             bia_cfg,
@@ -455,9 +506,17 @@ def remind_approvals_manual(ids: list[int], actor: User | None) -> dict:
                 action="nudged",
                 role=pending_role,
                 actor_id=actor.id if actor else None,
+                to_user_id=step.user_id,
                 note=f"Manual reminder #{step.reminders_sent} sent.",
                 created_at=now,
             )
+        )
+        activity.record(
+            "nudged",
+            bia,
+            actor,
+            role=pending_role,
+            to_name=step.name,
         )
         audit.record(
             "bianca.approval_nudged",
@@ -478,6 +537,7 @@ def remind_approvals_manual(ids: list[int], actor: User | None) -> dict:
                 "group": bia.org_group or "—",
                 "signer": step.name or role_label,
                 "reminders_sent": step.reminders_sent,
+                "sent": sent,
             }
         )
 
@@ -509,7 +569,7 @@ def remind_renewals_manual(ids: list[int], actor: User | None) -> dict:
             continue
 
         f_date = monitoring._approved_date(bia) or today
-        r_date = monitoring._add_one_year(f_date)
+        r_date = monitoring.renewal_due(bia) or monitoring._add_one_year(f_date)
         days_left = (r_date - today).days
         sender_name = escape((actor.display_name or actor.email) if actor else "BCM Administration")
         coord_emails = [
@@ -539,7 +599,7 @@ def remind_renewals_manual(ids: list[int], actor: User | None) -> dict:
                 f"<b>{r_date.isoformat()}</b> ({days_left} days left)."
             )
 
-        _deliver(
+        sent = _deliver(
             coord_emails,
             subject,
             _body(
@@ -574,6 +634,7 @@ def remind_renewals_manual(ids: list[int], actor: User | None) -> dict:
                 "ref_no": bia.ref_no,
                 "group": bia.org_group or "—",
                 "coordinator": bia.bcm_coordinator or "—",
+                "sent": sent,
             }
         )
 
