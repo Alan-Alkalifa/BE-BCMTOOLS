@@ -1,4 +1,4 @@
-"""Crisis events declared on the location map, their history, and the crisis playbook."""
+"""Events declared on the location map, their history, and the event playbook."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from .location import RaLocation
 
 
 class RaPlaybook(db.Model):
-    """BCM's standard crisis steps for one hazard code. `reviewed` is false for the starter
+    """BCM's standard event steps for one hazard code. `reviewed` is false for the starter
     steps seeded with the module until someone in BCM saves them."""
 
     __tablename__ = "ra_playbooks"
@@ -78,7 +78,7 @@ class RaHazardType(db.Model):
 
 
 class RaCrisisEvent(db.Model):
-    """A crisis happening now (open) or in the past (closed): a hazard at a point, usually a
+    """An event happening now (open) or in the past (closed): a hazard at a point, usually a
     location's pin, with the radius of the affected area."""
 
     __tablename__ = "ra_crisis_events"
@@ -136,7 +136,7 @@ class RaCrisisEvent(db.Model):
 
 
 class RaCrisisUpdate(db.Model):
-    """The crisis history: declared, approved or rejected, updated (what changed), notes, closed,
+    """The event history: declared, approved or rejected, updated (what changed), notes, closed,
     reopened."""
 
     __tablename__ = "ra_crisis_updates"

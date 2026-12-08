@@ -21,7 +21,7 @@ its own permissions (sites.*), so they can be given to anyone:
 
 - ra.manage or ra_branch.manage: edit the disaster and incident guidebooks, delete a disaster
   or an incident.
-- sites.disaster.declare / sites.incident.declare: declare a disaster / an incident (a crisis
+- sites.disaster.declare / sites.incident.declare: declare a disaster / an incident (an event
   is a disaster or an incident by its hazard). Declaring alone doesn't change it afterwards.
 - sites.disaster.update / sites.incident.update: update, close and reopen disasters / incidents.
 - sites.approve: approve or reject a new building, a building's deactivation and a
@@ -34,10 +34,10 @@ MANAGE = "ra.manage"
 BRANCH_ACCESS = "ra_branch.access"
 BRANCH_EDIT = "ra_branch.edit"
 BRANCH_MANAGE = "ra_branch.manage"
-# Declare, by the crisis type (its hazard's).
+# Declare, by the event type (its hazard's).
 DECLARE = {"disaster": "sites.disaster.declare", "incident": "sites.incident.declare"}
 ANY_DECLARE = tuple(DECLARE.values())
-# Update, close and reopen, by the crisis type.
+# Update, close and reopen, by the event type.
 UPDATE = {"disaster": "sites.disaster.update", "incident": "sites.incident.update"}
 ANY_UPDATE = tuple(UPDATE.values())
 APPROVE = "sites.approve"

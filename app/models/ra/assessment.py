@@ -371,6 +371,8 @@ class RaSettings(db.Model):
     mediacloud_collections: Mapped[list | None] = mapped_column(JSON)
     mediacloud_history_at: Mapped[datetime | None] = mapped_column(DateTime)
     mediacloud_history_error: Mapped[str | None] = mapped_column(Text)
+    # After HTTP 429 (or a Retry-After) no request is sent before this moment.
+    mediacloud_wait_until: Mapped[datetime | None] = mapped_column(DateTime)
     # NASA FIRMS (services/ra/firms.py): fire hotspots over Indonesia on the building map (read
     # every hour, kept 7 days, a building within firms_radius_km is listed) and each building's
     # daily count as the hazard page's history (firms_hazard, H09), the past year read once and
@@ -407,6 +409,20 @@ class RaSettings(db.Model):
     gdacs_held_from: Mapped[date | None] = mapped_column(Date)
     gdacs_history_at: Mapped[datetime | None] = mapped_column(DateTime)
     gdacs_history_error: Mapped[str | None] = mapped_column(Text)
+    # The disasters and incidents declared in SPAPM's Sites app (services/ra/sites_events.py, RA
+    # configuration > Past disasters): read every sites_events_every_minutes minutes from the last
+    # good read (sites_events_read_at), and in full once a day (sites_events_full_at). Needs
+    # SITES_URL and the shared key.
+    sites_events_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    sites_events_every_minutes: Mapped[int] = mapped_column(
+        Integer, default=30, server_default="30"
+    )
+    sites_events_read_at: Mapped[datetime | None] = mapped_column(DateTime)
+    sites_events_full_at: Mapped[datetime | None] = mapped_column(DateTime)
+    sites_events_tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    sites_events_error: Mapped[str | None] = mapped_column(Text)
+    # Building ids the last read named that this app doesn't have (skipped).
+    sites_events_skipped: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Nearby emergency places (services/ra/nearby.py, Sites configuration): the hospitals, police
     # and fire stations OpenStreetMap has within nearby_radius_km of a building's pin, at most
     # nearby_per_kind of each, as starting data for its emergency contacts.
