@@ -28,6 +28,7 @@ from ...services.bianca import (
     config,
     export,
     lookups,
+    period,
     renewal,
     report_pdf,
     submit,
@@ -851,6 +852,22 @@ def bianca_org_unit():
         description=lookups.org_description(
             *(request.args.get(k, "").strip() or None for k in assessments.ORG_FIELDS)
         )
+    )
+
+
+@api_bp.get("/bianca/org-period")
+@require_permission("bianca.access")
+def bianca_org_period():
+    """One BIA a Group a period (period.py): the BIA the Group already has this period, if any,
+    so the form says so before anything is typed. `assessment_id`: that BIA isn't counted."""
+    org = tuple(request.args.get(k, "").strip() or None for k in assessments.ORG_FIELDS)
+    exclude = request.args.get("assessment_id", type=int)
+    day = period.today()
+    other = period.other_bia(org, day, exclude)  # type: ignore[arg-type]
+    return jsonify(
+        period=period.label(day),
+        taken=({"id": other.id, "ref_no": other.ref_no, "status": other.status} if other else None),
+        message=period.problem(org, day, exclude) if other else None,  # type: ignore[arg-type]
     )
 
 

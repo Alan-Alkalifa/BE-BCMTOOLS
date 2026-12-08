@@ -11875,6 +11875,7 @@ paths:
       description: |
         Creates a draft. Directorate, Sub Directorate and Group are picked from `/api/bianca/org-options` (`422` for
         a combination not in it); left out, they are the signed-in user's.
+        One BIA a Group a period: `422` (`org_group`) when the Group already has one (`/api/bianca/org-period`).
         `bcm_coordinator_id` / `bcm_alternate_id`: a user from `/api/bianca/people`; their name, NIK, phone and
         email replace what is sent, except what the directory lacks (`422` for an inactive or unknown user).
         Every field is optional; completeness is checked on submit. Needs `bianca.create`.
@@ -12106,6 +12107,41 @@ paths:
                 type: object
                 properties:
                   description: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/org-period:
+    get:
+      tags: [BIANCA]
+      summary: The BIA a Group already has this period
+      description: |
+        One BIA a Group a period (MoM 8 Dec; the period is the calendar year the BIA is made in, until the BIA
+        assessment windows set it). `taken` is the Group's BIA this period, whatever its status (null when it has
+        none) and `message` says so, as a create, an upload, a move to the Group or a submit would be refused.
+        `assessment_id`: that BIA isn't counted. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: directorate, in: query, required: false, schema: { type: string } }
+        - { name: sub_directorate, in: query, required: false, schema: { type: string } }
+        - { name: org_group, in: query, required: false, schema: { type: string } }
+        - { name: assessment_id, in: query, required: false, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  period: { type: string, example: "2026" }
+                  taken:
+                    type: object
+                    nullable: true
+                    properties:
+                      id: { type: integer }
+                      ref_no: { type: string, nullable: true }
+                      status: { type: string, enum: [draft, in_approval, final] }
+                  message: { type: string, nullable: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /api/bianca/main-location:

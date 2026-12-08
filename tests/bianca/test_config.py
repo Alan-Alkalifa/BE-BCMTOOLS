@@ -16,6 +16,7 @@ from app.services.bianca import layout_compact as layout
 from app.services.bianca.defaults import default_payload
 from app.services.bianca.reference import item_identity
 from app.services.reports.xlsx_editor import XlsxPackage
+from tests.bianca.periods import made_last_year
 from tests.conftest import ALAN, RINA, make_user, sign_in
 
 BASE = "/api/admin/bianca-config/versions"
@@ -438,8 +439,10 @@ def test_removing_a_grade_from_a_draft_preserves_existing_bias(admin):
 
     active = publish(client, saved)
     make_user(RINA, roles=("administrator",), **GROUP)
+    made_last_year(old["id"])  # one BIA a Group a period
     new = client.post("/api/bianca/assessments", json={"staff_middle": 3}).json
     assert new["config_version_id"] == active["id"] and new["total_staff"] == 3
+    made_last_year(new["id"])
     assert "staff_senior" not in client.get("/api/bianca/lookups").json["staff_grades"]
     rejected = client.post(
         "/api/bianca/assessments", json={"personnel_counts": {"staff_senior": 2}}
@@ -501,8 +504,10 @@ def test_new_version_changes_new_bias_and_preserves_old_bias(admin):
     updated = save(client, version, payload).json
     active = publish(client, updated)
     make_user(RINA, roles=("administrator",), **GROUP)
+    made_last_year(old["id"])  # one BIA a Group a period
     new = client.post("/api/bianca/assessments", json={"personnel_counts": {"specialists": 7}}).json
     assert new["config_version_id"] == active["id"] and new["total_staff"] == 7
+    made_last_year(new["id"])
     assert client.get(f"/api/bianca/assessments/{old['id']}").json["total_staff"] == 2
     assert (
         client.get(f"/api/bianca/lookups?assessment_id={old['id']}").json["loss_alert_idr"]
@@ -817,6 +822,7 @@ def test_configured_signers_and_order_are_snapshotted_at_submit(admin, shape):
     for index, step in enumerate(payload["signoff_steps"], start=1):
         assert wb[layout.SIGN].cell(sign_row + index, 2).value == f"{index}. {step['title']}"
         assert wb[layout.SIGN].cell(sign_row + index, 4).value.startswith(step["code"] + " — ")
+    made_last_year(old["id"])  # one BIA a Group a period
     bia = upload(client, fill(wb)).json
     assert bia["config_version_id"] == published["id"]
     assert bia["approval_problems"] == []

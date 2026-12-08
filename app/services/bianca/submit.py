@@ -13,7 +13,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaApprovalEvent, BiancaAssessment, BiancaSignoff, User
 from ..scca.workdays import now_utc
-from . import activity, approval, assessments, completeness, config
+from . import activity, approval, assessments, completeness, config, period
 
 
 def assignments(
@@ -39,11 +39,16 @@ def assignments(
     return selected, problems
 
 
-def submit(bia: BiancaAssessment, user: User, *, enforce_sod: bool = True) -> BiancaAssessment:
+def submit(
+    bia: BiancaAssessment, user: User, *, enforce_sod: bool = True, check_period: bool = True
+) -> BiancaAssessment:
+    """`check_period=False`: seeded demo BIAs (one BIA a Group a period, period.py)."""
     if not assessments.is_owner(bia, user):
         raise Conflict("Only the BCM Coordinator who made this BIA submits it.")
     if bia.status != "draft":
         raise Conflict("Only a draft can be submitted.")
+    if check_period:
+        period.check(bia)  # one BIA a Group a period
     cfg = config.load(bia)
     selected, signer_problems = assignments(bia, cfg, enforce_sod=enforce_sod)
     missing = completeness.problems(bia) + signer_problems
