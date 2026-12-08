@@ -1,4 +1,4 @@
-"""RA request bodies: locations, assessments, crisis events and the playbook."""
+"""RA request bodies: locations, assessments, events and the playbook."""
 
 from .access import AccessRuleIn, BulkNudgeIn, GenerateIn
 from .assessment import (

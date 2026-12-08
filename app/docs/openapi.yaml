@@ -74,7 +74,7 @@ tags:
       One map of every head office building and branch, disasters and the disaster
       guidebook. A disaster is a hazard (H01-H33) at a point with an affected radius; it shows on
       the map until it is closed, and its history is kept. Declaring, updating and closing needs
-      `sites.disaster.declare` / `sites.incident.declare` to declare, `sites.disaster.update` / `sites.incident.update` to update, close and reopen (by the crisis type); editing the guidebook `ra.manage`.
+      `sites.disaster.declare` / `sites.incident.declare` to declare, `sites.disaster.update` / `sites.incident.update` to update, close and reopen (by the event type); editing the guidebook `ra.manage`.
   - name: Administration
     description: Users, roles and permissions, menus, email settings and the audit log. Each needs its `admin.*` permission.
   - name: Integrations
@@ -6885,7 +6885,7 @@ paths:
       tags: [Administration]
       summary: Set whether hazards are disasters or incidents
       description: |
-        Sites configuration > Disaster or incident: the type of each hazard sent (live; the crises
+        Sites configuration > Disaster or incident: the type of each hazard sent (live; the events
         already declared follow their hazard). Logged as `ra.hazard_types_updated` with what
         changed. 422 on `types` for an unknown hazard. Needs `sites.config.manage`.
       security:
@@ -11462,7 +11462,7 @@ paths:
       tags: [RA location map]
       summary: List disasters and incidents
       description: |
-        Newest start first; with `decided`, last decided first. A crisis is a disaster or an
+        Newest start first; with `decided`, last decided first. An event is a disaster or an
         incident by its hazard (`GET /api/ra/hazard-types`). Needs `sites.access` (or RA
         access).
       security:
@@ -11549,7 +11549,7 @@ paths:
       tags: [RA location map]
       summary: Disaster (or Incident) monitoring
       description: |
-        For `type` (default disaster) and `year` (default this year): the crises started in the
+        For `type` (default disaster) and `year` (default this year): the events started in the
         year by status, month and hazard (every hazard of the type, with zeros), the ones open and
         pending now, the places affected now by the open ones, and the open and pending ones.
       security:

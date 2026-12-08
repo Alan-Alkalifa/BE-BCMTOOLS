@@ -1,4 +1,4 @@
-"""Crisis events on the location map and the crisis playbook."""
+"""Events on the location map and the event playbook."""
 
 from datetime import datetime
 from decimal import Decimal

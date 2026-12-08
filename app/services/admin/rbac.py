@@ -566,7 +566,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         40,
         "ra_branch.window.exception",
     ),
-    # Sites: the building map, shared by RA and RA Branch, and the crises by their hazard's type
+    # Sites: the building map, shared by RA and RA Branch, and the events by their hazard's type
     # (Administration > Sites configuration > Disaster or incident): Disaster and Incident, each
     # with Monitoring, Manage, Approval and the Guidebook of its hazards. Its own permission
     # (sites.access) opens them, whoever holds it. A building's page opens from its RA and

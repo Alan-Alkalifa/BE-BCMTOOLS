@@ -338,7 +338,7 @@ def poll(feeder: Feeder | None = None, at: datetime | None = None) -> PollResult
 
 
 def recipients() -> list[User]:
-    """BCM: who may update and close a crisis of the earthquake hazard's type
+    """BCM: who may update and close an event of the earthquake hazard's type
     (`sites.disaster.update` for a disaster, the default; `sites.incident.update` when BCM made
     it an incident). Who may only declare isn't emailed."""
     code = UPDATE[crisis.type_of(earthquake_hazard_code())]
