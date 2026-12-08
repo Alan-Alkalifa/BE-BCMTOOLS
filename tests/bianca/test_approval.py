@@ -416,6 +416,8 @@ def test_administrator_board_unrestricted_actions_and_step_assign(client_a):
     bia = submitted(client_a)
     deputy = {"email": "admin.deputy@example.co.id", "name": "Admin Deputy"}
     deputy_id = make_user(deputy, roles=("bcm_user",), **GROUP).id
+    deputy2 = {"email": "admin.deputy2@example.co.id", "name": "Admin Deputy 2"}
+    deputy2_id = make_user(deputy2, roles=("bcm_user",), **GROUP).id
 
     # Non-administrator participant (bcm_admin) gets can_act=False and no steps array on BCM board.
     sign_in(client_a, ALAN, roles=("bcm_admin",))
@@ -424,9 +426,36 @@ def test_administrator_board_unrestricted_actions_and_step_assign(client_a):
     assert bcm_row["can_act"] is False
     assert "steps" not in bcm_row
 
-    # Even as the BIA creator/coordinator (participant), Administrator sees all steps & can_act=True
-    # on BCM board, and can freely assign/reassign any step or approve on behalf.
+    # Administrator who created/participates in this BIA ALSO gets can_act=False and 403 on
+    # reassign / approve-on-behalf (SoD applies to Administrators on their own BIAs too).
     sign_in(client_a, ALAN, roles=("administrator",))
+    own_board = client_a.get("/api/bianca/approvals/board")
+    assert own_board.status_code == 200
+    own_row = next(item for item in own_board.json["items"] if item["id"] == bia["id"])
+    assert own_row["can_act"] is False
+    assert any(s["role"] == "head_of" for s in own_row["steps"])
+    assert (
+        client_a.post(
+            f"/api/bianca/assessments/{bia['id']}/reassign",
+            json={"user_id": deputy_id, "reason": "Self BIA reassign"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client_a.post(
+            f"/api/bianca/assessments/{bia['id']}/approve-on-behalf",
+            data={
+                "reason": "Self BIA on behalf",
+                "file": (io.BytesIO(b"%PDF-1.4\n% self memo\n"), "self-memo.pdf"),
+            },
+            content_type="multipart/form-data",
+        ).status_code
+        == 403
+    )
+
+    # A non-participant Administrator sees all steps & can_act=True, and can assign/reassign any
+    # pending step or approve on behalf on someone else's BIA.
+    sign_in(client_a, RINA, roles=("administrator",))
     board_res = client_a.get("/api/bianca/approvals/board")
     assert board_res.status_code == 200
     row = next(item for item in board_res.json["items"] if item["id"] == bia["id"])
@@ -444,14 +473,12 @@ def test_administrator_board_unrestricted_actions_and_step_assign(client_a):
     assert later_step["user_id"] == deputy_id
     assert later_step["status"] == "pending"
 
-    # Administrator can even reassign current step to themselves (participant) or approve on behalf
-    # on their own BIA without 403 Forbidden.
-    alan_id = make_user(ALAN, roles=("administrator",), **GROUP).id
-    self_assign = client_a.post(
+    # Reassigning the current step to a non-participant succeeds and approve-on-behalf advances it.
+    reassign_curr = client_a.post(
         f"/api/bianca/assessments/{bia['id']}/reassign",
-        json={"user_id": alan_id, "reason": "Admin override"},
+        json={"user_id": deputy2_id, "reason": "Admin step move"},
     )
-    assert self_assign.status_code == 200, self_assign.json
+    assert reassign_curr.status_code == 200, reassign_curr.json
 
     on_behalf = client_a.post(
         f"/api/bianca/assessments/{bia['id']}/approve-on-behalf",
@@ -465,7 +492,7 @@ def test_administrator_board_unrestricted_actions_and_step_assign(client_a):
     assert on_behalf.json["pending_role"] == "head_of"
     step = next(s for s in on_behalf.json["signoffs"] if s["role"] == "group_head")
     assert step["status"] == "approved"
-    assert step["on_behalf_by"] == ALAN["name"]
+    assert step["on_behalf_by"] == RINA["name"]
 
 
 def test_email_action_approve_reject_and_token_invalidation(app, client_a, outbox, monkeypatch):
@@ -703,14 +730,36 @@ def test_participant_cannot_be_assigned_as_signer_on_draft_or_submit(client_a, o
     submitted_res = client_a.post(f"{url}/submit")
     assert submitted_res.status_code == 200, submitted_res.json
 
-    # Admin override reassigning a step to a participant does not send 403 action links.
-    outbox.clear()
+    # Participant creator (even with administrator role) cannot reassign their own BIA,
+    # and even a non-participant administrator cannot reassign a step to a participant.
     sign_in(client_a, ALAN, roles=("administrator",))
-    reassigned = client_a.post(
-        f"{url}/reassign",
-        json={"user_id": coord.id, "reason": "Admin override"},
+    own_reassign = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/reassign",
+        json={"user_id": coord.id, "reason": "Self BIA reassign"},
     )
-    assert reassigned.status_code == 200, reassigned.json
+    assert own_reassign.status_code == 403
+
+    sign_in(client_a, RINA, roles=("administrator",))
+    to_participant = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/reassign",
+        json={"user_id": coord.id, "reason": "Assign participant"},
+    )
+    assert to_participant.status_code == 422
+
+    # If a pending step still holds a participant (e.g. legacy row), nudging omits 403 action links.
+    from app.models import BiancaSignoff
+
+    outbox.clear()
+    curr = db.session.scalar(
+        db.select(BiancaSignoff).where(
+            BiancaSignoff.assessment_id == bia["id"], BiancaSignoff.role == "group_head"
+        )
+    )
+    assert curr is not None
+    curr.user_id = coord.id
+    db.session.commit()
+    nudged = client_a.post(f"{url}/nudge")
+    assert nudged.status_code == 200, nudged.json
     assert outbox
     html = outbox[-1].get_body(("html",)).get_content()
     assert "/bianca/email-action?token=" not in html
@@ -833,7 +882,8 @@ def test_board_config_steps_self_on_behalf_block_and_history_events(client_a, ou
     assert app1.json["pending_role"] == "head_of"
     assert app1.json["email_sent"] is True
 
-    sign_in(client_a, ALAN, roles=("administrator",))
+    # Non-participant administrator cannot reassign already-passed group_head step.
+    sign_in(client_a, RINA, roles=("administrator",))
     past_re = client_a.post(
         f"/api/bianca/assessments/{bia['id']}/reassign",
         json={"user_id": deputy_user.id, "reason": "Too late", "role": "group_head"},

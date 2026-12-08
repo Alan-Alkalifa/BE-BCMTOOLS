@@ -597,7 +597,7 @@ def board_step_options() -> list[dict[str, str]]:
 def _bcm_step(bia: BiancaAssessment, actor: User | None) -> BiancaSignoff:
     if bia.status != "in_approval":
         raise Conflict("This BIA isn't waiting for approval.")
-    if not is_admin(actor) and _is_participant(bia, actor):
+    if _is_participant(bia, actor):
         raise Forbidden(
             "You created or coordinate this BIA, so you cannot intervene in its approval."
         )
@@ -693,7 +693,7 @@ def board(
             "reminders_sent": reminders,
             "escalated_at": escalated_at,
             "level": row_level,
-            "can_act": is_admin(actor) or not _is_participant(bia, actor),
+            "can_act": not _is_participant(bia, actor),
         }
         if include_steps:
             item["steps"] = signoff_rows(bia)
@@ -770,7 +770,7 @@ def reassign(
         db.session.expire(bia, ["status", "pending_role", "signoffs"])
     if bia.status != "in_approval":
         raise Conflict("This BIA isn't waiting for approval.")
-    if not admin and _is_participant(bia, actor):
+    if _is_participant(bia, actor):
         raise Forbidden(
             "You created or coordinate this BIA, so you cannot intervene in its approval."
         )
@@ -809,10 +809,8 @@ def reassign(
     if bcm_role := step_cfg.get("bcm_role"):
         if problem := config.signer_problem(target.id, bcm_role):
             raise ValidationFailed({"user_id": problem})
-    if not admin and _is_participant(bia, target):
-        raise ValidationFailed(
-            {"user_id": "The BIA owner, coordinator or alternate cannot approve their own BIA."}
-        )
+    if _is_participant(bia, target):
+        raise ValidationFailed({"user_id": PARTICIPANT_SIGNER_ERROR})
     previous_id = step.user_id
     prev_status = step.status
     _claim_step(
@@ -916,9 +914,9 @@ def approve_on_behalf(
         )
     approver_id = step.user_id
     approver = db.session.get(User, approver_id) if approver_id else None
-    if not is_admin(actor) and approver_id == actor.id:
+    if approver_id == actor.id:
         raise Conflict("You are the assigned signer of this step. Approve it normally instead.")
-    if not is_admin(actor) and _is_participant(bia, approver):
+    if _is_participant(bia, approver):
         raise Conflict(
             "This step's approver created or coordinates this BIA and can't approve it."
             " Reassign the step to someone else first."
