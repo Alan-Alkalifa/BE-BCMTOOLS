@@ -13319,6 +13319,47 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/bcp/plans/{plan_id}/document.docx:
+    get:
+      tags: [BCP]
+      summary: Download the BCP as Word (Template BCP Unit Kerja ver.23)
+      description: >-
+        Needs `bcp.report.download` and access to the BCP. Only a final BCP has a Word (409
+        otherwise); the download is audited as `bcp.exported`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The BCP document, filled into the bank's Word template.
+          content:
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/bcp/plans/{plan_id}/document.pdf:
+    get:
+      tags: [BCP]
+      summary: Download the BCP as PDF
+      description: >-
+        Needs `bcp.report.download` and access to the BCP. A BCP that is not final prints with a
+        DRAFT mark on every page; the download is audited as `bcp.exported`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The BCP document as PDF, in the order of the Word.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/bcp/plans/{plan_id}/approval-summary.pdf:
     get:
       tags: [BCP]

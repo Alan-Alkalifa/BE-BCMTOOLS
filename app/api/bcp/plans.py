@@ -12,6 +12,7 @@ from ...models import BcpPlan, User
 from ...schemas.bcp.plan import ConditionIn, CreateIn, MoveVersionIn, SubmitIn, SummaryIn, SyncIn
 from ...services.bcp import (
     attachments,
+    document,
     move_version,
     plans,
     renewal,
@@ -102,6 +103,32 @@ def bcp_plans_export():
         download_name=f"BCP-manage-{local_today():%Y%m%d}.xlsx",
         max_age=0,
     )
+
+
+def _send_document(plan_id: int, extension: str):
+    content, name = document.export(_plan(plan_id), extension, _actor())
+    db.session.commit()
+    response = send_file(
+        BytesIO(content),
+        mimetype=document.MIME_TYPES[extension],
+        as_attachment=True,
+        download_name=name,
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@api_bp.get(BASE + "/<int:plan_id>/document.docx")
+@require_permission("bcp.report.download")
+def bcp_plans_document_docx(plan_id):
+    return _send_document(plan_id, "docx")
+
+
+@api_bp.get(BASE + "/<int:plan_id>/document.pdf")
+@require_permission("bcp.report.download")
+def bcp_plans_document_pdf(plan_id):
+    return _send_document(plan_id, "pdf")
 
 
 @api_bp.get("/bcp/eligible")
