@@ -404,6 +404,8 @@ def test_the_scheduler_reads_media_cloud_on_its_own(ra, app, monkeypatch):
     result = runner.invoke(args=["ra", "sync-mediacloud", "--if-due"])
     assert result.exit_code == 0 and result.output == "" and fake.urls == []
     monkeypatch.setitem(app.config, "MEDIACLOUD_SCHEDULED", True)
+    # A batch big enough to read every quarter since 2016 in one run, so nothing is left due.
+    monkeypatch.setitem(app.config, "MEDIACLOUD_BATCH", 500)
     runner.invoke(args=["ra", "run-reminders", "--ignore-window"])
     assert fake.urls == []
     result = runner.invoke(args=["ra", "sync-mediacloud", "--if-due"])

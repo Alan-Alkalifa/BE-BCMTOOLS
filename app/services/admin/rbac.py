@@ -74,7 +74,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "bcp.view_all": ("bcp", "Open every BCP, read-only"),
     "bcp.monitor": (
         "bcp",
-        "See BCP Monitoring: KPIs, the list of BCPs, renewals, approval waits and exports",
+        "BCP Monitoring of one's own directorate (with bcp.view_all: every BCP)",
     ),
     "bcp.remind": (
         "bcp",
@@ -469,7 +469,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/bcp/monitoring",
         "bcp",
         10,
-        "bcp.monitor",
+        "bcp.access",
     ),
     ("bcp.manage", "Manage", "i-lucide-list-checks", "/bcp/manage", "bcp", 20, "bcp.access"),
     (

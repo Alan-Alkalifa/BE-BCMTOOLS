@@ -209,7 +209,12 @@ def test_menu_follows_permissions(app, client):
         "/bianca/manage",
         "/bianca/approval",
     ]
-    assert [child["route"] for child in tree[3]["children"]] == ["/bcp/manage", "/bcp/approval"]
+    # BCP Monitoring is open to every BCP user, scoped by role (as SCCA and RA).
+    assert [child["route"] for child in tree[3]["children"]] == [
+        "/bcp/monitoring",
+        "/bcp/manage",
+        "/bcp/approval",
+    ]
     assert [child["route"] for child in tree[4]["children"]] == [
         "/ra/monitoring",
         "/ra/manage",

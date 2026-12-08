@@ -1,8 +1,10 @@
 """A small Excel formula evaluator for the official workbook templates (SCCA and RA).
 
-It supports what those workbooks use: cell and range references (also across sheets), + - * /
-& and comparisons, unary minus, percent, and the functions AND, CONCAT, CONCATENATE, IF,
-INDIRECT, ISBLANK, LEFT, LEN, MAX, MID, OR, RIGHT, ROUND, SUBSTITUTE, SUM, TRIM and VLOOKUP.
+It supports what those workbooks use: cell and range references (also across sheets), defined
+names, + - * / & and comparisons, unary minus, percent, and the functions AND, CONCAT,
+CONCATENATE, IF, IFERROR, INDIRECT, ISBLANK, LEFT, LEN, MAX, MID, OR, RIGHT, ROUND, SUBSTITUTE,
+SUM, TRIM and VLOOKUP. A range where one value is wanted gives the cell in the formula's row or
+column (Excel's implicit intersection).
 Results follow Excel's rules closely enough to write the cached values Excel shows before it
 recalculates (for example in Protected View).
 """
@@ -71,15 +73,24 @@ class Workbook:
     """Evaluates formulas over constant cell values.
 
     `values` holds every non-formula cell; `formulas` holds formula text (without "=").
-    Both are keyed by (sheet name, "A1" reference).
+    Both are keyed by (sheet name, "A1" reference). `names` are the defined names, keyed by
+    (sheet name for a name of one sheet, or None for the workbook's, upper-case name), each the
+    reference it stands for ("'Sheet 1'!$B$6").
     """
 
-    def __init__(self, values: Mapping[CellKey, object], formulas: Mapping[CellKey, str]):
+    def __init__(
+        self,
+        values: Mapping[CellKey, object],
+        formulas: Mapping[CellKey, str],
+        names: Mapping[tuple[str | None, str], str] | None = None,
+    ):
         self.values = dict(values)
         self.formulas = dict(formulas)
+        self.names = dict(names or {})
         self._cache: dict[CellKey, object] = {}
         self._parsed: dict[CellKey, Callable[[], object]] = {}
         self._active: set[CellKey] = set()
+        self._at: list[CellKey] = []
 
     def value(self, sheet: str, ref: str) -> object:
         key = (sheet, normalise_ref(ref))
@@ -90,27 +101,57 @@ class Workbook:
         if key in self._active:
             raise FormulaError(f"Circular reference at {sheet}!{ref}")
         self._active.add(key)
+        self._at.append(key)
         try:
             node = self._parsed.get(key)
             if node is None:
                 node = _Parser(self, key[0], self.formulas[key]).parse()
                 self._parsed[key] = node
             result = node()
+            if isinstance(result, Range):
+                result = _single(self, result)
         finally:
             self._active.discard(key)
-        if isinstance(result, Range):
-            result = _single(self, result)
+            self._at.pop()
         self._cache[key] = result
         return result
 
-    def evaluate_all(self) -> dict[CellKey, object]:
-        return {key: self.value(*key) for key in self.formulas}
+    def name(self, sheet: str, name: str) -> str | None:
+        """What a defined name stands for, seen from `sheet` (its own names first)."""
+        upper = name.upper()
+        return self.names.get((sheet, upper), self.names.get((None, upper)))
+
+    def evaluate_all(self, skip_unsupported: bool = False) -> dict[CellKey, object]:
+        """Every formula's value. With `skip_unsupported`, a formula this evaluator can't work
+        out (an unsupported function, a circular reference) is left out instead of failing."""
+        if not skip_unsupported:
+            return {key: self.value(*key) for key in self.formulas}
+        results = {}
+        for key in self.formulas:
+            try:
+                results[key] = self.value(*key)
+            except FormulaError:
+                self._active.clear()
+                self._at.clear()
+        return results
 
 
 def _single(book: Workbook, rng: Range) -> object:
+    """One value from a range: its only cell, or the one in the row or the column of the formula
+    asking (implicit intersection)."""
     cells = rng.cells()
     if len(cells) == 1 and len(cells[0]) == 1:
         return book.value(*cells[0][0])
+    if book._at:
+        column, row = _split(book._at[-1][1])
+        if len(cells) == 1:
+            match = [key for key in cells[0] if _split(key[1])[0] == column]
+        elif all(len(line) == 1 for line in cells):
+            match = [line[0] for line in cells if _split(line[0][1])[1] == row]
+        else:
+            match = []
+        if match:
+            return book.value(*match[0])
     return VALUE_ERROR
 
 
@@ -230,9 +271,20 @@ class _Parser:
             first, last = text.split(":", 1)
             rng = Range(sheet, normalise_ref(first), normalise_ref(last))
             return lambda: rng
+        if "!" not in text and not _CELL.match(text.upper()):
+            return self._name(text)
         ref = normalise_ref(text)
         book = self.book
         return lambda: book.value(sheet, ref)
+
+    def _name(self, name: str) -> Callable[[], object]:
+        target = self.book.name(self.sheet, name)
+        if target is None:
+            return lambda: NAME_ERROR
+        target = target.lstrip("=").strip()
+        if "#REF!" in target.upper() or "[" in target:
+            return lambda: REF_ERROR
+        return _Parser(self.book, self.sheet, target).parse()
 
     def _function(self, name: str) -> Callable[[], object]:
         args: list[Callable[[], object]] = []
@@ -412,6 +464,13 @@ def _fn_if(book: Workbook, args) -> object:
     if condition:
         return _scalar(book, args[1]()) if len(args) > 1 else True
     return _scalar(book, args[2]()) if len(args) > 2 else False
+
+
+def _fn_iferror(book: Workbook, args) -> object:
+    if len(args) != 2:
+        raise FormulaError("IFERROR takes 2 arguments")
+    value = _scalar(book, args[0]())
+    return _scalar(book, args[1]()) if isinstance(value, ExcelError) else value
 
 
 def _fn_and(book: Workbook, args) -> object:
@@ -686,6 +745,7 @@ FUNCTIONS = {
     "CONCAT": _fn_concat,
     "CONCATENATE": _fn_concatenate,
     "IF": _fn_if,
+    "IFERROR": _fn_iferror,
     "INDIRECT": _fn_indirect,
     "ISBLANK": _fn_isblank,
     "LEFT": _fn_left,

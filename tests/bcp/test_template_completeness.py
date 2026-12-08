@@ -23,15 +23,15 @@ def test_new_plan_misses_what_the_template_needs(plan):  # noqa: F811
     _, body = plan
     missing = body["missing"]
     assert missing["locations"] == [
-        "Upload the map of the alternate location (Lampiran 8).",
-        "Upload the floor layout of the alternate location (Lampiran 9).",
-        "Upload the assembly area of the main location (Lampiran 10).",
+        "Upload the map of the alternate location (Appendix 8).",
+        "Upload the floor layout of the alternate location (Appendix 9).",
+        "Upload the assembly area of the main location (Appendix 10).",
     ]
     assert missing["recovery"] == []
     assert "IMT: at least 1 Ketua." in missing["teams"]
     assert "IMT: at least 1 Ketua Alternatif." in missing["teams"]
-    assert "Enter the director of the unit (Lampiran 5)." in missing["teams"]
-    assert "Enter the CCT Head of the unit (Lampiran 5)." in missing["teams"]
+    assert "Enter the director of the unit (Appendix 5)." in missing["teams"]
+    assert "Enter the CCT Head of the unit (Appendix 5)." in missing["teams"]
     assert missing["staff"][0] == "Add at least one staff member at the alternate location."
     assert "Set the minimum staff and skills of Kliring." in missing["staff"]
     assert missing["contacts"] == []
@@ -62,8 +62,8 @@ def test_typed_ketua_cannot_sign(plan):  # noqa: F811
     client, body = plan
     typed = {"name": "Budi", "position": "Head", "phone_mobile": "0811", "crisis_role": "lead"}
     body = _teams(client, body, [typed], [typed])
-    assert "Ketua IMT must be a user to sign." in body["missing"]["teams"]
-    assert "Ketua RTF must be a user to sign." in body["missing"]["teams"]
+    assert "The IMT lead must be a user to sign." in body["missing"]["teams"]
+    assert "The RTF lead must be a user to sign." in body["missing"]["teams"]
     steps = {s["code"]: s for s in body["steps"]}
     assert steps["rtf_lead"]["user"] is None and steps["rtf_lead"]["from_teams"] is True
 
@@ -75,7 +75,7 @@ def test_two_ketua_in_a_team_warns(plan):  # noqa: F811
     body = _teams(
         client, body, [], [{**lead, "crisis_role": "lead"}, {**lead, "crisis_role": "lead"}]
     )
-    assert "Only one Ketua per team (RTF)." in body["missing"]["teams"]
+    assert "Only one lead per team (RTF)." in body["missing"]["teams"]
 
 
 def test_signoff_takes_ketua_from_crisis_teams(plan):  # noqa: F811

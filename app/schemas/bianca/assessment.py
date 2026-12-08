@@ -89,10 +89,10 @@ class FunctionIn(Schema):
     suggested_mtd: text(16) | None = None  # type: ignore[valid-type]  # pydantic constrained type
     # Part 2a
     expected_mtd: text(16) | None = None  # type: ignore[valid-type]  # pydantic constrained type
-    it_dependencies: list[ItDependencyIn] = Field(default_factory=list, max_length=c.IT_SLOTS)
+    it_dependencies: list[ItDependencyIn] = Field(default_factory=list, max_length=c.MAX_IT_SYSTEMS)
     # Part 2b
     planned_capacity: Percent | None = None
-    dependencies: list[DependencyIn] = Field(default_factory=list, max_length=c.DEPENDENCY_SLOTS)
+    dependencies: list[DependencyIn] = Field(default_factory=list, max_length=c.MAX_DEPENDENCY_ROWS)
     # Part 3
     total_staff: int | None = Count
     staff_required: int | None = Count

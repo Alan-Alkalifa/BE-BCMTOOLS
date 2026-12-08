@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
+from html import escape
 from io import BytesIO
 
+from flask import current_app
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from werkzeug.exceptions import Conflict, Forbidden
@@ -13,7 +15,7 @@ from werkzeug.exceptions import Conflict, Forbidden
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BcpEvent, BcpPlan, BcpSignoff, User
-from ..admin import audit, rbac
+from ..admin import audit, mail, rbac
 from ..sanitize import append_safe
 from ..scca.workdays import local, local_today, now_utc, working_days_between
 from . import attachments, config, monitoring, reminders, settings, signers, sync
@@ -91,6 +93,7 @@ def can_decide(plan: BcpPlan, user: User | None) -> bool:
         and step is not None
         and step.status == "pending"
         and step.user_id == user.id
+        and (step.step_group == "prepared" or not is_participant(plan, user))
     )
 
 
@@ -171,6 +174,48 @@ def _next_step(plan: BcpPlan, after_seq: int) -> BcpSignoff | None:
     return None
 
 
+STALE = "Someone else acted on this step at the same time. Reload the BCP and try again."
+
+
+def _lock_plan(plan_id: int) -> None:
+    """Lock the parent BCP row inside the transaction so concurrent transitions serialize."""
+    if db.engine.dialect.name not in ("mysql", "mariadb"):
+        return
+    db.session.execute(db.select(BcpPlan.id).where(BcpPlan.id == plan_id).with_for_update())
+
+
+def _claim_step(
+    step: BcpSignoff,
+    signer_id: int | None,
+    *,
+    expected_status: str | None = "pending",
+    **values,
+) -> None:
+    """Atomically claim a BCP sign-off step so concurrent decisions or reassigns cannot both win."""
+    filters = [
+        BcpSignoff.id == step.id,
+        (
+            BcpSignoff.status == expected_status
+            if expected_status is not None
+            else BcpSignoff.status.is_(None)
+        ),
+        (
+            BcpSignoff.user_id == signer_id
+            if signer_id is not None
+            else BcpSignoff.user_id.is_(None)
+        ),
+    ]
+    claimed = db.session.execute(
+        db.update(BcpSignoff)
+        .where(*filters)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:  # type: ignore[attr-defined]
+        db.session.rollback()
+        raise Conflict(STALE)
+
+
 def _check_signer(plan: BcpPlan, user: User) -> BcpSignoff:
     if plan.status != "in_approval":
         raise Conflict("This BCP isn't waiting for approval.")
@@ -179,10 +224,99 @@ def _check_signer(plan: BcpPlan, user: User) -> BcpSignoff:
         raise Conflict("This BCP has no sign-off step waiting.")
     if step.user_id != user.id:
         raise Forbidden("Only the signer of the current step decides it.")
+    if step.step_group != "prepared" and is_participant(plan, user):
+        raise Forbidden(
+            "You created or coordinate this BCP, so you cannot approve or reject it."
+            " Ask BCM to reassign the step."
+        )
     return step
 
 
-def _advance_or_finalise(plan: BcpPlan, step: BcpSignoff, actor: User, now) -> None:
+def _bcp_url(path: str) -> str:
+    base = current_app.config.get("PUBLIC_BASE_URL", "http://localhost:3000").rstrip("/")
+    return f"{base}{path}"
+
+
+def _send_bcp_email(
+    to: str | list[str] | None,
+    subject: str,
+    lines: list[str],
+    plan: BcpPlan,
+    link: str,
+    label: str,
+) -> bool:
+    raw = [to] if isinstance(to, str) else list(to or [])
+    recipients = sorted({e.strip().lower() for e in raw if e and "@" in e})
+    if not recipients:
+        return False
+    paragraphs = "".join(f"<p>{line}</p>" for line in lines)
+    details = (
+        f"{paragraphs}"
+        f"<p><b>Group:</b> {escape(plan.org_group or '—')}<br>"
+        f"<b>Directorate:</b> {escape(plan.directorate or '—')}<br>"
+        f"<b>BCP ref. no.:</b> {escape(plan.ref_no)}<br>"
+        f"<b>BCP name:</b> {escape(plan.name or '—')}<br>"
+        f"<b>Source BIA:</b> {escape(plan.bia_ref_no or '—')}</p>"
+    )
+    try:
+        return bool(
+            mail.send(
+                recipients,
+                subject,
+                mail.layout(
+                    f"{plan.ref_no} – {plan.org_group or 'Group'}",
+                    details,
+                    _bcp_url(link),
+                    label,
+                ),
+                related=plan,
+            )
+        )
+    except Exception:  # noqa: BLE001 - transactional email must never block an approval step
+        return False
+
+
+def _notify_bcp_turn(plan: BcpPlan, step: BcpSignoff) -> bool:
+    signer = db.session.get(User, step.user_id) if step.user_id else None
+    if signer is None or not signer.is_active or not signer.email:
+        return False
+    return _send_bcp_email(
+        signer.email,
+        f"BCP {plan.ref_no} waits for your sign-off",
+        [
+            f"The Business Continuity Plan for <b>{escape(plan.org_group or 'a Group')}</b> "
+            f"waits for your sign-off at step <b>{escape(step.title)}</b>."
+        ],
+        plan,
+        f"/bcp/approval/{plan.id}",
+        "Review BCP in BCM Tools",
+    )
+
+
+def _notify_bcp_owners(
+    plan: BcpPlan,
+    subject: str,
+    lines: list[str],
+    *,
+    link: str | None = None,
+    label: str = "Open BCP",
+) -> bool:
+    emails: list[str] = []
+    for uid in (plan.coordinator_id, plan.alternate_id, plan.created_by_id):
+        u = db.session.get(User, uid) if uid else None
+        if u is not None and u.is_active and u.email:
+            emails.append(u.email)
+    return _send_bcp_email(
+        emails,
+        subject,
+        lines,
+        plan,
+        link or f"/bcp/approval/{plan.id}",
+        label,
+    )
+
+
+def _advance_or_finalise(plan: BcpPlan, step: BcpSignoff, actor: User, now) -> BcpSignoff | None:
     following = _next_step(plan, step.seq)
     if following is not None:
         following.pending_since = now
@@ -199,11 +333,14 @@ def _advance_or_finalise(plan: BcpPlan, step: BcpSignoff, actor: User, now) -> N
             )
         )
         audit.record("bcp.finalised", actor, target=plan, detail={"ref_no": plan.ref_no})
+    return following
 
 
-def approve(plan: BcpPlan, user: User, note: str | None = None) -> BcpPlan:
+def approve(plan: BcpPlan, user: User, note: str | None = None) -> tuple[BcpPlan, bool]:
     """Approve the active sign-off step; advance to the next signer or mark Final."""
     step = _check_signer(plan, user)
+    _lock_plan(plan.id)
+    _claim_step(step, step.user_id, expected_status="pending", status="approved")
     now = now_utc()
     clean_note = (note or "").strip() or None
     step.status = "approved"
@@ -222,19 +359,30 @@ def approve(plan: BcpPlan, user: User, note: str | None = None) -> BcpPlan:
         target=plan,
         detail={"ref_no": plan.ref_no, "step": step.step_code, "title": step.title},
     )
-    _advance_or_finalise(plan, step, user, now)
+    following = _advance_or_finalise(plan, step, user, now)
     plan.revision += 1
     plan.updated_by_id = user.id
     db.session.commit()
-    return plan
+    if following is not None:
+        sent = _notify_bcp_turn(plan, following)
+    else:
+        sent = _notify_bcp_owners(
+            plan,
+            f"BCP {plan.ref_no} is approved",
+            [f"Every sign-off step approved <b>{escape(plan.ref_no)}</b>: it is final now."],
+            label="Open final BCP",
+        )
+    return plan, sent
 
 
-def reject(plan: BcpPlan, user: User, note: str | None) -> BcpPlan:
+def reject(plan: BcpPlan, user: User, note: str | None) -> tuple[BcpPlan, bool]:
     """Return the BCP to draft for revisions; requires a reason."""
     reason = (note or "").strip()
     if not reason:
         raise ValidationFailed({"note": "Say what has to change."})
     step = _check_signer(plan, user)
+    _lock_plan(plan.id)
+    _claim_step(step, step.user_id, expected_status="pending", status="rejected")
     now = now_utc()
     step.status = "rejected"
     step.decided_at = now
@@ -261,7 +409,19 @@ def reject(plan: BcpPlan, user: User, note: str | None) -> BcpPlan:
         detail={"ref_no": plan.ref_no, "step": step.step_code, "title": step.title},
     )
     db.session.commit()
-    return plan
+    sent = _notify_bcp_owners(
+        plan,
+        f"BCP {plan.ref_no} was returned for changes",
+        [
+            f"{escape(user.display_name or user.email or user.username)} "
+            f"({escape(step.title)}) returned this BCP:",
+            f"<i>{escape(reason)}</i>",
+            "Update it in BCP > Manage and submit it again.",
+        ],
+        link=f"/bcp/manage/{plan.id}",
+        label="Edit BCP in Manage",
+    )
+    return plan, sent
 
 
 # --- queues -------------------------------------------------------------------------------------
@@ -330,13 +490,17 @@ def _signoff_wait_days(plan: BcpPlan, now) -> int:
     return max(0, working_days_between(since, now))
 
 
-def _step_reminders(plan: BcpPlan, step_code: str | None) -> tuple[int, str | None]:
+def _step_reminders(
+    plan: BcpPlan, step_code: str | None, since: datetime | None = None
+) -> tuple[int, str | None]:
     if not step_code:
         return 0, None
     nudges = [
         e
         for e in plan.events
-        if e.action == "reminded" and (e.detail or {}).get("step") == step_code
+        if e.action == "reminded"
+        and (e.detail or {}).get("step") == step_code
+        and (since is None or (e.created_at is not None and e.created_at >= since))
     ]
     if not nudges:
         return 0, None
@@ -356,11 +520,14 @@ def _add_working_days(start_date: date, count: int) -> date:
 
 def _escalated_on(plan: BcpPlan, step: BcpSignoff | None, wait_days: int) -> str | None:
     if step is not None:
+        since = step.pending_since
         ev = next(
             (
                 e
                 for e in reversed(plan.events)
-                if e.action == "escalated" and (e.detail or {}).get("step") == step.step_code
+                if e.action == "escalated"
+                and (e.detail or {}).get("step") == step.step_code
+                and (since is None or (e.created_at is not None and e.created_at >= since))
             ),
             None,
         )
@@ -410,7 +577,7 @@ def sort_rows(items: list[dict], sort: str | None = None, direction: str = "asc"
         empty = [r for r in items if not r.get(sort)]
         filled.sort(key=lambda r: (r[sort], r["id"]), reverse=reverse)
         return filled + empty
-    if sort in ("ref_no", "name", "org_group", "step_title", "approver", "submitted_by"):
+    if sort in ("ref_no", "name", "org_group", "step_title", "approver", "signer", "submitted_by"):
         return sorted(
             items,
             key=lambda r: ((r.get(sort) or "").lower(), r["id"]),
@@ -451,12 +618,17 @@ def inbox(
     items = []
     for plan in rows:
         step = current_step(plan)
-        if step is None or step.status != "pending" or step.user_id != user.id:
+        if (
+            step is None
+            or step.status != "pending"
+            or step.user_id != user.id
+            or (step.step_group != "prepared" and is_participant(plan, user))
+        ):
             continue
         cfg = config.load(plan.config_version_id)
         waiting_since, wait_days = _wait_days(plan, step, now)
         level = monitoring.wait_level(wait_days)
-        rem_count, rem_last = _step_reminders(plan, step.step_code)
+        rem_count, rem_last = _step_reminders(plan, step.step_code, step.pending_since)
         items.append(
             {
                 "id": plan.id,
@@ -511,7 +683,10 @@ def upcoming(
             (
                 s
                 for s in sorted(plan.signoffs, key=lambda item: item.seq)
-                if s.seq > cur.seq and s.status == "pending" and s.user_id == user.id
+                if s.seq > cur.seq
+                and s.status == "pending"
+                and s.user_id == user.id
+                and (s.step_group == "prepared" or not is_participant(plan, user))
             ),
             None,
         )
@@ -734,7 +909,9 @@ def board(
         wait_level = monitoring.wait_level(wait_days)
         if effective_level in ("ok", "reminder", "escalated") and wait_level != effective_level:
             continue
-        rem_count, rem_last = _step_reminders(plan, step.step_code if step else None)
+        rem_count, rem_last = _step_reminders(
+            plan, step.step_code if step else None, step.pending_since if step else None
+        )
         cfg = config.load(plan.config_version_id)
         item = {
             "id": plan.id,
@@ -785,6 +962,9 @@ def _check_board_step(plan: BcpPlan, actor: User, step_code: str | None = None) 
             raise ValidationFailed({"step_code": "Choose a valid sign-off step."})
         if step.status == "approved":
             raise Conflict("This step has already been approved.")
+        cur = current_step(plan)
+        if cur is not None and step.seq < cur.seq:
+            raise Conflict("This step has already passed.")
         return step
     step = current_step(plan)
     if step is None or step.status != "pending":
@@ -798,7 +978,7 @@ def reassign(
     user_id: int,
     reason: str | None,
     step_code: str | None = None,
-) -> BcpPlan:
+) -> tuple[BcpPlan, bool]:
     """Assign or reassign a pending BCP approval step to another active user."""
     step = _check_board_step(plan, actor, step_code)
     clean_reason = (reason or "").strip()
@@ -825,6 +1005,16 @@ def reassign(
             {"user_id": "The BCP creator, coordinator or alternate cannot approve their own BCP."}
         )
 
+    previous_id = step.user_id
+    prev_status = step.status
+    _lock_plan(plan.id)
+    _claim_step(
+        step,
+        previous_id,
+        expected_status=prev_status,
+        user_id=target.id,
+        status="pending",
+    )
     previous_name = step.name
     now = now_utc()
     is_current = step.step_code == plan.pending_step
@@ -860,8 +1050,42 @@ def reassign(
             "to": step.name,
         },
     )
+    previous = db.session.get(User, previous_id) if previous_id else None
     db.session.commit()
-    return plan
+    sent = False
+    if target.email:
+        grp_name = escape(plan.org_group or "a Group")
+        msg = (
+            f"BCM reassigned <b>{escape(step.title)}</b> for {grp_name} to you."
+            if is_current
+            else (
+                f"Administrator assigned you as signer for <b>{escape(step.title)}</b>"
+                f" on {grp_name}."
+            )
+        )
+        sent = _send_bcp_email(
+            target.email,
+            f"BCP {plan.ref_no} step reassigned to you",
+            [msg, f"<i>Reason: {escape(clean_reason)}</i>"],
+            plan,
+            f"/bcp/approval/{plan.id}",
+            "Review BCP in BCM Tools",
+        )
+    if previous and previous.email and previous.id != target.id:
+        _send_bcp_email(
+            previous.email,
+            f"BCP {plan.ref_no} step reassigned",
+            [
+                f"BCM reassigned <b>{escape(step.title)}</b> for "
+                f"{escape(plan.org_group or 'a Group')} "
+                f"to {escape(target.display_name or target.email or target.username)}.",
+                f"<i>Reason: {escape(clean_reason)}</i>",
+            ],
+            plan,
+            f"/bcp/approval/{plan.id}",
+            "Open BCP",
+        )
+    return plan, sent
 
 
 def approve_on_behalf(
@@ -870,7 +1094,7 @@ def approve_on_behalf(
     reason: str | None,
     filename: str | None,
     data: bytes,
-) -> BcpPlan:
+) -> tuple[BcpPlan, bool]:
     """Approve the current BCP step on behalf of its signer, with reason and evidence."""
     step = _check_board_step(plan, actor)
     clean_reason = (reason or "").strip()
@@ -878,7 +1102,18 @@ def approve_on_behalf(
         raise ValidationFailed(
             {"reason": "Say how the approver approved (e.g. by email on 12 Oct)."}
         )
+    approver_id = step.user_id
+    approver = db.session.get(User, approver_id) if approver_id else None
+    if not is_admin(actor) and approver_id == actor.id:
+        raise Conflict("You are the assigned signer of this step. Approve it normally instead.")
+    if not is_admin(actor) and step.step_group != "prepared" and is_participant(plan, approver):
+        raise Conflict(
+            "This step's approver created or coordinates this BCP and can't approve it."
+            " Reassign the step to someone else first."
+        )
+    _lock_plan(plan.id)
     evidence = attachments.store_evidence(plan, actor, filename, data)
+    _claim_step(step, approver_id, expected_status="pending", status="approved")
     now = now_utc()
     previous_name = step.name
     step.status = "approved"
@@ -909,11 +1144,32 @@ def approve_on_behalf(
             "on_behalf_of": previous_name,
         },
     )
-    _advance_or_finalise(plan, step, actor, now)
+    following = _advance_or_finalise(plan, step, actor, now)
     plan.revision += 1
     plan.updated_by_id = actor.id
     db.session.commit()
-    return plan
+    if approver and approver.email:
+        _send_bcp_email(
+            approver.email,
+            f"BCP {plan.ref_no} approved on your behalf",
+            [
+                f"BCM recorded approval for <b>{escape(step.title)}</b> on your behalf.",
+                f"<i>Note: {escape(clean_reason)}</i>",
+            ],
+            plan,
+            f"/bcp/approval/{plan.id}",
+            "Open BCP",
+        )
+    if following is not None:
+        sent = _notify_bcp_turn(plan, following)
+    else:
+        sent = _notify_bcp_owners(
+            plan,
+            f"BCP {plan.ref_no} is approved",
+            [f"Every sign-off step approved <b>{escape(plan.ref_no)}</b>: it is final now."],
+            label="Open final BCP",
+        )
+    return plan, sent
 
 
 def _check_nudge_step(plan: BcpPlan) -> BcpSignoff:

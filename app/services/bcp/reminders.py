@@ -145,7 +145,13 @@ def remind_approvals(ids: list[int], actor: User | None) -> dict:
             "bcp.approval_reminded",
             actor,
             target=plan,
-            detail={"ref_no": plan.ref_no, "step": step.step_code, "reminders_sent": count},
+            detail={
+                "ref_no": plan.ref_no,
+                "org_group": plan.org_group,
+                "directorate": plan.directorate,
+                "step": step.step_code,
+                "reminders_sent": count,
+            },
         )
         reminded.append(
             {
@@ -222,7 +228,13 @@ def remind_renewals(ids: list[int], actor: User | None) -> dict:
             "bcp.renewal_reminded",
             actor,
             target=plan,
-            detail={"ref_no": plan.ref_no, "renewal_date": due.isoformat(), "days_left": days_left},
+            detail={
+                "ref_no": plan.ref_no,
+                "org_group": plan.org_group,
+                "directorate": plan.directorate,
+                "renewal_date": due.isoformat(),
+                "days_left": days_left,
+            },
         )
         reminded.append(
             {"id": plan.id, "ref_no": plan.ref_no, "group": plan.org_group or "—", "sent": sent}
@@ -373,7 +385,13 @@ def _approvals(now: datetime, rules: dict, bcm: list[str], result: RunResult) ->
                     "bcp.approval_escalated",
                     None,
                     target=plan,
-                    detail={"ref_no": plan.ref_no, "step": step.step_code, "working_days": days},
+                    detail={
+                        "ref_no": plan.ref_no,
+                        "org_group": plan.org_group,
+                        "directorate": plan.directorate,
+                        "step": step.step_code,
+                        "working_days": days,
+                    },
                 )
                 result.escalated += 1
 
@@ -414,6 +432,19 @@ def _approvals(now: datetime, rules: dict, bcm: list[str], result: RunResult) ->
                 detail={"step": step.step_code, "to": to, "sent": True, "auto": True},
                 created_at=now,
             )
+        )
+        audit.record(
+            "bcp.approval_reminded",
+            None,
+            target=plan,
+            detail={
+                "ref_no": plan.ref_no,
+                "org_group": plan.org_group,
+                "directorate": plan.directorate,
+                "step": step.step_code,
+                "reminders_sent": reminders_sent(plan, step.step_code),
+                "auto": True,
+            },
         )
         result.reminded += 1
         db.session.flush()
@@ -493,5 +524,18 @@ def _renewals(now: datetime, rules: dict, bcm: list[str], result: RunResult) -> 
                 detail={"kind": kind, "due": due.isoformat(), "days_left": days_left},
                 created_at=now,
             )
+        )
+        audit.record(
+            "bcp.renewal_notice",
+            None,
+            target=plan,
+            detail={
+                "ref_no": plan.ref_no,
+                "org_group": plan.org_group,
+                "directorate": plan.directorate,
+                "kind": kind,
+                "renewal_date": due.isoformat(),
+                "days_left": days_left,
+            },
         )
         db.session.flush()

@@ -4,7 +4,9 @@ the upload reader reads (layout.py). The workbook's look, formulas and drop-down
 they are, so the file reads back as an upload.
 
 The whole BIA, or some of its functions: those go into the workbook's function rows in their
-order (Function 1, 2, ...), with the Sign Off Page and the RA Questionnaire as they are.
+order (Function 1, 2, ...), with the Sign Off Page and the RA Questionnaire as they are. A
+function with more than four IT systems or rows of upstreams / downstreams gets as many rows in
+its block of Part 2a / Pt2b (MoM 8 Dec), inserted as Excel inserts them (workbook_rows.py).
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from ...errors import ValidationFailed
 from ...models import BiancaAssessment, BiancaFunction
 from ...models.bianca import constants as c
 from ..reports.xlsx_editor import XlsxPackage
-from . import config, lookups, template
+from . import config, lookups, template, workbook_rows
 from . import layout as L
 
 MIME_TYPE = template.MIME_TYPE
@@ -88,7 +90,36 @@ def _attestation_block(
     )
 
 
-def _header(package: XlsxPackage, bia: BiancaAssessment, functions: list[BiancaFunction], cfg):
+def _grow(package: XlsxPackage, functions: list[BiancaFunction]) -> dict[str, L.Blocks]:
+    """Room in Part 2a / Pt2b for every IT system and row of upstreams / downstreams: a block
+    with more than four gets the rows it needs, below its own (from the last function up, so the
+    rows above stay where the template has them)."""
+    blocks = {}
+    for sheet, counts in (
+        (L.P2A, [len(fn.it_dependencies) for fn in functions]),
+        (L.P2B, [len(fn.dependencies) for fn in functions]),
+    ):
+        slots = L.SLOTS[sheet]
+        template_rows = L.template_blocks(sheet)
+        sizes = [slots] * c.MAX_FUNCTIONS
+        for index, count in enumerate(counts):
+            sizes[index] = max(slots, count)
+        for index in reversed(range(len(counts))):
+            extra = sizes[index] - slots
+            if extra:
+                last = template_rows.row(index, slots - 1)
+                workbook_rows.insert_rows(package, sheet, last, extra)
+        blocks[sheet] = L.template_blocks(sheet, sizes)
+    return blocks
+
+
+def _header(
+    package: XlsxPackage,
+    bia: BiancaAssessment,
+    functions: list[BiancaFunction],
+    cfg,
+    blocks: dict[str, L.Blocks],
+):
     sign = package.sheet(L.SIGN)
     for name, (ref, kind) in L.SIGN_CELLS.items():
         value = getattr(bia, name)
@@ -146,10 +177,14 @@ def _header(package: XlsxPackage, bia: BiancaAssessment, functions: list[BiancaF
             if name == "justification_dependency"
             else getattr(bia, name)
         )
+        if sheet in blocks:  # below the blocks, which may have grown
+            ref = L.note_ref(sheet, blocks[sheet])
         package.sheet(sheet).set(ref, value or None)
 
 
-def _function(package: XlsxPackage, fn: BiancaFunction, index: int) -> None:
+def _function(
+    package: XlsxPackage, fn: BiancaFunction, index: int, blocks: dict[str, L.Blocks]
+) -> None:
     p1 = package.sheet(L.P1)
     row = L.p1_row(index)
     p1.set(f"{L.P1_NAME_COL}{row}", fn.name)
@@ -164,36 +199,18 @@ def _function(package: XlsxPackage, fn: BiancaFunction, index: int) -> None:
     p1.set(f"{L.P1_SUGGESTED_COL}{row}", fn.suggested_mtd)
 
     p2a = package.sheet(L.P2A)
-    p2a.set(f"{L.P2A_EXPECTED_COL}{L.p2a_row(index)}", fn.expected_mtd)
-    for slot, dep in enumerate(fn.it_dependencies[: c.IT_SLOTS]):
-        r = L.p2a_row(index, slot)
-        if dep.is_other:
-            values = {
-                "application_name": dep.application_name,
-                "rto": dep.rto,
-                "rpo": dep.rpo,
-                "workaround": dep.workaround,
-                "backlog_hours": dep.backlog_hours,
-                "system_usage": dep.system_usage,
-                "gaps": dep.gaps,
-            }
-            columns = L.P2A_OTHERS
-        else:
-            values = {
-                "application": _application_label(dep),
-                "workaround": dep.workaround,
-                "backlog_hours": dep.backlog_hours,
-                "system_usage": dep.system_usage,
-                "gaps": dep.gaps,
-            }
-            columns = L.P2A_LISTED
+    p2a.set(f"{L.P2A_EXPECTED_COL}{blocks[L.P2A].row(index)}", fn.expected_mtd)
+    for slot, dep in enumerate(fn.it_dependencies):
+        r = blocks[L.P2A].row(index, slot)
+        it_values = _it_values(dep)
+        columns = L.P2A_OTHERS if dep.is_other else L.P2A_LISTED
         for key, column in columns.items():
-            p2a.set(f"{column}{r}", _number(values.get(key)))
+            p2a.set(f"{column}{r}", _number(it_values.get(key)))
 
     p2b = package.sheet(L.P2B)
-    p2b.set(f"{L.P2B_CAPACITY_COL}{L.p2b_row(index)}", fn.planned_capacity)
-    for slot, dep in enumerate(fn.dependencies[: c.DEPENDENCY_SLOTS]):
-        r = L.p2b_row(index, slot)
+    p2b.set(f"{L.P2B_CAPACITY_COL}{blocks[L.P2B].row(index)}", fn.planned_capacity)
+    for slot, dep in enumerate(fn.dependencies):
+        r = blocks[L.P2B].row(index, slot)
         for key, column in L.P2B_COLS.items():
             p2b.set(f"{column}{r}", getattr(dep, key))
 
@@ -204,6 +221,28 @@ def _function(package: XlsxPackage, fn: BiancaFunction, index: int) -> None:
         sheet = package.sheet(sheet_name)
         for key, column in columns.items():
             sheet.set(f"{column}{first + index}", _number(getattr(fn, key)))
+
+
+def _it_values(dep) -> dict:
+    """An IT system as the workbook writes it: a system of the list by its label, another one by
+    its name with its RTO and RPO."""
+    if dep.is_other:
+        return {
+            "application_name": dep.application_name,
+            "rto": dep.rto,
+            "rpo": dep.rpo,
+            "workaround": dep.workaround,
+            "backlog_hours": dep.backlog_hours,
+            "system_usage": dep.system_usage,
+            "gaps": dep.gaps,
+        }
+    return {
+        "application": _application_label(dep),
+        "workaround": dep.workaround,
+        "backlog_hours": dep.backlog_hours,
+        "system_usage": dep.system_usage,
+        "gaps": dep.gaps,
+    }
 
 
 def pick_functions(bia: BiancaAssessment, numbers: list[int] | None) -> list[BiancaFunction]:
@@ -237,9 +276,10 @@ def build_export(bia: BiancaAssessment, numbers: list[int] | None = None) -> byt
         )
 
     def fill(package: XlsxPackage) -> None:
-        _header(package, bia, functions, cfg)
+        blocks = _grow(package, functions)
+        _header(package, bia, functions, cfg, blocks)
         for index, fn in enumerate(functions):
-            _function(package, fn, index)
+            _function(package, fn, index, blocks)
 
     return template.build_template(bia, cfg, fill=fill)
 

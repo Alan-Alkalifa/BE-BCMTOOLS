@@ -8,6 +8,7 @@ from werkzeug.exceptions import Conflict, Forbidden, NotFound
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaAssessment, BiancaConfigVersion, User
+from ...models.bianca import constants as c
 from ...models.bianca.bcm_role import BcmRoleAssignment
 from ...schemas.bianca.config import FIXED_LIST_KEYS, LIST_KEYS, ConfigPayload
 from ..admin import audit, rbac
@@ -193,8 +194,13 @@ def validate_content(data, cfg: Configuration) -> None:
                 and any(v is not None and v not in cfg.SCORES for v in values)
             ):
                 errors[f"{prefix}.{field}"] = "Use the configured impact scores."
-        if len(fn.it_dependencies) > cfg.IT_SLOTS or len(fn.dependencies) > cfg.DEPENDENCY_SLOTS:
-            errors[prefix] = "Too many dependency rows for this configuration."
+        # The configuration's slots are the workbook's rows; the web takes more (MoM 7 Dec).
+        if len(fn.it_dependencies) > c.MAX_IT_SYSTEMS:
+            errors[f"{prefix}.it_dependencies"] = f"Up to {c.MAX_IT_SYSTEMS} IT systems."
+        if len(fn.dependencies) > c.MAX_DEPENDENCY_ROWS:
+            errors[f"{prefix}.dependencies"] = (
+                f"Up to {c.MAX_DEPENDENCY_ROWS} upstreams and {c.MAX_DEPENDENCY_ROWS} downstreams."
+            )
         for j, row in enumerate(fn.it_dependencies):
             for field, allowed in (("workaround", cfg.YES_NO), ("system_usage", cfg.SYSTEM_USAGE)):
                 value = getattr(row, field)
