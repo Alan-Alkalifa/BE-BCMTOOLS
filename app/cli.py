@@ -1037,6 +1037,38 @@ def bcp_seed_demo(owner, reset):
 
 
 @bcp_group.command(
+    "seed-walkthrough",
+    help="Mock data for trying BIA to BCP by hand: office buildings and applications when there"
+    " are none, a signer when OWNER is alone, a complete draft BIA of OWNER's Group ready to"
+    " submit, and a final BIA with locations waiting for its BCP. Not in production.",
+)
+@click.option("--owner", required=True, help="Email (or username) of the account you test with.")
+@click.option("--reset", is_flag=True, help="Delete the walkthrough BIAs and their BCPs first.")
+def bcp_seed_walkthrough(owner, reset):
+    from .models import User
+    from .services.auth import users
+    from .services.bcp import walkthrough
+    from .services.ra.sample_buildings import SampleError
+
+    _refuse_in_production("The walkthrough data is not allowed in production.")
+    user = users.get_by_username(owner) or db.session.scalar(
+        db.select(User).where(db.func.lower(User.email) == owner.strip().lower())
+    )
+    if user is None:
+        raise click.ClickException(f"No user {owner}. Sign in once with that account first.")
+    if reset:
+        click.echo(f"Removed {walkthrough.reset(user)} walkthrough BIAs and their BCPs.")
+    try:
+        lines = walkthrough.seed(user)
+    except (walkthrough.WalkthroughError, SampleError) as error:
+        db.session.rollback()
+        raise click.ClickException(str(error)) from error
+    click.echo(f"Walkthrough data for {user.display_name or user.email}:")
+    for line in lines:
+        click.echo(f"- {line}")
+
+
+@bcp_group.command(
     "run-reminders",
     help="Send the BCP approval reminders, escalations and renewal notices that are due. "
     "Safe to run often (every 30 minutes): nothing is sent twice.",
