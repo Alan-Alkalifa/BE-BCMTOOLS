@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import secrets
 from html import escape
+from typing import Any
 
 from flask import current_app
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
@@ -805,7 +806,7 @@ def reassign(
         raise ValidationFailed({"user_id": "This user already holds the step."})
     if "bianca.access" not in rbac.permission_codes(target):
         raise ValidationFailed({"user_id": "This user does not have BIANCA access."})
-    step_cfg = next((s for s in cfg.SIGNOFF_STEPS if s["code"] == step.role), {})
+    step_cfg: dict[str, Any] = next((s for s in cfg.SIGNOFF_STEPS if s["code"] == step.role), {})
     if bcm_role := step_cfg.get("bcm_role"):
         if problem := config.signer_problem(target.id, bcm_role):
             raise ValidationFailed({"user_id": problem})

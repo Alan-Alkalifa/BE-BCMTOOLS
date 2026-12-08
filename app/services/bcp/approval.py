@@ -413,7 +413,8 @@ def reject(plan: BcpPlan, user: User, note: str | None) -> tuple[BcpPlan, bool]:
         plan,
         f"BCP {plan.ref_no} was returned for changes",
         [
-            f"{escape(user.display_name or user.email)} ({escape(step.title)}) returned this BCP:",
+            f"{escape(user.display_name or user.email or user.username)} "
+            f"({escape(step.title)}) returned this BCP:",
             f"<i>{escape(reason)}</i>",
             "Update it in BCP > Manage and submit it again.",
         ],
@@ -1077,7 +1078,7 @@ def reassign(
             [
                 f"BCM reassigned <b>{escape(step.title)}</b> for "
                 f"{escape(plan.org_group or 'a Group')} "
-                f"to {escape(target.display_name or target.email)}.",
+                f"to {escape(target.display_name or target.email or target.username)}.",
                 f"<i>Reason: {escape(clean_reason)}</i>",
             ],
             plan,
