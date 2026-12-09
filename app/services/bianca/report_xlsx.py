@@ -20,14 +20,16 @@ show also where nothing recalculates (Protected View, a preview, a phone).
 from __future__ import annotations
 
 import re
+import zipfile
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
 
+from lxml import etree
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, LineChart, Reference
+from openpyxl.chart.data_source import AxDataSource, StrRef
 from openpyxl.chart.label import DataLabelList
-from openpyxl.comments import Comment
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -42,6 +44,10 @@ from . import calculator as calc
 from . import config, export, lookups, period, renewal
 
 MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+NS_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
+NS_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
+M = f"{{{NS_MAIN}}}"
 
 RED, DARK, MUTED, LIGHT, LINE = "B91C1C", "1F2937", "6B7280", "F3F4F6", "E5E7EB"
 FONT = "Arial"
@@ -58,6 +64,14 @@ LISTS, FUNCTIONS, IMPACT, IT, NON_IT = (
     "Non-IT Dependencies",
 )
 _PERIOD = re.compile(r"^\s*(?:(\d+(?:[.,]\d+)?)\s*hours?|day\s*(\d+)|week\s*(\d+))\s*$", re.I)
+
+
+def _put(ws, row: int, column: int, value, *, formula: bool = False):
+    """A cell. What users typed stays text even when it starts with "=" (it isn't a formula)."""
+    cell = ws.cell(row, column, value)
+    if not formula and isinstance(value, str) and value.startswith("="):
+        cell.data_type = "s"
+    return cell
 
 
 def _font(**kwargs) -> Font:
@@ -132,7 +146,9 @@ def _title(ws, title: str, note: str) -> None:
     ws.sheet_view.showGridLines = False
 
 
-def _table(ws, name: str, last_row: int, columns: int, *, grey: tuple[int, ...] = ()) -> None:
+def _table(
+    ws, name: str, last_row: int, columns: int, *, grey: tuple[int, ...] = (), freeze: bool = True
+) -> None:
     """The rows as an Excel table (filter, sort, PivotTable), with the house font."""
     last_row = max(last_row, FIRST)  # a table needs a row, even an empty one
     ref = f"A4:{get_column_letter(columns)}{last_row}"
@@ -149,7 +165,8 @@ def _table(ws, name: str, last_row: int, columns: int, *, grey: tuple[int, ...] 
             )
             if cell.column in grey:
                 cell.fill = GREY
-    ws.freeze_panes = ws.cell(FIRST, 3)
+    if freeze:
+        ws.freeze_panes = ws.cell(FIRST, 3)
 
 
 def _last(rows: int) -> int:
@@ -163,12 +180,11 @@ def _lists(wb: Workbook, cfg) -> dict[str, str]:
     _header(ws, ["MTD", "Hours", "Category"], [14, 10, 20])
     mtds = list(cfg.EXPECTED_MTD)
     for r, value in enumerate(mtds, start=FIRST):
-        ws.cell(r, 1, value)
+        _put(ws, r, 1, value)
         ws.cell(r, 2, calc.mtd_hours(value, cfg))
         ws.cell(r, 3, cfg.BF_CATEGORY_BY_MTD.get(value))
     mtd_last = _last(len(mtds))
-    _table(ws, "tblMTD", mtd_last, 3)
-    ws.freeze_panes = None
+    _table(ws, "tblMTD", mtd_last, 3, freeze=False)
     for column, text in zip("EFG", ("Period", "Hours", "Order"), strict=True):
         cell = ws[f"{column}4"]
         cell.value = text
@@ -188,7 +204,9 @@ def _lists(wb: Workbook, cfg) -> dict[str, str]:
         ws.column_dimensions[column].width = width
     ws["I4"], ws["J4"] = "Loss alert (IDR)", cfg.LOSS_ALERT_IDR
     ws["J4"].number_format = "#,##0"
-    ws["J4"].comment = Comment("A cumulative loss above this is shown red (Part 1).", "BIANCA")
+    # A note in the sheet, not a cell comment (a comment's VML drawing can need a repair).
+    ws["I6"] = "Losses above the alert show red (Part 1)."
+    ws["I6"].font = _font(size=9, color=MUTED)
     ws["I5"], ws["J5"] = "Score alert", cfg.SCORE_ALERT
     for cell in ("I4", "I5"):
         ws[cell].font = _font(bold=True)
@@ -281,7 +299,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
             24: fn.vital_record,
         }
         for column, value in values.items():
-            fs.cell(r, column, value)
+            _put(fs, r, column, value, formula=7 <= column <= 16)
         fs.cell(r, 9).number_format = "#,##0"
         if isinstance(values[17], float):
             fs.cell(r, 17).number_format = "0%"
@@ -298,7 +316,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
             operator="equal",
             formula=['"Business Critical"'],
             fill=PatternFill("solid", fgColor="FEE2E2"),
-            font=Font(name=FONT, bold=True, color="991B1B"),
+            font=Font(bold=True, color="991B1B"),
         ),
     )
     fs.conditional_formatting.add(
@@ -307,7 +325,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
             operator="equal",
             formula=['"Important"'],
             fill=PatternFill("solid", fgColor="FEF3C7"),
-            font=Font(name=FONT, color="92400E"),
+            font=Font(color="92400E"),
         ),
     )
     fs.conditional_formatting.add(
@@ -315,7 +333,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
         CellIsRule(
             operator="greaterThan",
             formula=["Lists!$J$4"],
-            font=Font(name=FONT, bold=True, color=RED),
+            font=Font(bold=True, color=RED),
         ),
     )
     fs.conditional_formatting.add(
@@ -324,7 +342,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
             operator="greaterThan",
             formula=["0"],
             fill=PatternFill("solid", fgColor="FEE2E2"),
-            font=Font(name=FONT, bold=True, color="991B1B"),
+            font=Font(bold=True, color="991B1B"),
         ),
     )
 
@@ -368,7 +386,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
         CellIsRule(
             operator="greaterThan",
             formula=["Lists!$J$4"],
-            font=Font(name=FONT, bold=True, color=RED),
+            font=Font(bold=True, color=RED),
         ),
     )
     for letter in "GH":
@@ -413,7 +431,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
             14: dep.gaps,
         }
         for column, value in values.items():
-            it.cell(r, column, value)
+            _put(it, r, column, value, formula=column in (2, 3, 10))
         it.cell(r, 14).alignment = Alignment(wrap_text=True, vertical="top")
     _table(it, "tblIT", last[IT], len(headers), grey=(2, 3, 8, 10))
     it.conditional_formatting.add(
@@ -422,7 +440,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
             operator="equal",
             formula=['"Yes"'],
             fill=PatternFill("solid", fgColor="FEE2E2"),
-            font=Font(name=FONT, bold=True, color="991B1B"),
+            font=Font(bold=True, color="991B1B"),
         ),
     )
 
@@ -456,7 +474,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
             10: getattr(dep, f"{side}_material"),
         }
         for column, value in values.items():
-            dp.cell(r, column, value)
+            _put(dp, r, column, value, formula=column == 2)
         if isinstance(capacity, float):
             dp.cell(r, 6).number_format = "0%"
     _table(dp, "tblDeps", last[NON_IT], len(headers), grey=(2,))
@@ -465,7 +483,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
         CellIsRule(
             operator="equal",
             formula=['"External"'],
-            font=Font(name=FONT, bold=True, color="1D4ED8"),
+            font=Font(bold=True, color="1D4ED8"),
         ),
     )
 
@@ -481,7 +499,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
     out = BytesIO()
     wb.save(out)
     # The formulas' results, cached in the file for Protected View, previews and phones.
-    return XlsxTemplate(out.getvalue()).fill({}, lenient=True)
+    return shared_strings(XlsxTemplate(out.getvalue()).fill({}, lenient=True))
 
 
 def _summary(sm, ls, bia: BiancaAssessment, functions, cfg, col, last) -> None:
@@ -513,7 +531,7 @@ def _summary(sm, ls, bia: BiancaAssessment, functions, cfg, col, last) -> None:
     for i, (label, value) in enumerate(info):
         r, c = 5 + i // 2, 2 + (i % 2) * 3
         sm.cell(r, c, label).font = _font(color=MUTED, size=9)
-        sm.cell(r, c + 1, value or "—").font = _font(bold=True)
+        _put(sm, r, c + 1, value or "—").font = _font(bold=True)
     widths = [2, 16, 22, 4, 16, 22, 4, 16, 16, 4, 16, 16, 4, 16, 16, 2]
     for index, width in enumerate(widths, start=1):
         sm.column_dimensions[get_column_letter(index)].width = width
@@ -569,8 +587,14 @@ def _summary(sm, ls, bia: BiancaAssessment, functions, cfg, col, last) -> None:
     for letter, width in zip("LMNOP", (18, 11, 3, 10, 18), strict=True):
         ls.column_dimensions[letter].width = width
 
-    def tidy(chart, title: str, axis: str | None = None) -> None:
+    def tidy(chart, title: str, axis: str | None = None, *, across: bool = False) -> None:
+        """`across`: a bar chart, its categories down the left and its values along the bottom."""
         chart.title = title
+        chart.x_axis.axPos = "l" if across else "b"
+        chart.y_axis.axPos = "b" if across else "l"
+        for series in chart.series:  # the categories are names: text, not numbers
+            if series.cat is not None and series.cat.numRef is not None:
+                series.cat = AxDataSource(strRef=StrRef(f=series.cat.numRef.f))
         chart.style = 2
         chart.roundedCorners = False
         chart.legend = None
@@ -615,7 +639,7 @@ def _summary(sm, ls, bia: BiancaAssessment, functions, cfg, col, last) -> None:
         Reference(fs, min_col=9, min_row=4, max_row=last[FUNCTIONS]), titles_from_data=True
     )
     by_function.set_categories(Reference(fs, min_col=2, min_row=FIRST, max_row=last[FUNCTIONS]))
-    tidy(by_function, "Max cumulative loss by function (IDR)")
+    tidy(by_function, "Max cumulative loss by function (IDR)", across=True)
     by_function.series[0].graphicalProperties.solidFill = "7F1D1D"
     by_function.y_axis.numFmt = '#,##0,,," bn"'
     by_function.x_axis.scaling.orientation = "maxMin"
@@ -647,3 +671,109 @@ def _day(value: date | None) -> str | None:
 
 def report_filename(bia: BiancaAssessment, functions: list[BiancaFunction]) -> str:
     return export.export_filename(bia, functions).replace(".xlsx", "_report.xlsx")
+
+
+def shared_strings(data: bytes) -> bytes:
+    """The workbook as Excel writes it: the cells' text in shared strings (openpyxl writes it
+    inline) and each font's parts in the schema's order (Open XML SDK validation passes)."""
+    members = {}
+    with zipfile.ZipFile(BytesIO(data)) as package:
+        infos = package.infolist()
+        for info in infos:
+            members[info.filename] = package.read(info.filename)
+    if "xl/sharedStrings.xml" in members:
+        return data
+    members["xl/styles.xml"] = _font_order(members["xl/styles.xml"])
+    strings: dict[str, int] = {}
+    total = 0
+    for name in sorted(members):
+        if not (name.startswith("xl/worksheets/") and name.endswith(".xml")):
+            continue
+        root = etree.fromstring(members[name])
+        changed = False
+        for cell in root.iter(f"{M}c"):
+            if cell.get("t") != "inlineStr":
+                continue
+            inline = cell.find(f"{M}is")
+            text = "".join(inline.itertext()) if inline is not None else ""
+            if inline is not None:
+                cell.remove(inline)
+            index = strings.setdefault(text, len(strings))
+            total += 1
+            cell.set("t", "s")
+            etree.SubElement(cell, f"{M}v").text = str(index)
+            changed = True
+        if changed:
+            members[name] = etree.tostring(
+                root, xml_declaration=True, encoding="UTF-8", standalone=True
+            )
+    if not strings:
+        return _zip(infos, members)
+    sst = etree.Element(
+        f"{M}sst", count=str(total), uniqueCount=str(len(strings)), nsmap={None: NS_MAIN}
+    )
+    for text in strings:
+        item = etree.SubElement(etree.SubElement(sst, f"{M}si"), f"{M}t")
+        item.text = text
+        if text != text.strip():
+            item.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    members["xl/sharedStrings.xml"] = etree.tostring(
+        sst, xml_declaration=True, encoding="UTF-8", standalone=True
+    )
+    types = etree.fromstring(members["[Content_Types].xml"])
+    etree.SubElement(
+        types,
+        f"{{{NS_TYPES}}}Override",
+        PartName="/xl/sharedStrings.xml",
+        ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml",
+    )
+    members["[Content_Types].xml"] = etree.tostring(
+        types, xml_declaration=True, encoding="UTF-8", standalone=True
+    )
+    rels = etree.fromstring(members["xl/_rels/workbook.xml.rels"])
+    taken = {rel.get("Id") for rel in rels}
+    number = 1
+    while f"rId{number}" in taken:
+        number += 1
+    etree.SubElement(
+        rels,
+        f"{{{NS_RELS}}}Relationship",
+        Id=f"rId{number}",
+        Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings",
+        Target="sharedStrings.xml",
+    )
+    members["xl/_rels/workbook.xml.rels"] = etree.tostring(
+        rels, xml_declaration=True, encoding="UTF-8", standalone=True
+    )
+    return _zip(infos, members)
+
+
+def _zip(infos, members: dict[str, bytes]) -> bytes:
+    out = BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
+        for info in infos:
+            package.writestr(info.filename, members[info.filename])
+        for name in members.keys() - {info.filename for info in infos}:
+            package.writestr(name, members[name])
+    return out.getvalue()
+
+
+# A font's parts in the order of the schema (openpyxl writes the name first).
+_FONT_ORDER = ["b", "i", "strike", "condense", "extend", "outline", "shadow", "u", "vertAlign",
+               "sz", "color", "name", "family", "charset", "scheme"]  # fmt: skip
+
+
+def _font_order(data: bytes) -> bytes:
+    root = etree.fromstring(data)
+    for font in root.iter(f"{M}font"):
+        parts = sorted(
+            font,
+            key=lambda part: (
+                _FONT_ORDER.index(etree.QName(part).localname)
+                if etree.QName(part).localname in _FONT_ORDER
+                else len(_FONT_ORDER)
+            ),
+        )
+        for part in parts:
+            font.append(part)
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
