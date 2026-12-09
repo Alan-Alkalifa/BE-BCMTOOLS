@@ -220,38 +220,38 @@ def test_a_real_answer_becomes_contacts_nearest_first(ra, keyed):
         "provider_url": "https://www.geoapify.com/",
     }
     kinds = body["kinds"]
-    # Three per kind by Geoapify's distance; the nearest fire station has no name. "RS AGUNG"
-    # and "RS Agung", metres apart, are one hospital.
+    # Three per kind, the places with a name, phone and address first, each group nearest first:
+    # "RS AGUNG" and "RS K" have no phone, so they come after (and past the three). The nearest
+    # fire station has no name and is left out.
     assert [(place["name"], place["distance_km"]) for place in kinds["hospital"]] == [
-        ("RS AGUNG", 0.1), ("RSIA Tambak", 0.4), ("RS K", 0.8),
+        ("RSIA Tambak", 0.4), ("RSIA Brawijaya Saharjo", 1.8), ("Rumah Sakit MMC", 1.9),
     ]  # fmt: skip
-    agung = kinds["hospital"][0]
-    (merged,) = agung["also_refs"]
-    assert merged.startswith("osm:") and merged != agung["osm_ref"]
-    # The name isn't repeated in front of the address.
-    assert agung["address"] == "Jalan Sultan Agung, Setiabudi, Jakarta Selatan 12850, Indonesia"
+    assert all(place["complete"] for place in kinds["hospital"])
     assert [place["name"] for place in kinds["police"]] == [
         "SubSektor Manggarai", "Polsek Senen", "Polsek Matraman",
     ]  # fmt: skip
+    assert not any(place["complete"] for place in kinds["police"])
     assert [place["name"] for place in kinds["fire_brigade"]] == [
         "Pos Pemadam Casablanca", "Suku Dinas Kebakaran Matraman Jakarta Timur",
     ]  # fmt: skip
-    tambak = kinds["hospital"][1]
+    tambak = kinds["hospital"][0]
     assert tambak == {
+        "id": tambak["id"],
         "name": "RSIA Tambak",
         "phone": "+62212303444",
         "address": "Jalan Tambak, Menteng, Jakarta Pusat 10320, Indonesia",
         "also_refs": [],
         "latitude": -6.206253,
-        "longitude": 106.8486027,
+        "longitude": 106.848603,
         "osm_type": "node",
         "osm_id": 6249775451,
         "distance_km": 0.4,
         "osm_ref": "osm:node/6249775451",
         "url": "https://www.openstreetmap.org/node/6249775451",
+        "complete": True,
     }
     # What Geoapify doesn't give stays empty.
-    assert kinds["hospital"][0]["phone"] == ""
+    assert kinds["police"][0]["phone"] == ""
     casablanca = kinds["fire_brigade"][0]
     assert casablanca["osm_ref"].startswith("osm:way/") and "/way/" in casablanca["url"]
 
@@ -519,20 +519,34 @@ def test_a_lookup_that_fails_partway_counts_what_was_answered(ra, keyed):
 
 def test_after_the_daily_limit_only_the_cache_answers(app, ra, services, monkeypatch):
     app.config["NEARBY_DAILY_LIMIT"] = 2
-    at(ra)
-    at(ra, LAT + 0.001, LNG)
-    refused = at(ra, LAT + 0.002, LNG)
+
+    def far(step: int) -> float:
+        # 33 km apart: nothing the table holds is within 5 km, so each lookup goes live.
+        return LAT + 0.3 * step
+
+    at(ra, far(1))
+    at(ra, far(2))
+    refused = at(ra, far(3))
     assert refused.status_code == 429
     assert refused.json["message"] == "Nearby places can't be looked up again today."
     # A cached position still answers, an old copy too.
-    assert at(ra).status_code == 200
+    assert at(ra, far(1)).status_code == 200
     monkeypatch.setattr(nearby, "now", lambda: AT + timedelta(days=8))
-    stale = at(ra)
+    stale = at(ra, far(1))
     assert stale.status_code == 200 and stale.json["cached"] is True
     assert len(services["overpass"]) == 2 and used() == 2
     # The next day it asks again.
     monkeypatch.setattr(nearby, "local_today", lambda: TODAY + timedelta(days=1))
-    assert at(ra, LAT + 0.002, LNG).status_code == 200
+    assert at(ra, far(3)).status_code == 200
+
+
+def test_the_table_answers_without_a_lookup_once_it_holds_each_kind(ra, services):
+    assert at(ra).status_code == 200
+    assert len(services["overpass"]) == 1
+    # A pin 110 m away finds the three kinds in the table: no second call.
+    nearer = at(ra, LAT + 0.001, LNG).json
+    assert len(services["overpass"]) == 1 and used() == 1
+    assert nearer["cached"] is False and nearer["kinds"]["hospital"]
 
 
 @pytest.mark.parametrize(
@@ -555,6 +569,13 @@ def test_the_daily_limit_setting_and_its_older_name(monkeypatch, environment, li
 
 
 def test_an_answer_is_kept_7_days_per_position_with_its_source(ra, keyed, monkeypatch):
+    # No fire station in the answer: that kind is always empty in the table, so each lookup
+    # goes to the cache (or, when it is old, to Geoapify).
+    keyed["features"] = [
+        item
+        for item in REAL["features"]
+        if "service.fire_station" not in item["properties"]["categories"]
+    ]
     jakarta(ra)
     # The same position to 4 decimals (about 11 m).
     again = ra.get(URL, query_string={"lat": -6.208801, "lng": 106.845601}).json
@@ -574,6 +595,10 @@ def test_an_answer_is_kept_7_days_per_position_with_its_source(ra, keyed, monkey
 
 
 def test_an_answer_kept_from_overpass_still_says_so(app, ra, services):
+    # No fire station, so the table never has all three kinds and the cache answers.
+    services["elements"] = [
+        element for element in ELEMENTS if element.get("tags", {}).get("amenity") != "fire_station"
+    ]
     at(ra)
     app.config["GEOAPIFY_API_KEY"] = KEY
     body = at(ra).json
@@ -610,6 +635,8 @@ def test_overpass_places_read_from_the_tags_nearest_first(ra, services):
         "RS Satu", "RS Dua", "RS Tiga Resmi",
     ]  # fmt: skip
     assert kinds["hospital"][0] == {
+        "id": kinds["hospital"][0]["id"],
+        "complete": True,
         "name": "RS Satu",
         "phone": "(021) 111 2222",
         "address": "Jl. Sehat 1, Gunung, Jakarta Selatan 12120",
@@ -660,7 +687,8 @@ def test_the_lookup_needs_the_location_read_permission(ra, keyed):
 
 
 def test_the_settings_show_the_source_and_todays_calls_but_never_the_key(app, ra, services):
-    assert ra.get(SETTINGS).json == {
+    settings = ra.get(SETTINGS).json
+    assert settings == {
         "enabled": True,
         "radius_km": 5.0,
         "per_kind": 3,
@@ -669,7 +697,8 @@ def test_the_settings_show_the_source_and_todays_calls_but_never_the_key(app, ra
         "source": "OpenStreetMap Overpass (no Geoapify key)",
         "key_set": False,
         "source_url": "https://www.openstreetmap.org/copyright",
-    }
+    } | {"emergency": settings["emergency"], "sites_places": settings["sites_places"]}
+    assert settings["emergency"]["night_credits"] == 1000
     app.config["GEOAPIFY_API_KEY"] = KEY
     jakarta(ra)
     response = ra.get(SETTINGS)

@@ -21,9 +21,11 @@ class Failed(Exception):
     the address asked, which can carry a key. `retry`: another service may be asked instead (a
     network error, a timeout, 429, 5xx or an answer that can't be read)."""
 
-    def __init__(self, reason: str, retry: bool = True):
+    def __init__(self, reason: str, retry: bool = True, wait: int | None = None):
         super().__init__(reason)
         self.retry = retry
+        # Seconds the service asked to wait (a 429's Retry-After), when it said.
+        self.wait = wait
 
 
 class Refused(Failed):
@@ -56,6 +58,12 @@ def read(opener: Callable[..., Any], request: Request, seconds: float, max_bytes
     return outcome["body"]
 
 
+def _retry_after(error: urllib.error.HTTPError) -> int | None:
+    """The seconds a 429 asks to wait (Retry-After as a number), else None."""
+    value = (error.headers.get("Retry-After") if error.headers else None) or ""
+    return int(value) if value.strip().isdigit() else None
+
+
 def read_json(opener: Callable[..., Any], request: Request, seconds: float, max_bytes: int) -> dict:
     """The answer as a JSON object, read within `seconds` in all. Raises Failed or Refused."""
     try:
@@ -63,7 +71,9 @@ def read_json(opener: Callable[..., Any], request: Request, seconds: float, max_
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):
             raise Refused(f"HTTP {error.code}") from None
-        raise Failed(f"HTTP {error.code}", error.code == 429 or error.code >= 500) from None
+        raise Failed(
+            f"HTTP {error.code}", error.code == 429 or error.code >= 500, _retry_after(error)
+        ) from None
     except http.client.InvalidURL:
         # Its text is the address.
         raise Failed("the address is not valid", retry=False) from None

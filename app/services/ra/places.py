@@ -57,6 +57,7 @@ def place(
     osm_id: object = None,
     place_id: str | None = None,
     distance_m: float | None = None,
+    website: str = "",
 ) -> dict | None:
     """A place with a kind, a name, a position and something to know it by (its OpenStreetMap
     element, else the provider's own id), or None."""
@@ -81,4 +82,43 @@ def place(
         "osm_id": osm_id if known else None,
         "place_id": place_id,
         "distance_m": distance_m,
+        "website": website,
     }
+
+
+def reference(item: dict) -> str:
+    """What a contact keeps of a place: its OpenStreetMap element ("osm:node/123"), else
+    Geoapify's own id ("geoapify:<place_id>"). Only the first has a page on openstreetmap.org."""
+    if item.get("osm_type"):
+        return f"osm:{item['osm_type']}/{item['osm_id']}"
+    return f"geoapify:{item['place_id']}"
+
+
+def merged(items: list[dict]) -> list[dict]:
+    """The places each once: a record of the same kind and name within SAME_PLACE_METRES of an
+    earlier one is merged into it, which takes the phone, address or website it lacks (the
+    nearest-first order the live lookup gives, or the order read, decides which one stays)."""
+    from .crisis import distance_m
+
+    kept: dict[tuple[str, str], list[dict]] = {}
+    out: list[dict] = []
+    for item in items:
+        group = kept.setdefault((item["kind"], same_name_key(item["name"])), [])
+        same = next(
+            (
+                other
+                for other in group
+                if distance_m(
+                    other["latitude"], other["longitude"], item["latitude"], item["longitude"]
+                )
+                <= SAME_PLACE_METRES
+            ),
+            None,
+        )
+        if same is None:
+            group.append(item)
+            out.append(item)
+            continue
+        for field in ("phone", "address", "website"):
+            same[field] = same.get(field) or item.get(field) or ""
+    return out

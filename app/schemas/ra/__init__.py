@@ -56,6 +56,7 @@ from .location import (
     CallTreeIn,
     ContactIn,
     ContactsIn,
+    EmergencyPlaceIn,
     LocationCreate,
     LocationUpdate,
     OccupantIn,
@@ -65,6 +66,7 @@ from .location import (
 )
 
 __all__ = [
+    "EmergencyPlaceIn",
     "ImportAssessment",
     "ImportLocation",
     "ImportOptions",
