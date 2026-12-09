@@ -31,6 +31,7 @@ from ...services.bianca import (
     period,
     renewal,
     report_pdf,
+    report_xlsx,
     submit,
 )
 from ...services.bianca import calculator as calc
@@ -304,6 +305,32 @@ def bianca_export(bia_id: int):
         mimetype=export.MIME_TYPE,
         as_attachment=True,
         download_name=export.export_filename(bia, functions),
+        max_age=0,
+    )
+
+
+@api_bp.get("/bianca/assessments/<int:bia_id>/report.xlsx")
+@require_permission("bianca.access")
+def bianca_report_xlsx(bia_id: int):
+    """The BIA as an Excel report to calculate with (report_xlsx.py): all its functions, or those
+    numbered in `functions` (1-based, comma separated). The workbook export is the Excel legacy."""
+    bia = _get(bia_id)
+    raw = request.args.get("functions", "").strip()
+    try:
+        numbers = [int(part) for part in raw.split(",") if part.strip()] if raw else None
+    except ValueError:
+        raise ValidationFailed({"functions": "Give the function numbers, e.g. 1,3."}) from None
+    functions = export.pick_functions(bia, numbers)
+    data = report_xlsx.build(bia, numbers)
+    activity.record(
+        "workbook_exported", bia, current_user(), format="report", functions=len(functions)
+    )
+    db.session.commit()
+    return send_file(
+        BytesIO(data),
+        mimetype=report_xlsx.MIME_TYPE,
+        as_attachment=True,
+        download_name=report_xlsx.report_filename(bia, functions),
         max_age=0,
     )
 

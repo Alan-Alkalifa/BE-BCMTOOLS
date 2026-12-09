@@ -12877,6 +12877,36 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/report.xlsx:
+    parameters:
+      - { name: bia_id, in: path, required: true, schema: { type: integer } }
+      - name: functions
+        in: query
+        required: false
+        description: The functions to put in, by number (1-based, comma separated). All when left out.
+        schema: { type: string, example: "1,3" }
+    get:
+      tags: [BIANCA]
+      summary: The BIA as an Excel report to calculate with
+      description: |
+        MoM 9 Dec. One Excel table a subject, with real numbers (IDR, hours, percentages) and
+        formulas whose results are in the file: Summary (key figures and charts), Functions,
+        Impact (a function and period a row), IT Dependencies ("RTO over MTD"), Non-IT
+        Dependencies and Lists. The workbook to fill in and upload back is `/export` ("Excel
+        legacy"). Logged as `bianca.workbook_exported` with `format: report`. Anyone who can
+        open the BIA. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/bianca/assessments/{bia_id}/export:
     parameters:
       - name: bia_id
@@ -12890,8 +12920,9 @@ paths:
         schema: { type: string, example: "1,3" }
     get:
       tags: [BIANCA]
-      summary: Export a BIA to the BIA workbook
+      summary: Export a BIA to the BIA workbook (Excel legacy)
       description: |
+        "Excel legacy" on the web; the report to calculate with is `/report.xlsx`.
         The BIA written into the BIA workbook (Template BIA Ver 2.4), its layout, formulas and
         drop-downs unchanged: the Sign Off Page, the RA Questionnaire and the chosen functions
         (up to 30, the workbook's rows) in their order. Part 2b's justifications of each
