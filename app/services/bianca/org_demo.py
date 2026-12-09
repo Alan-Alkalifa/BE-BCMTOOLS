@@ -1,19 +1,19 @@
-"""Demo data for Master data > Organization structure (local and demo use only).
+"""Demo data for Administration > Organization structure (local and demo use only).
 
 The names follow the BIA workbook (docs/excel/BIA_TERISI.xlsx, Sign Off Page): Directorate
 "Operations, Technology, Analytics & AI", Sub Directorate "Subdirektorat_PVT", Group "Group_PVT"
 with the workbook's Group description. The people are made up (demo.org.NNN@example.co.id, no
 role, so they can't sign in).
 
-`seed()` creates the structure *before* a reorganisation: the HR users, the Master data details
-(code, assigned user, description) and three changes already in the history. `reorganised_file()`
-is the HR export *after* it; uploading it in Administration > Users > Import from HR file makes
-the HR import find five changes (Detected changes):
+`seed()` creates the structure *before* a reorganisation: the units with their people, the
+details (code, assigned user, description) and three changes already in the history.
+`reorganised_file()` is HR's unit list *after* it (Directorate, Sub Directorate, Group, Code);
+uploading it with Import from HR previews five changes:
 
-- Group "Trade Operations" moves to the new "Subdirektorat Wholesale Operations" (5 of 6 people)
+- Sub Directorate "Information Technology" is renamed "Technology & Digital" (same code IT)
+- Group "Trade Operations" moves to the new "Subdirektorat Wholesale Operations" (same code TRO)
 - that new Sub Directorate itself
-- Sub Directorate "Information Technology" is renamed "Technology & Digital"
-- Group "Tax" is closed (its people join Accounting)
+- Group "Tax" is closed
 - a new Group "Credit Analytics" under Subdirektorat_PVT
 """
 
@@ -25,7 +25,7 @@ from openpyxl.styles import Font
 
 from ...extensions import db
 from ...models import OrganizationChange, OrganizationDetected, OrganizationUnit, User
-from . import org_changes
+from . import org_changes, organization
 
 OPS = "Operations, Technology, Analytics & AI"
 PVT = "Subdirektorat_PVT"
@@ -144,21 +144,20 @@ def _people():
 
 
 def _after():
-    """[(index, path)] after the reorganisation, with three new people."""
+    """[(path, code)] of every Group after the reorganisation."""
+    codes = {path: code for path, (code, _description, _owner) in DETAILS.items()}
     out = []
-    trade_left = 0
-    for index, (directorate, sub, group) in _people():
+    for path, _count in BEFORE:
+        directorate, sub, group = path
+        code = codes.get(path)
         if sub == IT:
             sub = "Technology & Digital"
         elif group == "Trade Operations":
-            trade_left += 1
-            if trade_left > 1:
-                sub = "Subdirektorat Wholesale Operations"
+            sub = "Subdirektorat Wholesale Operations"
         elif group == "Tax":
-            group = "Accounting"
-        out.append((index, (directorate, sub, group)))
-    start = len(out)
-    out += [(start + n, (OPS, PVT, "Credit Analytics")) for n in range(3)]
+            continue
+        out.append(((directorate, sub, group), code))
+    out.append(((OPS, PVT, "Credit Analytics"), None))
     return out
 
 
@@ -212,15 +211,10 @@ def seed(actor: User | None = None) -> dict:
         user.job_title = "Staff (demo)"
         people[index] = user
     db.session.flush()
+    for path, _count in BEFORE:
+        organization.ensure_units(path, "hr")
     for path, (code, description, owner) in DETAILS.items():
-        row = db.session.scalar(
-            db.select(OrganizationUnit).where(
-                *[
-                    getattr(OrganizationUnit, f) == v
-                    for f, v in zip(org_changes.FIELDS, path, strict=True)
-                ]
-            )
-        ) or OrganizationUnit(**dict(zip(org_changes.FIELDS, path, strict=True)), hr_overlay=True)
+        row = organization.ensure_units(path, "hr")[-1]
         row.code, row.description = code, description
         row.owner_id = people[owner].id if owner is not None else None
         db.session.add(row)
@@ -231,59 +225,28 @@ def seed(actor: User | None = None) -> dict:
 
 
 def reorganised_file() -> bytes:
-    """The HR export after the reorganisation (.xlsx, the HR import's columns)."""
+    """HR's unit list after the reorganisation (.xlsx, the Import from HR template's columns).
+
+    One row per Group; the Directorates and Sub Directorates come from their Groups, and a
+    parent's code is on the parent's own row."""
     book = Workbook()
     sheet = book.active
-    sheet.title = "HR export"
-    header = [
-        "No",
-        "NIP",
-        "Emp Name",
-        "Directorate",
-        "Sub Directorate",
-        "Group",
-        "Division",
-        "Department",
-        "Job Name",
-        "Organization Level",
-        "Location",
-        "Town or City",
-        "Province",
-        "District",
-        "Email Address",
-        "DS NIP",
-        "DS Name",
-        "Email DS",
-        "Remark",
-    ]
-    sheet.append(header)
-    for number, (index, (directorate, sub, group)) in enumerate(_after(), start=1):
-        sheet.append(
-            [
-                number,
-                f"DEMO{index + 1:04d}",
-                _name(index),
-                directorate,
-                sub,
-                group,
-                None,
-                None,
-                "Staff (demo)",
-                None,
-                OFFICE,
-                CITY,
-                PROVINCE,
-                DISTRICT,
-                EMAIL.format(index + 1),
-                None,
-                None,
-                None,
-                "Demo data",
-            ]
-        )
+    sheet.title = "Units"
+    sheet.append(["Directorate", "Sub Directorate", "Group", "Code"])
+    parents: dict[tuple, str | None] = {
+        path[:2]: code for path, (code, _d, _o) in DETAILS.items() if not path[2]
+    }
+    parents[(OPS, "Technology & Digital")] = parents.pop((OPS, IT), None)
+    for (directorate, sub), code in sorted(parents.items()):
+        if code and sub:
+            sheet.append([directorate, sub, None, code])
+        elif code:
+            sheet.append([directorate, None, None, code])
+    for (directorate, sub, group), code in _after():
+        sheet.append([directorate, sub, group, code])
     for cell in sheet[1]:
         cell.font = Font(bold=True)
-        sheet.column_dimensions[cell.column_letter].width = 22
+        sheet.column_dimensions[cell.column_letter].width = 32
     out = io.BytesIO()
     book.save(out)
     return out.getvalue()

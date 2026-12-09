@@ -9,6 +9,7 @@ from .admin import (  # noqa: E402, F401
     mail,
     menus,
     organization,
+    organization_imports,
     ra_migration,
     roles,
     scca_migration,  # noqa: E402, F401

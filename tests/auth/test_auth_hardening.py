@@ -252,6 +252,26 @@ def test_hr_import_by_a_user_manager_keeps_an_administrators_email(app, helpdesk
     assert users.get_by_username(ADMIN["email"]) is not None
 
 
+def test_a_kept_email_does_not_hide_the_rows_unit_warning(app, helpdesk):
+    root = users.get_by_username(ADMIN["email"])
+    root.employee_id = "9001"
+    db.session.commit()
+    csv = (
+        b"NIP,Emp Name,Email Address,Directorate,Sub Directorate,Group\n"
+        b"9001,Root,attacker@example.co.id,Nowhere,Lost,Team\n"
+    )
+    response = helpdesk.post(
+        "/api/admin/users/import",
+        data={"file": (io.BytesIO(csv), "hr.csv")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200, response.json
+    assert response.json["unit_warnings"] == 1
+    (row,) = response.json["rows"]
+    assert row["unit_warning"] is True
+    assert row["remark"].startswith("Unit not in the organization structure; Email not changed")
+
+
 # --- Round 2 (R2-01 to R2-06, I1, I3) ----------------------------------------------------------
 
 

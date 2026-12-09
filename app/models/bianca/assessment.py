@@ -116,6 +116,8 @@ class BiancaAssessment(db.Model):
     status: Mapped[str] = mapped_column(
         String(20), default="draft", server_default="draft", index=True
     )
+    # Why the BIA is invalid: the organization change that ended its unit (org_impact.py).
+    invalid_reason: Mapped[str | None] = mapped_column(Text)
     # The sign-off role the BIA waits on while in approval.
     pending_role: Mapped[str | None] = mapped_column(String(40))
     # 'web' or 'excel': how the content was last entered.
