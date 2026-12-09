@@ -250,6 +250,7 @@ def seed(owner: User, count: int = 10) -> list[BiancaAssessment]:
             input_method="excel" if index % 3 == 2 else "web",
             enforce_signer_sod=not used_owner_fallback,
             check_window=False,
+            check_period=False,
         )
         # The demo mark finds the BIA again for --reset: keep it over the master description.
         bia.group_description = data["group_description"]
@@ -259,6 +260,6 @@ def seed(owner: User, count: int = 10) -> list[BiancaAssessment]:
                 bia, owner, "demo-organisation-structure.pdf", DEMO_ORG_PDF
             )
         if kind == "submitted":
-            submit.submit(bia, owner, enforce_sod=not used_owner_fallback)
+            submit.submit(bia, owner, enforce_sod=not used_owner_fallback, check_period=False)
         made.append(bia)
     return made

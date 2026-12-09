@@ -106,7 +106,8 @@ def _divisions() -> list[dict]:
     found: dict[int, dict] = {}
     for kind in KINDS:
         for row in divisions.list_divisions(kind, active=None):
-            found.setdefault(row.ref, _pick(divisions.view(row), DIVISION_FIELDS))
+            item = divisions.view(row)
+            found.setdefault(row.ref, {field: _value(item.get(field)) for field in DIVISION_FIELDS})
     return [found[ref] for ref in sorted(found)]
 
 

@@ -65,9 +65,11 @@ def organization_add():
     if any(not register.get(parent, {}).get("available") for parent in parents):
         raise ValidationFailed({"organization": "Select an active parent unit."})
     _validate_metadata(data, register, path)
-    row = OrganizationUnit(**_values(data))
-    db.session.add(row)
+    # The change makes the unit's row (services/bianca/org_changes.py); the form adds its details.
     org_changes.record(None, path, actor=current_user())
+    row = org.unit_at(path)
+    for key, value in _values(data).items():
+        setattr(row, key, value)
     _save(row, "create", data)
     return jsonify(id=row.id, **data.model_dump()), 201
 

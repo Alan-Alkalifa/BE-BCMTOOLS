@@ -101,6 +101,7 @@ from .crisis import (
     RaPlaybookStep,
     RaWeatherWarning,
 )
+from .emergency_place import RaEmergencyPlace, RaEmergencyPlaceArea, RaGeoapifyUsage
 from .location import (
     RaCallTreeEntry,
     RaContact,
@@ -112,9 +113,13 @@ from .location import (
     RaRecoveryTeamMember,
 )
 from .lookups import RaNearbyCache, RaNearbyUsage, RaWilayahCache
+from .sites_event import RaSitesEvent, RaSitesEventLocation
 from .window import RaAssessmentWindow, RaWindowException, RaWindowNotice
 
 __all__ = [
+    "RaEmergencyPlace",
+    "RaEmergencyPlaceArea",
+    "RaGeoapifyUsage",
     "RaNearbyCache",
     "RaNearbyUsage",
     "RaWilayahCache",
@@ -171,6 +176,8 @@ __all__ = [
     "RaFirmsHotspot",
     "RaFirmsRead",
     "RaGdacsEvent",
+    "RaSitesEvent",
+    "RaSitesEventLocation",
     "RaGdeltArticle",
     "RaGdeltDaily",
     "RaGdeltPoint",

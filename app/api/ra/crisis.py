@@ -1,5 +1,5 @@
-"""The location map (every head office building and branch), crisis events (disasters and
-incidents, by their hazard's type) and the crisis playbook."""
+"""The location map (every head office building and branch), events (disasters and
+incidents, by their hazard's type) and the event playbook."""
 
 from __future__ import annotations
 
@@ -265,7 +265,7 @@ def _event(event_id: int) -> RaCrisisEvent:
 def ra_map():
     """Every pinned head office building and branch with its latest RA, whether it is in
     service, and where its approval stands: inactive ones, new ones waiting for approval and
-    rejected ones are on the map too. The open crises (they affect only the places in
+    rejected ones are on the map too. The open events (they affect only the places in
     service), and how many places in service have no pin yet."""
     places = crisis.pinned_locations(include_inactive=True)
     in_service = [row for row in places if row.in_service]
@@ -432,7 +432,7 @@ def ra_air_quality_days(location_id: int):
 
 
 def _type_arg() -> str | None:
-    """`?type=disaster|incident`; anything else is every crisis."""
+    """`?type=disaster|incident`; anything else is every event."""
     value = request.args.get("type")
     return value if value in CRISIS_TYPES else None
 
@@ -513,7 +513,7 @@ def ra_hazard_types():
 
 
 def _declare_types() -> list[str]:
-    """The crisis types the user may declare."""
+    """The event types the user may declare."""
     permissions = current_permissions()
     return [type_ for type_, code in DECLARE.items() if code in permissions]
 
@@ -529,13 +529,13 @@ def _declare_flags() -> dict:
 
 
 def _require_declare(type_: str) -> None:
-    """403 unless the user may declare a crisis of `type_`."""
+    """403 unless the user may declare an event of `type_`."""
     if not _may_declare(type_):
         raise Forbidden(f"You don't have permission to declare {type_}s.")
 
 
 def _require_update(type_: str) -> None:
-    """403 unless the user may update, close and reopen a crisis of `type_`."""
+    """403 unless the user may update, close and reopen an event of `type_`."""
     if UPDATE[type_] not in current_permissions():
         raise Forbidden(f"You don't have permission to update, close or reopen {type_}s.")
 
@@ -611,7 +611,7 @@ def ra_reopen_crisis(event_id: int):
 @api_bp.delete("/ra/crises/<int:event_id>")
 @require_permission(*ANY_MANAGE)
 def ra_delete_crisis(event_id: int):
-    """For a crisis declared by mistake; a real one is closed instead, keeping its history."""
+    """For an event declared by mistake; a real one is closed instead, keeping its history."""
     crisis.delete(_event(event_id), current_user())
     return "", 204
 

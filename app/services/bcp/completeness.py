@@ -55,6 +55,11 @@ def _filled(*values) -> bool:
     return all((value or "").strip() for value in values)
 
 
+def _lacking(*fields: tuple[str | None, str]) -> str:
+    """The labels of the empty fields, joined with "and" ("" when every one is filled)."""
+    return " and ".join(label for value, label in fields if not _filled(value))
+
+
 def template_missing(plan: BcpPlan, payload: dict) -> dict[str, list[str]]:
     from ...extensions import db
     from ...models import User
@@ -68,10 +73,14 @@ def template_missing(plan: BcpPlan, payload: dict) -> dict[str, list[str]]:
     items = []
     for which, label in (("main", "main"), ("alt", "alternate")):
         site = sites.get(which) or {}
+        # Work From Home has no building or address, as in the BIA (D88). A Hyspace location
+        # without a site in the BIA still needs one here: people must know where to go.
+        if images.works_from_home(plan, which):
+            continue
         if not _filled(site.get("building"), site.get("address")):
             items.append(f"Enter the building and address of the {label} location.")
     have = images.present(plan)
-    items += [message for purpose, message in images.REQUIRED.items() if purpose not in have]
+    items += [message for purpose, message in images.required(plan).items() if purpose not in have]
     found["locations"] = items
 
     found["recovery"] = [
@@ -99,11 +108,13 @@ def template_missing(plan: BcpPlan, payload: dict) -> dict[str, list[str]]:
                 items.append(f"The {label} lead must be a user to sign.")
             elif not user.is_active:
                 items.append(f"The {label} lead, {leads[0].name}, is no longer an active user.")
-        items += [
-            f"{p.name}: enter the position and mobile number."
-            for p in members
-            if not _filled(p.position, p.phone_mobile)
-        ]
+            elif problem := signers.access_problem(user):
+                items.append(f"The {label} lead: {problem}.")
+        for p in members:
+            # Name only what is empty: a user's position is often there from their profile.
+            lacking = _lacking((p.position, "position"), (p.phone_mobile, "mobile number"))
+            if lacking:
+                items.append(f"{p.name}: enter the {lacking}.")
     escalation = plan.escalation or {}
     if not _filled((escalation.get("director") or {}).get("name")):
         items.append("Enter the director of the unit (Appendix 5).")
@@ -114,11 +125,11 @@ def template_missing(plan: BcpPlan, payload: dict) -> dict[str, list[str]]:
     items = []
     if not any(p.team == "staff_alt" for p in plan.people):
         items.append("Add at least one staff member at the alternate location.")
-    items += [
-        f"Set the minimum staff and skills of {fn.name}."
-        for fn in critical
-        if not (fn.min_staff and _filled(fn.skills))
-    ]
+    for fn in critical:
+        # The minimum starts from the BIA's staff required; the skills never do.
+        lacking = _lacking((str(fn.min_staff or ""), "minimum staff"), (fn.skills, "skills needed"))
+        if lacking:
+            items.append(f"Set the {lacking} for {fn.name}.")
     found["staff"] = items
 
     items = []

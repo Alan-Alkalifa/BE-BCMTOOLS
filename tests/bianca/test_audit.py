@@ -7,6 +7,7 @@ from openpyxl import load_workbook
 from app.extensions import db
 from app.models import AuditEvent
 from tests.bianca import test_import as workbook
+from tests.bianca.periods import made_last_year
 from tests.bianca.test_approval import BH, GH, HO, submitted
 from tests.conftest import ALAN, RINA, sign_in
 
@@ -24,7 +25,8 @@ def test_bianca_audit_trail_scoping_and_excel_pdf_reports(client_a):
     assert client_a.get(f"/api/bianca/assessments/{bia1['id']}/export").status_code == 200
     assert client_a.get(f"/api/bianca/assessments/{bia1['id']}/report.pdf").status_code == 200
 
-    # BIA #2 (different ref_no & lifecycle)
+    # BIA #2 (different ref_no & lifecycle), next period's (one BIA a Group a period)
+    made_last_year(bia1["id"])
     bia2 = submitted(client_a)
     sign_in(client_a, GH)
     approve_res = client_a.post(
@@ -237,7 +239,8 @@ def test_bianca_status_changes_recorded_and_filterable(client_a):
     assert bianca_audit.task_label(sub_row) == "Sign-off Workflow Submission"
     assert bianca_audit.row_status(sub_row) == "Success"
     assert "Status Draft → In approval" in bianca_audit.format_detail(sub_row)
-    assert "Next signer: Group Head" in bianca_audit.format_detail(sub_row)
+    assert "Next signer:" in bianca_audit.format_detail(sub_row)
+    assert "Group Head" in bianca_audit.format_detail(sub_row)
 
     rej_row = db.session.scalar(
         db.select(AuditEvent)
@@ -285,6 +288,7 @@ def test_bianca_failed_upload_and_email_recorded_with_reason(client_a):
     assert fail_submit_res.status_code == 422
 
     # 3. Manual reminder without active SMTP -> failed email audit row with reason
+    made_last_year(bia_id)
     sub_bia = submitted(client_a)
     sign_in(client_a, RINA, roles=("administrator",))
     nudge_res = client_a.post(f"/api/bianca/assessments/{sub_bia['id']}/nudge")

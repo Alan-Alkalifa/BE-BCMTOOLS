@@ -11,6 +11,8 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from ..sanitize import append_safe
 from ..scca.workdays import local_today
 
+REVISION = {"need_revision": "Need revision", "in_revision": "In revision"}
+
 COLUMNS = [
     ("Current BCP ref. no.", lambda r: r["ref_no"]),
     ("BCP name", lambda r: r["name"]),
@@ -18,6 +20,8 @@ COLUMNS = [
     ("Directorate", lambda r: r["directorate"]),
     ("Sub directorate", lambda r: r["sub_directorate"]),
     ("Status", lambda r: (r["status"] or "").replace("_", " ")),
+    ("Revision", lambda r: REVISION.get(r.get("revision_state") or "")),
+    ("Renews", lambda r: (r.get("renewal_of") or {}).get("ref_no") or ""),
     ("Needs sync", lambda r: "Yes" if r["needs_sync"] else ""),
     ("No longer required", lambda r: "Yes" if r["no_longer_required"] else ""),
     ("Source BIA ref. no.", lambda r: r["bia_ref_no"]),

@@ -107,15 +107,18 @@ FREQUENCIES = (
 SIGNOFF_ROLES = ("bcm_coordinator", "group_head", "head_of", "bcm_head")
 APPROVER_ROLES = SIGNOFF_ROLES[1:]
 ROLE_TITLES = {
-    "bcm_coordinator": "BCM Coordinator / RTF (Prepared by)",
-    "group_head": "Group Head / IMT (Acknowledged by)",
-    "head_of": "Head of (Approved by)",
-    "bcm_head": "BCM Head (Received by)",
+    "bcm_coordinator": "Prepared by BCM Coordinator / RTF",
+    "group_head": "Acknowledged by Group Head / IMT",
+    "head_of": "Approved by Head of",
+    "bcm_head": "Received by BCM Head",
 }
 
 # Assessment status, as SCCA names them: draft -> in_approval (waiting on `pending_role`) -> final.
-STATUSES = ("draft", "in_approval", "final")
-SIGNOFF_STATUSES = ("pending", "approved", "rejected")
+# A running BIA (draft or in_approval) becomes `invalid` when its unit is renamed, moved or closed
+# in the organization structure (D19, services/bianca/org_impact.py): read-only from then on.
+STATUSES = ("draft", "in_approval", "final", "invalid")
+# `closed`: a step still waiting when the BIA became invalid.
+SIGNOFF_STATUSES = ("pending", "approved", "rejected", "closed")
 INPUT_METHODS = ("web", "excel")
 
 # RA Questionnaire: the grades the head count is split into (E10:E15; E16 = their total).

@@ -461,9 +461,10 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         firms,
         gdacs,
         gdelt,
-        mediacloud,
         outbreaks,
         reminders,
+        sites_events,
+        sites_places,
     )
 
     now = datetime.fromisoformat(now_text) if now_text else None
@@ -501,16 +502,6 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
                 f"Read {news.pairs} cities and hazards from GDELT ({len(news.errors)} not read)."
             )
     try:
-        stories = mediacloud.sync_if_due(at=now)
-    except Exception as error:  # noqa: BLE001
-        click.echo(f"Media Cloud history not read: {error}", err=True)
-    else:
-        if stories is not None:
-            click.echo(
-                f"Read {stories.hazards} incident hazards from Media Cloud in "
-                f"{stories.requests} requests ({len(stories.errors)} not read)."
-            )
-    try:
         fires = firms.sync_if_due(at=now)
     except Exception as error:  # noqa: BLE001
         click.echo(f"FIRMS history not read: {error}", err=True)
@@ -530,6 +521,20 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
                 f"GDACS history: {alerts.read} alerts read ({alerts.new} new) in "
                 f"{alerts.pages} requests."
             )
+    try:
+        events = sites_events.sync_if_due(at=now)
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"Sites disasters and incidents not read: {error}", err=True)
+    else:
+        if events is not None:
+            click.echo(sites_events.summary(events))
+    try:
+        corrected = sites_places.sync_if_due(at=now)
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"Sites emergency places not read: {error}", err=True)
+    else:
+        if corrected is not None:
+            click.echo(sites_places.summary(corrected))
     result = reminders.run(now, ignore_window=ignore_window)
     waiting = (
         f"{result.approvals_reminded} approval reminders, "
@@ -543,6 +548,53 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
         f"{result.window_notices} window emails."
     )
+
+
+@ra_group.command(
+    "sync-emergency-places",
+    help="Read the hospitals, police stations and fire stations of each city from Geoapify "
+    "into the emergency places table (GEOAPIFY_API_KEY): never-read cities that have a "
+    "building first, then the other never-read ones, then those older than the refresh days. "
+    "--if-due is what the scheduler loop runs: the night read from 01:00 to 05:00 WIB, and at "
+    "any hour a never-read city that just got a building; silent when nothing is due.",
+)
+@click.option("--all", "everything", is_flag=True, help="Mark every city due first.")
+@click.option("--city", "key", default=None, help="Read this city only (its key: a regency code).")
+@click.option("--limit", type=int, default=None, help="Read at most this many cities.")
+@click.option("--if-due", is_flag=True, help="Only what is due now, silently when nothing is.")
+def ra_sync_emergency_places(everything: bool, key: str | None, limit: int | None, if_due: bool):
+    from .services.ra import emergency_places
+
+    if if_due:
+        try:
+            result = emergency_places.run_if_due()
+        except Exception as error:  # noqa: BLE001 (the scheduler loop goes on)
+            click.echo(f"Emergency places not read: {error}", err=True)
+            return
+        if result is not None:
+            click.echo(emergency_places.summary(result))
+        return
+    if not emergency_places.has_key():
+        raise click.ClickException("Set GEOAPIFY_API_KEY first (geoapify.com).")
+    result = emergency_places.run(everything=everything, key=key, limit=limit)
+    click.echo(emergency_places.summary(result))
+    if result.errors:
+        raise SystemExit(1)
+
+
+@ra_group.command(
+    "sync-sites-events",
+    help="Read the disasters and incidents declared in the Sites app now (SITES_URL and the "
+    "shared key): what changed since the last good read, or everything with --full.",
+)
+@click.option("--full", is_flag=True, help="Read everything in the review years.")
+def ra_sync_sites_events(full: bool):
+    from .services.ra import sites_events
+
+    result = sites_events.sync(full=full)
+    click.echo(sites_events.summary(result))
+    if result.errors:
+        raise SystemExit(1)
 
 
 @ra_group.command(
@@ -798,18 +850,38 @@ def ra_sync_firms(map_only: bool, history_only: bool, limit: int | None):
     "MEDIACLOUD_API_KEY.",
 )
 @click.option("--limit", type=int, default=None, help="Requests to make (default 10).")
-def ra_sync_mediacloud(limit: int | None):
+@click.option(
+    "--if-due",
+    is_flag=True,
+    help="The scheduled read (every 10 minutes): only while Media Cloud is on, not asked to "
+    "wait and hazards are due; silent otherwise.",
+)
+def ra_sync_mediacloud(limit: int | None, if_due: bool):
     from .services.ra import mediacloud
 
-    if not mediacloud.configured():
+    if if_due:
+        try:
+            due = mediacloud.sync_if_due()
+        except Exception as error:  # noqa: BLE001 (the scheduler loop goes on)
+            click.echo(f"Media Cloud history not read: {error}", err=True)
+            return
+        if due is not None:
+            click.echo(
+                f"Read {due.hazards} incident hazards from Media Cloud in "
+                f"{due.requests} requests ({len(due.errors)} not read)."
+            )
+        return
+    if not mediacloud.has_key():
         raise click.ClickException("Set MEDIACLOUD_API_KEY first (search.mediacloud.org).")
+    if not mediacloud.collections_of():
+        raise click.ClickException(mediacloud.NO_COLLECTION)
     result = mediacloud.sync(limit=limit)
     click.echo(
         f"Media Cloud history: {result.hazards} incident hazards read "
         f"in {result.requests} requests."
     )
-    for error in result.errors:
-        click.echo(f"Not read: {error}", err=True)
+    for problem in result.errors:
+        click.echo(f"Not read: {problem}", err=True)
 
 
 @ra_group.command(
@@ -1037,6 +1109,44 @@ def bcp_seed_demo(owner, reset):
 
 
 @bcp_group.command(
+    "seed-walkthrough",
+    help="Mock data for trying BIA to BCP by hand: office buildings and applications when there"
+    " are none, a signer when OWNER is alone, a complete draft BIA of OWNER's Group ready to"
+    " submit, and a final BIA with locations waiting for its BCP. Not in production.",
+)
+@click.option("--owner", required=True, help="Email (or username) of the account you test with.")
+@click.option("--reset", is_flag=True, help="Delete the walkthrough BIAs and their BCPs first.")
+@click.option(
+    "--group",
+    default=None,
+    help="Put a Group on OWNER's profile first: 'auto' (OWNER's own when free, else the first free"
+    " Group of the organization structure) or a Group name. Leave out to keep the profile.",
+)
+def bcp_seed_walkthrough(owner, reset, group):
+    from .models import User
+    from .services.auth import users
+    from .services.bcp import walkthrough
+    from .services.ra.sample_buildings import SampleError
+
+    _refuse_in_production("The walkthrough data is not allowed in production.")
+    user = users.get_by_username(owner) or db.session.scalar(
+        db.select(User).where(db.func.lower(User.email) == owner.strip().lower())
+    )
+    if user is None:
+        raise click.ClickException(f"No user {owner}. Sign in once with that account first.")
+    if reset:
+        click.echo(f"Removed {walkthrough.reset(user)} walkthrough BIAs and their BCPs.")
+    try:
+        lines = walkthrough.seed(user, group)
+    except (walkthrough.WalkthroughError, SampleError) as error:
+        db.session.rollback()
+        raise click.ClickException(str(error)) from error
+    click.echo(f"Walkthrough data for {user.display_name or user.email}:")
+    for line in lines:
+        click.echo(f"- {line}")
+
+
+@bcp_group.command(
     "run-reminders",
     help="Send the BCP approval reminders, escalations and renewal notices that are due. "
     "Safe to run often (every 30 minutes): nothing is sent twice.",
@@ -1061,9 +1171,9 @@ def bcp_run_reminders(now_text: str | None, ignore_window: bool):
 
 @bcp_group.command(
     "seed-monitoring-demo",
-    help="Create dummy BCPs for BCP > Monitoring: one Group per status (draft, need/in revision,"
-    " in approval, escalated, full approved, expired, cancelled, invalid, due in 90/60/30 days,"
-    " overdue), coordinated by OWNER. Not in production.",
+    help="Create dummy BCPs for BCP > Monitoring, coordinated by OWNER: several Groups per status"
+    " (draft, need/in revision, in approval, escalated, full approved, expired, cancelled,"
+    " invalid, due in 90/60/30 days, overdue) over five directorates. Not in production.",
 )
 @click.option("--owner", required=True, help="Email (or username) of the account you demo with.")
 @click.option("--reset", is_flag=True, help="Delete this dummy data first.")
@@ -1078,7 +1188,8 @@ def bcp_run_reminders(now_text: str | None, ignore_window: bool):
     is_flag=True,
     help="With --remind-to: an escalation too. Escalations and overdue notices also copy BCM.",
 )
-def bcp_seed_monitoring_demo(owner, reset, remind_to, with_escalation):
+@click.option("--few", is_flag=True, help="Only one Group per status (18 Groups).")
+def bcp_seed_monitoring_demo(owner, reset, remind_to, with_escalation, few):
     from .models import User
     from .services.auth import users
     from .services.bcp import demo_monitoring
@@ -1095,7 +1206,7 @@ def bcp_seed_monitoring_demo(owner, reset, remind_to, with_escalation):
         raise click.ClickException("--with-escalation goes with --remind-to.")
     try:
         target = demo_monitoring.reminder_target(remind_to) if remind_to else None
-        lines = demo_monitoring.seed(user, target, with_escalation)
+        lines = demo_monitoring.seed(user, target, with_escalation, many=not few)
     except ValueError as error:
         raise click.ClickException(str(error)) from error
     click.echo(f"Dummy BCPs for {user.display_name or user.email}:")
@@ -1176,15 +1287,15 @@ def bianca_seed_config():
 
 @bianca_group.command(
     "seed-org-demo",
-    help="Demo data for Master data > Organization structure, named after the BIA workbook: "
-    "HR users, unit details and history before a reorganisation, and (with --file) the HR export "
-    "after it, to upload in Users > Import from HR file. Not in production.",
+    help="Demo data for Administration > Organization structure, named after the BIA workbook: "
+    "units with HR users, unit details and history before a reorganisation, and (with --file) "
+    "HR's unit list after it, to upload with Import from HR. Not in production.",
 )
 @click.option("--reset", is_flag=True, help="Delete the organization demo data first.")
 @click.option(
     "--by", "by_email", default=None, help="Account shown as having recorded the history."
 )
-@click.option("--file", "file_path", default=None, help="Write the reorganised HR export here.")
+@click.option("--file", "file_path", default=None, help="Write the reorganised HR unit list here.")
 def bianca_seed_org_demo(reset: bool, by_email: str | None, file_path: str | None):
     from .services.auth import users
     from .services.bianca import org_demo
@@ -1203,7 +1314,7 @@ def bianca_seed_org_demo(reset: bool, by_email: str | None, file_path: str | Non
     if file_path:
         with open(file_path, "wb") as out:
             out.write(org_demo.reorganised_file())
-        click.echo(f"Reorganised HR export: {file_path}")
+        click.echo(f"Reorganised HR unit list: {file_path}")
 
 
 @bianca_group.command(

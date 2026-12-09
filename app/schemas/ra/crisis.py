@@ -1,4 +1,4 @@
-"""Crisis events on the location map and the crisis playbook."""
+"""Events on the location map and the event playbook."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -182,6 +182,14 @@ class GdacsSettingsIn(Schema):
     hazards: dict[str, str | None] = Field(default_factory=dict, max_length=10)
 
 
+class SitesEventsSettingsIn(Schema):
+    """RA configuration > Past disasters > Disasters and incidents from Sites: read or not, and
+    every how many minutes (the reminders run, every 30 minutes, reads when due)."""
+
+    enabled: bool = True
+    every_minutes: int = Field(30, ge=30, le=1440)
+
+
 class NearbyEmergencySettingsIn(Schema):
     """Sites configuration > Nearby emergency places: the OpenStreetMap lookup on or off, how
     far from a building's pin it looks (km) and how many places of each kind it gives."""
@@ -189,6 +197,11 @@ class NearbyEmergencySettingsIn(Schema):
     enabled: bool = True
     radius_km: float = Field(5.0, ge=1, le=25)
     per_kind: int = Field(3, ge=1, le=10)
+    # The night read of every city's places (left out: unchanged).
+    night_enabled: bool | None = None
+    night_credits: int | None = Field(None, ge=0, le=3000)
+    urgent_credits: int | None = Field(None, ge=0, le=3000)
+    refresh_days: int | None = Field(None, ge=7, le=365)
 
 
 class WeatherSettingsIn(Schema):

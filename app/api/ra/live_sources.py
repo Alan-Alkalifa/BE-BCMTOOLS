@@ -30,6 +30,7 @@ from ...schemas.ra import (
     MediacloudSettingsIn,
     NearbyEmergencySettingsIn,
     OutbreakSettingsIn,
+    SitesEventsSettingsIn,
     WaqiSettingsIn,
     WeatherSettingsIn,
 )
@@ -39,12 +40,14 @@ from ...services.ra import (
     crisis,
     dibi,
     dibi_records,
+    emergency_places,
     firms,
     gdacs,
     gdelt,
     mediacloud,
     nearby,
     outbreaks,
+    sites_events,
     waqi,
     weather,
 )
@@ -276,7 +279,7 @@ def ra_live_set_mediacloud():
 def ra_live_mediacloud_collections():
     """Media Cloud's online news collections whose name has `?q=` (2 letters at least), read
     from its directory with the server's key: id, name, number of sources."""
-    if not mediacloud.configured():
+    if not mediacloud.has_key():
         raise ValidationFailed({"q": "The server has no Media Cloud key."})
     try:
         items = mediacloud.search_collections(request.args.get("q") or "")
@@ -331,6 +334,27 @@ def ra_live_read_gdacs():
     return jsonify(gdacs.read_now())
 
 
+# --- disasters and incidents from the Sites app -------------------------------------------------
+
+
+@live_source("get", "sites-events", alias=False)
+def ra_live_sites_events():
+    """The disasters and incidents read from the Sites app: on or off, every how many minutes,
+    the last read and error, and how many are stored."""
+    return jsonify(sites_events.status_view())
+
+
+@live_source("put", "sites-events", manage=True, alias=False)
+def ra_live_set_sites_events():
+    return jsonify(sites_events.set_settings(body(SitesEventsSettingsIn), current_user()))
+
+
+@live_source("post", "sites-events/read", manage=True, alias=False)
+def ra_live_read_sites_events():
+    """Read everything at the next reminders run (within 30 minutes)."""
+    return jsonify(sites_events.read_next_run())
+
+
 # --- nearby emergency places (Geoapify, or OpenStreetMap) --------------------------------------
 
 
@@ -344,3 +368,9 @@ def ra_live_nearby_emergency():
 @live_source("put", "nearby-emergency", manage=True)
 def ra_live_set_nearby_emergency():
     return jsonify(nearby.set_settings(body(NearbyEmergencySettingsIn), current_user()))
+
+
+@live_source("post", "nearby-emergency/read-now", manage=True, alias=False)
+def ra_live_read_emergency_places():
+    """Mark every city due: the night read (or an urgent run) reads them in order."""
+    return jsonify(emergency_places.read_now(current_user()))

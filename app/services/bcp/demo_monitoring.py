@@ -43,6 +43,8 @@ DEMO_PREFIX = "BIA-DMON-"
 OPS = ("Operations, Technology, Analytics & AI", "Central Operations")
 RETAIL = ("Retail Banking", "Branch Network")
 WHOLESALE = ("Wholesale Banking", "Transaction Banking")
+FINANCE = ("Finance", "Financial Control")
+RISK = ("Risk Management", "Operational Risk")
 
 FUNCTIONS = {
     "critical": [
@@ -185,8 +187,14 @@ def _rejected(plan: BcpPlan, owner: User, rejected_at: datetime, *, revised: boo
 # --- The Groups ----------------------------------------------------------------------------------
 
 
-def seed(owner: User, remind_to: User | None = None, with_escalation: bool = False) -> list[str]:
-    """Create one Group per Monitoring status. Returns one line per Group."""
+def seed(
+    owner: User,
+    remind_to: User | None = None,
+    with_escalation: bool = False,
+    many: bool = False,
+) -> list[str]:
+    """Create one Group per Monitoring status; `many`: several per status over five directorates,
+    with the cases around them (see `_many`). Returns one line per Group."""
     if demo_bias():
         raise ValueError("The dummy data is already there. Run with --reset to make it again.")
     codes = rbac.permission_codes(owner)
@@ -301,8 +309,165 @@ def seed(owner: User, remind_to: User | None = None, with_escalation: bool = Fal
     ):
         plan = _final(plan_for(org, group, final_days_ago + 10), owner, ago(final_days_ago))
         line(plan, f"final {final_days_ago} days ago ({label})")
+    if many:
+        lines += _many(owner, now, number)
+        number = len(demo_bias())
     if remind_to is not None:
         lines += _reminder_test(owner, remind_to, now, number, with_escalation)
+    return lines
+
+
+# --- Many Groups (the default of the command; --few: one per status) ----------------------------
+
+
+def _many(owner: User, now: datetime, number: int) -> list[str]:
+    """Several Groups per status, over five directorates, and the cases around them: drafts of
+    different ages, Groups still without a BCP, approvals at the first to the last step with
+    reminders already sent, escalations already sent, final BCPs of every age (the per-month
+    chart), a final BCP behind a renewed BIA, more expired / cancelled / invalid ones, and the
+    review buckets with notices already sent."""
+    ago = lambda days: now - timedelta(days=days)  # noqa: E731
+    lines: list[str] = []
+
+    def plan_for(org, group, bia_days_ago, kind="critical") -> BcpPlan:
+        nonlocal number
+        number += 1
+        bia = _bia(owner, org, group, number, ago(bia_days_ago), kind)
+        return plans.create(bia.id, owner)
+
+    def line(plan: BcpPlan, text: str) -> None:
+        lines.append(f"{plan.org_group}: {plan.ref_no} {text}")
+
+    def waiting_since(plan: BcpPlan, days: int) -> None:
+        for step in _signing(plan):
+            if step.step_code == plan.pending_step:
+                step.pending_since = _working_days_before(now, days)
+
+    # Draft: no BCP yet, fresh and old drafts, sent back
+    for org, group, days in (
+        (FINANCE, "General Ledger", 2),
+        (RISK, "Fraud Monitoring", 12),
+        (OPS, "IT Service Desk", 25),
+    ):
+        number += 1
+        bia = _bia(owner, org, group, number, ago(days))
+        lines.append(
+            f"{group}: {bia.ref_no} final {days} days ago, no BCP yet (Waiting for Submission)"
+        )
+    for org, group, made, saved in (
+        (FINANCE, "Tax Reporting", 5, 1),
+        (RISK, "Credit Review", 45, 30),
+        (WHOLESALE, "Corporate Lending Operations", 90, 60),
+    ):
+        plan = plan_for(org, group, made + 1)
+        demo._backdate(plan, ago(made), ago(saved))
+        line(plan, f"draft, last saved {saved} days ago (Waiting for Submission Task)")
+    for org, group, days, revised in (
+        (FINANCE, "Accounts Payable", 1, False),
+        (RISK, "Market Risk Control", 9, False),
+        (RETAIL, "Credit Card Operations", 4, True),
+        (WHOLESALE, "Trade Finance Operations", 15, True),
+    ):
+        plan = _rejected(plan_for(org, group, days + 20), owner, ago(days), revised=revised)
+        line(
+            plan,
+            f"rejected {days} days ago"
+            + (", edited since (In Revision)" if revised else " (Need Revision)"),
+        )
+
+    # In Approval: first to last step, waiting 1 to 6 working days, some reminded already
+    for org, group, approved, wait, reminded in (
+        (FINANCE, "Budget Control", 0, 1, 0),
+        (RISK, "Compliance Monitoring", 1, 2, 0),
+        (RETAIL, "Mortgage Operations", 2, 4, 1),
+        (OPS, "Network Operations", 1, 5, 2),
+        (WHOLESALE, "Securities Services", 3, 6, 2),
+    ):
+        plan = _submitted(plan_for(org, group, 30), owner, ago(20))
+        approved = min(approved, max(len(_signing(plan)) - 1, 0))
+        _approve(plan, approved, ago(20), gap_days=2)
+        waiting_since(plan, wait)
+        for n in range(reminded):
+            _event(plan, "reminded", ago(n + 1), None, step=plan.pending_step, sent=True)
+        db.session.commit()
+        line(
+            plan,
+            f"step {approved + 1}, waiting {wait} working days, {reminded} reminders"
+            " (Waiting for Approval)",
+        )
+    for org, group, wait in (
+        (FINANCE, "Payroll Processing", 9),
+        (RISK, "Business Continuity Testing", 16),
+    ):
+        plan = _submitted(plan_for(org, group, 40), owner, ago(30))
+        waiting_since(plan, wait)
+        _event(plan, "reminded", ago(8), None, step=plan.pending_step, sent=True)
+        _event(plan, "escalated", ago(3), None, step=plan.pending_step)
+        db.session.commit()
+        line(plan, f"waiting {wait} working days, escalated (Escalated)")
+
+    # Final: every age, for the per-month chart; one behind a renewed BIA
+    for org, group, days in (
+        (FINANCE, "Financial Reporting", 12),
+        (RISK, "Operational Risk Management", 40),
+        (RETAIL, "Priority Banking", 75),
+        (OPS, "Data Center Operations", 110),
+        (WHOLESALE, "Cash Pooling", 140),
+        (FINANCE, "Fixed Assets", 180),
+        (RISK, "Anti Money Laundering", 210),
+        (RETAIL, "Digital Banking Support", 240),
+    ):
+        line(
+            _final(plan_for(org, group, days + 10), owner, ago(days)),
+            f"final {days} days ago (Full Approved)",
+        )
+    plan = _final(plan_for(OPS, "Card Production", 100), owner, ago(90))
+    number += 1
+    _bia(owner, OPS, "Card Production", number, ago(5), "renewal")
+    line(plan, "final, its Group has a newer final BIA (Needs sync)")
+
+    # More expired, cancelled and invalid ones
+    old = _final(plan_for(FINANCE, "Management Accounting", 430), owner, ago(410))
+    old.status = "superseded"
+    _event(old, "superseded", ago(20), None)
+    db.session.commit()
+    line(old, "superseded (Expired)")
+    number += 1
+    bia = _bia(owner, FINANCE, "Management Accounting", number, ago(30))
+    newer = _final(plans.create(bia.id, owner), owner, ago(20))
+    newer.renewal_of_id, newer.doc_version = old.id, old.doc_version + 1
+    db.session.commit()
+    line(newer, f"final, renews {old.ref_no} (Full Approved)")
+    plan = plan_for(RISK, "Model Validation", 35)
+    plan.status = "cancelled"
+    _event(plan, "cancelled", ago(4), owner.id)
+    db.session.commit()
+    line(plan, "cancelled (Cancelled)")
+    plan = plan_for(WHOLESALE, "Global Markets Operations", 70)
+    reason = "Organization change: Global Markets Operations renamed Markets Operations."
+    plan.status, plan.invalid_reason, plan.revision = "invalid", reason, plan.revision + 1
+    _event(plan, "invalidated", ago(2), None, reason=reason)
+    db.session.commit()
+    line(plan, "invalid (Invalid)")
+
+    # In Renewal: due = the BIA's final date + 12 months; some notified already
+    for org, group, bia_age, label, noticed in (
+        (FINANCE, "Treasury Accounting", 280, "Due in 90 days", False),
+        (RISK, "Information Security", 290, "Due in 90 days", True),
+        (OPS, "Print Center", 320, "Due in 60 days", False),
+        (RETAIL, "Remittance Operations", 330, "Due in 60 days", True),
+        (WHOLESALE, "Escrow Services", 345, "Due in 30 days", True),
+        (FINANCE, "Regulatory Reporting", 355, "Due in 30 days", False),
+        (RISK, "Credit Risk Analytics", 362, "Due in 30 days", True),
+        (OPS, "Mailroom Services", 372, "Overdue", True),
+        (RETAIL, "Safe Deposit Box", 400, "Overdue", True),
+        (WHOLESALE, "Bank Guarantee", 450, "Overdue", False),
+    ):
+        plan = _final(plan_for(org, group, bia_age), owner, ago(bia_age - 10))
+        if noticed:
+            _event(plan, "renewal_notice", ago(3), None, kind="due")
+            db.session.commit()
+        line(plan, f"its BIA final {bia_age} days ago ({label})")
     return lines
 
 

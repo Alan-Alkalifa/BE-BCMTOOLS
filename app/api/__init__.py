@@ -9,6 +9,7 @@ from .admin import (  # noqa: E402, F401
     mail,
     menus,
     organization,
+    organization_imports,
     ra_migration,
     roles,
     scca_migration,  # noqa: E402, F401
@@ -35,6 +36,7 @@ from .ra import admin_config as ra_admin_config  # noqa: E402, F401
 from .ra import assessments as ra_assessments  # noqa: E402, F401
 from .ra import config as ra_config  # noqa: E402, F401
 from .ra import crisis as ra_crisis  # noqa: E402, F401
+from .ra import emergency_places as ra_emergency_places  # noqa: E402, F401
 from .ra import imports as ra_imports  # noqa: E402, F401
 from .ra import integrations as ra_integrations  # noqa: E402, F401
 from .ra import live_sources as ra_live_sources  # noqa: E402, F401

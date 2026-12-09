@@ -18,6 +18,14 @@ def _required(name: str) -> str:
     return value
 
 
+def _sites_url(deployed: bool) -> str:
+    """SITES_URL without a trailing slash; on a server it must be https."""
+    url = os.getenv("SITES_URL", "").strip().rstrip("/")
+    if url and deployed and not url.startswith("https://"):
+        raise RuntimeError("SITES_URL must start with https://")
+    return url
+
+
 def _database_uri() -> str:
     if url := os.getenv("DATABASE_URL"):
         return url
@@ -66,6 +74,20 @@ def load_config() -> dict:
         # SPAPM's Sites app pulls the buildings and hazards with this key
         # (GET /api/integrations/sites/buildings, services/ra/sites_export.py). Empty: off.
         "SITES_SYNC_KEY": os.getenv("SITES_SYNC_KEY", ""),
+        # The Sites app's disasters and incidents for the RA hazard page's historical review
+        # (services/ra/sites_events.py): its backend's base URL (https; empty: off), the key
+        # it calls BCMTOOLS_SYNC_KEY (default: SITES_SYNC_KEY, the same shared secret).
+        "SITES_URL": _sites_url(deployed),
+        "SITES_PULL_KEY": os.getenv("SITES_PULL_KEY") or os.getenv("SITES_SYNC_KEY", ""),
+        "SITES_TIMEOUT_SECONDS": int(os.getenv("SITES_TIMEOUT_SECONDS", "20")),
+        "SITES_EVENTS_SCHEDULED": os.getenv("SITES_EVENTS_SCHEDULED", "true").lower()
+        in ("1", "true", "yes"),
+        # The Sites admin's values of the emergency places, pulled back every 30 minutes
+        # (services/ra/sites_places.py).
+        "SITES_EMERGENCY_PLACES_SCHEDULED": os.getenv(
+            "SITES_EMERGENCY_PLACES_SCHEDULED", "true"
+        ).lower()
+        in ("1", "true", "yes"),
         # Passwords arrive sealed (encrypted in the body, services/auth/sealing.py). `required`
         # refuses plain ones; `optional` (local default) also takes them, for tests and scripts.
         "SEAL_SECRETS": os.getenv("SEAL_SECRETS", "required" if deployed else "optional").lower(),
@@ -188,6 +210,15 @@ def load_config() -> dict:
         "GEOAPIFY_API_KEY": os.getenv("GEOAPIFY_API_KEY", "").strip(),
         "GEOAPIFY_URL": os.getenv("GEOAPIFY_URL", "https://api.geoapify.com/v2/places"),
         "GEOAPIFY_TIMEOUT_SECONDS": int(os.getenv("GEOAPIFY_TIMEOUT_SECONDS", "15")),
+        # The night read of every city's places (services/ra/emergency_places.py): Geoapify's
+        # geocoding address, the credits all Geoapify calls of a day may not pass (the free plan
+        # gives 3,000; 2,700 leaves a margin) and the switch of the scheduled read.
+        "GEOAPIFY_GEOCODE_URL": os.getenv(
+            "GEOAPIFY_GEOCODE_URL", "https://api.geoapify.com/v1/geocode/search"
+        ),
+        "GEOAPIFY_DAILY_CREDITS": int(os.getenv("GEOAPIFY_DAILY_CREDITS", "2700")),
+        "EMERGENCY_PLACES_SCHEDULED": os.getenv("EMERGENCY_PLACES_SCHEDULED", "true").lower()
+        in ("1", "true", "yes"),
         # Answered calls per day (WIB); afterwards only the cache answers. The older
         # OVERPASS_DAILY_LIMIT is still read when it is set and this one isn't.
         "NEARBY_DAILY_LIMIT": int(

@@ -30,8 +30,13 @@ ALAN = {"email": "alan@example.co.id", "name": "Alan Alkalifa"}
 RINA = {"email": "rina@example.co.id", "name": "Rina"}
 
 
-def make_user(person: dict, roles=("bcm_user",), password: str | None = None, **profile) -> User:
-    """The user for `person` (email, name), created if needed, holding exactly `roles`."""
+def make_user(
+    person: dict, roles=("bcm_user",), password: str | None = None, unit: bool = True, **profile
+) -> User:
+    """The user for `person` (email, name), created if needed, holding exactly `roles`.
+
+    With a `directorate`, the person's unit is in the organization structure, as HR or LDAP
+    would have it (`unit=False` leaves the structure as it is)."""
     from app.services.auth import users
 
     user = users.get_by_username(person["email"])
@@ -46,6 +51,10 @@ def make_user(person: dict, roles=("bcm_user",), password: str | None = None, **
         db.session.flush()
     for field, value in profile.items():
         setattr(user, field, value)
+    if unit and profile.get("directorate"):
+        from app.services.bianca import organization
+
+        organization.ensure_units(organization.path_of(user))
     if password:
         users.set_password(user, password)
     if roles is not None:
@@ -102,6 +111,11 @@ def app():
             "MEDIACLOUD_SCHEDULED": False,
             "MEDIACLOUD_API_KEY": "",
             "SITES_SYNC_KEY": "",
+            "SITES_URL": "",
+            "SITES_PULL_KEY": "",
+            "SITES_EVENTS_SCHEDULED": False,
+            "SITES_EMERGENCY_PLACES_SCHEDULED": False,
+            "EMERGENCY_PLACES_SCHEDULED": False,
             "GEOAPIFY_API_KEY": "",
             "SESSION_TYPE": "cachelib",
             "SESSION_CACHELIB": SimpleCache(),

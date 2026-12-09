@@ -148,7 +148,7 @@ def test_fill_template_needs_a_draft_and_the_revision(plan):
     client, body = plan
     stale = client.post(f"{BASE}/{body['id']}/fill-template", json={"revision": 99})
     assert stale.status_code == 409
-    sign_in(client, {"email": "viewer@example.co.id", "name": "Vera"}, roles=("bcm_admin",))
+    sign_in(client, {"email": "viewer@example.co.id", "name": "Vera"}, roles=("bcm_management",))
     refused = client.post(f"{BASE}/{body['id']}/fill-template", json={"revision": body["revision"]})
     assert refused.status_code == 403
     assert date.today()  # keep the import used for the history dates below
@@ -169,7 +169,7 @@ def _bodies(body):
     return {
         "locations": (
             {"main": site, "alt": {**site, "building": "Gedung B"}, "layout_note": "8 PC"},
-            lambda v: v["locations"]["alt"]["building"] == "Gedung B",
+            lambda v: v["locations"]["alt"]["floor_room"] == "Lt. 2 - R. Rapat",
         ),
         "recovery": (
             {
@@ -259,6 +259,27 @@ def test_saving_locations_keeps_the_building_link(plan):
         f"{BASE}/{body['id']}/sections/locations", json={"revision": body["revision"], **value}
     ).json
     assert saved["locations"]["main"]["location_id"] == linked
+    # The BIA's office building stays as the BIA has it; the unit's own details are saved.
+    main = saved["locations"]["main"]
+    assert (main["building"], main["address"]) == ("Graha CIMB Niaga", "Jl. Jend. Sudirman Kav. 58")
+    assert main["floor_room"] == "Lt. 2 - R. Rapat"
+
+
+def test_a_site_typed_by_hand_keeps_what_the_coordinator_enters(plan):
+    # Hyspace without a site: the BIA names no building, so the coordinator types it.
+    client, body = plan
+    row = db.session.get(BcpPlan, body["id"])
+    row.locations = {
+        **row.locations,
+        "alt": {**row.locations["alt"], "location_id": None, "mode": "hyspace", "building": ""},
+    }
+    db.session.commit()
+    body = client.get(f"{BASE}/{body['id']}").json
+    value, _ = _bodies(body)["locations"]
+    saved = client.put(
+        f"{BASE}/{body['id']}/sections/locations", json={"revision": body["revision"], **value}
+    ).json
+    assert saved["locations"]["alt"]["building"] == "Gedung B"
 
 
 def test_unknown_crisis_role_and_function_are_rejected(plan):
@@ -289,7 +310,7 @@ def test_sections_need_a_draft_and_the_coordinator(plan):
     assert stale.status_code == 409
     unknown = client.put(f"{BASE}/{body['id']}/sections/nope", json={"revision": body["revision"]})
     assert unknown.status_code == 404
-    sign_in(client, {"email": "viewer@example.co.id", "name": "Vera"}, roles=("bcm_admin",))
+    sign_in(client, {"email": "viewer@example.co.id", "name": "Vera"}, roles=("bcm_management",))
     refused = client.put(
         f"{BASE}/{body['id']}/sections/document", json={"revision": body["revision"], **value}
     )
@@ -426,6 +447,9 @@ def test_sync_keeps_a_typed_building_when_the_bia_has_none(plan):
     ).json
     assert synced["locations"]["alt"]["building"] == "Rumah Ketua"
     assert synced["locations"]["alt"]["address"] == "Jl. X"
+    # The mode follows the BIA (D88): Work From Home needs no alternate map or floor layout.
+    assert synced["locations"]["alt"]["mode"] == "work_from_home"
+    assert not any("alternate location" in item for item in synced["missing"]["locations"])
 
 
 def test_a_new_bcp_from_a_bia_without_staff_required_needs_no_fill(client):

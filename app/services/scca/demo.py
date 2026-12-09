@@ -28,7 +28,7 @@ Dates are relative to the day it runs, so the renewal buckets and the waiting ti
   from an earlier window, read-only now; W2 an Annual review started in the open window (CC);
   W3 an early Annual review under a BCM window exception (FX, not due by the cut-off); W4 a
   System change on an overdue application under an exception (SAV); W5 a New application not
-  in the list yet, opened by an exception by code, whose planned go-live date has passed.
+  in the list yet, opened by an exception by code.
   Window exceptions also include a revoked and an ended one. `--no-windows` leaves the
   configuration as it is (no W-cases).
 - Every Annual review and System change renews an earlier final SCCA (B-cases: the base finals,
@@ -660,9 +660,6 @@ def _header(
         "business_days": "Mon-Fri",
         "business_hours": "08-18",
     }
-    if reason == "new_application":
-        # Required before Submit and never in the past (assessment windows PRD).
-        values["planned_go_live"] = local_today() + timedelta(days=90)
     if short in ctx.apps and reason != "new_application":
         values["application_id"] = ctx.apps[short].id
         values["application_name"] = ctx.apps[short].application_name
@@ -1356,7 +1353,7 @@ def _window_cases(ctx: Context, wins, ratings, new_final, cc, sav) -> dict[str, 
         _header(ctx, "system_change", today, short="SAV", due=_add_months(today, 12)),
         "Very Important",
     )
-    # W5: QRIS, not in the application list yet: opened by code; its go-live date has passed.
+    # W5: QRIS, not in the application list yet: opened by code.
     _exception(
         ctx,
         "new_application",
@@ -1364,9 +1361,7 @@ def _window_cases(ctx: Context, wins, ratings, new_final, cc, sav) -> dict[str, 
         "Go-live moved up by the regulator.",
         short="QRIS",
     )
-    header = _header(ctx, "new_application", today, short="QRIS")
-    header["planned_go_live"] = today - timedelta(days=5)
-    w5 = draft(header, "Important", contributor=True)
+    w5 = draft(_header(ctx, "new_application", today, short="QRIS"), "Important", contributor=True)
     # More exceptions for the Window exceptions page: revoked and ended.
     _exception(
         ctx,

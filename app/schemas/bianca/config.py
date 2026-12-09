@@ -152,9 +152,9 @@ class ConfigPayload(Schema):
     window_reasons: dict[Literal["new_group", "annual_review"], Literal["all_year", "windows"]] = (
         Field(default_factory=lambda: {"new_group": "all_year", "annual_review": "all_year"})
     )
-    window_reasons: dict[
-        Literal["new_group", "annual_review"], Literal["all_year", "windows"]
-    ] = Field(default_factory=lambda: {"new_group": "all_year", "annual_review": "all_year"})
+    window_reasons: dict[Literal["new_group", "annual_review"], Literal["all_year", "windows"]] = (
+        Field(default_factory=lambda: {"new_group": "all_year", "annual_review": "all_year"})
+    )
     staff_grades: list[GradeIn] = Field(min_length=1, max_length=50)
     signoff_steps: list[StepIn] = Field(min_length=2, max_length=20)
     guides: dict[Code, text(20_000)] = Field(max_length=256)

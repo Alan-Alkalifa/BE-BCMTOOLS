@@ -134,7 +134,7 @@ def gap_list(assessment: SccaAssessment) -> dict[str, list[str]]:
     ) + standard_gap_messages(category, it, business, _standard(assessment, category))
     final = by_kind.get("final")
     gaps["recovery"] += dr.gap_messages(
-        assessment, final.rto if final else None, final.dr_type if final else None
+        assessment, final.rto if final else None, final.dr_capacity if final else None
     )
     return gaps
 

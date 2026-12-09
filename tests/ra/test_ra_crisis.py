@@ -1,4 +1,4 @@
-"""The location map, crisis events and the crisis playbook."""
+"""The location map, events and the event playbook."""
 
 import pytest
 

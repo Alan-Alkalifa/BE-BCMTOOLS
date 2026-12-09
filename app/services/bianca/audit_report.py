@@ -56,6 +56,7 @@ BIANCA_GROUPS: dict[str, tuple[str, ...]] = {
         "bianca.finalised",
         "bianca.reassigned",
         "bianca.approved_on_behalf",
+        "bianca.invalidated",
     ),
     "reminders": (
         "bianca.nudged",
@@ -102,6 +103,7 @@ ACTION_LABELS: dict[str, str] = {
     "finalised": "Completed final BIA approval",
     "reassigned": "Reassigned sign-off step",
     "approved_on_behalf": "Approved sign-off step on behalf",
+    "invalidated": "Invalidated BIA after organization change",
     "nudged": "Sent manual sign-off reminder",
     "approval_nudged": "Sent manual sign-off reminder",
     "reminded": "Sent automatic sign-off reminder",
@@ -401,6 +403,8 @@ def format_detail(row: AuditEvent) -> str:
         parts.append(f"Evidence: {detail['attachment_name']}")
     if detail.get("filename"):
         parts.append(str(detail["filename"]))
+    if detail.get("replaced"):
+        parts.append(f"Replaces {detail['replaced']}")
     if sec := detail.get("section"):
         sec_str = str(sec)
         parts.append(f"Section: {SECTION_LABELS.get(sec_str, sec_str)}")

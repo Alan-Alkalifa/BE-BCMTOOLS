@@ -1,4 +1,4 @@
-"""RA request bodies: locations, assessments, crisis events and the playbook."""
+"""RA request bodies: locations, assessments, events and the playbook."""
 
 from .access import AccessRuleIn, BulkNudgeIn, GenerateIn
 from .assessment import (
@@ -46,6 +46,7 @@ from .crisis import (
     PlaybookIn,
     PlaybookStepIn,
     RejectIn,
+    SitesEventsSettingsIn,
     WaqiSettingsIn,
     WeatherSettingsIn,
 )
@@ -55,6 +56,7 @@ from .location import (
     CallTreeIn,
     ContactIn,
     ContactsIn,
+    EmergencyPlaceIn,
     LocationCreate,
     LocationUpdate,
     OccupantIn,
@@ -64,6 +66,7 @@ from .location import (
 )
 
 __all__ = [
+    "EmergencyPlaceIn",
     "ImportAssessment",
     "ImportLocation",
     "ImportOptions",
@@ -85,6 +88,7 @@ __all__ = [
     "DibiSettingsIn",
     "FirmsSettingsIn",
     "GdacsSettingsIn",
+    "SitesEventsSettingsIn",
     "GdeltSettingsIn",
     "MediacloudSettingsIn",
     "NearbyEmergencySettingsIn",

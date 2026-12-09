@@ -3,7 +3,10 @@ open or change it.
 
 A Group needs a BCP when its latest final BIA has a business function in a category the BCP
 configuration's scope requires (Business Critical by default). Only that BIA's BCM coordinator
-or alternate makes and edits the BCP (D27, D39); a Group has one running BCP at most.
+or alternate makes and edits the BCP (D27); a Group has one BCP at most (draft, in approval or
+final; a final one changes only through its renewal), however many final BIAs it has. A holder of
+`bcp.manage_all` (BCM Admin and the Administrator, decision 5 Dec 2026 replacing D39's "BCM Admin
+only reads") may do both for every Group.
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import Conflict, Forbidden, NotFound
 
 from ...extensions import db
-from ...models import BcpEvent, BcpPlan, BiancaAssessment, User
+from ...models import BcpEvent, BcpPlan, BiancaAssessment, OrganizationUnit, User
 from ...models.bcp.plan import ENDED
 from ..admin import audit, rbac
 from ..scca.workdays import local_today
@@ -54,15 +57,50 @@ def critical_count(bia: BiancaAssessment, categories: list[str] | None = None) -
     return sum(1 for fn in bia.functions if fn.category in categories)
 
 
-def active_plan_for(path: tuple[str, str, str]) -> BcpPlan | None:
+def active_plan_for(path: tuple[str, str, str], *, lock: bool = False) -> BcpPlan | None:
+    """The Group's BCP that isn't ended: being written, in approval or in force (final)."""
     query = db.select(BcpPlan).where(BcpPlan.status.not_in(ENDED))
     for field, value in zip(PATH, path, strict=True):
         query = query.where(_normalised(getattr(BcpPlan, field)) == value)
-    return db.session.scalar(query.limit(1))
+    query = query.order_by(BcpPlan.id.desc()).limit(1)
+    if lock:
+        # A locking read sees the BCPs committed since this request began: a plain read keeps
+        # MySQL's snapshot from before the wait, and would miss the BCP another request just made.
+        query = query.with_for_update()
+    return db.session.scalar(query)
+
+
+def _lock_group(path: tuple[str, str, str]) -> None:
+    """Make BCP creation of one Group wait its turn: lock the Group's unit of the organization
+    structure. The BIA lock alone isn't enough while a Group can have two final BIAs (each
+    coordinator would lock a different one and both make a BCP)."""
+    db.session.scalar(
+        db.select(OrganizationUnit.id)
+        .where(
+            *(
+                getattr(OrganizationUnit, field) == value
+                for field, value in zip(PATH, path, strict=True)
+            )
+        )
+        .with_for_update()
+    )
+
+
+MANAGE_ALL = "bcp.manage_all"
+
+
+def manages_all(user: User | None) -> bool:
+    """May this user make and change any Group's BCP, not only the Groups they coordinate?"""
+    return user is not None and MANAGE_ALL in rbac.permission_codes(user)
 
 
 def _coordinates(bia: BiancaAssessment, user: User) -> bool:
     return user.id in (bia.bcm_coordinator_id, bia.bcm_alternate_id)
+
+
+def may_create(bia: BiancaAssessment, user: User) -> bool:
+    codes = rbac.permission_codes(user)
+    return MANAGE_ALL in codes or ("bcp.create" in codes and _coordinates(bia, user))
 
 
 def eligible(user: User) -> list[dict]:
@@ -70,7 +108,7 @@ def eligible(user: User) -> list[dict]:
     items = []
     for bia in latest_final_bias():
         critical = critical_count(bia, categories)
-        if not critical or not _coordinates(bia, user) or active_plan_for(path_of(bia)):
+        if not critical or not may_create(bia, user) or active_plan_for(path_of(bia)):
             continue
         items.append(
             {
@@ -107,6 +145,21 @@ def next_ref_no(on: date) -> str:
     return f"{prefix}{number:04d}"
 
 
+def add_numbered(plan: BcpPlan) -> None:
+    """Add a new BCP with its number, taking the next free one when another took it first."""
+    for attempt in range(1, REF_NO_ATTEMPTS + 1):
+        try:
+            with db.session.begin_nested():
+                db.session.add(plan)
+                db.session.flush()
+            break
+        except IntegrityError:
+            if attempt == REF_NO_ATTEMPTS:
+                raise
+            with db.session.no_autoflush:
+                plan.ref_no = next_ref_no(local_today())
+
+
 def create(bia_id: int, actor: User) -> BcpPlan:
     bia = db.session.scalar(
         db.select(BiancaAssessment)
@@ -116,15 +169,22 @@ def create(bia_id: int, actor: User) -> BcpPlan:
     )
     if bia is None:
         raise NotFound()
-    if not _coordinates(bia, actor) or "bcp.create" not in rbac.permission_codes(actor):
-        raise Forbidden("Only the Group's BCM coordinator can create its BCP.")
+    if not may_create(bia, actor):
+        raise Forbidden(
+            "Only the Group's BCM coordinator or alternate, or BCM Admin, can create its BCP."
+        )
     latest = next((row for row in latest_final_bias() if path_of(row) == path_of(bia)), None)
     if bia.status != "final" or latest is None or latest.id != bia.id:
         raise Conflict("This BIA is not the Group's latest final BIA.")
     if not critical_count(bia):
         raise Conflict("This Group has no business critical function in its final BIA.")
-    if active_plan_for(path_of(bia)):
-        raise Conflict("This Group already has a BCP.")
+    _lock_group(path_of(bia))
+    if existing := active_plan_for(path_of(bia), lock=True):
+        if existing.status == "final":
+            raise Conflict(
+                f"This Group already has a BCP: {existing.ref_no} is in force. Renew it instead."
+            )
+        raise Conflict(f"This Group already has a BCP: {existing.ref_no} is being written.")
     version = config.active_version() or config.seed()
     plan = BcpPlan(
         ref_no=next_ref_no(local_today()),
@@ -138,17 +198,7 @@ def create(bia_id: int, actor: User) -> BcpPlan:
     copy.workarounds(plan, version.payload)
     template.fill_defaults(plan, bia, version.payload, actor, only_empty=False)
     plan.events.append(BcpEvent(action="created", actor_id=actor.id, detail={"bia": bia.ref_no}))
-    for attempt in range(1, REF_NO_ATTEMPTS + 1):
-        try:
-            with db.session.begin_nested():
-                db.session.add(plan)
-                db.session.flush()
-            break
-        except IntegrityError:
-            if attempt == REF_NO_ATTEMPTS:
-                raise
-            with db.session.no_autoflush:
-                plan.ref_no = next_ref_no(local_today())
+    add_numbered(plan)
     audit.record("bcp.created", actor, target=plan, detail={"ref_no": plan.ref_no})
     db.session.commit()
     return plan
@@ -160,6 +210,8 @@ def can_view(plan: BcpPlan, user: User) -> bool:
         user.id in (plan.coordinator_id, plan.alternate_id, plan.created_by_id)
         or is_signer
         or _monitors(plan, user)
+        # Whoever may change every BCP may open every BCP too.
+        or manages_all(user)
     )
 
 
@@ -174,7 +226,9 @@ def _monitors(plan: BcpPlan, user: User) -> bool:
 
 
 def can_edit(plan: BcpPlan, user: User) -> bool:
-    return plan.status == "draft" and user.id in (plan.coordinator_id, plan.alternate_id)
+    return plan.status == "draft" and (
+        manages_all(user) or user.id in (plan.coordinator_id, plan.alternate_id)
+    )
 
 
 LOCKED = {
@@ -190,8 +244,8 @@ def edit_refusal(plan: BcpPlan, user: User) -> str | None:
     """Why `user` can't change `plan` (None when they can), worded by its status."""
     if plan.status != "draft":
         return LOCKED.get(plan.status, "Only a draft BCP can be changed.")
-    if user.id not in (plan.coordinator_id, plan.alternate_id):
-        return "Only the Group's BCM coordinator or alternate can change this BCP."
+    if not manages_all(user) and user.id not in (plan.coordinator_id, plan.alternate_id):
+        return "Only the Group's BCM coordinator or alternate, or BCM Admin, can change this BCP."
     return None
 
 
@@ -250,7 +304,7 @@ def events(plan: BcpPlan) -> list[dict]:
 
 
 def view(plan: BcpPlan, user: User) -> dict:
-    from . import approval
+    from . import approval, renewal
 
     cfg = config.load(plan.config_version_id)
     latest = config.active_version()
@@ -362,6 +416,7 @@ def view(plan: BcpPlan, user: User) -> dict:
         "comments": approval.comment_rows(plan),
         "thresholds": approval.thresholds(),
         "in_revision": plan.in_revision,
+        "revision_state": revision_state(plan),
         "last_rejection": approval.last_rejection(plan),
         "signoffs": approval.signoff_rows(plan),
         "pending_step": plan.pending_step,
@@ -369,6 +424,15 @@ def view(plan: BcpPlan, user: User) -> dict:
         "finalised_at": _iso(plan.finalised_at),
         "invalid_reason": plan.invalid_reason,
         "no_longer_required": no_longer_required(plan),
+        # Renewal (7 Dec 2026): the final BCP this one renews, the renewal of a final one, and
+        # whether this user may start one now (and if not, why).
+        "renewal_of": renewal.ref(
+            db.session.get(BcpPlan, plan.renewal_of_id) if plan.renewal_of_id else None
+        ),
+        "renewal": renewal.ref(renewal.renewal_of(plan)) if plan.status == "final" else None,
+        "can_renew": renewal.can_renew(plan, user),
+        "renewal_refusal": renewal.refusal(plan, user) if plan.status == "final" else None,
+        "can_discard": plan.renewal_of_id is not None and can_edit(plan, user),
         "attachment": attachments.info(plan),
         # Template ver.23 tabs (Rencana 5).
         "images": images.info(plan),
@@ -439,12 +503,27 @@ def view(plan: BcpPlan, user: User) -> dict:
     }
 
 
-MANAGE_STATUSES = ("draft", "in_approval", "invalid")
+# A final BCP stays in the list: it is in force, and its renewal starts from its row (7 Dec 2026).
+MANAGE_STATUSES = ("draft", "in_approval", "final", "invalid")
 NEXT_STEP = {
     "draft": "Fill in the BCP",
     "in_approval": "Waiting for approval",
+    "final": "In force",
     "invalid": "Make a new BCP",
 }
+# A draft an approver sent back (Status Mapping BCM Modules: Draft > Need Revision / In Revision).
+REVISION_NEXT_STEP = {
+    "need_revision": "Revise as the approver asked",
+    "in_revision": "Finish the revision and resubmit",
+}
+
+
+def revision_state(plan: BcpPlan) -> str | None:
+    """`need_revision` (returned, unchanged since), `in_revision` (changed since) or None, worked
+    out as BCP Monitoring does so both pages say the same."""
+    from . import monitoring
+
+    return monitoring.revision_state(plan)
 
 
 def latest_final_for(plan: BcpPlan) -> BiancaAssessment | None:
@@ -493,12 +572,13 @@ def drafts_query(
     sort: str | None = None,
     direction: str = "desc",
 ):
-    """Manage: the BCPs of the Groups the user coordinates that are a draft, in approval or
-    invalid (D49: until BCP Monitor exists, the submitted and invalid ones stay here, read-only)."""
-    query = db.select(BcpPlan).where(
-        BcpPlan.status.in_(MANAGE_STATUSES),
-        (BcpPlan.coordinator_id == user.id) | (BcpPlan.alternate_id == user.id),
-    )
+    """Manage: the BCPs of the Groups the user coordinates that are a draft, in approval, final
+    or invalid (D49: the submitted, final and invalid ones stay here, read-only; a final one is
+    renewed from here).
+    A holder of `bcp.manage_all` sees every Group's, since they may make and change any of them."""
+    query = db.select(BcpPlan).where(BcpPlan.status.in_(MANAGE_STATUSES))
+    if not manages_all(user):
+        query = query.where((BcpPlan.coordinator_id == user.id) | (BcpPlan.alternate_id == user.id))
     if q:
         term = f"%{q}%"
         query = query.where(
@@ -557,7 +637,9 @@ class _Page:
         self.items, self.total, self.page, self.per_page = items, total, page, per_page
 
 
-def summary(plan: BcpPlan) -> dict:
+def summary(plan: BcpPlan, user: User | None = None) -> dict:
+    from . import renewal
+
     cfg = config.load(plan.config_version_id)
     critical = cfg.payload["scope"]["workaround_categories"]
     coordinator = _person(plan.coordinator_id)
@@ -568,8 +650,16 @@ def summary(plan: BcpPlan) -> dict:
     submitter = (
         db.session.get(User, submitted.actor_id) if submitted and submitted.actor_id else None
     )
+    revision = revision_state(plan)
+    if revision:
+        next_step = REVISION_NEXT_STEP[revision]
+    # A BCP behind its BIA is synced first, even when it was returned: the sync is often why.
     if needs_sync and plan.status == "draft":
         next_step = "Review and sync"
+    renewing = renewal.renewal_of(plan) if plan.status == "final" else None
+    if renewing is not None:
+        next_step = f"Being renewed in {renewing.ref_no}"
+    renews = db.session.get(BcpPlan, plan.renewal_of_id) if plan.renewal_of_id else None
     return {
         "id": plan.id,
         "ref_no": plan.ref_no,
@@ -581,13 +671,20 @@ def summary(plan: BcpPlan) -> dict:
         "bia_ref_no": plan.bia_ref_no,
         "bia_version": bia_version(plan),
         "doc_version": plan.doc_version,
+        # For the row actions (Start renewal, Discard renewal) that need the latest revision.
+        "revision": plan.revision,
         "submitted_by": (submitter.display_name or submitter.email) if submitter else None,
         "submitted_at": _iso(plan.submitted_at),
         "critical": sum(1 for fn in plan.functions if fn.in_bia and fn.category in critical),
         "coordinator": coordinator["name"] if coordinator else None,
         "config_code": cfg.code,
         "next_step": next_step,
+        "revision_state": revision,
         "needs_sync": needs_sync,
         "no_longer_required": no_longer_required(plan) is not None,
+        "renewal_of": renewal.ref(renews),
+        "renewal": renewal.ref(renewing),
+        "can_renew": user is not None and renewing is None and renewal.can_renew(plan, user),
+        "can_discard": user is not None and plan.renewal_of_id is not None and can_edit(plan, user),
         "updated_at": _iso(plan.updated_at),
     }

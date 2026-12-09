@@ -44,6 +44,6 @@ def sites_config_set_bmkg():
 @api_bp.put(f"{BASE}/hazard-types")
 @require_permission(MANAGE)
 def sites_config_set_hazard_types():
-    """Whether each hazard sent is a disaster or an incident: its crises then show in that menu.
+    """Whether each hazard sent is a disaster or an incident: its events then show in that menu.
     Read with GET /api/ra/hazard-types."""
     return jsonify(types=crisis.set_hazard_types(body(HazardTypesIn), current_user()))

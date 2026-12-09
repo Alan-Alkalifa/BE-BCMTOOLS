@@ -519,6 +519,16 @@ def test_master_data_holds_only_its_own_masters(admin):
             sort_order=60,
         )
     )
+    # Organization structure was a Master data entry until 2026-12-02.
+    db.session.add(
+        Menu(
+            code="masterdata.structure",
+            label="Organization structure",
+            route="/masterdata/organization",
+            parent_id=group.id,
+            sort_order=20,
+        )
+    )
     db.session.commit()
     rbac.sync()
 
@@ -526,7 +536,6 @@ def test_master_data_holds_only_its_own_masters(admin):
     administration = next(item for item in tree if item["code"] == "admin")
     master_data = next(i for i in administration["children"] if i["code"] == "admin.masterdata")
     assert [child["code"] for child in master_data["children"]] == [
-        "masterdata.structure",
         "masterdata.bcm_roles",
         "masterdata.building",
         "masterdata.mtd",
@@ -534,4 +543,4 @@ def test_master_data_holds_only_its_own_masters(admin):
     ]
     # The BIA configuration and Applications keep their own Administration menus.
     codes = {child["code"] for child in administration["children"]}
-    assert {"admin.bianca-config", "admin.applications"} <= codes
+    assert {"admin.bianca-config", "admin.applications", "admin.organization"} <= codes

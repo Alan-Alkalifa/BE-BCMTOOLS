@@ -79,9 +79,15 @@ def wilayah_boundary(region_id: str):
 # --- nearby emergency places (OpenStreetMap) ---------------------------------------------------
 
 
-def _nearby(latitude: float, longitude: float):
+def _nearby(
+    latitude: float | None,
+    longitude: float | None,
+    province: str | None = None,
+    city: str | None = None,
+    regency_code: str | None = None,
+):
     try:
-        return jsonify(nearby.nearby(latitude, longitude))
+        return jsonify(nearby.nearby(latitude, longitude, province, city, regency_code))
     except nearby.LimitReached:
         return jsonify(
             error="too_many_requests",
@@ -105,9 +111,17 @@ def _coordinate(name: str, limit: float) -> float:
 @api_bp.get("/ra/nearby-emergency")
 @require_permission(*LOCATION_READ)
 def ra_nearby_emergency_at():
-    """The nearest hospitals, police and fire stations around `lat` and `lng`: for a building
-    not saved yet."""
-    return _nearby(_coordinate("lat", 90), _coordinate("lng", 180))
+    """The hospitals, police and fire stations for a building not saved yet: around `lat` and
+    `lng` (nearest first) or, without a pin, those of its `province` and `city` (by name).
+    `regency_code` (e.g. 31.74) names the city exactly when it was picked from the region list."""
+    province = request.args.get("province", "").strip() or None
+    city = request.args.get("city", "").strip() or None
+    code = request.args.get("regency_code", "").strip() or None
+    if "lat" not in request.args and "lng" not in request.args:
+        if not city:
+            raise ValidationFailed({"city": "Give the city, or the pin's lat and lng."})
+        return _nearby(None, None, province, city, code)
+    return _nearby(_coordinate("lat", 90), _coordinate("lng", 180), province, city, code)
 
 
 @api_bp.get("/ra/locations/<int:location_id>/nearby-emergency")
@@ -117,4 +131,10 @@ def ra_location_nearby_emergency(location_id: int):
     location = get_location(location_id, "location")
     if location.latitude is None or location.longitude is None:
         raise ValidationFailed({"latitude": "Pin the building on the Map tab first."})
-    return _nearby(float(location.latitude), float(location.longitude))
+    return _nearby(
+        float(location.latitude),
+        float(location.longitude),
+        location.province,
+        location.city,
+        location.regency_code,
+    )
