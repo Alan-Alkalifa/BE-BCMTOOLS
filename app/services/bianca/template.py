@@ -124,13 +124,13 @@ def build_template(
     package.sheet(L.RA).set(L.RA_COMPLETED_CELL, None)  # the sample answered "Yes"
     if fill is not None:
         fill(package)
-    package.set_properties(title=f"BIA {org.org_group or ''}".strip(), author="BIANCA - BCM Tools")
+    package.set_properties(title=f"BIA {org.org_group or ''}".strip(), author="BIA - BCM Tools")
     return _finish(package.to_bytes(), org, cfg, more or {})
 
 
 def template_filename(org: Org) -> str:
     group = re.sub(r"[^A-Za-z0-9]+", "-", org.org_group or "").strip("-")
-    return f"BIANCA_BIA-template{'_' + group if group else ''}.xlsx"
+    return f"BIA-template{'_' + group if group else ''}.xlsx"
 
 
 # --- the list sheets -----------------------------------------------------------------------

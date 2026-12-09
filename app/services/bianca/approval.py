@@ -297,7 +297,7 @@ def reject(
             f"{escape(user.display_name or user.username)} "
             f"({escape(_step_title(bia, step.role, cfg) or step.role)}) returned the BIA:",
             f"<i>{escape(reason)}</i>",
-            "Fix it in BIANCA > Manage and submit it again.",
+            "Fix it in BIA > Manage and submit it again.",
         ],
         cfg,
         link=f"/bianca/manage/{bia.id}",
@@ -931,7 +931,7 @@ def reassign(
     if target.id == step.user_id:
         raise ValidationFailed({"user_id": "This user already holds the step."})
     if "bianca.access" not in rbac.permission_codes(target):
-        raise ValidationFailed({"user_id": "This user does not have BIANCA access."})
+        raise ValidationFailed({"user_id": "This user does not have BIA access."})
     step_cfg: dict[str, Any] = next((s for s in cfg.SIGNOFF_STEPS if s["code"] == step.role), {})
     if bcm_role := step_cfg.get("bcm_role"):
         if problem := config.signer_problem(target.id, bcm_role):
@@ -1242,7 +1242,7 @@ def _resolve_email_action(
         raise EmailActionError(
             403,
             "signer_inactive",
-            "Your account is no longer active or authorized for BIANCA approval.",
+            "Your account is no longer active or authorized for BIA approval.",
         )
     if _is_participant(bia, signer):
         raise EmailActionError(

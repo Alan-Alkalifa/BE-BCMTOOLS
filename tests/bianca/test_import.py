@@ -373,4 +373,4 @@ def test_an_older_bianca_template_is_refused(client_a):
     wb[L.META]["B2"] = "1.0"
     response = upload(client_a, wb)
     assert response.status_code == 422
-    assert "older BIANCA template" in response.json["problems"][0]["message"]
+    assert "older BIA template" in response.json["problems"][0]["message"]

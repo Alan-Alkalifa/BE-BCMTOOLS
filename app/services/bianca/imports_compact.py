@@ -86,10 +86,10 @@ def _meta(book) -> dict[str, str | None]:
 def _template_problem(book, user: User | BiancaAssessment | None) -> str | None:
     missing = [name for name in L.NEEDED_SHEETS if name not in book.sheetnames]
     if missing:
-        return "This isn't the BIANCA template: it has no " + ", ".join(missing) + " sheet."
+        return "This isn't the BIA template: it has no " + ", ".join(missing) + " sheet."
     meta = _meta(book)
     if meta.get("template") != L.TEMPLATE_ID:
-        return "This isn't the BIANCA template. Download it again from Manage BIA."
+        return "This isn't the BIA template. Download it again from Manage BIA."
     if meta.get("version") not in {"1.0", L.TEMPLATE_VERSION}:
         return (
             f"This is version {meta.get('version')} of the template; "

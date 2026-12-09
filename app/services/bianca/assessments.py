@@ -219,6 +219,7 @@ def create(
     configuration=None,
     *,
     enforce_signer_sod: bool = True,
+    check_window: bool = True,
 ) -> BiancaAssessment:
     if not any(name in data.model_fields_set for name in ORG_FIELDS) and not user.org_group:
         problem = own_group_problem((None, None, None), user)
@@ -237,6 +238,14 @@ def create(
         created_by_id=user.id,
         updated_by_id=user.id,
     )
+    for name in ORG_FIELDS:
+        if name in data.model_fields_set:
+            value = getattr(data, name)
+            setattr(bia, name, clean_text(value) if isinstance(value, str) else value)
+    if check_window:
+        from . import windows
+
+        windows.stamp(bia, windows.check_start(configuration or config.load(bia), bia))
     db.session.add(bia)
     apply(bia, data, enforce_signer_sod=enforce_signer_sod)
     db.session.flush()
@@ -244,8 +253,15 @@ def create(
 
 
 def update(bia: BiancaAssessment, data: AssessmentIn, user: User) -> BiancaAssessment:
-    _check_org(data, tuple(getattr(bia, name) for name in ORG_FIELDS), user)
+    from . import windows
+
+    windows.ensure_editable(bia)
+    saved_org = tuple(getattr(bia, name) for name in ORG_FIELDS)
+    _check_org(data, saved_org, user)
     apply(bia, data)
+    new_org = tuple(getattr(bia, name) for name in ORG_FIELDS)
+    if any(name in data.model_fields_set for name in ORG_FIELDS) and saved_org != new_org:
+        windows.stamp(bia, windows.check_start(config.load(bia), bia))
     bia.updated_by_id = user.id
     db.session.flush()
     return bia
@@ -574,12 +590,17 @@ def function_dict(fn: BiancaFunction, cfg=None) -> dict:
 
 def summary(bia: BiancaAssessment) -> dict:
     """The row of the Manage list."""
+    from . import windows
+
     return {
         "id": bia.id,
         "ref_no": bia.ref_no,
         "directorate": bia.directorate,
         "sub_directorate": bia.sub_directorate,
         "org_group": bia.org_group,
+        "assessment_reason": bia.assessment_reason,
+        "edit_until": bia.edit_until.isoformat() if bia.edit_until else None,
+        "window_phase": windows.window_phase(bia),
         "status": bia.status,
         "pending_role": bia.pending_role,
         "in_revision": bia.in_revision,
@@ -685,8 +706,13 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     from .submit import assignments
 
     data["approval_problems"] = assignments(bia, cfg)[1] if bia.status == "draft" else []
-    data["can_edit"] = can_edit(bia, user)
-    data["can_delete"] = can_edit(bia, user)
+    from . import windows
+
+    win_state = windows.state(bia)
+    win_closed = win_state is not None and win_state["phase"] == "closed"
+    data["window"] = win_state
+    data["can_edit"] = can_edit(bia, user) and not win_closed
+    data["can_delete"] = can_edit(bia, user) and not win_closed
     from . import comments, renewal
 
     data["my_role"] = (

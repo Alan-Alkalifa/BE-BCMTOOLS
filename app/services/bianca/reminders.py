@@ -23,7 +23,7 @@ from ...models import BiancaApprovalEvent, BiancaAssessment, User
 from ...models.bianca import constants as c
 from ..admin import audit, mail, rbac
 from ..scca.workdays import in_window, local, local_today, now_utc, working_days_between
-from . import activity, approval, config, email_templates, monitoring, organization
+from . import activity, approval, config, email_templates, monitoring, organization, window_notices
 from . import calculator as calc
 from . import settings as bianca_settings
 
@@ -36,6 +36,7 @@ class RunResult:
     escalated: int = 0
     renewal_notices: int = 0
     overdue_notices: int = 0
+    window_notices: int = 0
     skipped: str | None = None
 
     def as_dict(self) -> dict:
@@ -194,6 +195,7 @@ def _run(now: datetime, ignore_window: bool, result: RunResult) -> None:
     bcm = bcm_users()
     _approvals(now, cfg, bcm, result)
     _renewals(now, cfg, bcm, result)
+    result.window_notices = window_notices.run(now)
     db.session.commit()
 
 

@@ -8,6 +8,7 @@ from ...auth import current_user, require_permission
 from ...extensions import db
 from ...models import BiancaConfigVersion
 from ...schemas.bianca.config import ConfigUpdate, RevisionIn
+from ...schemas.bianca.window import BiancaWindowsIn
 from ...services.bianca import config, config_export
 from .. import api_bp
 
@@ -51,6 +52,13 @@ def bianca_config_personnel_export(version_id):
 def bianca_config_update(version_id):
     data = ConfigUpdate.model_validate(request.get_json(silent=True) or {})
     return jsonify(config.view(config.update(version_id, data, current_user())))
+
+
+@api_bp.put("/admin/bianca-config/versions/<int:version_id>/windows")
+@require_permission("bianca.config.manage")
+def bianca_config_set_windows(version_id):
+    data = BiancaWindowsIn.model_validate(request.get_json(silent=True) or {})
+    return jsonify(config.view(config.set_windows(version_id, data, current_user())))
 
 
 @api_bp.post("/admin/bianca-config/versions/<int:version_id>/request-publish")

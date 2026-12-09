@@ -31,6 +31,7 @@ from ...services.bianca import (
     renewal,
     report_pdf,
     submit,
+    windows,
 )
 from ...services.bianca import calculator as calc
 from .. import api_bp
@@ -45,10 +46,11 @@ def _get(bia_id: int, edit: bool = False) -> BiancaAssessment:
     if bia is None or not assessments.can_view(bia, current_user(), current_permissions()):
         abort(404)
     if edit:
+        if assessments.is_owner(bia, current_user()) and bia.status != "draft":
+            raise Conflict("Only a draft can be changed.")
         if not assessments.can_edit(bia, current_user()):
-            if assessments.is_owner(bia, current_user()) and bia.status != "draft":
-                raise Conflict("Only a draft can be changed.")
             abort(403)
+        windows.ensure_editable(bia)
     return bia
 
 
@@ -570,7 +572,7 @@ def bianca_approvals_export(view: str):
             for r in rows
         ]
         content = bia_monitoring._render_xlsx(
-            "BIANCA BCM approval board",
+            "BIA BCM approval board",
             "Filters: BCM board",
             f"{len(rows)} BIAs in approval",
             columns,
@@ -612,7 +614,7 @@ def bianca_approvals_export(view: str):
             for r in rows
         ]
         content = bia_monitoring._render_xlsx(
-            "BIANCA My approval history",
+            "BIA My approval history",
             f"Action: {action or 'all'}",
             f"{len(rows)} events",
             columns,
@@ -646,7 +648,7 @@ def bianca_approvals_export(view: str):
             for r in rows
         ]
         content = bia_monitoring._render_xlsx(
-            "BIANCA My approval inbox",
+            "BIA My approval inbox",
             "Waiting for my sign-off",
             f"{len(rows)} BIAs",
             columns,
@@ -656,7 +658,7 @@ def bianca_approvals_export(view: str):
         BytesIO(content),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         as_attachment=True,
-        download_name=f"BIANCA-approval-{view}.xlsx",
+        download_name=f"BIA-approval-{view}.xlsx",
         max_age=0,
     )
 

@@ -78,6 +78,10 @@ BIANCA_GROUPS: dict[str, tuple[str, ...]] = {
     "settings": (
         "bianca.settings_updated",
         "bianca.email_templates_updated",
+        "bianca.window_exception_granted",
+        "bianca.window_exception_changed",
+        "bianca.window_exception_revoked",
+        "bianca.window_transition",
         "bianca.bcm_role.%",
     ),
 }
@@ -115,6 +119,10 @@ ACTION_LABELS: dict[str, str] = {
     "monitoring_exported": "Exported monitoring workbook",
     "settings_updated": "Updated reminder & escalation settings",
     "email_templates_updated": "Updated BIA email templates",
+    "window_exception_granted": "Granted BIA window exception",
+    "window_exception_changed": "Updated BIA window exception",
+    "window_exception_revoked": "Revoked BIA window exception",
+    "window_transition": "Set BIA window rollout deadline",
     "bcm_role.create": "Assigned operational BCM role",
     "bcm_role.update": "Updated operational BCM role",
 }
@@ -214,7 +222,7 @@ class BiancaAuditFilters:
             parts.append(f"Period: {start} – {end}")
         if self.q:
             parts.append(f"Search: “{self.q}”")
-        return " · ".join(parts) if parts else "All BIANCA activity"
+        return " · ".join(parts) if parts else "All BIA activity"
 
 
 def action_label(event: str) -> str:
@@ -330,6 +338,14 @@ def task_label(row: AuditEvent) -> str:
         return "Reminder & Escalation Configuration"
     if action == "email_templates_updated":
         return "Email Template Configuration"
+    if action == "window_exception_granted":
+        return "Window Exception Grant"
+    if action == "window_exception_changed":
+        return "Window Exception Update"
+    if action == "window_exception_revoked":
+        return "Window Exception Revocation"
+    if action == "window_transition":
+        return "Assessment Window Rollout"
     if action.startswith("bcm_role."):
         return "Operational BCM Role Management"
     return "BIA Assessment Activity"
@@ -533,11 +549,11 @@ def _target_meta(
     )
     directorate = detail.get("directorate") or (fallback_bia.directorate if fallback_bia else None)
     if not ref and row.event.startswith("bianca.settings"):
-        org_group = org_group or "BIANCA Reminder & Escalation Settings"
+        org_group = org_group or "BIA Reminder & Escalation Settings"
     elif not ref and row.event.startswith("bianca.bcm_role"):
         org_group = org_group or "Operational BCM Roles"
     elif not ref and row.event == "bianca.monitoring_exported":
-        org_group = org_group or "BIANCA Monitoring"
+        org_group = org_group or "BIA Monitoring"
     return str(ref or "—"), str(org_group or "—"), str(directorate or "—")
 
 
@@ -575,12 +591,12 @@ def build_xlsx(
     scope_label = (
         f"{bia.ref_no or f'BIA #{bia.id}'} — {bia.org_group or '—'}"
         if bia is not None
-        else (f"BIA #{filters.assessment_id}" if filters.assessment_id else "All BIANCA Activity")
+        else (f"BIA #{filters.assessment_id}" if filters.assessment_id else "All BIA Activity")
     )
     generated_at = _wib_str(now_utc()) + " WIB"
     printer = (printed_by.display_name or printed_by.username) if printed_by else "—"
 
-    ws_sum.append(["BIANCA Audit Trail Report"])
+    ws_sum.append(["BIA Audit Trail Report"])
     ws_sum["A1"].font = Font(bold=True, size=14, color="790008")
     ws_sum.append(
         [f"PT Bank CIMB Niaga Tbk · Business Continuity Management · Scope: {scope_label}"]
@@ -629,7 +645,7 @@ def build_xlsx(
 
     # Sheet 2: Detailed chronological events
     ws_log.views.sheetView[0].showGridLines = True
-    ws_log.append(["BIANCA Audit Trail Log"])
+    ws_log.append(["BIA Audit Trail Log"])
     ws_log["A1"].font = Font(bold=True, size=13, color="790008")
     ws_log.append(
         [f"Filters: {filters.describe(bia)} · Exported {local_today().strftime('%d %b %Y')}"]
@@ -716,9 +732,9 @@ class _AuditPdfDoc(BaseDocTemplate):
             rightMargin=report_pdf.MARGIN,
             topMargin=report_pdf.MARGIN + 4,
             bottomMargin=report_pdf.MARGIN + 4,
-            title=f"BIANCA Audit Trail Report · {scope}",
+            title=f"BIA Audit Trail Report · {scope}",
             author="PT Bank CIMB Niaga Tbk · BCM Tools",
-            subject="BIANCA Audit Trail",
+            subject="BIA Audit Trail",
         )
         self.scope = scope
         self.generated = generated
@@ -751,7 +767,7 @@ class _AuditPdfDoc(BaseDocTemplate):
         canvas.drawString(
             report_pdf.MARGIN,
             report_pdf.MARGIN - 2,
-            f"BIANCA Audit Trail ({self.scope}) · Generated {self.generated}",
+            f"BIA Audit Trail ({self.scope}) · Generated {self.generated}",
         )
         canvas.drawRightString(
             report_pdf.PAGE[0] - report_pdf.MARGIN,
@@ -811,14 +827,12 @@ def build_pdf(
     scope = (
         f"{bia.ref_no or f'BIA #{bia.id}'} – {bia.org_group or '—'}"
         if bia is not None
-        else (f"BIA #{filters.assessment_id}" if filters.assessment_id else "All BIANCA")
+        else (f"BIA #{filters.assessment_id}" if filters.assessment_id else "All BIA")
     )
     printer = (printed_by.display_name or printed_by.username) if printed_by else "—"
     limited = rows[:PDF_ROW_LIMIT]
     report_title = (
-        f"BIANCA Audit Trail Report · {bia.ref_no}"
-        if bia and bia.ref_no
-        else "BIANCA Audit Trail Report"
+        f"BIA Audit Trail Report · {bia.ref_no}" if bia and bia.ref_no else "BIA Audit Trail Report"
     )
 
     doc = _AuditPdfDoc(buffer, scope, generated)
@@ -901,5 +915,5 @@ def report_filename(
         ref_slug = slug(bia.ref_no if bia else None) or f"BIA-{filters.assessment_id}"
         grp_slug = slug(bia.org_group if bia else None)
         suffix = f"{ref_slug}_{grp_slug}" if grp_slug else ref_slug
-        return f"BIANCA_Audit_Trail_{suffix}.{ext}"
-    return f"BIANCA_Audit_Trail_{local_today().isoformat()}.{ext}"
+        return f"BIA_Audit_Trail_{suffix}.{ext}"
+    return f"BIA_Audit_Trail_{local_today().isoformat()}.{ext}"

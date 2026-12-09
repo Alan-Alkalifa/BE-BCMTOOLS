@@ -54,7 +54,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "scca",
         "Open one application for one reason outside the assessment windows (window exceptions)",
     ),
-    "bianca.access": ("bianca", "See the BIANCA menu and open the BIAs you take part in"),
+    "bianca.access": ("bianca", "See the BIA menu and open the BIAs you take part in"),
     "bianca.config.view": ("bianca", "Read BIA parameter and approval-template versions"),
     "bianca.config.manage": ("bianca", "Edit draft BIA configurations and request publication"),
     "bianca.config.publish": ("bianca", "Approve another person's BIA configuration publication"),
@@ -63,11 +63,15 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "bianca.report.download": ("bianca", "Download the Excel and PDF of a BIA"),
     "bianca.monitor": (
         "bianca",
-        "See BIANCA Monitoring: KPIs, the register of BIAs, bottlenecks and exports",
+        "See BIA Monitoring: KPIs, the register of BIAs, bottlenecks and exports",
     ),
     "bianca.approval.manage": (
         "bianca",
         "Use the BCM approval board: nudge, reassign a step, approve on behalf",
+    ),
+    "bianca.window.exception": (
+        "bianca",
+        "Open one Group for one reason outside the BIA assessment windows (window exceptions)",
     ),
     "bcp.access": ("bcp", "See the BCP menu and open the BCPs of the Groups you coordinate"),
     "bcp.create": ("bcp", "Create the BCP of a Group you coordinate from its final BIA"),
@@ -302,6 +306,7 @@ BIANCA_GRANTS: dict[str, tuple[str, ...]] = {
         "bianca.report.download",
         "bianca.monitor",
         "bianca.approval.manage",
+        "bianca.window.exception",
     ),
     "bcm_management": (
         "bianca.access",
@@ -459,7 +464,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         40,
         "scca.window.exception",
     ),
-    ("bianca", "BIANCA", "i-lucide-file-spreadsheet", None, None, 25, None),
+    ("bianca", "BIA", "i-lucide-file-spreadsheet", None, None, 25, None),
     # BCP: the Group's business continuity plan, made from its final BIA.
     ("bcp", "BCP", "i-lucide-life-buoy", None, None, 27, None),
     (
@@ -507,6 +512,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "bianca",
         30,
         "bianca.access",
+    ),
+    (
+        "bianca.window_exceptions",
+        "Window exceptions",
+        "i-lucide-calendar-clock",
+        "/bianca/window-exceptions",
+        "bianca",
+        40,
+        "bianca.window.exception",
     ),
     ("ra", "RA HO", "i-lucide-building-2", None, None, 30, None),
     (
@@ -684,10 +698,22 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
                 ("guides", "Guides and statements", "i-lucide-list-checks", "bianca.config.view"),
                 ("steps", "Approval template", "i-lucide-signature", "bianca.config.view"),
                 (
+                    "windows",
+                    "Assessment windows",
+                    "i-lucide-calendar-range",
+                    "bianca.config.view",
+                ),
+                (
                     "reminders",
                     "Reminders and escalation",
                     "i-lucide-bell-ring",
                     "bianca.approval.manage",
+                ),
+                (
+                    "email-templates",
+                    "Email templates",
+                    "i-lucide-mails",
+                    "bianca.config.view",
                 ),
                 ("changes", "Changes", "i-lucide-git-compare", "bianca.config.view"),
             ),

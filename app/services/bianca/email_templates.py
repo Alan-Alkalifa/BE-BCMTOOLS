@@ -329,7 +329,7 @@ TEMPLATE_SPECS: tuple[TemplateSpec, ...] = (
             "Please be advised that [Initiator] ([Approval Step]) has returned the Business "
             "Impact Analysis (BIA) for [Group] for revision with the following remarks:\n"
             "[Remarks / Justification]\n"
-            "Kindly update the assessment under BIANCA > Manage and resubmit it for approval."
+            "Kindly update the assessment under BIA > Manage and resubmit it for approval."
         ),
         default_fields=DEFAULT_SUMMARY_FIELDS,
         variables=(
@@ -471,7 +471,7 @@ TEMPLATE_SPECS: tuple[TemplateSpec, ...] = (
             "Please be advised that the annual Business Impact Analysis (BIA) review for "
             "[Group] ([BIA Reference No.]) is scheduled for completion by "
             "[Annual Review Due Date] ([Days Remaining] calendar days remaining).\n"
-            "Kindly initiate and prepare the annual review in BIANCA prior to the due date."
+            "Kindly initiate and prepare the annual review in BIA prior to the due date."
         ),
         default_fields=RENEWAL_SUMMARY_FIELDS,
         variables=(

@@ -108,10 +108,10 @@ def _template_problem(book, bia: BiancaAssessment | None) -> str | None:
     meta = _meta(book)
     if meta:
         if meta.get("template") != L.TEMPLATE_ID:
-            return "This isn't the BIANCA template. Download it again from Manage BIA."
+            return "This isn't the BIA template. Download it again from Manage BIA."
         if meta.get("version") != L.TEMPLATE_VERSION:
             return (
-                f"This is an older BIANCA template (version {meta.get('version')}); the current "
+                f"This is an older BIA template (version {meta.get('version')}); the current "
                 f"one is the BIA workbook ver {L.TEMPLATE_VERSION}. Download it again."
             )
     title = _text(book[L.P1]["B1"].value) or ""
