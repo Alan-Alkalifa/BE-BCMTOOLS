@@ -186,3 +186,15 @@ class CallTreeEntryIn(Schema):
 
 class CallTreeIn(Schema):
     entries: list[CallTreeEntryIn]
+
+
+class EmergencyPlaceIn(Schema):
+    """A BCM Administrator's correction of a hospital, police station or fire station while
+    reviewing an RA: only the fields sent are changed, an empty text goes back to Geoapify's
+    value. `status` hides the place, marks it closed, or restores it (null)."""
+
+    name: Name | None = None
+    address: Long | None = None
+    phone: Name | None = None
+    notes: Long | None = None
+    status: Literal["hidden", "closed"] | None = None

@@ -197,6 +197,11 @@ class NearbyEmergencySettingsIn(Schema):
     enabled: bool = True
     radius_km: float = Field(5.0, ge=1, le=25)
     per_kind: int = Field(3, ge=1, le=10)
+    # The night read of every city's places (left out: unchanged).
+    night_enabled: bool | None = None
+    night_credits: int | None = Field(None, ge=0, le=3000)
+    urgent_credits: int | None = Field(None, ge=0, le=3000)
+    refresh_days: int | None = Field(None, ge=7, le=365)
 
 
 class WeatherSettingsIn(Schema):

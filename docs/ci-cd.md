@@ -145,6 +145,7 @@ Do it in this order. Nothing here needs a secret written into a file in Git.
    A building's address lists are read from `www.emsifa.com` (`WILAYAH_BASE_URL`,
    `WILAYAH_TIMEOUT_SECONDS`) and its nearby emergency places from `api.geoapify.com`, else
    `overpass-api.de` (`GEOAPIFY_API_KEY`, `GEOAPIFY_URL`, `GEOAPIFY_TIMEOUT_SECONDS`,
+   `GEOAPIFY_GEOCODE_URL`, `GEOAPIFY_DAILY_CREDITS`, `EMERGENCY_PLACES_SCHEDULED`,
    `NEARBY_DAILY_LIMIT`, `OVERPASS_URL`, `OVERPASS_TIMEOUT_SECONDS`); allow all three, and run
    `flask ra sync-wilayah` once after the first deploy. Set the Geoapify key (free at
    `myprojects.geoapify.com`) and `OVERPASS_USER_AGENT` (the app's name and a team mailbox, as

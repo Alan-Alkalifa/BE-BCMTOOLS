@@ -6110,6 +6110,10 @@ paths:
                 enabled: { type: boolean, default: true }
                 radius_km: { type: number, minimum: 1, maximum: 25, default: 5 }
                 per_kind: { type: integer, minimum: 1, maximum: 10, default: 3 }
+                night_enabled: { type: boolean, description: "Left out: unchanged." }
+                night_credits: { type: integer, minimum: 0, maximum: 3000 }
+                urgent_credits: { type: integer, minimum: 0, maximum: 3000 }
+                refresh_days: { type: integer, minimum: 7, maximum: 365 }
       responses:
         "200":
           description: The settings after the change.
@@ -6118,6 +6122,130 @@ paths:
               schema: { $ref: "#/components/schemas/RaNearbyEmergencySettings" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/nearby-emergency/read-now:
+    post:
+      tags: [Administration]
+      summary: Read every city's emergency places again
+      description: "Marks every city due: the night read (01:00 to 05:00 WIB), or `flask ra sync-emergency-places`, reads them in order within the night credits. Clears a wait after a 429. Logged as `ra.emergency_places_read_requested`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The settings and status after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaNearbyEmergencySettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/ra/emergency-places:
+    get:
+      tags: [RA locations]
+      summary: Emergency places by reference
+      description: "The places a building's contacts were picked from (their `osm_ref`), with what each shows now, so the building form can offer \"Update from place\". Repeat `osm_ref`, at most 50; unknown references are left out. Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: osm_ref, in: query, required: true, schema: { type: array, items: { type: string }, maxItems: 50 }, style: form, explode: true }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  places: { type: array, items: { $ref: "#/components/schemas/RaEmergencyPlace" } }
+                  source: { type: string, enum: [geoapify, overpass], description: "Who the places are credited to." }
+                  attribution: { type: object, description: "As in GET /api/ra/nearby-emergency: show it wherever the places show." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/emergency-places/{place_id}:
+    get:
+      tags: [RA locations]
+      summary: An emergency place
+      description: "Needs `ra.manage` or `ra_branch.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: place_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaEmergencyPlace" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [RA locations]
+      summary: Correct an emergency place
+      description: "A BCM Administrator's correction while reviewing an RA: only the fields sent are changed, an empty text goes back to Geoapify's value, `status` hides the place, marks it closed or restores it (null). Writes the admin's columns with `admin_updated_at` and `verified_at` now, `admin_source` bcmtools and `verified_by_name` the user; the edit with the newer `admin_updated_at` wins in BCM Tools and the Sites app. It changes the place only: the RA and a building's contacts stay as they are. Nothing changed, nothing written. Logged as `ra.emergency_place_updated` with before and after. Needs `ra.manage` or `ra_branch.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: place_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, nullable: true, maxLength: 255 }
+                address: { type: string, nullable: true, maxLength: 20000 }
+                phone: { type: string, nullable: true, maxLength: 255, description: "One line with at least one digit." }
+                notes: { type: string, nullable: true, maxLength: 5000 }
+                status: { type: string, nullable: true, enum: [hidden, closed, null] }
+      responses:
+        "200":
+          description: The place after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaEmergencyPlace" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/integrations/sites/emergency-places:
+    get:
+      tags: [Integrations]
+      summary: Emergency places for SPAPM's Sites app
+      description: "The hospitals, police stations and fire stations of the emergency places table changed since `updated_since` (all without it), by id, a page at a time (`cursor`: the `next_cursor` of the page before). Each carries Geoapify's columns (`src_*`, position, times seen, `missing_since`) and the admin's (`name`, `address`, `phone`, `notes`, `status`, `verified_by_name`, `verified_at`, `admin_updated_at`, `admin_source`); on each place the edit with the newer `admin_updated_at` wins in both apps. For the caller sending `SITES_SYNC_KEY` as `X-Sites-Sync-Key`; no session; `Cache-Control: no-store`. 404 while no key is set."
+      security:
+        - sitesSyncKey: []
+      parameters:
+        - { name: updated_since, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, required: false, schema: { type: integer, minimum: 0 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 2000, default: 1000 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  format: { type: integer, example: 1 }
+                  generated_at: { type: string, format: date-time }
+                  next_cursor: { type: integer, nullable: true }
+                  places:
+                    type: array
+                    items:
+                      type: object
+                      description: "id, osm_ref, category, province, city, src_name, src_address, src_phone, src_website, latitude, longitude, first_seen_at, last_seen_at, missing_since, name, address, phone, notes, status, verified_by_name, verified_at, admin_updated_at, admin_source, updated_at."
+        "401": { description: No key or a wrong key. }
+        "404": { description: SITES_SYNC_KEY isn't set. }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
   # Deprecated aliases of the paths above, from before the move to RA configuration. Remove
@@ -8730,12 +8858,15 @@ paths:
     get:
       tags: [RA locations]
       summary: "Nearby hospitals, police and fire stations of a position"
-      description: "For a building not saved yet: the nearest places within the radius of RA configuration > Emergency places, per kind, nearest first, from the Geoapify Places API when GEOAPIFY_API_KEY is set (three requests), else the public Overpass API; Overpass also answers when Geoapify fails with a network error, a timeout, 429 or 5xx. Kept 7 days per position (4 decimals); at most NEARBY_DAILY_LIMIT answered calls a day. Show `attribution` with the places. Location read permissions."
+      description: "For a building not saved yet. With a pin (`lat`, `lng`): the places of the emergency places table within the radius of RA configuration > Nearby emergency places, per kind, nearest first, `per_kind` of each, the complete ones (name, phone and address) first; hidden and closed places are left out. A kind the table has none of within the radius triggers one live lookup (Geoapify, else Overpass; Overpass also answers when Geoapify fails with a network error, a timeout, 429 or 5xx), kept in the table in the area of the form's city, and the table then answers. The live lookup is kept 7 days per position (4 decimals); at most NEARBY_DAILY_LIMIT answered calls a day; 429 and 503 only when the table has nothing to answer. Without a pin (`city`, and `province`): the places of that city by name, no distances; `area.read` false when its places aren't read yet. `regency_code` names the city exactly when it came from the region list. Show `attribution` with the places. Location read permissions."
       security:
         - sessionCookie: []
       parameters:
-        - { name: lat, in: query, required: true, schema: { type: number, minimum: -90, maximum: 90 } }
-        - { name: lng, in: query, required: true, schema: { type: number, minimum: -180, maximum: 180 } }
+        - { name: lat, in: query, required: false, schema: { type: number, minimum: -90, maximum: 90 }, description: "Required with `lng`; leave both out to list a city's places." }
+        - { name: lng, in: query, required: false, schema: { type: number, minimum: -180, maximum: 180 } }
+        - { name: province, in: query, required: false, schema: { type: string } }
+        - { name: city, in: query, required: false, schema: { type: string }, description: "Required without a pin." }
+        - { name: regency_code, in: query, required: false, schema: { type: string, example: "32.73" } }
       responses:
         "200":
           description: OK.
@@ -15444,12 +15575,14 @@ components:
     RaNearbyPlace:
       type: object
       properties:
-        name: { type: string }
-        phone: { type: string, description: "Empty when the source has none." }
-        address: { type: string, description: "As the source gives it, without the place's name in front; empty when there is none." }
+        id: { type: integer, description: "The place's id in the emergency places table: what a BCM Administrator edits in the RA review." }
+        name: { type: string, description: "The shown name: the administrator's if set, else Geoapify's." }
+        phone: { type: string, description: "The shown phone; empty when neither has one." }
+        address: { type: string, description: "The shown address, without the place's name in front; empty when there is none." }
+        complete: { type: boolean, description: "The shown name, phone and address are all present. Complete places come first." }
         latitude: { type: number }
         longitude: { type: number }
-        distance_km: { type: number, description: "Straight line from the position, to 0.1 km." }
+        distance_km: { type: number, nullable: true, description: "Straight line from the position, to 0.1 km; null for a city's list (no pin)." }
         osm_type: { type: string, nullable: true, enum: [node, way, relation] }
         osm_id: { type: integer, nullable: true }
         osm_ref: { type: string, example: "osm:node/123", description: "To keep with a contact (`osm_ref`): `osm:<type>/<id>`, else `geoapify:<place_id>`." }
@@ -15463,8 +15596,13 @@ components:
         source: { type: string, enum: [geoapify, overpass], description: "Who answered; the credit follows it." }
         radius_km: { type: number }
         per_kind: { type: integer }
-        fetched_at: { type: string, format: date-time, nullable: true }
+        fetched_at: { type: string, format: date-time, nullable: true, description: "When the live lookup that filled a missing kind was read; null when the table answered." }
         cached: { type: boolean }
+        area:
+          type: object
+          nullable: true
+          description: "Without a pin: the city the places are of. `read` false means its places aren't read yet. Null with a pin."
+          properties: { province: { type: string, nullable: true }, city: { type: string }, read: { type: boolean } }
         kinds:
           type: object
           properties:
@@ -15501,6 +15639,60 @@ components:
         source: { type: string, enum: ["Geoapify", "OpenStreetMap Overpass (no Geoapify key)"] }
         key_set: { type: boolean, description: "GEOAPIFY_API_KEY is set (the key is never sent)." }
         source_url: { type: string }
+        emergency:
+          type: object
+          description: "The night read of every city's places: its settings and status."
+          properties:
+            night_enabled: { type: boolean }
+            night_credits: { type: integer, example: 1000, description: "Geoapify credits the night read (01:00 to 05:00 WIB) may spend a day." }
+            urgent_credits: { type: integer, example: 300, description: "Credits for reading a never-read city that just got a building, at any hour." }
+            refresh_days: { type: integer, example: 30, description: "Days before a city's places are read again." }
+            daily_credits: { type: integer, example: 2700, description: "GEOAPIFY_DAILY_CREDITS: no read may push the day past it." }
+            credits_today: { type: integer, description: "Every Geoapify credit spent today (WIB), live lookups included." }
+            areas: { type: integer, description: "Cities (regencies and cities of Indonesia, and building cities that match none)." }
+            areas_read: { type: integer }
+            places: { type: integer }
+            read_at: { type: string, format: date-time, nullable: true }
+            tried_at: { type: string, format: date-time, nullable: true }
+            waiting_until: { type: string, format: date-time, nullable: true, description: "After a 429 or a refused key." }
+            error: { type: string, nullable: true }
+        sites_places:
+          type: object
+          description: "The Sites admin's values of the places, pulled back from the Sites app."
+          properties:
+            configured: { type: boolean }
+            read_at: { type: string, format: date-time, nullable: true }
+            full_at: { type: string, format: date-time, nullable: true }
+            tried_at: { type: string, format: date-time, nullable: true }
+            error: { type: string, nullable: true }
+
+    RaEmergencyPlace:
+      type: object
+      description: "A hospital, police station or fire station of the emergency places table."
+      properties:
+        id: { type: integer }
+        osm_ref: { type: string, example: "osm:node/123" }
+        category: { type: string, enum: [hospital, police, fire_brigade] }
+        province: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        name: { type: string, description: "Shown: the administrator's value if set, else Geoapify's." }
+        address: { type: string }
+        phone: { type: string }
+        complete: { type: boolean }
+        latitude: { type: number, nullable: true }
+        longitude: { type: number, nullable: true }
+        source:
+          type: object
+          description: "Geoapify's own values."
+          properties: { name: { type: string, nullable: true }, address: { type: string, nullable: true }, phone: { type: string, nullable: true }, website: { type: string, nullable: true } }
+        notes: { type: string, nullable: true }
+        status: { type: string, nullable: true, enum: [hidden, closed, null] }
+        verified_by_name: { type: string, nullable: true }
+        verified_at: { type: string, format: date-time, nullable: true }
+        admin_updated_at: { type: string, format: date-time, nullable: true }
+        admin_source: { type: string, nullable: true, enum: [bcmtools, sites, null] }
+        missing_since: { type: string, format: date-time, nullable: true, description: "Missing from the last full read of its city." }
+        url: { type: string, nullable: true }
 
     RaLocationInput:
       type: object

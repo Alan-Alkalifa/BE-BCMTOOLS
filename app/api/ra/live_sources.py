@@ -40,6 +40,7 @@ from ...services.ra import (
     crisis,
     dibi,
     dibi_records,
+    emergency_places,
     firms,
     gdacs,
     gdelt,
@@ -367,3 +368,9 @@ def ra_live_nearby_emergency():
 @live_source("put", "nearby-emergency", manage=True)
 def ra_live_set_nearby_emergency():
     return jsonify(nearby.set_settings(body(NearbyEmergencySettingsIn), current_user()))
+
+
+@live_source("post", "nearby-emergency/read-now", manage=True, alias=False)
+def ra_live_read_emergency_places():
+    """Mark every city due: the night read (or an urgent run) reads them in order."""
+    return jsonify(emergency_places.read_now(current_user()))
