@@ -2,8 +2,9 @@
 
 It supports what those workbooks use: cell and range references (also across sheets), defined
 names, + - * / & and comparisons, unary minus, percent, and the functions AND, CONCAT,
-CONCATENATE, IF, IFERROR, INDIRECT, ISBLANK, LEFT, LEN, MAX, MID, OR, RIGHT, ROUND, SUBSTITUTE,
-SUM, TRIM and VLOOKUP. A range where one value is wanted gives the cell in the formula's row or
+CONCATENATE, COUNTA, COUNTIF, COUNTIFS, IF, IFERROR, INDEX, INDIRECT, ISBLANK, ISNUMBER, LEFT,
+LEN, MATCH (exact), MAX, MAXIFS, MID, MIN, OR, RIGHT, ROUND, SUBSTITUTE, SUM, SUMIFS, TRIM and
+VLOOKUP (exact). A range where one value is wanted gives the cell in the formula's row or
 column (Excel's implicit intersection).
 Results follow Excel's rules closely enough to write the cached values Excel shows before it
 recalculates (for example in Protected View).
@@ -740,8 +741,207 @@ def _fn_indirect(book: Workbook, args) -> object:
     return book.value(match, ref)
 
 
+# --- counting and lookups (the BIA report, bianca/report_xlsx.py) ----------------------------
+
+_CRITERION = re.compile(r"^(<>|>=|<=|<|>|=)?(.*)$", re.S)
+
+
+def _criterion(book: Workbook, value: object) -> Callable[[object], bool] | ExcelError:
+    """COUNTIF's criterion: "Yes", 3, ">0", "<>NA" ("<>" also takes empty cells)."""
+    value = _scalar(book, value)
+    if isinstance(value, ExcelError):
+        return value
+    if isinstance(value, str):
+        op, rest = _CRITERION.match(value).groups()  # type: ignore[union-attr]
+        op = op or "="
+        try:
+            target: object = float(rest)
+        except ValueError:
+            target = rest
+    else:
+        op, target = "=", 0.0 if value is None else value
+
+    def test(item: object) -> bool:
+        if isinstance(item, ExcelError):
+            return False
+        if isinstance(target, str):
+            if op in ("=", "<>"):
+                same = (item if isinstance(item, str) else "" if item is None else None) is not None
+                same = same and str(item or "").casefold() == target.casefold()
+                return same if op == "=" else not same
+            if not isinstance(item, str):
+                return False
+            text, word = item.casefold(), target.casefold()
+            order = {"<": text < word, ">": text > word, "<=": text <= word, ">=": text >= word}
+            return order[op]
+        number = item if isinstance(item, int | float) and not isinstance(item, bool) else None
+        if number is None and isinstance(item, str):
+            try:
+                number = float(item)
+            except ValueError:
+                number = None
+        if number is None:
+            return op == "<>"
+        wanted = float(target)  # type: ignore[arg-type]  # a number criterion
+        checks = {
+            "=": number == wanted,
+            "<>": number != wanted,
+            "<": number < wanted,
+            ">": number > wanted,
+            "<=": number <= wanted,
+            ">=": number >= wanted,
+        }
+        return checks[op]
+
+    return test
+
+
+def _cells(book: Workbook, value: object) -> list[object] | ExcelError:
+    if not isinstance(value, Range):
+        return VALUE_ERROR
+    return [book.value(*key) for row in value.cells() for key in row]
+
+
+def _matching(book: Workbook, pairs) -> list[bool] | ExcelError:
+    """Which positions meet every (range, criterion) pair of COUNTIFS / SUMIFS / MAXIFS."""
+    hits: list[bool] | None = None
+    for rng, crit in pairs:
+        items = _cells(book, rng())
+        if isinstance(items, ExcelError):
+            return items
+        test = _criterion(book, crit())
+        if isinstance(test, ExcelError):
+            return test
+        flags = [test(item) for item in items]
+        if hits is None:
+            hits = flags
+        elif len(flags) != len(hits):
+            return VALUE_ERROR
+        else:
+            hits = [a and b for a, b in zip(hits, flags, strict=True)]
+    return hits or []
+
+
+def _pairs(args, start: int) -> list:
+    if (len(args) - start) % 2 or len(args) <= start:
+        raise FormulaError("Criteria come in range, criterion pairs")
+    return [(args[i], args[i + 1]) for i in range(start, len(args), 2)]
+
+
+def _fn_countif(book: Workbook, args) -> object:
+    if len(args) != 2:
+        raise FormulaError("COUNTIF takes 2 arguments")
+    return _fn_countifs(book, args)
+
+
+def _fn_countifs(book: Workbook, args) -> object:
+    hits = _matching(book, _pairs(args, 0))
+    return hits if isinstance(hits, ExcelError) else float(sum(hits))
+
+
+def _numbers_where(book: Workbook, args) -> list[float] | ExcelError:
+    values = _cells(book, args[0]())
+    if isinstance(values, ExcelError):
+        return values
+    hits = _matching(book, _pairs(args, 1))
+    if isinstance(hits, ExcelError):
+        return hits
+    if len(hits) != len(values):
+        return VALUE_ERROR
+    return [
+        float(value)  # type: ignore[arg-type]
+        for value, hit in zip(values, hits, strict=True)
+        if hit and isinstance(value, int | float) and not isinstance(value, bool)
+    ]
+
+
+def _fn_sumifs(book: Workbook, args) -> object:
+    numbers = _numbers_where(book, args)
+    return numbers if isinstance(numbers, ExcelError) else sum(numbers)
+
+
+def _fn_maxifs(book: Workbook, args) -> object:
+    numbers = _numbers_where(book, args)
+    return numbers if isinstance(numbers, ExcelError) else max(numbers, default=0.0)
+
+
+def _fn_min(book: Workbook, args) -> object:
+    """Numbers only from ranges (text and empty cells are skipped); 0 when there are none."""
+    best = None
+    for arg in args:
+        for item in _range_values(book, arg()):
+            if isinstance(item, ExcelError):
+                return item
+            if isinstance(item, int | float) and not isinstance(item, bool):
+                best = float(item) if best is None else min(best, float(item))
+    return 0.0 if best is None else best
+
+
+def _fn_counta(book: Workbook, args) -> object:
+    return float(
+        sum(
+            1
+            for arg in args
+            for item in _range_values(book, arg())
+            if item is not None and item != ""
+        )
+    )
+
+
+def _fn_isnumber(book: Workbook, args) -> object:
+    value = _scalar(book, args[0]())
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _fn_match(book: Workbook, args) -> object:
+    if len(args) not in (2, 3):
+        raise FormulaError("MATCH takes 2 or 3 arguments")
+    if len(args) == 3 and to_number(_scalar(book, args[2]())) != 0:
+        raise FormulaError("Only an exact MATCH is supported")
+    needle = _scalar(book, args[0]())
+    if isinstance(needle, ExcelError):
+        return needle
+    items = _cells(book, args[1]())
+    if isinstance(items, ExcelError):
+        return items
+    for position, item in enumerate(items, start=1):
+        if _compare(book, "=", item, needle) is True:
+            return float(position)
+    return NA_ERROR
+
+
+def _fn_index(book: Workbook, args) -> object:
+    if len(args) not in (2, 3):
+        raise FormulaError("INDEX takes 2 or 3 arguments")
+    table = args[0]()
+    if not isinstance(table, Range):
+        return VALUE_ERROR
+    rows = table.cells()
+    first = to_number(_scalar(book, args[1]()))
+    if isinstance(first, ExcelError):
+        return first
+    second = to_number(_scalar(book, args[2]())) if len(args) == 3 else 1.0
+    if isinstance(second, ExcelError):
+        return second
+    row, column = int(first), int(second)
+    if len(rows) == 1 and len(args) == 2:  # one row: the number is a column
+        row, column = 1, row
+    if not (1 <= row <= len(rows)) or not (1 <= column <= len(rows[0])):
+        return REF_ERROR
+    return book.value(*rows[row - 1][column - 1])
+
+
 FUNCTIONS = {
     "AND": _fn_and,
+    "COUNTA": _fn_counta,
+    "COUNTIF": _fn_countif,
+    "COUNTIFS": _fn_countifs,
+    "INDEX": _fn_index,
+    "ISNUMBER": _fn_isnumber,
+    "MATCH": _fn_match,
+    "MAXIFS": _fn_maxifs,
+    "MIN": _fn_min,
+    "SUMIFS": _fn_sumifs,
     "CONCAT": _fn_concat,
     "CONCATENATE": _fn_concatenate,
     "IF": _fn_if,

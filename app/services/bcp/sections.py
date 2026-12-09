@@ -49,7 +49,7 @@ def save_summary(plan: BcpPlan, body, actor: User) -> BcpPlan:
                 continue
             if db.session.get(User, user_id) is None:
                 raise ValidationFailed({f"signoff_users.{code}": "Pick an existing user."})
-            if problem := signers.user_problem(user_id, by_code[code], plan):
+            if problem := signers.user_problem(user_id, by_code[code], plan, editing=actor.id):
                 title = by_code[code]["title"]
                 raise ValidationFailed({f"signoff_users.{code}": f"{title}: {problem}."})
         plan.signoff_users = {

@@ -1,16 +1,16 @@
-"""Organization structure history: record a change, list it, and find changes in an HR import.
+"""Organization structure history: record a change and list it.
 
-Every path change goes through `record()`: the manual form, a confirmed detected change and the
-Edit form's rename of a BIA-only unit. It moves the unit's Master data details (code, assigned
-user, description) and those of the units under it to the new path, and writes the history.
+Every change of the structure goes through `record()`: the manual form, the Edit form's rename
+or closing of a unit, a confirmed HR or LDAP import (org_imports.py) and an old detected change.
+It changes the structure (`OrganizationUnit`): a new unit gets its row, a closed unit and every
+unit under it become inactive, a renamed or moved unit takes its details and the units under it
+to the new path. Then it writes the history and tells the BIA and BCP modules.
 A BIA keeps the path it was made with (it is never rewritten here).
 
-HR data is often late, so `detect()` (run by the HR import, not by its preview) only proposes:
-an administrator confirms, corrects or dismisses each proposal on the Organization structure
-page before it is history.
+Until 2026-12-02 the Users import also proposed changes (`detect()`, Detected changes); the
+structure is now its own data, so only the proposals made before then are left to handle.
 """
 
-from collections import Counter, defaultdict
 from datetime import date, datetime
 
 from werkzeug.exceptions import Conflict
@@ -19,12 +19,12 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import OrganizationChange, OrganizationDetected, OrganizationUnit, User
 from ..admin import audit
-from . import org_impact
-from .organization import FIELDS
+from . import org_impact, organization
+from .organization import FIELDS, ensure_units
 
 LEVELS = FIELDS
 KINDS = ("rename", "move", "new", "closed")
-SOURCES = ("manual", "hr_import")
+SOURCES = ("manual", "hr_import", "ldap_import")
 # The kinds that end a unit's current path: they reach the BIA module (org_impact).
 ENDING = ("rename", "move", "closed")
 EMPTY = ("", "", "")
@@ -115,6 +115,24 @@ def _move_details(prev, cur, size):
         for field, value in zip(FIELDS, moved_to[row.id], strict=True):
             setattr(row, field, value)
     db.session.flush()
+    return moving
+
+
+def _open(path, origin: str, import_id: int | None) -> None:
+    """The unit (and any missing parent) in the structure, active again if it was closed."""
+    rows = ensure_units(path, origin)
+    unit = rows[-1]
+    if not unit.is_active or unit.origin != origin:
+        unit.is_active, unit.origin = True, origin
+    unit.updated_by_import_id = import_id
+
+
+def _close(path, size, import_id: int | None) -> None:
+    """The unit and every unit under it, inactive."""
+    for row in db.session.scalars(db.select(OrganizationUnit).where(*_under(path, size))):
+        row.is_active = False
+        row.updated_by_import_id = import_id
+    db.session.flush()
 
 
 def record(
@@ -127,13 +145,28 @@ def record(
     source: str = "manual",
     actor: User | None = None,
     move: bool = True,
+    origin: str = "manual",
+    import_id: int | None = None,
 ) -> OrganizationChange:
-    """Write one change (and move the details when the path changes). Does not commit."""
+    """Write one change and apply it to the structure. Does not commit.
+
+    `origin` and `import_id` mark the units the change makes or moves (who last set them);
+    `move=False` records a rename or move without moving the rows (the Edit form saves them)."""
     prev, cur = clean(prev), clean(cur)
     kind = kind_of(prev, cur)
     size = max(depth(prev), depth(cur))
     if move and kind in ("rename", "move"):
-        _move_details(prev, cur, size)
+        if size > 1:  # A move to a parent the structure does not have yet makes it.
+            ensure_units(cur[: size - 1], origin)
+        for row in _move_details(prev, cur, size):
+            if (
+                depth(tuple(getattr(row, f) for f in FIELDS)) == size
+            ):  # the unit, not those under it
+                row.origin, row.updated_by_import_id = origin, import_id
+    elif kind == "new":
+        _open(cur, origin, import_id)
+    elif kind == "closed":
+        _close(prev, size, import_id)
     change = OrganizationChange(
         kind=kind,
         level=LEVELS[size - 1],
@@ -147,7 +180,7 @@ def record(
     )
     db.session.add(change)
     db.session.flush()
-    affected = org_impact.affected(prev) if kind in ENDING else []
+    affected = org_impact.affected(prev, lock=True) if kind in ENDING else []
     audit.record(
         "admin.organization.change_recorded",
         actor,
@@ -161,6 +194,36 @@ def record(
 
         bcp_org_impact.structure_changed(change)
     return change
+
+
+def stale(path) -> OrganizationChange | None:
+    """The latest rename, move or closing that ended `path`, when the structure does not have
+    `path` again: a file still naming it is older than the structure (spec 2025-11-25). The
+    current side is where the unit went (`stale_target`)."""
+    path = clean(path)
+    size = depth(path)
+    if not size or organization.key(path) in organization.available_keys():
+        return None
+    rows = db.session.scalars(
+        db.select(OrganizationChange)
+        .where(OrganizationChange.kind.in_(ENDING), OrganizationChange.level == LEVELS[size - 1])
+        .order_by(OrganizationChange.effective_date.desc(), OrganizationChange.id.desc())
+    )
+    return next((row for row in rows if same(prev_of(row), path)), None)
+
+
+def stale_target(change: OrganizationChange) -> tuple | None:
+    """Where a stale name's unit is now, following later renames and moves; None if closed."""
+    cur = cur_of(change)
+    available = organization.available_keys()
+    for _ in range(20):
+        if not depth(cur) or organization.key(cur) in available:
+            break
+        later = stale(cur)
+        if later is None:
+            break
+        cur = cur_of(later)
+    return cur if depth(cur) else None
 
 
 def prev_of(row) -> tuple:
@@ -274,156 +337,7 @@ def history(filters: dict, page: int = 1, per_page: int = 20) -> tuple[list, int
     return rows[start : start + per_page] if per_page else rows, len(rows)
 
 
-# --- Detection (HR import) ------------------------------------------------------------------
-
-
-def hr_paths() -> dict[int, tuple]:
-    """{user id: path} for the active users with a directorate."""
-    query = db.select(User.id, User.directorate, User.sub_directorate, User.org_group).where(
-        User.is_active.is_(True)
-    )
-    out: dict[int, tuple] = {}
-    for user_id, *raw in db.session.execute(query):
-        path = clean(raw)
-        if path[0]:
-            out[user_id] = path
-    return out
-
-
-def _prefixes(path):
-    for size in range(1, depth(path) + 1):
-        yield path[:size]
-
-
-def _key(prefix):
-    return tuple(p.casefold() for p in prefix)
-
-
-def detect(before: dict[int, tuple], after: dict[int, tuple], import_file: str | None) -> int:
-    """Store the changes the import seems to make; returns how many are waiting.
-
-    The first import (no HR structure before it) loads the structure: nothing is proposed."""
-    if not before:
-        return 0
-    before = _ahead_of_hr(before)
-    count_before = Counter(_key(p) for path in before.values() for p in _prefixes(path))
-    known_before = {_key(p): p for path in before.values() for p in _prefixes(path)}
-    known_after = {_key(p): p for path in after.values() for p in _prefixes(path)}
-    explained: dict[tuple, tuple] = {}  # old prefix -> new prefix
-    found = []
-    for size in (1, 2, 3):
-        moves: defaultdict[tuple, Counter] = defaultdict(Counter)
-        for user_id, old in before.items():
-            new = after.get(user_id)
-            if new is None or depth(old) < size or depth(new) < size:
-                continue
-            if _key(old[:size]) != _key(new[:size]):
-                moves[_key(old[:size])][_key(new[:size])] += 1
-        for old, destinations in moves.items():
-            new, moved = destinations.most_common(1)[0]
-            # A directorate or sub directorate is renamed or moved only when it is gone after the
-            # import; a Group also when at least half of its people went to the same new Group.
-            if new in known_before or moved * 2 < count_before[old]:
-                continue
-            if size < 3 and old in known_after:
-                continue
-            if any(
-                explained.get(old[:level]) == new[:level] and old[level:] == new[level:]
-                for level in range(1, size)
-            ):
-                continue
-            explained[old] = new
-            found.append((known_before[old], known_after[new], moved, count_before[old]))
-
-    def covered(prefix, side):
-        return any(
-            prefix[:level] in (explained if side == 0 else set(explained.values()))
-            for level in range(1, len(prefix) + 1)
-        )
-
-    for key in sorted(set(known_before) - set(known_after), key=len):
-        if not covered(key, 0) and not any(
-            key[:n] in set(known_before) - set(known_after) for n in range(1, len(key))
-        ):
-            found.append((known_before[key], EMPTY, count_before[key], count_before[key]))
-    for key in sorted(set(known_after) - set(known_before), key=len):
-        if not covered(key, 1) and not any(
-            key[:n] in set(known_after) - set(known_before) for n in range(1, len(key))
-        ):
-            people = sum(1 for path in after.values() if _key(path[: len(key)]) == key)
-            found.append((EMPTY, known_after[key], people, people))
-
-    waiting = 0
-    for prev, cur, moved, total in found:
-        prev, cur = clean(prev), clean(cur)
-        same = [
-            *[
-                getattr(OrganizationDetected, f"prev_{f}") == v
-                for f, v in zip(FIELDS, prev, strict=False)
-            ],
-            *[getattr(OrganizationDetected, f) == v for f, v in zip(FIELDS, cur, strict=False)],
-        ]
-        if _known(prev, cur):
-            continue
-        existing = db.session.scalar(db.select(OrganizationDetected).where(*same))
-        if existing is not None and existing.status != "pending":
-            continue
-        row = existing or OrganizationDetected(
-            kind=kind_of(prev, cur),
-            level=LEVELS[max(depth(prev), depth(cur)) - 1],
-            **{f"prev_{f}": v for f, v in zip(FIELDS, prev, strict=False)},
-            **dict(zip(FIELDS, cur, strict=False)),
-        )
-        row.people_moved, row.people_total = moved, total
-        row.import_file = import_file
-        row.detected_at = datetime.now()
-        if existing is None:
-            db.session.add(row)
-        waiting += 1
-    db.session.flush()
-    return waiting
-
-
-def _ahead_of_hr(before: dict[int, tuple]) -> dict[int, tuple]:
-    """`before` as the history already has it: the renames and moves recorded while HR still
-    had the old path are applied to the people on it, so the import that catches up with them
-    proposes nothing new."""
-    known = {_key(p) for path in before.values() for p in _prefixes(path)}
-    rows = db.session.scalars(
-        db.select(OrganizationChange)
-        .where(OrganizationChange.kind.in_(("rename", "move")))
-        .order_by(OrganizationChange.id)
-    ).all()
-    out = dict(before)
-    for row in rows:
-        prev, cur = prev_of(row), cur_of(row)
-        size = depth(prev)
-        if _key(cur[:size]) in known or _key(prev[:size]) not in known:
-            continue
-        for user_id, path in out.items():
-            if _key(path[:size]) == _key(prev[:size]):
-                out[user_id] = (*cur[:size], *path[size:])
-    return out
-
-
-def _where_path(model, path, prefix=""):
-    return [getattr(model, f"{prefix}{f}") == v for f, v in zip(FIELDS, path, strict=True)]
-
-
-def _known(prev, cur) -> bool:
-    """The change is already in the history (recorded before HR caught up), or a new unit was
-    already made in Master data by an administrator."""
-    recorded = db.select(OrganizationChange.id).where(
-        *_where_path(OrganizationChange, prev, "prev_"), *_where_path(OrganizationChange, cur)
-    )
-    if db.session.scalar(recorded.limit(1)) is not None:
-        return True
-    if depth(prev) or not depth(cur):
-        return False
-    made = db.select(OrganizationUnit.id).where(
-        OrganizationUnit.hr_overlay.is_(False), *_where_path(OrganizationUnit, cur)
-    )
-    return db.session.scalar(made.limit(1)) is not None
+# --- Detected changes (proposed by the Users import before 2026-12-02) ---------------
 
 
 def serialize_detected(row: OrganizationDetected) -> dict:

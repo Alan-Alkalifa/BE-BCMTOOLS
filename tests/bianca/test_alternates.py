@@ -10,6 +10,7 @@ from app.models import BiancaAssessment
 from app.services.bianca import completeness
 from app.services.bianca import demo_manage as demo
 from app.services.bianca import layout as L
+from tests.bianca.periods import made_last_year
 from tests.bianca.test_demo import GROUP, masters
 from tests.conftest import ALAN, make_user, sign_in
 
@@ -32,7 +33,8 @@ def test_alternates_are_optional_and_several(client):
     owner = sign_in(client, ALAN)
     owner.directorate, owner.sub_directorate, owner.org_group = GROUP.values()
     ana, budi = _people()
-    bia = next(b for b in demo.seed(owner, 10) if completeness.problems(b) == [])
+    seeded = demo.seed(owner, 10)
+    bia = next(b for b in seeded if completeness.problems(b) == [])
     db.session.commit()
     url = f"/api/bianca/assessments/{bia.id}"
 
@@ -73,7 +75,8 @@ def test_the_workbook_holds_them_comma_separated(client):
     owner = sign_in(client, ALAN)
     owner.directorate, owner.sub_directorate, owner.org_group = GROUP.values()
     ana, budi = _people()
-    bia = next(b for b in demo.seed(owner, 10) if completeness.problems(b) == [])
+    seeded = demo.seed(owner, 10)
+    bia = next(b for b in seeded if completeness.problems(b) == [])
     db.session.commit()
     client.put(
         f"/api/bianca/assessments/{bia.id}",
@@ -88,7 +91,8 @@ def test_the_workbook_holds_them_comma_separated(client):
         "ana@example.co.id, budi@example.co.id"
     )
 
-    # Uploaded again: two Alternates, linked to the directory.
+    # Uploaded again (next period: one BIA a Group a period): two Alternates, linked.
+    made_last_year(*(b.id for b in seeded))
     imported = client.post(
         "/api/bianca/imports",
         data={"file": (io.BytesIO(exported.data), "bia.xlsx")},

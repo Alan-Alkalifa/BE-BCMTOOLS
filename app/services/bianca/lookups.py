@@ -70,7 +70,8 @@ def location_dict(row: RaLocation) -> dict:
 
 
 def organization_paths():
-    """Current master and HR paths. Older profiles can have a missing parent."""
+    """The available units of the structure: active and not under a closed unit. Since
+    2026-12-02 the structure is its own data; the users' HR fields no longer add units."""
     parent = aliased(OrganizationUnit)
     hidden = (
         db.select(parent.id)
@@ -82,17 +83,18 @@ def organization_paths():
             ),
             or_(parent.org_group == "", parent.org_group == OrganizationUnit.org_group),
             parent.is_active.is_(False),
-            parent.hr_overlay.is_(False),
         )
         .exists()
     )
-    master = db.select(
-        OrganizationUnit.directorate, OrganizationUnit.sub_directorate, OrganizationUnit.org_group
-    ).where(OrganizationUnit.hr_overlay.is_(False), ~hidden)
-    hr = db.select(User.directorate, User.sub_directorate, User.org_group).where(
-        User.is_active.is_(True)
+    return (
+        db.select(
+            OrganizationUnit.directorate,
+            OrganizationUnit.sub_directorate,
+            OrganizationUnit.org_group,
+        )
+        .where(~hidden)
+        .subquery()
     )
-    return master.union(hr).subquery()
 
 
 def org_options(directorate: str | None = None, sub_directorate: str | None = None) -> dict:

@@ -1109,6 +1109,44 @@ def bcp_seed_demo(owner, reset):
 
 
 @bcp_group.command(
+    "seed-walkthrough",
+    help="Mock data for trying BIA to BCP by hand: office buildings and applications when there"
+    " are none, a signer when OWNER is alone, a complete draft BIA of OWNER's Group ready to"
+    " submit, and a final BIA with locations waiting for its BCP. Not in production.",
+)
+@click.option("--owner", required=True, help="Email (or username) of the account you test with.")
+@click.option("--reset", is_flag=True, help="Delete the walkthrough BIAs and their BCPs first.")
+@click.option(
+    "--group",
+    default=None,
+    help="Put a Group on OWNER's profile first: 'auto' (OWNER's own when free, else the first free"
+    " Group of the organization structure) or a Group name. Leave out to keep the profile.",
+)
+def bcp_seed_walkthrough(owner, reset, group):
+    from .models import User
+    from .services.auth import users
+    from .services.bcp import walkthrough
+    from .services.ra.sample_buildings import SampleError
+
+    _refuse_in_production("The walkthrough data is not allowed in production.")
+    user = users.get_by_username(owner) or db.session.scalar(
+        db.select(User).where(db.func.lower(User.email) == owner.strip().lower())
+    )
+    if user is None:
+        raise click.ClickException(f"No user {owner}. Sign in once with that account first.")
+    if reset:
+        click.echo(f"Removed {walkthrough.reset(user)} walkthrough BIAs and their BCPs.")
+    try:
+        lines = walkthrough.seed(user, group)
+    except (walkthrough.WalkthroughError, SampleError) as error:
+        db.session.rollback()
+        raise click.ClickException(str(error)) from error
+    click.echo(f"Walkthrough data for {user.display_name or user.email}:")
+    for line in lines:
+        click.echo(f"- {line}")
+
+
+@bcp_group.command(
     "run-reminders",
     help="Send the BCP approval reminders, escalations and renewal notices that are due. "
     "Safe to run often (every 30 minutes): nothing is sent twice.",
@@ -1227,15 +1265,15 @@ def bianca_seed_config():
 
 @bianca_group.command(
     "seed-org-demo",
-    help="Demo data for Master data > Organization structure, named after the BIA workbook: "
-    "HR users, unit details and history before a reorganisation, and (with --file) the HR export "
-    "after it, to upload in Users > Import from HR file. Not in production.",
+    help="Demo data for Administration > Organization structure, named after the BIA workbook: "
+    "units with HR users, unit details and history before a reorganisation, and (with --file) "
+    "HR's unit list after it, to upload with Import from HR. Not in production.",
 )
 @click.option("--reset", is_flag=True, help="Delete the organization demo data first.")
 @click.option(
     "--by", "by_email", default=None, help="Account shown as having recorded the history."
 )
-@click.option("--file", "file_path", default=None, help="Write the reorganised HR export here.")
+@click.option("--file", "file_path", default=None, help="Write the reorganised HR unit list here.")
 def bianca_seed_org_demo(reset: bool, by_email: str | None, file_path: str | None):
     from .services.auth import users
     from .services.bianca import org_demo
@@ -1254,7 +1292,7 @@ def bianca_seed_org_demo(reset: bool, by_email: str | None, file_path: str | Non
     if file_path:
         with open(file_path, "wb") as out:
             out.write(org_demo.reorganised_file())
-        click.echo(f"Reorganised HR export: {file_path}")
+        click.echo(f"Reorganised HR unit list: {file_path}")
 
 
 @bianca_group.command(

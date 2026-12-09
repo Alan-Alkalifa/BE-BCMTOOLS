@@ -66,3 +66,12 @@ def test_required_images_leave_the_missing_list(plan):  # noqa: F811
     for purpose in ("alt_site_map", "alt_layout", "assembly_main"):
         body = upload(client, body["id"], purpose, PNG).json
     assert not any("Upload" in item for item in body["missing"]["locations"])
+
+
+def test_the_map_of_the_main_location_is_optional(plan):  # noqa: F811
+    client, body = plan
+    saved = upload(client, body["id"], "main_site_map", PNG)
+    assert saved.status_code == 200, saved.json
+    assert saved.json["images"]["main_site_map"]["filename"] == "peta.png"
+    # Uploading it does not change what Submit asks for: it was never required.
+    assert saved.json["missing"]["locations"] == body["missing"]["locations"]

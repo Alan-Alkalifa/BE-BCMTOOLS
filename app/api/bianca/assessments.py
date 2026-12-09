@@ -28,8 +28,10 @@ from ...services.bianca import (
     config,
     export,
     lookups,
+    period,
     renewal,
     report_pdf,
+    report_xlsx,
     submit,
 )
 from ...services.bianca import calculator as calc
@@ -46,6 +48,11 @@ def _get(bia_id: int, edit: bool = False) -> BiancaAssessment:
         abort(404)
     if edit:
         if not assessments.can_edit(bia, current_user()):
+            if assessments.is_owner(bia, current_user()) and bia.status == "invalid":
+                raise Conflict(
+                    "This BIA is invalid after an organization change. Start a new BIA for"
+                    " the unit."
+                )
             if assessments.is_owner(bia, current_user()) and bia.status != "draft":
                 raise Conflict("Only a draft can be changed.")
             abort(403)
@@ -69,8 +76,13 @@ def bianca_list_assessments():
     )
     user = current_user()
     status = request.args.get("status")
-    if status in c.STATUSES:
-        query = query.where(BiancaAssessment.status == status)
+    statuses = [status] if status in c.STATUSES else []
+    # Manage lists the drafts with the ones an organization change made invalid (D19); an older
+    # frontend leaves `include` out and keeps the drafts only.
+    if status == "draft" and request.args.get("include") == "invalid":
+        statuses.append("invalid")
+    if statuses:
+        query = query.where(BiancaAssessment.status.in_(statuses))
     if request.args.get("mine") in {"1", "true"}:
         query = query.where(BiancaAssessment.created_by_id == user.id)
     if request.args.get("scope") == "manage":
@@ -191,17 +203,26 @@ def bianca_submit_assessment(bia_id: int):
 @api_bp.post("/bianca/assessments/<int:bia_id>/org-structure")
 @require_permission("bianca.access")
 def bianca_upload_org_structure(bia_id: int):
-    """Attach the Group's current organisation structure to a draft (replaces the one it had)."""
+    """Attach the Group's current organisation structure to a draft. The one it had stays in the
+    BIA's history of files (MoM 9 Dec)."""
     bia = _get(bia_id, edit=True)
     upload = request.files.get("file")
     data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
     if len(data) > attachments.MAX_BYTES:
         raise ValidationFailed({"file": "Use a file of 10 MB or less."})
+    old = attachments.org_structure(bia)
     row = attachments.store_org_structure(
         bia, current_user(), upload.filename if upload else None, data
     )
     activity.log(bia, "attached", current_user(), row.filename, mirror_audit=False)
-    activity.record("attached", bia, current_user(), filename=row.filename)
+    activity.record(
+        "attached",
+        bia,
+        current_user(),
+        filename=row.filename,
+        replaced=old.filename if old else None,
+        attachment_id=row.id,
+    )
     db.session.commit()
     return jsonify(_detail(bia))
 
@@ -225,13 +246,36 @@ def bianca_org_structure(bia_id: int):
     return response
 
 
+@api_bp.get("/bianca/assessments/<int:bia_id>/org-structure/<int:attachment_id>")
+@require_permission("bianca.access")
+def bianca_org_structure_version(bia_id: int, attachment_id: int):
+    """Download one organisation structure the BIA had (current, replaced or removed)."""
+    bia = _get(bia_id)
+    row = attachments.org_structure_version(bia, attachment_id)
+    if row is None:
+        abort(404)
+    response = send_file(
+        BytesIO(row.data),
+        mimetype=row.content_type,
+        as_attachment=True,
+        download_name=row.filename,
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @api_bp.delete("/bianca/assessments/<int:bia_id>/org-structure")
 @require_permission("bianca.access")
 def bianca_remove_org_structure(bia_id: int):
-    """Remove the organisation structure from a draft."""
+    """Remove the organisation structure from a draft (it stays in the BIA's history of files)."""
     bia = _get(bia_id, edit=True)
-    attachments.remove_org_structure(bia, current_user())
-    activity.log(bia, "detached", current_user())
+    old = attachments.remove_org_structure(bia, current_user())
+    if old is not None:
+        activity.log(bia, "detached", current_user(), old.filename, mirror_audit=False)
+        activity.record(
+            "detached", bia, current_user(), filename=old.filename, attachment_id=old.id
+        )
     db.session.commit()
     return jsonify(_detail(bia))
 
@@ -261,6 +305,32 @@ def bianca_export(bia_id: int):
         mimetype=export.MIME_TYPE,
         as_attachment=True,
         download_name=export.export_filename(bia, functions),
+        max_age=0,
+    )
+
+
+@api_bp.get("/bianca/assessments/<int:bia_id>/report.xlsx")
+@require_permission("bianca.access")
+def bianca_report_xlsx(bia_id: int):
+    """The BIA as an Excel report to calculate with (report_xlsx.py): all its functions, or those
+    numbered in `functions` (1-based, comma separated). The workbook export is the Excel legacy."""
+    bia = _get(bia_id)
+    raw = request.args.get("functions", "").strip()
+    try:
+        numbers = [int(part) for part in raw.split(",") if part.strip()] if raw else None
+    except ValueError:
+        raise ValidationFailed({"functions": "Give the function numbers, e.g. 1,3."}) from None
+    functions = export.pick_functions(bia, numbers)
+    data = report_xlsx.build(bia, numbers)
+    activity.record(
+        "workbook_exported", bia, current_user(), format="report", functions=len(functions)
+    )
+    db.session.commit()
+    return send_file(
+        BytesIO(data),
+        mimetype=report_xlsx.MIME_TYPE,
+        as_attachment=True,
+        download_name=report_xlsx.report_filename(bia, functions),
         max_age=0,
     )
 
@@ -851,6 +921,22 @@ def bianca_org_unit():
         description=lookups.org_description(
             *(request.args.get(k, "").strip() or None for k in assessments.ORG_FIELDS)
         )
+    )
+
+
+@api_bp.get("/bianca/org-period")
+@require_permission("bianca.access")
+def bianca_org_period():
+    """One BIA a Group a period (period.py): the BIA the Group already has this period, if any,
+    so the form says so before anything is typed. `assessment_id`: that BIA isn't counted."""
+    org = tuple(request.args.get(k, "").strip() or None for k in assessments.ORG_FIELDS)
+    exclude = request.args.get("assessment_id", type=int)
+    day = period.today()
+    other = period.other_bia(org, day, exclude)  # type: ignore[arg-type]
+    return jsonify(
+        period=period.label(day),
+        taken=({"id": other.id, "ref_no": other.ref_no, "status": other.status} if other else None),
+        message=period.problem(org, day, exclude) if other else None,  # type: ignore[arg-type]
     )
 
 

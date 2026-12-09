@@ -13,7 +13,7 @@ from ...auth import current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import SccaAssessment, SccaAttachment
-from ...models.scca import ATTACHMENT_MAX_BYTES, CATEGORIES, STATUSES
+from ...models.scca import ATTACHMENT_MAX_BYTES, CATEGORIES
 from ...schemas.scca.assessment import BulkNudgeIn, GenerateIn, ReassignIn, SccaSettingsIn
 from ...services.admin import audit
 from ...services.auth import users as user_service
@@ -24,6 +24,7 @@ from ...services.scca import (
     assessments,
     monitoring,
     renewals,
+    revision,
     scope,
     settings,
     windows,
@@ -81,7 +82,7 @@ def _categories() -> tuple[str, ...]:
     )
 
 
-MONITORING_STATUSES = (*STATUSES, "need_revision", "in_revision")
+MONITORING_STATUSES = monitoring.STATUS_FILTERS
 
 
 def _filters(directorate_scope: bool = False) -> monitoring.Filters:
@@ -414,14 +415,27 @@ def scca_monitoring_bottlenecks():
 def scca_monitoring_export(view: str):
     if view not in monitoring.EXPORTS:
         abort(404)
-    filters = _filters()
-    if view == "renewals":
-        filters = _filters(directorate_scope=True)
-    content, count = monitoring.export(view, filters)
+    # The same rows, in the same order, as the list on screen: its filters, the Renewals KPI
+    # card (bucket) and the column sort.
+    filters = _filters(directorate_scope=view == "renewals")
+    if view == "register":
+        rows = monitoring.register(filters)
+    elif view == "renewals":
+        rows = monitoring.renewals(filters)
+    else:
+        rows = monitoring.bottlenecks(filters)
+    filter_text = filters.describe()
+    bucket = request.args.get("bucket")
+    if view == "renewals" and bucket in monitoring.BUCKET_LABELS:
+        rows = [row for row in rows if row["bucket"] == bucket]
+        filter_text = f"{filter_text}; Due: {monitoring.BUCKET_LABELS[bucket]}"
+    sort = {"register": REGISTER_SORT, "renewals": RENEWAL_SORT, "bottlenecks": BOTTLENECK_SORT}
+    rows = _sorted(rows, sort[view])
+    content, count = monitoring.export(view, filters, rows, filter_text)
     audit.record(
         "scca.monitoring_exported",
         current_user(),
-        detail={"view": view, "filters": filters.describe(), "rows": count},
+        detail={"view": view, "filters": filter_text, "rows": count},
     )
     db.session.commit()
     return send_file(
@@ -531,7 +545,10 @@ APPROVAL_EXPORTS = {
             ("Decision", lambda r: r["decision"]),
             ("By", lambda r: r["by"]),
             ("Note", lambda r: r["note"]),
-            ("Status now", lambda r: (r["status_now"] or "").replace("_", " ")),
+            (
+                "Status now",
+                lambda r: revision.status_text(r["status_now"], r.get("revision_state")),
+            ),
         ],
     ),
     "board": (

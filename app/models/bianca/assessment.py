@@ -116,6 +116,8 @@ class BiancaAssessment(db.Model):
     status: Mapped[str] = mapped_column(
         String(20), default="draft", server_default="draft", index=True
     )
+    # Why the BIA is invalid: the organization change that ended its unit (org_impact.py).
+    invalid_reason: Mapped[str | None] = mapped_column(Text)
     # The sign-off role the BIA waits on while in approval.
     pending_role: Mapped[str | None] = mapped_column(String(40))
     # 'web' or 'excel': how the content was last entered.
@@ -341,7 +343,10 @@ class BiancaApprovalEvent(db.Model):
 
 
 class BiancaAttachment(db.Model):
-    """A file kept with a BIA: today the Group's organisation structure (RA Questionnaire)."""
+    """A file kept with a BIA: the Group's organisation structure (RA Questionnaire), or the
+    evidence of an approval on behalf. An organisation structure that was replaced or removed is
+    kept for audit (MoM 9 Dec): `superseded_at` / `_by` / `_reason` ("replaced", "removed") say
+    when, by whom and why; the current one has none."""
 
     __tablename__ = "bianca_attachments"
 
@@ -359,9 +364,13 @@ class BiancaAttachment(db.Model):
     )
     uploaded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime)
+    superseded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    superseded_reason: Mapped[str | None] = mapped_column(String(10))
 
     assessment = relationship("BiancaAssessment", back_populates="attachments")
-    uploaded_by = relationship("User")
+    uploaded_by = relationship("User", foreign_keys=[uploaded_by_id])
+    superseded_by = relationship("User", foreign_keys=[superseded_by_id])
 
 
 class BiancaComment(db.Model):

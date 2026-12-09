@@ -1,9 +1,11 @@
 """Files kept with a BIA. Today one: the Group's organisation structure, which the workbook's RA
 Questionnaire asks to attach ("Lampirkan Organization Structure terkini").
 
-A BIA keeps one organisation structure; uploading another replaces it. The file is checked by
-its content, not only its name, and stored in the database with the BIA (as SCCA's and RA's
-evidence files are), so it goes wherever the BIA goes.
+A BIA has one current organisation structure; uploading another replaces it. A replaced or
+removed one is kept for audit (MoM 9 Dec): the BIA's history of files, the Audit Trail and the
+report list every version, who uploaded it and who replaced or removed it, and when. The file is
+checked by its content, not only its name, and stored in the database with the BIA (as SCCA's
+and RA's evidence files are), so it goes wherever the BIA goes.
 """
 
 from __future__ import annotations
@@ -60,7 +62,25 @@ def sniff(data: bytes) -> str | None:
 
 
 def org_structure(bia: BiancaAssessment) -> BiancaAttachment | None:
-    return next((row for row in bia.attachments if row.purpose == ORG_STRUCTURE), None)
+    """The current organisation structure."""
+    return next(
+        (
+            row
+            for row in bia.attachments
+            if row.purpose == ORG_STRUCTURE and row.superseded_at is None
+        ),
+        None,
+    )
+
+
+def org_structure_versions(bia: BiancaAssessment) -> list[BiancaAttachment]:
+    """Every organisation structure the BIA had, the first one first."""
+    rows = [row for row in bia.attachments if row.purpose == ORG_STRUCTURE]
+    return sorted(rows, key=lambda row: (row.created_at or now_utc(), row.id or 0))
+
+
+def _iso(moment) -> str | None:
+    return moment.isoformat() + "Z" if moment else None
 
 
 def attachment_dict(bia: BiancaAssessment, row: BiancaAttachment | None) -> dict | None:
@@ -72,9 +92,49 @@ def attachment_dict(bia: BiancaAssessment, row: BiancaAttachment | None) -> dict
         "content_type": row.content_type,
         "size": row.size,
         "uploaded_by": row.uploaded_by.display_name if row.uploaded_by else None,
-        "uploaded_at": row.created_at.isoformat() + "Z" if row.created_at else None,
+        "uploaded_at": _iso(row.created_at),
         "url": f"/api/bianca/assessments/{bia.id}/org-structure",
     }
+
+
+def versions_list(bia: BiancaAssessment) -> list[dict]:
+    """The history of the BIA's organisation structure, newest first, for its page."""
+    out = []
+    versions = org_structure_versions(bia)
+    for number, row in enumerate(versions, start=1):
+        who = row.superseded_by
+        out.append(
+            {
+                "id": row.id,
+                "version": number,
+                "filename": row.filename,
+                "content_type": row.content_type,
+                "size": row.size,
+                "sha256": row.sha256,
+                "uploaded_by": row.uploaded_by.display_name if row.uploaded_by else None,
+                "uploaded_at": _iso(row.created_at),
+                "current": row.superseded_at is None,
+                "superseded": row.superseded_reason,
+                "superseded_by": who.display_name if who else None,
+                "superseded_at": _iso(row.superseded_at),
+                "url": f"/api/bianca/assessments/{bia.id}/org-structure/{row.id}",
+            }
+        )
+    return out[::-1]
+
+
+def org_structure_version(bia: BiancaAssessment, attachment_id: int) -> BiancaAttachment | None:
+    return next((row for row in org_structure_versions(bia) if row.id == attachment_id), None)
+
+
+def _supersede(bia: BiancaAssessment, user: User | None, reason: str) -> BiancaAttachment | None:
+    """The current organisation structure stops being current; it stays, for audit."""
+    old = org_structure(bia)
+    if old is not None:
+        old.superseded_at = now_utc()
+        old.superseded_by_id = user.id if user else None
+        old.superseded_reason = reason
+    return old
 
 
 def store_org_structure(
@@ -88,8 +148,7 @@ def store_org_structure(
     content_type = sniff(data)
     if content_type is None:
         raise ValidationFailed({"file": f"Use a {ALLOWED} file."})
-    for old in [row for row in bia.attachments if row.purpose == ORG_STRUCTURE]:
-        bia.attachments.remove(old)
+    _supersede(bia, user, "replaced")
     name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
     row = BiancaAttachment(
         purpose=ORG_STRUCTURE,
@@ -108,11 +167,13 @@ def store_org_structure(
     return row
 
 
-def remove_org_structure(bia: BiancaAssessment, user: User | None) -> None:
-    for old in [row for row in bia.attachments if row.purpose == ORG_STRUCTURE]:
-        bia.attachments.remove(old)
+def remove_org_structure(bia: BiancaAssessment, user: User | None) -> BiancaAttachment | None:
+    """The BIA has no organisation structure any more; the one it had stays, for audit."""
+    old = _supersede(bia, user, "removed")
     if user is not None:
         bia.updated_by_id = user.id
+    db.session.flush()
+    return old
 
 
 def sniff_evidence(data: bytes, filename: str | None) -> str | None:

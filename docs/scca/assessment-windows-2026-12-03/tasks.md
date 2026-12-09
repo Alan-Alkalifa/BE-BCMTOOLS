@@ -1,5 +1,7 @@
 # SCCA assessment windows — tasks (3 Dec 2026)
 
+> **8 Dec 2026:** the planned go-live date described here was removed (field, submit check and column). See `docs/scca/manage-monitoring-refresh-2026-12-08/`.
+
 ## Backend
 - [x] Models `SccaAssessmentWindow` (stable `key`), `SccaWindowException`, `SccaWindowNotice`; SCCA columns
 - [x] Migration `2026_12_03_0900-d2e4f6a8b0c3_scca_assessment_windows.py` (idempotent; permission, grants, menu, permissions_version)

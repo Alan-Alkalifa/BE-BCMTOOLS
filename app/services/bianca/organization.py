@@ -1,12 +1,24 @@
-"""BIA register: live HR paths with optional BIA metadata, plus BIA-owned units."""
+"""The organization structure in effect (`OrganizationUnit`, one row per unit at every level)
+with the number of people HR places in each unit.
+
+Since 2026-12-02 the structure is its own data: LDAP and HR's unit lists change it once someone
+confirms them (services/bianca/org_imports.py), as do the manual changes (org_changes.record).
+The users' HR fields only count the people; a person in a unit the structure does not have is
+a warning of the Users import, not a new unit.
+"""
 
 from collections import Counter
 
 from ...extensions import db
-from ...models import OrganizationChange, OrganizationUnit, User
-from . import lookups
+from ...models import OrganizationUnit, User
 
 FIELDS = ("directorate", "sub_directorate", "org_group")
+# Where a unit's current name and place came from: an LDAP list, HR's list, a manual change, or
+# the BIA's own unit (made in Master data before 2026-12-02).
+ORIGINS = ("ldap", "hr", "manual", "bia")
+# Units an import never proposes to close: named by a person (Add, Edit, Record change) or the
+# BIA's own. Renaming a BIA unit by hand makes it `manual`, so it stays kept (Sentry, 8 Dec 2026).
+KEPT_FROM_IMPORTS = ("manual", "bia")
 
 
 def path_of(row):
@@ -23,65 +35,93 @@ def prefixes(path):
             yield (*path[:size], *("",) * (3 - size))
 
 
+def key(path) -> tuple:
+    """A path as names are compared: trimmed, case ignored."""
+    return tuple((part or "").strip().casefold() for part in path)
+
+
+def unit_at(path) -> OrganizationUnit | None:
+    return db.session.scalar(
+        db.select(OrganizationUnit).where(
+            *[
+                getattr(OrganizationUnit, field) == value
+                for field, value in zip(FIELDS, path, strict=True)
+            ]
+        )
+    )
+
+
+def ensure_units(path, origin: str = "hr") -> list[OrganizationUnit]:
+    """The rows of `path` and its parents, made (active, with `origin`) where missing."""
+    rows = []
+    with db.session.no_autoflush:
+        parts = tuple((part or "").strip() for part in path)
+        for prefix in prefixes(parts + ("",) * (3 - len(parts))):
+            row = unit_at(prefix)
+            if row is None:
+                row = OrganizationUnit(**dict(zip(FIELDS, prefix, strict=True)), origin=origin)
+                db.session.add(row)
+                db.session.flush()
+            rows.append(row)
+    return rows
+
+
+def _available(units: dict) -> set:
+    """Paths of the active units that are not under an inactive one."""
+    return {
+        path
+        for path, row in units.items()
+        if all(
+            units.get(prefix) is not None and units[prefix].is_active for prefix in prefixes(path)
+        )
+    }
+
+
+def available_units() -> dict:
+    """{path: row} of the available units: active and not under an inactive one."""
+    units = {path_of(row): row for row in db.session.scalars(db.select(OrganizationUnit))}
+    return {path: units[path] for path in _available(units)}
+
+
+def available_keys() -> set:
+    """`key()` of every available path, for checking names from a file or a person."""
+    return {key(path) for path in available_units()}
+
+
 def register():
-    """Return one row per level, even for HR units without a saved BIA mapping."""
+    """Return one row per unit of the structure, with its details and its people."""
     people = db.select(User.directorate, User.sub_directorate, User.org_group).where(
         User.is_active.is_(True), User.directorate != ""
     )
     employees = Counter(
         unit for row in db.session.execute(people) for unit in prefixes(path_of(row))
     )
-    hr = set(employees)
-    paths = lookups.organization_paths()
-    available = {
-        unit for row in db.session.execute(db.select(paths)) for unit in prefixes(path_of(row))
-    }
     query = db.select(OrganizationUnit, User).outerjoin(User, OrganizationUnit.owner_id == User.id)
     saved = {path_of(row): (row, owner) for row, owner in db.session.execute(query)}
-    all_paths = hr | {unit for path in saved for unit in prefixes(path)}
-    # HR units' details at a path HR no longer has: either a recorded change moved them there
-    # ahead of the HR data (waiting for HR), or HR moved the people and the change that would
-    # carry the details along is not confirmed yet (no longer in HR).
-    changed_to = {
-        tuple(p.casefold() for p in (c.directorate, c.sub_directorate, c.org_group))
-        for c in db.session.scalars(
-            db.select(OrganizationChange).where(
-                OrganizationChange.kind.in_(("rename", "move", "new"))
-            )
-        )
-    }
-    stranded = {
-        unit
-        for path, (row, _) in saved.items()
-        if row.hr_overlay
-        for unit in prefixes(path)
-        if unit not in hr
-    }
-    waiting = {
-        unit
-        for unit in stranded
-        if any(tuple(p.casefold() for p in prefix) in changed_to for prefix in prefixes(unit))
-    }
+    units = {path: row for path, (row, _) in saved.items()}
+    available = _available(units)
     rows = {}
-    for path in sorted(all_paths, key=lambda parts: tuple(p.casefold() for p in parts)):
-        row, owner = saved.get(path, (None, None))
+    for path in sorted(saved, key=lambda parts: tuple(p.casefold() for p in parts)):
+        row, owner = saved[path]
         rows[path] = {
             **dict(zip(FIELDS, path, strict=True)),
             "level": FIELDS[depth(path) - 1],
-            "id": row.id if row else None,
-            "code": row.code if row else None,
-            "description": row.description if row else None,
+            "id": row.id,
+            "code": row.code,
+            "description": row.description,
             "owner": (
                 {"id": owner.id, "name": owner.display_name or owner.username, "email": owner.email}
                 if owner
                 else None
             ),
-            "source": "hr" if path in hr or path in stranded else "bia",
-            "current_hr": path in hr,
+            "origin": row.origin,
+            # Older frontends: HR's units (now LDAP's or HR's) and the BIA's own.
+            "source": "hr" if row.origin in ("ldap", "hr") else "bia",
+            "current_hr": employees[path] > 0,
             "employees": employees[path],
-            "waiting_hr": path in waiting,
-            "left_hr": path in stranded and path not in waiting,
-            "is_active": path in hr or (row.is_active if row else path in available),
+            "waiting_hr": False,
+            "left_hr": False,
+            "is_active": row.is_active,
             "available": path in available,
         }
     return rows

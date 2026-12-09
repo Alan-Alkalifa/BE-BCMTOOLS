@@ -68,7 +68,7 @@ import pytest  # noqa: E402
 from werkzeug.exceptions import Conflict, Forbidden  # noqa: E402
 
 from app.services.bcp import config as bcp_config  # noqa: E402
-from app.services.bcp import copy, plans  # noqa: E402
+from app.services.bcp import copy, plans, template  # noqa: E402
 from tests.bcp.factories import application, make_final_bia  # noqa: E402
 from tests.conftest import ALAN, RINA, make_user  # noqa: E402
 
@@ -180,6 +180,40 @@ def test_create_twice_for_one_group_conflicts(coordinator):
     with pytest.raises(Conflict, match="This Group already has a BCP."):
         plans.create(bia.id, coordinator)
     assert plans.eligible(coordinator) == []
+
+
+def test_a_group_with_two_final_bias_still_gets_one_bcp(coordinator):
+    # Until BIA allows one BIA per Group, a Group may have two final BIAs: the newer one doesn't
+    # open a second BCP.
+    first = make_final_bia(coordinator)
+    plan = plans.create(first.id, coordinator)
+    newer = make_final_bia(coordinator, ref_no="BIA-2026-0002", finalised_at=datetime(2026, 11, 25))
+    with pytest.raises(Conflict, match=f"already has a BCP: {plan.ref_no} is being written"):
+        plans.create(newer.id, coordinator)
+    assert plans.eligible(coordinator) == []
+
+
+def test_a_group_whose_bcp_is_final_renews_it_instead_of_making_another(coordinator):
+    plan = plans.create(make_final_bia(coordinator).id, coordinator)
+    plan.status = "final"
+    db.session.commit()
+    newer = make_final_bia(coordinator, ref_no="BIA-2026-0002", finalised_at=datetime(2026, 11, 25))
+    with pytest.raises(Conflict, match=f"{plan.ref_no} is in force. Renew it instead."):
+        plans.create(newer.id, coordinator)
+    assert plans.eligible(coordinator) == []
+
+
+def test_other_system_of_kondisi_2_starts_with_the_bias_applications(coordinator):
+    apps = (("SWIFT Gateway", "4 hrs"), ("NA", ""), ("RTGS", "2 hrs"))
+    bia = make_final_bia(coordinator, functions=(("Kliring", "4 hours", apps),))
+    plan = plans.create(bia.id, coordinator)
+    kliring = plan.functions[0]
+    assert kliring.fields["k2_system_network"] == {"other_system": "SWIFT Gateway, RTGS"}
+    # Core System (A) stays to type, and what the coordinator typed is never replaced.
+    kliring.fields = {"k2_system_network": {"other_system": "SWIFT only"}}
+    payload = bcp_config.active_version().payload
+    assert template.prefill_systems([kliring], payload) is False
+    assert kliring.fields["k2_system_network"] == {"other_system": "SWIFT only"}
 
 
 def test_create_needs_coordinator(coordinator):

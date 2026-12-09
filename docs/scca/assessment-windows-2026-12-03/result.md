@@ -1,5 +1,7 @@
 # SCCA assessment windows — result (3 Dec 2026)
 
+> **8 Dec 2026:** the planned go-live date described here was removed (field, submit check and column). See `docs/scca/manage-monitoring-refresh-2026-12-08/`.
+
 The PRD is built in the backend and the frontend. Nothing changes for users until a published
 configuration version marks a reason **Windows only**: a reason without the rule stays open all
 year.

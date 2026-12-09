@@ -84,11 +84,11 @@ def test_the_cli_command(app):
 def test_demo_bias_stay_marked_when_the_group_has_a_master_description(app):
     """The Group's description in Master data is every BIA's, but not the demo ones': their
     mark is how --reset finds them again."""
-    from app.models import OrganizationUnit
+    from app.services.bianca import organization
 
     masters()
-    owner = make_user(ALAN, **GROUP)
-    db.session.add(OrganizationUnit(**GROUP, description="From Master data"))
+    owner = make_user(ALAN, **GROUP)  # the Group is in the structure with its person
+    organization.ensure_units(tuple(GROUP.values()))[-1].description = "From Master data"
     db.session.commit()
     made = demo.seed(owner, 3)
     assert all(bia.group_description.startswith(demo.DEMO_MARK) for bia in made)

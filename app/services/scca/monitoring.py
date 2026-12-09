@@ -24,7 +24,6 @@ from sqlalchemy.orm import aliased
 from ...extensions import db
 from ...models import Application as AppRow
 from ...models import (
-    AuditEvent,
     SccaApprovalEvent,
     SccaAssessment,
     SccaSettings,
@@ -34,6 +33,8 @@ from ...models import (
 from ...models.scca import CATEGORIES
 from ..sanitize import append_safe
 from . import config as scca_config
+from . import revision
+from .formula import active_version
 from .roles import role_title
 from .workdays import local_today, now_utc, working_days_between, working_time
 
@@ -43,10 +44,11 @@ WAIT_LEVEL_LABELS = {"ok": "On time", "reminder": "Reminder due", "escalated": "
 
 
 def _status_text(ref: dict | None) -> str | None:
-    """An SCCA's status in words for the Excel exports: In revision for a rejected draft."""
+    """An SCCA's status in words for the Excel exports: Need revision or In revision for a
+    rejected draft."""
     if not ref:
         return None
-    return "in revision" if ref.get("in_revision") else ref["status"].replace("_", " ")
+    return revision.status_text(ref["status"], ref.get("revision_state"))
 
 
 REGISTER_HISTORY = 10
@@ -120,9 +122,18 @@ class Sca:
     app_directorate: str | None = None
     renewal_of_id: int | None = None
     contributor_id: int | None = None
-    in_revision: bool = False
+    rejected: bool = False  # a draft a signer rejected (Need revision or In revision)
     migrated: bool = False
     need_revision: bool = False
+    in_revision: bool = False
+
+    @property
+    def revision_state(self) -> str | None:
+        if self.need_revision:
+            return revision.NEED_REVISION
+        if self.in_revision:
+            return revision.IN_REVISION
+        return None
 
     @property
     def directorate(self) -> str | None:
@@ -223,52 +234,13 @@ def _load(filters: Filters | None = None) -> list[Sca]:
     return rows
 
 
-_EDIT_EVENTS = ("scca.updated", "scca.ratings_saved", "scca.interdependencies_saved")
-
-
 def _mark_need_revision(rows: list[Sca]) -> None:
-    """An in-revision SCCA needs revision when no edit was saved after the latest rejection."""
-    by_id = {row.id: row for row in rows if row.in_revision}
-    if not by_id:
-        return
-    ids = list(by_id)
-    events = db.session.execute(
-        db.select(AuditEvent.target_id, AuditEvent.id, AuditEvent.event, AuditEvent.created_at)
-        .where(
-            AuditEvent.target_type == "scca_assessment",
-            AuditEvent.target_id.in_(ids),
-            AuditEvent.event.in_(("scca.rejected", *_EDIT_EVENTS)),
-        )
-        .order_by(AuditEvent.id)
-    ).all()
-    reject_id: dict[int, int] = {}
-    edit_after: dict[int, bool] = {}
-    latest_edit_at: dict[int, datetime] = {}
-    for target_id, event_id, event, created_at in events:
-        if event == "scca.rejected":
-            reject_id[target_id] = event_id
-            edit_after[target_id] = False
-        else:
-            if target_id in reject_id:
-                edit_after[target_id] = True
-            latest_edit_at[target_id] = created_at
-    missing = [aid for aid in ids if aid not in reject_id]
-    rejected_at: dict[int, datetime] = {}
-    if missing:
-        for aid, decided_at in db.session.execute(
-            db.select(SccaSignoff.assessment_id, db.func.max(SccaSignoff.decided_at))
-            .where(SccaSignoff.assessment_id.in_(missing), SccaSignoff.status == "rejected")
-            .group_by(SccaSignoff.assessment_id)
-        ):
-            if decided_at:
-                rejected_at[aid] = decided_at
-    for aid, row in by_id.items():
-        if aid in reject_id:
-            row.need_revision = not edit_after.get(aid, False)
-        elif aid in rejected_at and aid in latest_edit_at:
-            row.need_revision = latest_edit_at[aid] <= rejected_at[aid]
-        else:
-            row.need_revision = True
+    """Need revision or In revision for each rejected draft (services/scca/revision.py)."""
+    known = revision.states(row.id for row in rows if row.rejected)
+    for row in rows:
+        value = known.get(row.id)
+        row.need_revision = value == revision.NEED_REVISION
+        row.in_revision = value == revision.IN_REVISION
 
 
 def _applications(rows: list[Sca]) -> list[Application]:
@@ -324,6 +296,7 @@ def _sca_ref(row: Sca | None) -> dict | None:
         "id": row.id,
         "ref_no": row.ref_no,
         "status": row.status,
+        "revision_state": row.revision_state,
         "in_revision": bool(row.in_revision),
         "need_revision": bool(row.need_revision),
         "migrated": bool(row.migrated),
@@ -336,18 +309,29 @@ def _sca_ref(row: Sca | None) -> dict | None:
     }
 
 
+def category_items() -> list[tuple[str, str]]:
+    """The categories of the active SCCA configuration (code, label), in its order."""
+    version = active_version()
+    items = scca_config.for_version(version).items("category") if version else []
+    if not items:
+        return [(code, code) for code in CATEGORIES]
+    return [(item.code, item.label) for item in items]
+
+
 def departments(filters: Filters | None = None) -> list[str]:
     return org_values(filters)["departments"]
 
 
-def org_values(filters: Filters | None = None) -> dict[str, list[str]]:
-    """The organization values of the application owners in scope, for the filters."""
+def org_values(filters: Filters | None = None) -> dict[str, list]:
+    """The organization values of the application owners in scope, and the categories of the
+    active SCCA configuration, for the filters."""
     rows = _load(filters)
 
     def values(get):
         return sorted({value for row in rows if (value := get(row))})
 
     return {
+        "categories": [{"code": code, "label": label} for code, label in category_items()],
         "directorates": values(lambda row: row.directorate),
         "sub_directorates": values(lambda row: row.owner_sub_directorate),
         "divisions": values(lambda row: row.owner_division),
@@ -358,24 +342,70 @@ def org_values(filters: Filters | None = None) -> dict[str, list[str]]:
 # --- views --------------------------------------------------------------------------------
 
 
-def register(filters: Filters, rows: list[Sca] | None = None) -> list[dict]:
+# The Status filter (Monitoring > Register), grouped like the overview panels.
+DRAFT_STATUSES = ("draft", "waiting_submission", "need_revision", "in_revision")
+APPROVAL_STATUSES = ("in_approval", "escalated")
+RENEWAL_STATUSES = ("overdue", "due_30", "due_90")
+STATUS_FILTERS = (*DRAFT_STATUSES, *APPROVAL_STATUSES, *RENEWAL_STATUSES, "final")
+
+
+def _bucket(due: date | None, today: date) -> str | None:
+    """overdue, due_30 or due_90 for a final SCCA's renewal date; None beyond 90 days."""
+    if due is None:
+        return None
+    days_left = (due - today).days
+    if days_left > RENEWAL_HORIZON_DAYS:
+        return None
+    return "overdue" if days_left < 0 else "due_30" if days_left <= 30 else "due_90"
+
+
+def _status_matches(app: Application, status: str | None, today: date, escalated: set[int]) -> bool:
+    """The application's state: an open draft (waiting, need or in revision), an approval
+    (escalated or not), a renewal due, or a final SCCA."""
+    if not status:
+        return True
+    opened, final = app.open, app.latest_final
+    if status == "final":
+        return final is not None
+    if status in RENEWAL_STATUSES:
+        return final is not None and _bucket(final.due_date, today) == status
+    if opened is None:
+        return False
+    if status in DRAFT_STATUSES:
+        if opened.status != "draft":
+            return False
+        if status == "waiting_submission":
+            return opened.revision_state is None
+        if status in {"need_revision", "in_revision"}:
+            return opened.revision_state == status
+        return True
+    if opened.status != "in_approval":
+        return False
+    return status == "in_approval" or opened.id in escalated
+
+
+def _escalated_ids(filters: Filters, now: datetime | None = None) -> set[int]:
+    plain = Filters(**{**filters.__dict__, "status": None})
+    return {row["id"] for row in bottlenecks(plain, now) if row["level"] == "escalated"}
+
+
+def register(
+    filters: Filters,
+    rows: list[Sca] | None = None,
+    today: date | None = None,
+    escalated: set[int] | None = None,
+) -> list[dict]:
     """One row per application, judged by its latest SCCA."""
+    today = today or local_today()
+    if escalated is None:
+        escalated = _escalated_ids(filters) if filters.status == "escalated" else set()
     items = []
     for app in _applications(rows if rows is not None else _load(filters)):
         latest, final = app.latest, app.latest_final
         judged = Sca(**{**latest.__dict__, "category": final.category if final else None})
         if not _matches(judged, filters, status=False):
             continue
-        # Status = the application's state: final SCCA, or open draft / approval / revision.
-        if filters.status == "final" and final is None:
-            continue
-        if filters.status in {"draft", "in_approval"} and (
-            app.open is None or app.open.status != filters.status
-        ):
-            continue
-        if filters.status == "in_revision" and (app.open is None or not app.open.in_revision):
-            continue
-        if filters.status == "need_revision" and (app.open is None or not app.open.need_revision):
+        if not _status_matches(app, filters.status, today, escalated):
             continue
         items.append(
             {
@@ -414,7 +444,7 @@ def renewals(filters: Filters, rows: list[Sca] | None = None, today: date | None
         if not _matches(final, filters, status=False, period=False):
             continue
         days_left = (final.due_date - today).days
-        bucket = "overdue" if days_left < 0 else "due_30" if days_left <= 30 else "due_90"
+        bucket = _bucket(final.due_date, today) or "due_90"
         renewal = app.open
         items.append(
             {
@@ -436,9 +466,7 @@ def renewals(filters: Filters, rows: list[Sca] | None = None, today: date | None
                 "owner": final.owner,
                 "renewal": _sca_ref(renewal),
                 "renewal_status": (
-                    ("in_revision" if renewal.in_revision else renewal.status)
-                    if renewal
-                    else "not_started"
+                    (renewal.revision_state or renewal.status) if renewal else "not_started"
                 ),
             }
         )
@@ -559,14 +587,15 @@ def step_averages(filters: Filters, now: datetime | None = None) -> list[dict]:
 def overview(filters: Filters, now: datetime | None = None) -> dict:
     now = now or now_utc()
     rows = _load(filters)
-    apps = register(filters, rows)
+    apps = register(filters, rows, local_today(now))
     renewal_rows = renewals(filters, rows, local_today(now))
     stuck = bottlenecks(filters, now)
     finals = [app for app in apps if app["latest_final"]]
-    by_category = {category: 0 for category in CATEGORIES}
+    by_category = {code: 0 for code, _ in category_items()}
     for app in finals:
         if app["category"] in by_category:
             by_category[app["category"]] += 1
+    labels = dict(category_items())
     months = _months(filters, now)
     finalised = {month: 0 for month in months}
     for row in rows:
@@ -578,19 +607,36 @@ def overview(filters: Filters, now: datetime | None = None) -> dict:
             month = row.finalised_at.strftime("%Y-%m")
             if month in finalised:
                 finalised[month] += 1
+    drafts = [app["open"] for app in apps if (app["open"] or {}).get("status") == "draft"]
+    escalated = sum(1 for row in stuck if row["level"] == "escalated")
+    buckets = {key: 0 for key in RENEWAL_STATUSES}
+    for row in renewal_rows:
+        buckets[row["bucket"]] += 1
     return {
         "cards": {
-            "applications_assessed": len(finals),
+            # Draft panel: the three parts add up to the total.
+            "drafts": len(drafts),
+            "waiting_submission": sum(1 for ref in drafts if not ref.get("revision_state")),
+            "need_revision": sum(1 for ref in drafts if ref.get("need_revision")),
+            "in_revision": sum(1 for ref in drafts if ref.get("in_revision")),
+            # In approval panel.
             "in_approval": len(stuck),
-            "drafts": sum(1 for app in apps if (app["open"] or {}).get("status") == "draft"),
-            "need_revision": sum(1 for app in apps if (app["open"] or {}).get("need_revision")),
-            "in_revision": sum(1 for app in apps if (app["open"] or {}).get("in_revision")),
-            "overdue_renewals": sum(1 for row in renewal_rows if row["bucket"] == "overdue"),
-            "due_in_90_days": sum(1 for row in renewal_rows if row["bucket"] != "overdue"),
-            "stuck_approvals": sum(1 for row in stuck if row["level"] == "escalated"),
+            "escalated": escalated,
+            # Renewal panel.
+            "overdue": buckets["overdue"],
+            "due_30": buckets["due_30"],
+            "due_90": buckets["due_90"],
+            # Final panel.
+            "active": len(finals),
+            # Earlier names, kept for API clients.
+            "applications_assessed": len(finals),
+            "overdue_renewals": buckets["overdue"],
+            "due_in_90_days": buckets["due_30"] + buckets["due_90"],
+            "stuck_approvals": escalated,
         },
         "by_category": [
-            {"category": key, "applications": value} for key, value in by_category.items()
+            {"category": key, "label": labels.get(key, key), "applications": value}
+            for key, value in by_category.items()
         ],
         "finalised_per_month": [{"month": key, "sccas": value} for key, value in finalised.items()],
     }
@@ -655,9 +701,9 @@ EXPORTS = {
         [
             ("Application name", lambda r: r["application_name"]),
             ("Application code", lambda r: r["application_code"]),
-            ("Directorate owner", lambda r: r["directorate"]),
-            ("Owner sub-directorate", lambda r: r["sub_directorate"]),
-            ("Owner department", lambda r: r["department"]),
+            ("Directorate", lambda r: r["directorate"]),
+            ("Sub directorate", lambda r: r["sub_directorate"]),
+            ("Department", lambda r: r["department"]),
             ("Category", lambda r: r["category"]),
             ("Latest final SCCA ref. no.", lambda r: (r["latest_final"] or {}).get("ref_no")),
             (
@@ -677,9 +723,9 @@ EXPORTS = {
         [
             ("Application name", lambda r: r["application_name"]),
             ("Application code", lambda r: r["application_code"]),
-            ("Directorate owner", lambda r: r["directorate"]),
-            ("Owner sub-directorate", lambda r: r["sub_directorate"]),
-            ("Owner department", lambda r: r["department"]),
+            ("Directorate", lambda r: r["directorate"]),
+            ("Sub directorate", lambda r: r["sub_directorate"]),
+            ("Department", lambda r: r["department"]),
             ("Category", lambda r: r["category"]),
             ("Latest final SCCA ref. no.", lambda r: r["last_final"]["ref_no"]),
             (
@@ -764,10 +810,12 @@ def write_workbook(
     return buffer.getvalue(), len(rows)
 
 
-def export(view: str, filters: Filters, rows: list[dict] | None = None) -> tuple[bytes, int]:
+def export(
+    view: str, filters: Filters, rows: list[dict] | None = None, filter_text: str | None = None
+) -> tuple[bytes, int]:
     title, columns = APPLICATION_SCCAS if view == "application_sccas" else EXPORTS[view]
     if rows is None:
         rows = {"register": register, "renewals": renewals, "bottlenecks": bottlenecks}[view](
             filters
         )
-    return write_workbook(title, filters.describe(), columns, rows)
+    return write_workbook(title, filter_text or filters.describe(), columns, rows)
