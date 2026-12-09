@@ -28,9 +28,9 @@ from ...extensions import db
 from ...models import RaNearbyCache, RaNearbyUsage, User
 from ..admin import audit
 from ..scca.workdays import local_today
-from . import admin_config, fetch, geoapify, overpass
+from . import admin_config, emergency_places, fetch, geoapify, overpass, sites_places
 from .crisis import distance_m
-from .places import SAME_PLACE_METRES, same_name_key, without_name
+from .places import SAME_PLACE_METRES, same_name_key
 
 KINDS = ("hospital", "police", "fire_brigade")
 KEEP = timedelta(days=7)
@@ -101,6 +101,9 @@ def settings_view(row=None) -> dict:
         "source": SOURCES[source_in_use()],
         "key_set": bool(current_app.config["GEOAPIFY_API_KEY"]),
         "source_url": OSM_COPYRIGHT,
+        # The night read of every city's places: its settings and status.
+        "emergency": emergency_places.status_view(row),
+        "sites_places": sites_places.status_view(row),
     }
 
 
@@ -111,6 +114,7 @@ def set_settings(data, actor: User | None) -> dict:
     row.nearby_enabled = data.enabled
     row.nearby_radius_km = Decimal(str(round(data.radius_km, 1)))
     row.nearby_per_kind = data.per_kind
+    emergency_places.set_read_settings(data, row)
     row.updated_by = actor
     db.session.flush()
     after = settings_view(row)
@@ -119,6 +123,10 @@ def set_settings(data, actor: User | None) -> dict:
         for key in ("enabled", "radius_km", "per_kind")
         if before[key] != after[key]
     }
+    for key in ("night_enabled", "night_credits", "urgent_credits", "refresh_days"):
+        old, new = before["emergency"][key], after["emergency"][key]
+        if old != new:
+            changed[key] = {"from": old, "to": new}
     if changed:
         audit.record(
             "ra.nearby_emergency_settings_updated", actor, target=row, detail={"changed": changed}
@@ -179,6 +187,7 @@ def _lookup(latitude: float, longitude: float, radius_m: int, per_kind: int) -> 
                 per_kind,
                 lambda: seconds(config["GEOAPIFY_TIMEOUT_SECONDS"]),
                 _count_call,
+                lambda count: emergency_places.spend(geoapify.credits_for(count)),
             )
         except fetch.Refused as error:
             if not _refused["logged"]:
@@ -226,50 +235,42 @@ def _places(
     return places, source, at, False
 
 
-def _answer(place: dict, metres: float) -> dict:
-    """A place as the API gives it. `osm_ref` is what a contact keeps: its OpenStreetMap
-    element, else Geoapify's own id. Only the first has a page on openstreetmap.org.
-    `also_refs`: the other records merged into it."""
-    element = f"{place['osm_type']}/{place['osm_id']}" if place.get("osm_type") else None
-    reference = f"osm:{element}" if element else f"geoapify:{place['place_id']}"
+def _answer(row, metres: float | None) -> dict:
+    """A place as the API gives it: its shown name, phone and address (the admin's value if set,
+    else Geoapify's). `osm_ref` is what a contact keeps: its OpenStreetMap element, else
+    Geoapify's own id; only the first has a page on openstreetmap.org. `id` is the place's,
+    for the review's "Edit place"; `complete` says it has a name, phone and address."""
+    element = row.osm_ref[4:] if row.osm_ref.startswith("osm:") else None
+    kind, _, number = (element or "").partition("/")
     return {
-        **{
-            key: place.get(key)
-            for key in ("name", "phone", "latitude", "longitude", "osm_type", "osm_id")
-        },
-        "address": without_name(place.get("address") or "", place["name"]),
-        "distance_km": round(metres / 1000, 1),
-        "osm_ref": reference,
+        "id": row.id,
+        **emergency_places.shown(row),
+        "latitude": row.latitude,
+        "longitude": row.longitude,
+        "osm_type": kind or None,
+        "osm_id": int(number) if number.isdigit() else None,
+        "distance_km": round(metres / 1000, 1) if metres is not None else None,
+        "osm_ref": row.osm_ref,
         "also_refs": [],
         "url": f"https://www.openstreetmap.org/{element}" if element else None,
+        "complete": emergency_places.is_complete(row),
     }
 
 
-def _nearest(
-    latitude: float, longitude: float, places: list[dict], radius_m: float
-) -> list[tuple[str, dict]]:
-    """The places within the radius as (kind, answer), nearest first, each once: a record of the
-    same kind and name within SAME_PLACE_METRES of a nearer one is merged into it, which takes
-    the phone or address it lacks and keeps the other's reference."""
-    measured = []
-    for place in places:
-        # The provider's own distance, else the straight line from the building's pin.
-        metres = place.get("distance_m")
-        if metres is None:
-            metres = distance_m(latitude, longitude, place["latitude"], place["longitude"])
-        # Overpass also gives an area that only reaches into the radius: its centre is outside.
-        if metres <= radius_m:
-            measured.append((metres, place))
-    merged: list[tuple[str, dict]] = []
-    for metres, place in sorted(measured, key=lambda pair: (pair[0], pair[1]["name"])):
-        answer = _answer(place, metres)
+def _answers(found: list[tuple[float | None, Any]]) -> list[dict]:
+    """The places as answers, each place once: a record of the same name within SAME_PLACE_METRES
+    of an earlier one (the nearest, or the first by name) is merged into it, which takes the phone
+    or address it lacks and remembers the other's reference. Complete places first, each group in
+    the order it came."""
+    answers: list[dict] = []
+    for metres, row in found:
+        answer = _answer(row, metres)
         name = same_name_key(answer["name"])
         same = next(
             (
                 kept
-                for kind, kept in merged
-                if kind == place["kind"]
-                and same_name_key(kept["name"]) == name
+                for kept in answers
+                if same_name_key(kept["name"]) == name
                 and distance_m(
                     kept["latitude"], kept["longitude"], answer["latitude"], answer["longitude"]
                 )
@@ -278,17 +279,79 @@ def _nearest(
             None,
         )
         if same is None:
-            merged.append((place["kind"], answer))
+            answers.append(answer)
             continue
         same["phone"] = same["phone"] or answer["phone"]
         same["address"] = same["address"] or answer["address"]
+        same["complete"] = bool(same["name"] and same["phone"] and same["address"])
         same["also_refs"].append(answer["osm_ref"])
-    return merged
+    return sorted(answers, key=lambda answer: not answer["complete"])
 
 
-def nearby(latitude: float, longitude: float) -> dict:
-    """The nearest places of each kind within the radius of a position, nearest first, with
-    their distance in km. Switched off: no places and `enabled` false (nothing is asked)."""
+# What a list of a city's places holds at most (a city has hundreds).
+CITY_LIST_LIMIT = 100
+
+
+def _by_pin(
+    out: dict, latitude: float, longitude: float, radius_m: int, per_kind: int, where: tuple
+) -> None:
+    """The places of the table within the radius of a pin. When a kind has none, the live lookup
+    runs once, keeps what it finds in the table, and the table answers again."""
+
+    def around() -> dict[str, list]:
+        return {
+            kind: emergency_places.within(latitude, longitude, radius_m, kind) for kind in KINDS
+        }
+
+    found = around()
+    if not all(found.values()):
+        try:
+            places, source, fetched_at, cached = _places(latitude, longitude, radius_m, per_kind)
+        except (Unavailable, LimitReached):
+            # Whatever the table has still answers; only an empty table has nothing to give.
+            if not any(found.values()):
+                raise
+        else:
+            emergency_places.remember(places, *where)
+            out.update(
+                source=source,
+                attribution=ATTRIBUTION[source],
+                fetched_at=_iso(fetched_at),
+                cached=cached,
+            )
+            found = around()
+    for kind in KINDS:
+        out["kinds"][kind] = _answers(found[kind])[:per_kind]
+
+
+def _by_city(out: dict, where: tuple) -> None:
+    """The places of a city, by name, without distances: no pin to measure from. A city not read
+    yet has none, and `area.read` says so."""
+    area = emergency_places.area_for(*where, create_custom=False)
+    out["area"] = {
+        "province": area.province if area else where[0],
+        "city": area.city if area else where[1],
+        "read": bool(area and area.read_at),
+    }
+    if area is None:
+        return
+    for kind in KINDS:
+        rows: list[tuple[float | None, Any]] = [
+            (None, row) for row in emergency_places.in_area(area, kind)
+        ]
+        out["kinds"][kind] = _answers(rows)[:CITY_LIST_LIMIT]
+
+
+def nearby(
+    latitude: float | None = None,
+    longitude: float | None = None,
+    province: str | None = None,
+    city: str | None = None,
+    regency_code: str | None = None,
+) -> dict:
+    """The places of each kind for a building. With its pin: those within the radius, nearest
+    first (complete ones first), `per_kind` of each, with their distance in km. Without one: the
+    places of its city, by name. Switched off: no places and `enabled` false (nothing is asked)."""
     settings = admin_config.settings()
     radius_km = float(settings.nearby_radius_km)
     per_kind = settings.nearby_per_kind
@@ -302,20 +365,13 @@ def nearby(latitude: float, longitude: float) -> dict:
         "cached": False,
         "kinds": {kind: [] for kind in KINDS},
         "attribution": ATTRIBUTION[source],
+        "area": None,
     }
     if not settings.nearby_enabled:
         return out
-    places, source, fetched_at, cached = _places(
-        latitude, longitude, round(radius_km * 1000), per_kind
-    )
-    out.update(
-        source=source,
-        attribution=ATTRIBUTION[source],
-        fetched_at=_iso(fetched_at),
-        cached=cached,
-    )
-    for kind, answer in _nearest(latitude, longitude, places, radius_km * 1000):
-        found = out["kinds"].get(kind)
-        if found is not None and len(found) < per_kind:
-            found.append(answer)
+    where = (province, city, regency_code)
+    if latitude is None or longitude is None:
+        _by_city(out, where)
+    else:
+        _by_pin(out, latitude, longitude, round(radius_km * 1000), per_kind, where)
     return out

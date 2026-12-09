@@ -464,6 +464,7 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         outbreaks,
         reminders,
         sites_events,
+        sites_places,
     )
 
     now = datetime.fromisoformat(now_text) if now_text else None
@@ -527,6 +528,13 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
     else:
         if events is not None:
             click.echo(sites_events.summary(events))
+    try:
+        corrected = sites_places.sync_if_due(at=now)
+    except Exception as error:  # noqa: BLE001
+        click.echo(f"Sites emergency places not read: {error}", err=True)
+    else:
+        if corrected is not None:
+            click.echo(sites_places.summary(corrected))
     result = reminders.run(now, ignore_window=ignore_window)
     waiting = (
         f"{result.approvals_reminded} approval reminders, "
@@ -540,6 +548,38 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
         f"{result.window_notices} window emails."
     )
+
+
+@ra_group.command(
+    "sync-emergency-places",
+    help="Read the hospitals, police stations and fire stations of each city from Geoapify "
+    "into the emergency places table (GEOAPIFY_API_KEY): never-read cities that have a "
+    "building first, then the other never-read ones, then those older than the refresh days. "
+    "--if-due is what the scheduler loop runs: the night read from 01:00 to 05:00 WIB, and at "
+    "any hour a never-read city that just got a building; silent when nothing is due.",
+)
+@click.option("--all", "everything", is_flag=True, help="Mark every city due first.")
+@click.option("--city", "key", default=None, help="Read this city only (its key: a regency code).")
+@click.option("--limit", type=int, default=None, help="Read at most this many cities.")
+@click.option("--if-due", is_flag=True, help="Only what is due now, silently when nothing is.")
+def ra_sync_emergency_places(everything: bool, key: str | None, limit: int | None, if_due: bool):
+    from .services.ra import emergency_places
+
+    if if_due:
+        try:
+            result = emergency_places.run_if_due()
+        except Exception as error:  # noqa: BLE001 (the scheduler loop goes on)
+            click.echo(f"Emergency places not read: {error}", err=True)
+            return
+        if result is not None:
+            click.echo(emergency_places.summary(result))
+        return
+    if not emergency_places.has_key():
+        raise click.ClickException("Set GEOAPIFY_API_KEY first (geoapify.com).")
+    result = emergency_places.run(everything=everything, key=key, limit=limit)
+    click.echo(emergency_places.summary(result))
+    if result.errors:
+        raise SystemExit(1)
 
 
 @ra_group.command(

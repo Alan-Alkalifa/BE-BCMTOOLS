@@ -236,8 +236,41 @@ def test_an_answer_too_large_or_unreadable_is_refused(places, sites, monkeypatch
     sites["pages"] = [[event("DS-2026-0001")]]
     assert "too large" in sites_events.sync().errors[0]
     monkeypatch.setattr(sites_events, "MAX_BYTES", 8 * 1024 * 1024)
-    sites["pages"] = [[{"ref_no": "DS-2026-0009", "type": "storm"}]]
-    assert "can't be read" in sites_events.sync().errors[0]
+    sites["pages"] = [["not an event"]]
+    assert not sites_events.sync().errors  # an unreadable event is skipped, not an error
+
+
+def test_one_unreadable_event_is_skipped_and_never_stalls_the_read(places, sites):
+    sites["pages"] = [[event("DS-2026-0001"), event("DS-2026-0002")]]
+    sites_events.sync(full=True, at=AT - timedelta(hours=1))
+    sites["pages"] = [
+        [
+            {"ref_no": "DS-2026-0009", "type": "storm"},
+            event("DS-2026-0002", radius_m="wide"),
+            event("DS-2026-0003"),
+        ]
+    ]
+    result = sites_events.sync(full=True)
+    assert not result.errors and result.skipped_events == 2 and result.saved == 1
+    settings = admin_config.settings()
+    assert settings.sites_events_read_at == AT and settings.sites_events_error is None
+    assert stored("DS-2026-0003") is not None
+    # A stored event whose new version is unreadable keeps its row; the one no longer listed goes.
+    assert stored("DS-2026-0002") is not None and stored("DS-2026-0001") is None
+
+
+def test_an_unexpected_error_rolls_the_session_back_and_is_kept(places, sites, monkeypatch):
+    sites["pages"] = [[event("DS-2026-0001")]]
+
+    def broken(item):
+        raise OverflowError("a date out of range")
+
+    monkeypatch.setattr(sites_events, "_event", broken)
+    result = sites_events.sync(full=True)
+    assert result.errors == ["The Sites app couldn't be read: OverflowError."]
+    # The session still works for what runs next (the reminders).
+    assert db.session.scalar(db.select(db.func.count()).select_from(RaSitesEvent)) == 0
+    assert admin_config.settings().sites_events_error
 
 
 def test_plain_http_is_refused_on_a_server(places, sites, app):

@@ -431,6 +431,29 @@ class RaSettings(db.Model):
         Numeric(4, 1), default=Decimal("5.0"), server_default="5.0"
     )
     nearby_per_kind: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
+    # The night read of the emergency places of every city (services/ra/emergency_places.py): on or
+    # off, the credits it and an urgent read of a new city may spend a day, and how many days a
+    # city's places are kept before they are read again. The times are of the last read (any
+    # city), the last try, the pause after a 429 or a refused key, and the last error.
+    emergency_night_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    emergency_night_credits: Mapped[int] = mapped_column(
+        Integer, default=1000, server_default="1000"
+    )
+    emergency_urgent_credits: Mapped[int] = mapped_column(
+        Integer, default=300, server_default="300"
+    )
+    emergency_refresh_days: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    emergency_read_at: Mapped[datetime | None] = mapped_column(DateTime)
+    emergency_tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    emergency_wait_until: Mapped[datetime | None] = mapped_column(DateTime)
+    emergency_error: Mapped[str | None] = mapped_column(Text)
+    # The Sites admin's values of the emergency places, pulled back from the Sites app
+    # (services/ra/sites_places.py): the last good read, the last full read, the last try and
+    # the last error.
+    sites_places_read_at: Mapped[datetime | None] = mapped_column(DateTime)
+    sites_places_full_at: Mapped[datetime | None] = mapped_column(DateTime)
+    sites_places_tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    sites_places_error: Mapped[str | None] = mapped_column(Text)
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()

@@ -114,6 +114,8 @@ def app():
             "SITES_URL": "",
             "SITES_PULL_KEY": "",
             "SITES_EVENTS_SCHEDULED": False,
+            "SITES_EMERGENCY_PLACES_SCHEDULED": False,
+            "EMERGENCY_PLACES_SCHEDULED": False,
             "GEOAPIFY_API_KEY": "",
             "SESSION_TYPE": "cachelib",
             "SESSION_CACHELIB": SimpleCache(),

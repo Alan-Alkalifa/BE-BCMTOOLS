@@ -74,6 +74,8 @@ class SyncResult:
     deleted: int = 0
     removed: int = 0
     skipped_buildings: int = 0
+    # Events the Sites app sent that can't be read: skipped one by one, never a stalled read.
+    skipped_events: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -217,9 +219,10 @@ def apply(items: list, at: datetime, known_ids: set[int], result: SyncResult) ->
     buildings. Returns the references the page listed (deleted ones excluded)."""
     listed: set[str] = set()
     for item in items:
-        if not isinstance(item, dict):
-            raise Unusable("the answer's items aren't events")
         result.read += 1
+        if not isinstance(item, dict):
+            result.skipped_events += 1
+            continue
         if item.get("deleted") is True:
             ref = _text(item.get("ref_no"), FIELD_LIMITS["ref_no"])
             row = db.session.scalar(db.select(RaSitesEvent).filter_by(ref_no=ref)) if ref else None
@@ -227,7 +230,17 @@ def apply(items: list, at: datetime, known_ids: set[int], result: SyncResult) ->
                 db.session.delete(row)
                 result.deleted += 1
             continue
-        values = _event(item)
+        try:
+            values = _event(item)
+        except Unusable as error:
+            # One malformed event must not stall every later read (the read time would never
+            # advance): it is skipped and logged, and an event already stored keeps its row.
+            result.skipped_events += 1
+            kept = _text(item.get("ref_no"), FIELD_LIMITS["ref_no"])
+            if kept:
+                listed.add(kept)
+            current_app.logger.warning("Sites events: skipped an event: %s", error)
+            continue
         row = db.session.scalar(db.select(RaSitesEvent).filter_by(ref_no=values["ref_no"]))
         if row is None:
             row = RaSitesEvent(ref_no=values["ref_no"], read_at=at)
@@ -318,6 +331,11 @@ def sync(full: bool = False, at: datetime | None = None) -> SyncResult:
         except (fetch.Failed, Unusable) as error:
             db.session.rollback()
             result.errors.append(f"The Sites app couldn't be read: {error}.")
+        except Exception as error:  # noqa: BLE001 (e.g. a value the database refuses)
+            # The session must be usable for what runs next (the reminders); the error is kept.
+            db.session.rollback()
+            current_app.logger.exception("Sites events: unexpected error")
+            result.errors.append(f"The Sites app couldn't be read: {type(error).__name__}.")
     settings = admin_config.settings()
     settings.sites_events_tried_at = at
     if not result.errors:
@@ -359,8 +377,8 @@ def summary(result: SyncResult) -> str:
         return f"Sites events not read: {result.errors[0]}"
     return (
         f"{kind}: {result.saved} events saved, {result.deleted} deleted, {result.removed} "
-        f"removed, {result.skipped_buildings} unknown building ids skipped "
-        f"({result.pages} pages)."
+        f"removed, {result.skipped_buildings} unknown building ids skipped, "
+        f"{result.skipped_events} unreadable events skipped ({result.pages} pages)."
     )
 
 
