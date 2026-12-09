@@ -3188,6 +3188,7 @@ def assessment_detail(
         "events": events,
         "comments": comments.comment_rows(bia),
         "org_structure": attachments.attachment_dict(bia, attachments.org_structure(bia)),
+        "org_structure_versions": attachments.versions_list(bia),
     }
 
 

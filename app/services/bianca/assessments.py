@@ -688,6 +688,7 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     from . import approval, attachments
 
     data["org_structure"] = attachments.attachment_dict(bia, attachments.org_structure(bia))
+    data["org_structure_versions"] = attachments.versions_list(bia)
     data["signoffs"] = approval.signoff_rows(bia)
     data["can_decide"] = approval.can_decide(bia, user)
     data["main_location"] = _location(bia.main_location)

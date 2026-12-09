@@ -12937,8 +12937,9 @@ paths:
       summary: Attach the Group's organisation structure to a draft
       description: |
         Multipart `file`: PDF, PNG, JPG, PowerPoint, Word, Excel or Visio (.vsdx), 10 MB at most,
-        checked by its content. Replaces the one the BIA had. Only the BCM Coordinator of a
-        draft. Returns the BIA. Needs `bianca.access`.
+        checked by its content. Becomes the current one; the one the BIA had stays in
+        `org_structure_versions` (replaced), for audit. Only the BCM Coordinator of a draft.
+        Returns the BIA. Needs `bianca.access`.
       security:
         - sessionCookie: []
       requestBody:
@@ -12963,7 +12964,10 @@ paths:
     delete:
       tags: [BIANCA]
       summary: Remove the organisation structure from a draft
-      description: Only the BCM Coordinator of a draft. Returns the BIA. Needs `bianca.access`.
+      description: |
+        The BIA has no current organisation structure any more; the file stays in
+        `org_structure_versions` (removed), for audit. Only the BCM Coordinator of a draft.
+        Returns the BIA. Needs `bianca.access`.
       security:
         - sessionCookie: []
       responses:
@@ -12976,6 +12980,28 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/bianca/assessments/{bia_id}/org-structure/{attachment_id}:
+    parameters:
+      - { name: bia_id, in: path, required: true, schema: { type: integer } }
+      - { name: attachment_id, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [BIANCA]
+      summary: Download one organisation structure the BIA had
+      description: |
+        Any version in the BIA's `org_structure_versions`: the current one, or one that was
+        replaced or removed (kept for audit, MoM 9 Dec). Anyone who can open the BIA. Needs
+        `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The file, as uploaded.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/bianca/assessments/{bia_id}/approve:
     post:
       tags: [BIANCA]

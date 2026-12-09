@@ -202,17 +202,26 @@ def bianca_submit_assessment(bia_id: int):
 @api_bp.post("/bianca/assessments/<int:bia_id>/org-structure")
 @require_permission("bianca.access")
 def bianca_upload_org_structure(bia_id: int):
-    """Attach the Group's current organisation structure to a draft (replaces the one it had)."""
+    """Attach the Group's current organisation structure to a draft. The one it had stays in the
+    BIA's history of files (MoM 9 Dec)."""
     bia = _get(bia_id, edit=True)
     upload = request.files.get("file")
     data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
     if len(data) > attachments.MAX_BYTES:
         raise ValidationFailed({"file": "Use a file of 10 MB or less."})
+    old = attachments.org_structure(bia)
     row = attachments.store_org_structure(
         bia, current_user(), upload.filename if upload else None, data
     )
     activity.log(bia, "attached", current_user(), row.filename, mirror_audit=False)
-    activity.record("attached", bia, current_user(), filename=row.filename)
+    activity.record(
+        "attached",
+        bia,
+        current_user(),
+        filename=row.filename,
+        replaced=old.filename if old else None,
+        attachment_id=row.id,
+    )
     db.session.commit()
     return jsonify(_detail(bia))
 
@@ -236,13 +245,36 @@ def bianca_org_structure(bia_id: int):
     return response
 
 
+@api_bp.get("/bianca/assessments/<int:bia_id>/org-structure/<int:attachment_id>")
+@require_permission("bianca.access")
+def bianca_org_structure_version(bia_id: int, attachment_id: int):
+    """Download one organisation structure the BIA had (current, replaced or removed)."""
+    bia = _get(bia_id)
+    row = attachments.org_structure_version(bia, attachment_id)
+    if row is None:
+        abort(404)
+    response = send_file(
+        BytesIO(row.data),
+        mimetype=row.content_type,
+        as_attachment=True,
+        download_name=row.filename,
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @api_bp.delete("/bianca/assessments/<int:bia_id>/org-structure")
 @require_permission("bianca.access")
 def bianca_remove_org_structure(bia_id: int):
-    """Remove the organisation structure from a draft."""
+    """Remove the organisation structure from a draft (it stays in the BIA's history of files)."""
     bia = _get(bia_id, edit=True)
-    attachments.remove_org_structure(bia, current_user())
-    activity.log(bia, "detached", current_user())
+    old = attachments.remove_org_structure(bia, current_user())
+    if old is not None:
+        activity.log(bia, "detached", current_user(), old.filename, mirror_audit=False)
+        activity.record(
+            "detached", bia, current_user(), filename=old.filename, attachment_id=old.id
+        )
     db.session.commit()
     return jsonify(_detail(bia))
 

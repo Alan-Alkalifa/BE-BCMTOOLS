@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import re
 
+from . import attachments, config
 from . import calculator as calc
-from . import config
 
 HEADER_REQUIRED = {
     "directorate": "Directorate",
@@ -125,7 +125,7 @@ def problems(bia, files: bool = True) -> list[str]:
                 found.append(f"RA Questionnaire > {grade['label']} {i}: say who they are.")
             if not many or many < 1:
                 found.append(f"RA Questionnaire > {grade['label']} {i}: say how many.")
-    if files and not any(row.purpose == "org_structure" for row in bia.attachments):
+    if files and attachments.org_structure(bia) is None:
         found.append(ORG_STRUCTURE_MISSING)
     for field, label in HEADER_REQUIRED.items():
         # A phone no longer active (or missing from the directory) is given in the additional one.
