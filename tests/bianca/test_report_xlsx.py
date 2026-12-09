@@ -3,6 +3,8 @@ workbook export ("Excel legacy"): flat tables, real numbers, formulas whose resu
 file, and a Summary with key figures and charts."""
 
 import io
+import re
+import zipfile
 
 import openpyxl
 
@@ -41,6 +43,23 @@ def test_the_report_has_its_tables_and_their_figures(client_a):
     assert summary["B13"].value == len(detail["functions"])
     assert summary["C5"].value == bia["ref_no"]
 
+    # Opens in Excel without a repair: text in shared strings, charts' categories as text.
+    with zipfile.ZipFile(io.BytesIO(response.data)) as package:
+        assert "xl/sharedStrings.xml" in package.namelist()
+        assert b't="inlineStr"' not in package.read("xl/worksheets/sheet2.xml")
+        assert b"<strRef>" in package.read("xl/charts/chart1.xml")
+        # No cell comment (its VML drawing), no selection of a pane that isn't there.
+        assert not [name for name in package.namelist() if name.endswith(".vml")]
+        lists = package.read("xl/worksheets/sheet6.xml")
+        assert b"<pane" not in lists and b'pane="topRight"' not in lists
+        # A conditional format never points at another sheet (Excel drops it): a name does.
+        for sheet in ("sheet2", "sheet3"):
+            rules = re.findall(
+                rb"<formula>([^<]*)</formula>", package.read(f"xl/worksheets/{sheet}.xml")
+            )
+            assert rules and not [rule for rule in rules if b"!" in rule]
+        assert b'<definedName name="LossAlert">Lists!$J$4' in package.read("xl/workbook.xml")
+
     event = db.session.scalars(
         db.select(AuditEvent).where(AuditEvent.event == "bianca.workbook_exported")
     ).one()
@@ -74,3 +93,18 @@ def test_the_formula_engine_counts_and_looks_up():
     )
     got = [book.value("T", f"A{r}") for r in range(1, 10)]
     assert got == [2, 3, 40, 20, 50, 4, 10, "none", True]
+
+
+def test_text_that_starts_with_equals_stays_text(client_a):
+    bia = workbook.upload(client_a, workbook.fill(workbook.template(client_a))).json
+    detail = client_a.get(f"/api/bianca/assessments/{bia['id']}").json
+    fn = detail["functions"][0]
+    fn["description"] = "=Payments to clearing"
+    keep = {key: fn[key] for key in ("name", "description")}
+    assert (
+        client_a.put(f"/api/bianca/assessments/{bia['id']}", json={"functions": [keep]}).status_code
+        == 200
+    )
+    data = client_a.get(f"/api/bianca/assessments/{bia['id']}/report.xlsx").data
+    sheet = openpyxl.load_workbook(io.BytesIO(data))["Functions"]
+    assert sheet["C5"].value == "=Payments to clearing" and sheet["C5"].data_type == "s"
