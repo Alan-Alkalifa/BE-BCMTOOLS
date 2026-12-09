@@ -31,6 +31,7 @@ from reportlab.platypus import (
 )
 
 from ...models import BiancaAssessment, BiancaFunction
+from ..scca.workdays import local
 from . import approval, assessments, config
 from . import calculator as calc
 from .export import _application_label, _location_label
@@ -284,6 +285,32 @@ def _ra(bia: BiancaAssessment, cfg) -> list:
             ]
         ),
     ]
+    # Every organisation structure the BIA had (MoM 9 Dec: kept for audit).
+    versions = attachments.org_structure_versions(bia)
+    if versions:
+        history: list[list[object]] = []
+        for number, row in enumerate(versions, start=1):
+            who = row.superseded_by.display_name if row.superseded_by else "—"
+            if row.superseded_at is None:
+                state = "Current"
+            else:
+                verb = "Removed" if row.superseded_reason == "removed" else "Replaced"
+                state = f"{verb} by {who}, {_when(local(row.superseded_at))} WIB"
+            uploader = row.uploaded_by.display_name if row.uploaded_by else "—"
+            history.append(
+                [
+                    str(number),
+                    row.filename,
+                    f"{uploader}, {_when(local(row.created_at)) if row.created_at else '—'} WIB",
+                    state,
+                ]
+            )
+        story += [
+            Spacer(1, 4),
+            _p("Organisation structure history", BOLD),
+            Spacer(1, 2),
+            _grid(["#", "File", "Uploaded", "Status"], history, [8, 62, 50, 50]),
+        ]
     return story
 
 

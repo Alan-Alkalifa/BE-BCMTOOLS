@@ -31,7 +31,7 @@ from ...models.bianca import constants as c
 from ..admin import rbac
 from ..sanitize import append_safe
 from ..scca.workdays import local_today, now_utc, working_days_between
-from . import approval, assessments, attachments, comments, config, lookups, renewal
+from . import approval, assessments, attachments, comments, config, lookups, period, renewal
 from . import calculator as calc
 from . import settings as bianca_settings
 from .reference import ATTESTATION, REFERENCE_GUIDES
@@ -2525,6 +2525,13 @@ def generate_renewals(
                 }
             )
             continue
+        # One BIA a Group a period (period.py): the final BIA may be this period's.
+        org = (src.directorate, src.sub_directorate, src.org_group)
+        if taken := period.problem(org, today):
+            skipped.append(
+                {"id": src.id, "ref_no": src.ref_no, "group": src.org_group or "—", "reason": taken}
+            )
+            continue
 
         draft = BiancaAssessment(
             ref_no=assessments.next_ref_no(today),
@@ -3181,6 +3188,7 @@ def assessment_detail(
         "events": events,
         "comments": comments.comment_rows(bia),
         "org_structure": attachments.attachment_dict(bia, attachments.org_structure(bia)),
+        "org_structure_versions": attachments.versions_list(bia),
     }
 
 

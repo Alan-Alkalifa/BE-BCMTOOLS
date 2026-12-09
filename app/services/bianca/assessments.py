@@ -26,7 +26,7 @@ from ...models import (
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn, FunctionIn, ItDependencyIn
 from ...services.sanitize import clean_text
-from . import activity, completeness, config, lookups
+from . import activity, completeness, config, lookups, period
 from . import calculator as calc
 
 VIEW_ALL = "bianca.view_all"
@@ -219,13 +219,24 @@ def create(
     configuration=None,
     *,
     enforce_signer_sod: bool = True,
+    check_period: bool = True,
 ) -> BiancaAssessment:
+    """A new draft. `check_period=False`: seeded demo BIAs, which are history (one BIA a Group
+    a period, period.py)."""
     if not any(name in data.model_fields_set for name in ORG_FIELDS) and not user.org_group:
         problem = own_group_problem((None, None, None), user)
         raise ValidationFailed(
             {"org_group": problem or "Pick the Directorate, Sub Directorate and Group of the BIA."}
         )
     _check_org(data, (None, None, None), user)
+    if check_period:  # one BIA a Group a period, refused before anything is made
+        sent = data.model_fields_set
+        org = tuple(
+            (getattr(data, name) if name in sent else getattr(user, name)) or None
+            for name in ORG_FIELDS
+        )
+        if message := period.problem(org, period.today()):  # type: ignore[arg-type]
+            raise ValidationFailed({"org_group": message})
     bia = BiancaAssessment(
         config_version_id=configuration.version_id if configuration else config.seed().id,
         ref_no=next_ref_no(date.today()),
@@ -244,7 +255,17 @@ def create(
 
 
 def update(bia: BiancaAssessment, data: AssessmentIn, user: User) -> BiancaAssessment:
-    _check_org(data, tuple(getattr(bia, name) for name in ORG_FIELDS), user)
+    before = tuple(getattr(bia, name) for name in ORG_FIELDS)
+    _check_org(data, before, user)
+    sent = data.model_fields_set
+    wanted = tuple(
+        (getattr(data, name) if name in sent else value) or None
+        for name, value in zip(ORG_FIELDS, before, strict=True)
+    )
+    if wanted != tuple(value or None for value in before):
+        # Moved to another Group: one BIA a Group a period, refused before anything changes.
+        if message := period.problem(wanted, period.day_of(bia), bia.id):  # type: ignore[arg-type]
+            raise ValidationFailed({"org_group": message})
     apply(bia, data)
     bia.updated_by_id = user.id
     db.session.flush()
@@ -667,6 +688,7 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     from . import approval, attachments
 
     data["org_structure"] = attachments.attachment_dict(bia, attachments.org_structure(bia))
+    data["org_structure_versions"] = attachments.versions_list(bia)
     data["signoffs"] = approval.signoff_rows(bia)
     data["can_decide"] = approval.can_decide(bia, user)
     data["main_location"] = _location(bia.main_location)

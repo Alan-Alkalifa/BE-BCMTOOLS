@@ -8,6 +8,7 @@ from app.models import BiancaAssessment
 from app.services.bianca import renewal
 from tests.bianca import test_approval as flow
 from tests.bianca import test_import as workbook
+from tests.bianca.periods import made_last_year
 from tests.conftest import ALAN, make_user, sign_in
 
 client_a = workbook.client_a
@@ -58,6 +59,7 @@ def test_the_activity_log_folds_saves_and_keeps_the_approval(client_a):
         assert client_a.put(url, json={"group_description": text}).status_code == 200
     events = client_a.get(url).json["events"]
     assert [e["action"] for e in events] == ["created"]  # saves right after creating fold in
+    made_last_year(created["id"])  # one BIA a Group a period
     bia = flow.submitted(client_a)
     actions = [
         e["action"] for e in client_a.get(f"/api/bianca/assessments/{bia['id']}").json["events"]
@@ -104,6 +106,7 @@ def test_the_pdf_report_is_the_whole_bia(client_a):
 
 def test_the_owner_starts_the_renewal_of_a_final_bia(client_a):
     final = _final(client_a)
+    made_last_year(final["id"])  # its renewal is next period's BIA
     assert final["status"] == "final" and final["can_renew"] is True
     row = db.session.get(BiancaAssessment, final["id"])
     assert final["renewal_due"] == renewal.add_months(renewal.final_date(row), 12).isoformat()
@@ -134,6 +137,7 @@ def test_the_owner_starts_the_renewal_of_a_final_bia(client_a):
 
 def test_bcm_admin_renews_for_the_owner_and_overdue_shows(client_a):
     final = _final(client_a)
+    made_last_year(final["id"])  # its renewal is next period's BIA
     row = db.session.get(BiancaAssessment, final["id"])
     row.finalised_at = row.finalised_at - timedelta(days=400)
     db.session.commit()

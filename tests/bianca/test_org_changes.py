@@ -6,6 +6,7 @@ from openpyxl import load_workbook
 
 from app.extensions import db
 from app.models import BiancaAssessment, OrganizationUnit
+from tests.bianca.periods import made_last_year
 from tests.conftest import ALAN, RINA, make_user, sign_in
 
 API = "/api/masterdata/organization"
@@ -199,7 +200,11 @@ def test_a_change_finds_the_running_bias_and_calls_the_bia_hook(client, monkeypa
     sign_in(client, ALAN, roles=("administrator",))
     other = {**OPS, "org_group": "Pay"}
     assert client.post(API, json=other).status_code == 201
-    bias = [client.post("/api/bianca/assessments", json=unit).json for unit in (OPS, OPS, other)]
+    bias = []
+    for unit in (OPS, OPS, other):  # two of OPS: the first made last year (one a period)
+        bias.append(client.post("/api/bianca/assessments", json=unit).json)
+        if len(bias) == 1:
+            made_last_year(bias[0]["id"])
     final = db.session.get(BiancaAssessment, bias[1]["id"])
     final.status = "final"
     db.session.commit()

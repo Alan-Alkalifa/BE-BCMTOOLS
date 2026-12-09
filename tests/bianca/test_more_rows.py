@@ -13,6 +13,7 @@ from app.services.bianca import layout as L
 from app.services.bianca import workbook_rows
 from app.services.reports.formula_engine import Workbook
 from app.services.reports.xlsx_editor import XlsxPackage
+from tests.bianca.periods import made_last_year
 from tests.bianca.test_import import client_a, fill, template, upload  # noqa: F401 (fixture)
 
 OTHER = {
@@ -97,6 +98,7 @@ def test_a_function_with_ten_systems_gets_ten_rows_and_reads_back(client_a):  # 
     assert values[L.P2A]["C20"].value == "Clearing"
     assert values[L.P2B]["C16"].value == "Clearing"
 
+    made_last_year(bia["id"])  # read back as next period's (one BIA a Group a period)
     again = client_a.post(
         "/api/bianca/imports",
         data={"file": (io.BytesIO(exported.data), "bia.xlsx")},

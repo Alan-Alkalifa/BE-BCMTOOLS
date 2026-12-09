@@ -1,7 +1,10 @@
+from datetime import date
+
 import pytest
 
 from app.extensions import db
 from app.models import Application, BiancaAssessment, RaLocation, RaOccupantUnit
+from tests.bianca.periods import made_last_year
 from tests.conftest import ALAN, RINA, make_user, sign_in
 
 GROUP = {"directorate": "Dir A", "sub_directorate": "Sub A", "org_group": "Group A"}
@@ -45,6 +48,14 @@ def test_create_takes_the_users_group_and_numbers_the_bia(client_a):
     body = response.json
     assert body["status"] == "draft" and body["ref_no"].endswith("-0001")
     assert (body["directorate"], body["org_group"]) == ("Dir A", "Group A")
+    # One BIA a Group a period: another this year is refused, naming the one there is.
+    again = client_a.post("/api/bianca/assessments", json={})
+    assert again.status_code == 422
+    assert again.json["details"]["org_group"] == (
+        f"Group A already has a BIA for {date.today().year}: {body['ref_no']} (a draft)."
+        " Continue that draft, or delete it to start a new one."
+    )
+    made_last_year(body["id"])
     assert client_a.post("/api/bianca/assessments", json={}).json["ref_no"].endswith("-0002")
 
 
@@ -289,3 +300,4 @@ def test_an_inactive_or_unknown_coordinator_is_refused(client_a):
         response = client_a.post("/api/bianca/assessments", json={"bcm_alternate_id": user_id})
         assert response.status_code == 422
         assert "bcm_alternate_id" in response.json["details"]
+        db.session.rollback()  # the refused BIA is dropped, as at the end of a real request

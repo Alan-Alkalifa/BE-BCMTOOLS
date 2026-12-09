@@ -79,7 +79,11 @@ def can_start(src: BiancaAssessment, user: User | None, permissions: list[str]) 
 
 
 def copy_attachments(src: BiancaAssessment, draft: BiancaAssessment) -> None:
+    """The final BIA's files, as they are now (its history of organisation structures stays
+    with it)."""
     for row in src.attachments:
+        if row.superseded_at is not None:
+            continue
         draft.attachments.append(
             BiancaAttachment(
                 purpose=row.purpose,

@@ -12270,6 +12270,7 @@ paths:
       description: |
         Creates a draft. Directorate, Sub Directorate and Group are picked from `/api/bianca/org-options` (`422` for
         a combination not in it); left out, they are the signed-in user's.
+        One BIA a Group a period: `422` (`org_group`) when the Group already has one (`/api/bianca/org-period`).
         `bcm_coordinator_id` / `bcm_alternate_id`: a user from `/api/bianca/people`; their name, NIK, phone and
         email replace what is sent, except what the directory lacks (`422` for an inactive or unknown user).
         Every field is optional; completeness is checked on submit. Needs `bianca.create`.
@@ -12501,6 +12502,41 @@ paths:
                 type: object
                 properties:
                   description: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/org-period:
+    get:
+      tags: [BIANCA]
+      summary: The BIA a Group already has this period
+      description: |
+        One BIA a Group a period (MoM 8 Dec; the period is the calendar year the BIA is made in, until the BIA
+        assessment windows set it). `taken` is the Group's BIA this period, whatever its status (null when it has
+        none) and `message` says so, as a create, an upload, a move to the Group or a submit would be refused.
+        `assessment_id`: that BIA isn't counted. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: directorate, in: query, required: false, schema: { type: string } }
+        - { name: sub_directorate, in: query, required: false, schema: { type: string } }
+        - { name: org_group, in: query, required: false, schema: { type: string } }
+        - { name: assessment_id, in: query, required: false, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  period: { type: string, example: "2026" }
+                  taken:
+                    type: object
+                    nullable: true
+                    properties:
+                      id: { type: integer }
+                      ref_no: { type: string, nullable: true }
+                      status: { type: string, enum: [draft, in_approval, final] }
+                  message: { type: string, nullable: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /api/bianca/main-location:
@@ -12841,6 +12877,36 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/report.xlsx:
+    parameters:
+      - { name: bia_id, in: path, required: true, schema: { type: integer } }
+      - name: functions
+        in: query
+        required: false
+        description: The functions to put in, by number (1-based, comma separated). All when left out.
+        schema: { type: string, example: "1,3" }
+    get:
+      tags: [BIANCA]
+      summary: The BIA as an Excel report to calculate with
+      description: |
+        MoM 9 Dec. One Excel table a subject, with real numbers (IDR, hours, percentages) and
+        formulas whose results are in the file: Summary (key figures and charts), Functions,
+        Impact (a function and period a row), IT Dependencies ("RTO over MTD"), Non-IT
+        Dependencies and Lists. The workbook to fill in and upload back is `/export` ("Excel
+        legacy"). Logged as `bianca.workbook_exported` with `format: report`. Anyone who can
+        open the BIA. Needs `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/bianca/assessments/{bia_id}/export:
     parameters:
       - name: bia_id
@@ -12854,8 +12920,9 @@ paths:
         schema: { type: string, example: "1,3" }
     get:
       tags: [BIANCA]
-      summary: Export a BIA to the BIA workbook
+      summary: Export a BIA to the BIA workbook (Excel legacy)
       description: |
+        "Excel legacy" on the web; the report to calculate with is `/report.xlsx`.
         The BIA written into the BIA workbook (Template BIA Ver 2.4), its layout, formulas and
         drop-downs unchanged: the Sign Off Page, the RA Questionnaire and the chosen functions
         (up to 30, the workbook's rows) in their order. Part 2b's justifications of each
@@ -12901,8 +12968,9 @@ paths:
       summary: Attach the Group's organisation structure to a draft
       description: |
         Multipart `file`: PDF, PNG, JPG, PowerPoint, Word, Excel or Visio (.vsdx), 10 MB at most,
-        checked by its content. Replaces the one the BIA had. Only the BCM Coordinator of a
-        draft. Returns the BIA. Needs `bianca.access`.
+        checked by its content. Becomes the current one; the one the BIA had stays in
+        `org_structure_versions` (replaced), for audit. Only the BCM Coordinator of a draft.
+        Returns the BIA. Needs `bianca.access`.
       security:
         - sessionCookie: []
       requestBody:
@@ -12927,7 +12995,10 @@ paths:
     delete:
       tags: [BIANCA]
       summary: Remove the organisation structure from a draft
-      description: Only the BCM Coordinator of a draft. Returns the BIA. Needs `bianca.access`.
+      description: |
+        The BIA has no current organisation structure any more; the file stays in
+        `org_structure_versions` (removed), for audit. Only the BCM Coordinator of a draft.
+        Returns the BIA. Needs `bianca.access`.
       security:
         - sessionCookie: []
       responses:
@@ -12940,6 +13011,28 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/bianca/assessments/{bia_id}/org-structure/{attachment_id}:
+    parameters:
+      - { name: bia_id, in: path, required: true, schema: { type: integer } }
+      - { name: attachment_id, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [BIANCA]
+      summary: Download one organisation structure the BIA had
+      description: |
+        Any version in the BIA's `org_structure_versions`: the current one, or one that was
+        replaced or removed (kept for audit, MoM 9 Dec). Anyone who can open the BIA. Needs
+        `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The file, as uploaded.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/bianca/assessments/{bia_id}/approve:
     post:
       tags: [BIANCA]
