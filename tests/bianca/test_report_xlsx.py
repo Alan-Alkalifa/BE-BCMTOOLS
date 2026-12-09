@@ -3,6 +3,7 @@ workbook export ("Excel legacy"): flat tables, real numbers, formulas whose resu
 file, and a Summary with key figures and charts."""
 
 import io
+import re
 import zipfile
 
 import openpyxl
@@ -51,6 +52,13 @@ def test_the_report_has_its_tables_and_their_figures(client_a):
         assert not [name for name in package.namelist() if name.endswith(".vml")]
         lists = package.read("xl/worksheets/sheet6.xml")
         assert b"<pane" not in lists and b'pane="topRight"' not in lists
+        # A conditional format never points at another sheet (Excel drops it): a name does.
+        for sheet in ("sheet2", "sheet3"):
+            rules = re.findall(
+                rb"<formula>([^<]*)</formula>", package.read(f"xl/worksheets/{sheet}.xml")
+            )
+            assert rules and not [rule for rule in rules if b"!" in rule]
+        assert b'<definedName name="LossAlert">Lists!$J$4' in package.read("xl/workbook.xml")
 
     event = db.session.scalars(
         db.select(AuditEvent).where(AuditEvent.event == "bianca.workbook_exported")

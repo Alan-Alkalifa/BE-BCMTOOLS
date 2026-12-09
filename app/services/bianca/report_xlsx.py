@@ -28,11 +28,26 @@ from io import BytesIO
 from lxml import etree
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, LineChart, Reference
+from openpyxl.chart.axis import ChartLines
 from openpyxl.chart.data_source import AxDataSource, StrRef
 from openpyxl.chart.label import DataLabelList
+from openpyxl.chart.shapes import GraphicalProperties
+from openpyxl.chart.text import RichText, Text
+from openpyxl.chart.title import Title
+from openpyxl.drawing.line import LineProperties
+from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+from openpyxl.drawing.text import (
+    CharacterProperties,
+    Paragraph,
+    ParagraphProperties,
+    RegularTextRun,
+)
+from openpyxl.drawing.text import Font as DrawingFont
+from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.table import Table, TableStyleInfo
 from sqlalchemy import func
 
@@ -210,6 +225,10 @@ def _lists(wb: Workbook, cfg) -> dict[str, str]:
     ws["I5"], ws["J5"] = "Score alert", cfg.SCORE_ALERT
     for cell in ("I4", "I5"):
         ws[cell].font = _font(bold=True)
+    # Names for the conditional formats: a rule may not point at another sheet directly
+    # (Excel repairs the file and drops the rule), but it may use a defined name.
+    for name, ref in (("LossAlert", "Lists!$J$4"), ("ScoreAlert", "Lists!$J$5")):
+        ws.parent.defined_names[name] = DefinedName(name, attr_text=ref)
     return {
         "mtd": f"Lists!$A${FIRST}:$A${mtd_last}",
         "mtd_hours": f"Lists!$B${FIRST}:$B${mtd_last}",
@@ -315,7 +334,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
         CellIsRule(
             operator="equal",
             formula=['"Business Critical"'],
-            fill=PatternFill("solid", fgColor="FEE2E2"),
+            fill=_mark("FEE2E2"),
             font=Font(bold=True, color="991B1B"),
         ),
     )
@@ -324,7 +343,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
         CellIsRule(
             operator="equal",
             formula=['"Important"'],
-            fill=PatternFill("solid", fgColor="FEF3C7"),
+            fill=_mark("FEF3C7"),
             font=Font(color="92400E"),
         ),
     )
@@ -332,7 +351,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
         f"I{FIRST}:I{last[FUNCTIONS]}",
         CellIsRule(
             operator="greaterThan",
-            formula=["Lists!$J$4"],
+            formula=["LossAlert"],
             font=Font(bold=True, color=RED),
         ),
     )
@@ -341,7 +360,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
         CellIsRule(
             operator="greaterThan",
             formula=["0"],
-            fill=PatternFill("solid", fgColor="FEE2E2"),
+            fill=_mark("FEE2E2"),
             font=Font(bold=True, color="991B1B"),
         ),
     )
@@ -363,7 +382,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
     )
     headers = ["No", "Business function", "Period", "Order", "Hours", "Cumulative loss (IDR)",
                "Regulatory score", "Customer score", "Loss over alert"]  # fmt: skip
-    _header(im, headers, [5, 26, 10, 7, 8, 20, 11, 11, 11])
+    _header(im, headers, [5, 32, 10, 7, 8, 20, 11, 11, 11])
     r = FIRST
     for n, fn in enumerate(functions, 1):
         loss = list(fn.loss or [])
@@ -385,7 +404,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
         f"F{FIRST}:F{last[IMPACT]}",
         CellIsRule(
             operator="greaterThan",
-            formula=["Lists!$J$4"],
+            formula=["LossAlert"],
             font=Font(bold=True, color=RED),
         ),
     )
@@ -394,8 +413,8 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
             f"{letter}{FIRST}:{letter}{last[IMPACT]}",
             CellIsRule(
                 operator="equal",
-                formula=["Lists!$J$5"],
-                fill=PatternFill("solid", fgColor="FEE2E2"),
+                formula=["ScoreAlert"],
+                fill=_mark("FEE2E2"),
             ),
         )
 
@@ -439,7 +458,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
         CellIsRule(
             operator="equal",
             formula=['"Yes"'],
-            fill=PatternFill("solid", fgColor="FEE2E2"),
+            fill=_mark("FEE2E2"),
             font=Font(bold=True, color="991B1B"),
         ),
     )
@@ -494,7 +513,7 @@ def build(bia: BiancaAssessment, numbers: list[int] | None = None) -> bytes:
         )
         ws.page_setup.orientation = "landscape"
         ws.page_setup.fitToWidth = 1
-        ws.page_setup.fitToHeight = 0
+        ws.page_setup.fitToHeight = 1 if ws.title == "Summary" else 0  # Summary: one page
         ws.sheet_properties.pageSetUpPr.fitToPage = True
     out = BytesIO()
     wb.save(out)
@@ -532,7 +551,7 @@ def _summary(sm, ls, bia: BiancaAssessment, functions, cfg, col, last) -> None:
         r, c = 5 + i // 2, 2 + (i % 2) * 3
         sm.cell(r, c, label).font = _font(color=MUTED, size=9)
         _put(sm, r, c + 1, value or "—").font = _font(bold=True)
-    widths = [2, 16, 22, 4, 16, 22, 4, 16, 16, 4, 16, 16, 4, 16, 16, 2]
+    widths = [2, 16, 22, 4, 16, 22, 4, 16, 22, 2]
     for index, width in enumerate(widths, start=1):
         sm.column_dimensions[get_column_letter(index)].width = width
 
@@ -587,22 +606,10 @@ def _summary(sm, ls, bia: BiancaAssessment, functions, cfg, col, last) -> None:
     for letter, width in zip("LMNOP", (18, 11, 3, 10, 18), strict=True):
         ls.column_dimensions[letter].width = width
 
-    def tidy(chart, title: str, axis: str | None = None, *, across: bool = False) -> None:
-        """`across`: a bar chart, its categories down the left and its values along the bottom."""
-        chart.title = title
-        chart.x_axis.axPos = "l" if across else "b"
-        chart.y_axis.axPos = "b" if across else "l"
-        for series in chart.series:  # the categories are names: text, not numbers
-            if series.cat is not None and series.cat.numRef is not None:
-                series.cat = AxDataSource(strRef=StrRef(f=series.cat.numRef.f))
-        chart.style = 2
-        chart.roundedCorners = False
-        chart.legend = None
-        chart.x_axis.delete = False
-        chart.y_axis.delete = False
-        if axis:
-            chart.y_axis.title = axis
-        chart.height, chart.width = 7.5, 15
+    # The charts on the grid of the tiles (B to I): two side by side, then one across.
+    grid = sum(_px(widths[i]) for i in range(1, 9))
+    gap = 16
+    half = (grid - gap) // 2
 
     by_category = BarChart()
     by_category.type = "col"
@@ -612,25 +619,32 @@ def _summary(sm, ls, bia: BiancaAssessment, functions, cfg, col, last) -> None:
     by_category.set_categories(
         Reference(ls, min_col=12, min_row=FIRST, max_row=4 + len(categories))
     )
-    tidy(by_category, "Functions by category", "Functions")
+    _style(by_category, "Functions by category")
     by_category.series[0].graphicalProperties.solidFill = RED
+    by_category.series[0].graphicalProperties.line.noFill = True
+    by_category.gapWidth = 80
     labels = DataLabelList()
     labels.showVal = True
     for flag in ("showSerName", "showCatName", "showLegendKey", "showPercent"):
         setattr(labels, flag, False)
+    labels.txPr = _text(900, color=DARK, bold=True)
     by_category.dataLabels = labels
-    sm.add_chart(by_category, "B19")
+    by_category.y_axis.majorUnit = 1
+    by_category.y_axis.numFmt = "0"
+    _place(sm, by_category, widths, at=(1, 0), row=18, width=half, height=7.0)
 
     over_time = LineChart()
     over_time.add_data(
         Reference(ls, min_col=16, min_row=4, max_row=4 + len(periods)), titles_from_data=True
     )
     over_time.set_categories(Reference(ls, min_col=15, min_row=FIRST, max_row=4 + len(periods)))
-    tidy(over_time, "Cumulative loss over time (IDR bn)", "IDR bn")
+    _style(over_time, "Cumulative loss over time, all functions (IDR bn)")
     over_time.series[0].graphicalProperties.line.solidFill = RED
     over_time.series[0].graphicalProperties.line.width = 28000
     over_time.series[0].smooth = False
-    sm.add_chart(over_time, "H19")
+    over_time.y_axis.scaling.min = 0
+    over_time.y_axis.numFmt = "#,##0"
+    _place(sm, over_time, widths, at=(1, half + gap), row=18, width=half, height=7.0)
 
     fs = sm.parent[FUNCTIONS]
     by_function = BarChart()
@@ -639,15 +653,18 @@ def _summary(sm, ls, bia: BiancaAssessment, functions, cfg, col, last) -> None:
         Reference(fs, min_col=9, min_row=4, max_row=last[FUNCTIONS]), titles_from_data=True
     )
     by_function.set_categories(Reference(fs, min_col=2, min_row=FIRST, max_row=last[FUNCTIONS]))
-    tidy(by_function, "Max cumulative loss by function (IDR)", across=True)
+    _style(by_function, "Max cumulative loss by function (IDR bn)", across=True)
     by_function.series[0].graphicalProperties.solidFill = "7F1D1D"
-    by_function.y_axis.numFmt = '#,##0,,," bn"'
-    by_function.x_axis.scaling.orientation = "maxMin"
-    by_function.width = 30.5
-    by_function.height = max(7.5, 1.0 + 0.6 * len(functions))
-    sm.add_chart(by_function, "B35")
+    by_function.series[0].graphicalProperties.line.noFill = True
+    by_function.gapWidth = 60
+    by_function.y_axis.numFmt = "#,##0,,,"
+    by_function.y_axis.scaling.min = 0
+    by_function.x_axis.scaling.orientation = "maxMin"  # the first function on top
+    by_function.y_axis.crosses = "max"  # and the values along the bottom
+    height = max(6.0, 2.2 + 0.9 * len(functions))
+    _place(sm, by_function, widths, at=(1, 0), row=33, width=grid, height=height)
 
-    notes_row = 36 + int(by_function.height / 0.5)
+    notes_row = 36 + int(height / 0.53)
     sm.cell(notes_row, 2, "How to use this file").font = _font(bold=True)
     notes = [
         "Every sheet is an Excel table: filter, sort, or insert a PivotTable from it"
@@ -659,6 +676,69 @@ def _summary(sm, ls, bia: BiancaAssessment, functions, cfg, col, last) -> None:
     ]
     for i, text in enumerate(notes, start=notes_row + 1):
         sm.cell(i, 2, f"• {text}").font = _font(size=9, color=MUTED)
+
+
+def _mark(color: str) -> PatternFill:
+    """A conditional format's fill: Excel reads its colour from bgColor, LibreOffice fgColor."""
+    return PatternFill("solid", fgColor=color, bgColor=color)
+
+
+def _px(width: float) -> int:
+    """A column's width in pixels (Excel's, for the default font)."""
+    return int(width * 7 + 5)
+
+
+def _text(size: int, *, color: str = MUTED, bold: bool = False) -> RichText:
+    props = CharacterProperties(sz=size, b=bold, solidFill=color, latin=DrawingFont(typeface=FONT))
+    return RichText(p=[Paragraph(pPr=ParagraphProperties(defRPr=props), r=[], endParaRPr=props)])
+
+
+def _style(chart, title: str, *, across: bool = False) -> None:
+    """A quiet chart: its title, grey axes and grid, no legend, the categories as text.
+    `across`: a bar chart, its categories down the left and its values along the bottom."""
+    props = CharacterProperties(sz=1100, b=True, solidFill=DARK, latin=DrawingFont(typeface=FONT))
+    run = RegularTextRun(rPr=props, t=title)
+    chart.title = Title(
+        tx=Text(rich=RichText(p=[Paragraph(pPr=ParagraphProperties(defRPr=props), r=[run])])),
+        overlay=False,
+    )
+    chart.x_axis.axPos = "l" if across else "b"
+    chart.y_axis.axPos = "b" if across else "l"
+    for series in chart.series:  # the categories are names: text, not numbers
+        if series.cat is not None and series.cat.numRef is not None:
+            series.cat = AxDataSource(strRef=StrRef(f=series.cat.numRef.f))
+    chart.style = 2
+    chart.roundedCorners = False
+    chart.legend = None
+    for axis in (chart.x_axis, chart.y_axis):
+        axis.delete = False
+        axis.title = None
+        axis.txPr = _text(900)
+        axis.majorTickMark = "none"
+        axis.minorTickMark = "none"
+    chart.x_axis.spPr = GraphicalProperties(ln=LineProperties(solidFill="D1D5DB"))
+    chart.y_axis.spPr = GraphicalProperties(ln=LineProperties(noFill=True))
+    chart.y_axis.majorGridlines = ChartLines(
+        spPr=GraphicalProperties(ln=LineProperties(solidFill=LINE))
+    )
+    chart.graphical_properties = GraphicalProperties(ln=LineProperties(solidFill=LINE))
+
+
+def _place(ws, chart, widths: list[int], *, at: tuple[int, int], row: int, width: int,
+           height: float) -> None:  # fmt: skip
+    """Put the chart `at` (column index from 0, pixels into it) of `row` (from 0), `width`
+    pixels wide and `height` cm high."""
+    column, offset = at
+    while column < len(widths) and offset >= _px(widths[column]):
+        offset -= _px(widths[column])
+        column += 1
+    emu = 9525
+    chart.anchor = OneCellAnchor(
+        _from=AnchorMarker(col=column, colOff=offset * emu, row=row, rowOff=0),
+        ext=XDRPositiveSize2D(cx=width * emu, cy=int(height * 360000)),
+    )
+    chart.width, chart.height = width * 2.54 / 96, height
+    ws.add_chart(chart)
 
 
 def _moment(value) -> str:
