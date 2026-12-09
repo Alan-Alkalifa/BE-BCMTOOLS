@@ -1,7 +1,9 @@
 """RA locations: head office buildings and branches, with their profile (contacts, occupants,
 recovery team, call tree) and map pin."""
 
-from flask import abort, jsonify, request
+import re
+
+from flask import abort, jsonify, request, send_file
 
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
@@ -27,6 +29,7 @@ from ...services.ra import (
     locations,
     mediacloud,
     outbreaks,
+    past_records,
     regions,
     scope,
     sites_events,
@@ -217,6 +220,36 @@ def ra_location_past_disasters(location_id: int):
             "mediacloud": mediacloud.view(location, from_year=start, to_year=end),
             "sites": sites_events.view(location, from_year=start, to_year=end),
         }
+    )
+
+
+def _hazard_code_arg() -> str:
+    """`?code=H03`: the RA hazard whose records are read."""
+    code = request.args.get("code", "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9]{1,8}", code):
+        raise ValidationFailed({"code": "Give a hazard code, e.g. H03."})
+    return code
+
+
+@api_bp.get("/ra/locations/<int:location_id>/past-disasters/records")
+@require_permission(*LOCATION_READ)
+def ra_location_past_records(location_id: int):
+    """What each outside source recorded for one hazard (`?code=`) around the building over the
+    review years (`?from=&to=`), per source, one row per month (services/ra/past_records.py)."""
+    location = get_location(location_id, "location")
+    start, end = year_args()
+    return jsonify(past_records.records(location, _hazard_code_arg(), start, end))
+
+
+@api_bp.get("/ra/locations/<int:location_id>/past-disasters/records/export")
+@require_permission(*LOCATION_READ)
+def ra_location_export_past_records(location_id: int):
+    """The same records as one Excel file, a sheet per source."""
+    location = get_location(location_id, "location")
+    start, end = year_args()
+    file, name = past_records.export(location, _hazard_code_arg(), start, end)
+    return send_file(
+        file, mimetype=past_records.XLSX_MIMETYPE, as_attachment=True, download_name=name
     )
 
 

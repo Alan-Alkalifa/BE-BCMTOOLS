@@ -9723,6 +9723,93 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: No such building. }
+  /api/ra/locations/{location_id}/past-disasters/records:
+    get:
+      tags: [RA locations]
+      summary: What each outside source recorded for one hazard around the building, per month
+      description: |
+        The Historical card of the hazard rating form. One entry per source that is switched on in
+        RA configuration and linked to the hazard `code`, in the order BNPB DIBI, BCM Sites,
+        GDACS, NASA FIRMS, BMKG weather warnings, WHO outbreak news, OpenAQ, Media Cloud, GDELT,
+        over the review years (`from` and `to`, both included; without them the last `dibi_years`
+        years). Each entry has its `columns` (`key`, `label`, `type`: text, month, datetime,
+        number or link) and its `rows`, newest first: one per month (BCM Sites: one per event),
+        built only from what the source already stores, values as stored. A month is `YYYY-MM`;
+        a link column's address is the row's `<key>_url`. `read_at` is null while the source
+        isn't read yet, and `error` is why its last read failed. Same access as the
+        past-disasters answer.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: location_id, in: path, required: true, schema: { type: integer } }
+        - { name: code, in: query, required: true, schema: { type: string, example: H03 } }
+        - { name: from, in: query, schema: { type: integer, example: 2016 } }
+        - { name: to, in: query, schema: { type: integer, example: 2026 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from_year: { type: integer }
+                  to_year: { type: integer }
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string, example: gdacs }
+                        name: { type: string, example: GDACS }
+                        read_at: { type: string, format: date-time, nullable: true }
+                        error: { type: string, nullable: true }
+                        total: { type: number }
+                        columns:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              key: { type: string }
+                              label: { type: string }
+                              type: { type: string, enum: [text, month, datetime, number, link] }
+                        rows:
+                          type: array
+                          items: { type: object, additionalProperties: true }
+        "403":
+          description: Not allowed to read this building.
+        "404":
+          description: No such building.
+        "422":
+          description: A missing or malformed `code`, or invalid years.
+  /api/ra/locations/{location_id}/past-disasters/records/export:
+    get:
+      tags: [RA locations]
+      summary: Download the Historical card as Excel
+      description: |
+        The same records as one Excel file named `<building code> <hazard code> past occurrences
+        <from>-<to>.xlsx`: a sheet per source in the same order, with the same columns and every
+        row (all pages); a source without rows has its header only, a source without a section
+        has no sheet. Same query and access as the records.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: location_id, in: path, required: true, schema: { type: integer } }
+        - { name: code, in: query, required: true, schema: { type: string, example: H03 } }
+        - { name: from, in: query, schema: { type: integer, example: 2016 } }
+        - { name: to, in: query, schema: { type: integer, example: 2026 } }
+      responses:
+        "200":
+          description: The Excel file.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "403":
+          description: Not allowed to read this building.
+        "404":
+          description: No such building.
+        "422":
+          description: A missing or malformed `code`, or invalid years.
   /api/ra/locations/{location_id}/contacts:
     parameters:
       - $ref: "#/components/parameters/LocationId"
