@@ -31,7 +31,17 @@ from ...models.bianca import constants as c
 from ..admin import rbac
 from ..sanitize import append_safe
 from ..scca.workdays import local_today, now_utc, working_days_between
-from . import approval, assessments, attachments, comments, config, lookups, period, renewal
+from . import (
+    approval,
+    assessments,
+    attachments,
+    comments,
+    config,
+    function_master,
+    lookups,
+    period,
+    renewal,
+)
 from . import calculator as calc
 from . import settings as bianca_settings
 from .reference import ATTESTATION, REFERENCE_GUIDES
@@ -2611,6 +2621,7 @@ def generate_renewals(
                 assessment_id=draft.id,
                 seq=fn.seq,
                 name=fn.name,
+                lookup_master_id=fn.lookup_master_id,
                 loss=list(fn.loss) if fn.loss else None,
                 regulatory_scores=list(fn.regulatory_scores) if fn.regulatory_scores else None,
                 customer_scores=list(fn.customer_scores) if fn.customer_scores else None,
@@ -2679,6 +2690,7 @@ def generate_renewals(
 
         db.session.flush()
         db.session.refresh(draft)
+        function_master.sync(draft)  # the next version of each function in the master
         renewal.link(src, draft, actor)
         created.append(
             {
