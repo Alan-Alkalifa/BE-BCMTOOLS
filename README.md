@@ -1531,7 +1531,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `POST` | `/api/ra/assessments/{id}/change-signer` | Give the waiting step to another signer, with a reason (`ra.manage`, BCM board) |
 | `POST` | `/api/ra/assessments/{id}/approve-on-behalf` | Approve the waiting step for its signer, with a reason and the evidence (multipart; `ra.manage`) |
 | `GET` | `/api/ra/assessments/{id}/attachments/{attachment_id}` | Download the evidence of an approval on the signer's behalf |
-| `GET` | `/api/ra/monitoring/overview` | Monitoring cards and charts (`kind`, `q`, `region`, `level`, `state`); the cards include SCCA's groups: `waiting_submission`, `escalated`, `overdue`, `due_30`, `due_90`. `state` is grouped as SCCA's: `draft` (every draft), `waiting_submission`, `need_revision`, `in_revision`, `in_signoff`, `escalated`, `approved`, `none` |
+| `GET` | `/api/ra/monitoring/overview` | Monitoring cards and charts (`kind`, `q`, `region`, `level`, `state`); the cards include SCCA's groups: `waiting_submission`, `escalated`, `overdue`, `due_30`, `due_90`, and BIA's split of `due_90` into `due_31_60` and `due_61_90` (also in Renewals' `counts`, `bucket=` and each row's `renewal_band`). `state` is grouped as SCCA's: `draft` (every draft), `waiting_submission`, `need_revision`, `in_revision`, `in_signoff`, `escalated`, `approved`, `none` |
 | `GET` | `/api/ra/monitoring/renewals`, `/register` | Locations with their current RA, renewal date and open RA (same filters, paginated; renewals with `counts` per bucket) |
 | `GET` | `/api/ra/monitoring/bottlenecks` | RAs in sign-off by working days waiting (`kind`, `q`, `step`, paginated) |
 | `GET` | `/api/ra/monitoring/regions` | The branch regions, for the filter |

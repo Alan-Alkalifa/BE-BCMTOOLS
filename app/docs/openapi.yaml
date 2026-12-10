@@ -10703,7 +10703,8 @@ paths:
         the escalation threshold in `ra_settings`), locations by the highest residual level of
         the current RA, and RAs approved in each of the last 12 months. For SCCA's grouped cards
         also `waiting_submission` (drafts never returned), `escalated` (the stuck approvals),
-        `overdue`, `due_30` (renewal within 0–30 days) and `due_90` (31–90 days).
+        `overdue`, `due_30` (renewal within 0–30 days) and `due_90` (31–90 days), and BIA's split
+        of `due_90`: `due_31_60` and `due_61_90`.
       security:
         - sessionCookie: []
       parameters:
@@ -10742,7 +10743,8 @@ paths:
       tags: [RA monitoring and approval]
       summary: Locations whose current RA is overdue or due within 90 days
       description: |
-        Soonest first, with `counts` per bucket (`overdue`, `due_30`, `due_90`). As SCCA's:
+        Soonest first, with `counts` per bucket (`overdue`, `due_30`, `due_90`, and BIA's split of
+        `due_90`: `due_31_60`, `due_61_90`; `bucket=` takes any of them). As SCCA's:
         with `ra.monitor` / `ra.manage` (RA Branch: the ra_branch ones) every location of the
         side; otherwise the locations of the RAs the user makes, is the LIC or LICOM of or
         signs, and those their access scope opens for an Annual review. Each row has
@@ -17006,6 +17008,7 @@ components:
         renewal_date: { type: string, format: date, nullable: true }
         days_left: { type: integer, nullable: true }
         bucket: { type: string, nullable: true, enum: [overdue, due_30, due_90, later] }
+        renewal_band: { type: string, nullable: true, enum: [overdue, due_30, due_31_60, due_61_90, later], description: "The renewal cards' split, as BIA's: 0–30, 31–60 and 61–90 days." }
         assessor: { type: string, nullable: true, description: "Who made the RA shown (the current one, else the open one), as SCCA's Assessor." }
         licom: { type: string, nullable: true, description: "That RA's LICOM." }
         renewal_status: { type: string, description: "Renewals only: the open RA's status, or `not_started`." }

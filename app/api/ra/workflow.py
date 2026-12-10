@@ -167,6 +167,7 @@ def _location(row: monitoring.LocationRow) -> dict:
         "renewal_date": json_value(row.renewal_date),
         "days_left": row.days_left,
         "bucket": row.bucket,
+        "renewal_band": row.band,
         # Who made the RA shown (the current one, else the open one), as SCCA's Assessor.
         "assessor": monitoring.assessor(row.approved or row.open),
         "licom": monitoring.licom(row.approved or row.open),
@@ -305,7 +306,8 @@ def ra_monitoring_renewals():
     # The KPI cards filter the list to one bucket; the counts stay those of every bucket (as SCCA).
     bucket = request.args.get("bucket")
     if bucket in counts:
-        rows = [row for row in rows if row.bucket == bucket]
+        # due_90 is 31–90 days; due_31_60 and due_61_90 its halves (BIA's cards).
+        rows = [row for row in rows if bucket in (row.bucket, row.band)]
     rules = scope.active_rules()
     permissions, user = current_permissions(), current_user()
 

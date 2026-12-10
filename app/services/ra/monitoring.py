@@ -124,6 +124,12 @@ class LocationRow:
     days_left: int | None = None
     bucket: str | None = None  # overdue | due_30 | due_90 | later
 
+    @property
+    def band(self) -> str | None:
+        """The renewal cards' finer split, as BIA's: overdue | due_30 | due_31_60 | due_61_90 |
+        later. `bucket` keeps due_90 for 31–90 days (access rules and Tasks read it)."""
+        return None if self.days_left is None else renewal_band(self.days_left)
+
 
 @dataclass
 class SignoffRow:
@@ -170,6 +176,24 @@ def _bucket(days_left: int) -> str:
         return "due_30"
     if days_left <= RENEWAL_WINDOW_DAYS:
         return "due_90"
+    return "later"
+
+
+# The renewal cards, as BIA's: 0–30, 31–60 and 61–90 days.
+BAND_60_DAYS = 60
+BANDS = ("overdue", "due_30", "due_31_60", "due_61_90")
+
+
+def renewal_band(days_left: int) -> str:
+    """Overdue, or due in 0–30, 31–60 or 61–90 days, or later."""
+    if days_left < 0:
+        return "overdue"
+    if days_left <= SOON_DAYS:
+        return "due_30"
+    if days_left <= BAND_60_DAYS:
+        return "due_31_60"
+    if days_left <= RENEWAL_WINDOW_DAYS:
+        return "due_61_90"
     return "later"
 
 
@@ -343,6 +367,8 @@ def overview(filters: Filters, today: date | None = None) -> dict:
             "overdue": sum(1 for row in rows if row.bucket == "overdue"),
             "due_30": sum(1 for row in rows if row.bucket == "due_30"),
             "due_90": sum(1 for row in rows if row.bucket == "due_90"),
+            "due_31_60": sum(1 for row in rows if row.band == "due_31_60"),
+            "due_61_90": sum(1 for row in rows if row.band == "due_61_90"),
         },
         "by_level": [{"level": level, "locations": count} for level, count in by_level.items()],
         "approved_per_month": _approved_per_month(ids, today),
@@ -384,6 +410,8 @@ def renewals(filters: Filters, today: date | None = None) -> tuple[list[Location
     rows.sort(key=lambda row: (row.renewal_date, row.location.name))
     counts = {bucket: sum(1 for row in rows if row.bucket == bucket) for bucket in
               ("overdue", "due_30", "due_90")}  # fmt: skip
+    # The finer split of due_90 for BIA's cards: 31–60 and 61–90 days.
+    counts.update({band: sum(1 for row in rows if row.band == band) for band in BANDS[2:]})
     return rows, counts
 
 

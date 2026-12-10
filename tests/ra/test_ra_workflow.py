@@ -8,6 +8,7 @@ import pytest
 
 from app.extensions import db
 from app.models import RaAssessment, RaSignoff, User
+from app.services.ra import monitoring
 from app.services.scca.workdays import local_today
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import seed_ra_formula
@@ -94,6 +95,8 @@ def test_overview(ra, portfolio):
         "overdue": 0,
         "due_30": 1,
         "due_90": 0,
+        "due_31_60": 0,
+        "due_61_90": 0,
     }
     assert sum(row["locations"] for row in data["by_level"]) == 1
     assert len(data["approved_per_month"]) == 12
@@ -126,17 +129,46 @@ def test_org_values_loads_assessments_in_one_query(ra, portfolio):
 
 def test_renewals(ra, portfolio):
     data = ra.get(f"{MONITORING}/renewals").json
-    assert data["counts"] == {"overdue": 0, "due_30": 1, "due_90": 0}
+    assert data["counts"] == {
+        "overdue": 0, "due_30": 1, "due_90": 0, "due_31_60": 0, "due_61_90": 0,
+    }  # fmt: skip
     row = data["items"][0]
     assert row["location"]["name"] == "Griya"
     assert row["approved"]["id"] == portfolio["approved"]["id"]
     assert row["open"]["id"] == portfolio["renewal"]["id"]
-    assert (row["bucket"], row["days_left"]) == ("due_30", 20)
+    assert (row["bucket"], row["renewal_band"], row["days_left"]) == ("due_30", "due_30", 20)
 
     set_due(portfolio["approved"]["id"], local_today() - timedelta(days=3))
     overdue = ra.get(f"{MONITORING}/renewals").json
     assert overdue["counts"]["overdue"] == 1
     assert ra.get(f"{MONITORING}/overview").json["cards"]["overdue_renewals"] == 1
+
+
+def test_renewal_cards_split_31_to_90_days_in_two_as_bias(ra, portfolio):
+    """Due in 60 days is 31–60 days, Due in 90 days 61–90; due_90 stays 31–90 days."""
+    approved = portfolio["approved"]["id"]
+    for days, band in ((45, "due_31_60"), (75, "due_61_90")):
+        set_due(approved, local_today() + timedelta(days=days))
+        data = ra.get(f"{MONITORING}/renewals").json
+        other = "due_61_90" if band == "due_31_60" else "due_31_60"
+        assert (data["counts"]["due_90"], data["counts"][band], data["counts"][other]) == (1, 1, 0)
+        assert data["items"][0]["renewal_band"] == band
+        assert ra.get(f"{MONITORING}/renewals?bucket={band}").json["total"] == 1
+        assert ra.get(f"{MONITORING}/renewals?bucket={other}").json["total"] == 0
+        assert ra.get(f"{MONITORING}/renewals?bucket=due_90").json["total"] == 1
+        cards = ra.get(f"{MONITORING}/overview").json["cards"]
+        assert (cards["due_90"], cards[band], cards[other]) == (1, 1, 0)
+    for days, band in (
+        (-1, "overdue"),
+        (0, "due_30"),
+        (30, "due_30"),
+        (31, "due_31_60"),
+        (60, "due_31_60"),
+        (61, "due_61_90"),
+        (90, "due_61_90"),
+        (91, "later"),
+    ):
+        assert monitoring.renewal_band(days) == band, days
 
 
 def test_register_and_filters(ra, portfolio):
