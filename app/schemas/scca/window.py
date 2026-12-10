@@ -30,3 +30,9 @@ class ExceptionUpdate(Schema):
 
     ends_on: date | None = None
     note: Note | None = None
+
+
+class ExceptionRevoke(Schema):
+    """Why the exception ends now (optional on the API; the Control Center asks for it)."""
+
+    note: Note | None = None
