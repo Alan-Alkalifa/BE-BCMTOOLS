@@ -356,7 +356,9 @@ def view(row: RaEmergencyPlace) -> dict:
 
 
 def _usage(day: date | None = None) -> RaGeoapifyUsage | None:
-    return db.session.get(RaGeoapifyUsage, day or local_today())
+    # Today by the module's clock (`now`), as everything else here, so a fixed clock counts on
+    # its own day.
+    return db.session.get(RaGeoapifyUsage, day or local_today(now()))
 
 
 def credits_today() -> int:
@@ -369,7 +371,7 @@ def spend(credits: int, bucket: str | None = None) -> None:
     background read (it may spend its own credits at most), None for a live lookup."""
     if credits <= 0:
         return
-    day = local_today()
+    day = local_today(now())
     values: dict[str, Any] = {"credits": RaGeoapifyUsage.credits + credits}
     if bucket in ("night", "urgent"):
         values[bucket] = getattr(RaGeoapifyUsage, bucket) + credits

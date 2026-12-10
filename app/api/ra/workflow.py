@@ -40,11 +40,12 @@ from .common import (
 )
 
 PAGE_SIZE = 25  # docs/design-system.md > Tables
-# Register filter: has an approved RA, has a draft / one in sign-off, never approved.
-# Monitoring's State filter: a final RA, a draft being worked on, a draft returned for revision
-# (Revision, as SCCA's), in approval, or no final RA yet.
+# Monitoring's status filter, grouped as SCCA's: a final RA; Draft (every draft, Waiting for
+# submission: never returned, Need revision, In revision; "returned" is either of the last two);
+# In approval (every one, Escalated); or no final RA yet.
 STATES = (
-    "approved", "draft", "need_revision", "in_revision", "returned", "in_signoff", "none",
+    "approved", "draft", "waiting_submission", "need_revision", "in_revision", "returned",
+    "in_signoff", "escalated", "none",
 )  # fmt: skip
 
 
@@ -166,6 +167,7 @@ def _location(row: monitoring.LocationRow) -> dict:
         "renewal_date": json_value(row.renewal_date),
         "days_left": row.days_left,
         "bucket": row.bucket,
+        "renewal_band": row.band,
         # Who made the RA shown (the current one, else the open one), as SCCA's Assessor.
         "assessor": monitoring.assessor(row.approved or row.open),
         "licom": monitoring.licom(row.approved or row.open),
@@ -232,12 +234,15 @@ SIGNOFF_SORT = {
     "working_days_in_signoff": at("working_days_in_signoff"),
     "reminders_sent": at("reminders_sent"),
     "escalated_at": at("escalated_at"),
+    "my_step": at("my_step_short"),
+    "steps_before_mine": at("steps_before_mine"),
 }
 HISTORY_SORT = {
     "at": at("at"),
     "assessment": at("assessment", "location", "name"),
     "role": at("role_short"),
     "action": at("action"),
+    "decision": at("decision"),
     "status_now": at("assessment", "status"),
 }
 
@@ -262,7 +267,27 @@ def _signoff(row: monitoring.SignoffRow) -> dict:
         "reminders_sent": row.reminders_sent,
         "escalated_at": json_value(row.escalated_at),
         "level": row.level,
+        # Coming up only: the user's later step and how many steps sign before it.
+        **(
+            {
+                "my_step": row.my_step,
+                "my_step_title": role_title(assessment.formula_version, row.my_step),
+                "my_step_short": role_short(assessment.formula_version, row.my_step),
+                "steps_before_mine": row.steps_before_mine,
+            }
+            if row.my_step
+            else {}
+        ),
     }
+
+
+def _sorted_objects(rows: list, serialise, keys: dict) -> list:
+    """The rows in the order the table shows them (`?sort=`), for an Excel export that writes the
+    objects themselves; the service order without a sort."""
+    if not sort_requested(keys):
+        return rows
+    serialised = [{**serialise(row), "_index": index} for index, row in enumerate(rows)]
+    return [rows[item["_index"]] for item in sorted_rows(serialised, keys)]
 
 
 # --- Monitoring -----------------------------------------------------------------------------
@@ -281,7 +306,8 @@ def ra_monitoring_renewals():
     # The KPI cards filter the list to one bucket; the counts stay those of every bucket (as SCCA).
     bucket = request.args.get("bucket")
     if bucket in counts:
-        rows = [row for row in rows if row.bucket == bucket]
+        # due_90 is 31–90 days; due_31_60 and due_61_90 its halves (BIA's cards).
+        rows = [row for row in rows if bucket in (row.bucket, row.band)]
     rules = scope.active_rules()
     permissions, user = current_permissions(), current_user()
 
@@ -466,38 +492,65 @@ def ra_approvals_upcoming():
     )
 
 
-@api_bp.get("/ra/approvals/history")
-@require_permission(*ANY_ACCESS)
-def ra_approvals_history():
-    events = monitoring.history(
-        require_kind(kind_arg()),
+def _history_rows(kind: str) -> list:
+    """My history's rows with its filters (also the Excel export's), as SCCA's: search,
+    decision, step, highest residual, reason and the day (From / To); `action`, the older
+    filter, still works."""
+    decision = request.args.get("decision")
+    step = request.args.get("step")
+    level = request.args.get("level")
+    reason = request.args.get("reason")
+    return monitoring.history(
+        kind,
         current_user(),
         request.args.get("action"),
         request.args.get("q", "").strip() or None,
+        decision=decision if decision in monitoring.DECISIONS else None,
+        step=step if step in step_codes(kind) else None,
+        level=level if level in (*LEVELS, "none") else None,
+        reason=reason if reason in REASONS else None,
+        date_from=_parse_date(request.args.get("date_from") or request.args.get("from")),
+        date_to=_parse_date(request.args.get("date_to") or request.args.get("to")),
     )
 
-    def serialise(event) -> dict:
-        assessment = event.assessment
-        return {
-            **signoff_event(event),
-            "role_title": role_title(assessment.formula_version, event.role),
-            "role_short": role_short(assessment.formula_version, event.role),
-            "assessment": {
-                **_ref(assessment),
-                "location": pick(assessment.location, ("id", "code", "kind", "name", "region")),
-            },
-        }
 
-    return jsonify(_page(events, serialise, keys=HISTORY_SORT))
+def _history_event(event) -> dict:
+    assessment = event.assessment
+    user = current_user()
+    kind = monitoring.history_kind(event, user)
+    return {
+        **signoff_event(event),
+        "role_title": role_title(assessment.formula_version, event.role),
+        "role_short": role_short(assessment.formula_version, event.role),
+        # SCCA's Decision column: the user's view of the event, who acted when it wasn't them,
+        # and the note.
+        "kind": kind,
+        "decision": monitoring.HISTORY_KINDS.get(kind, event.action),
+        "by": monitoring.history_by(event, user),
+        "note": event.comment,
+        "assessment": {
+            **_ref(assessment),
+            "location": pick(assessment.location, ("id", "code", "kind", "name", "region")),
+        },
+    }
+
+
+@api_bp.get("/ra/approvals/history")
+@require_permission(*ANY_ACCESS)
+def ra_approvals_history():
+    events = _history_rows(require_kind(kind_arg()))
+    return jsonify(_page(events, _history_event, keys=HISTORY_SORT))
 
 
 BOARD_WAIT = ("ok", "reminder", "escalated")
 
 
 def _board(kind: str) -> tuple[list, dict]:
-    """The BCM board's rows with its filters (also the Excel export's): step, waiting time,
-    highest residual, approver, search and an assessment-date range, as SCCA's board."""
+    """The BCM board's rows with its filters (also the Excel export's): step, reason, waiting
+    time, highest residual, approver, search and an assessment-date range, as SCCA's board."""
     role = request.args.get("step") or None
+    reason = request.args.get("reason")
+    reason = reason if reason in REASONS else None
     wait = request.args.get("wait")
     level = request.args.get("level")
     date_from = _parse_date(request.args.get("date_from") or request.args.get("from"))
@@ -516,10 +569,12 @@ def _board(kind: str) -> tuple[list, dict]:
         wait=wait,
         level=level,
         approver_id=approver_id,
+        reason=reason,
     )
     approver = db.session.get(User, approver_id) if approver_id else None
     described = {
         "step": role_short_of(kind, role),
+        "reason": REASONS.get(reason) if reason else None,
         "wait": monitoring.WAIT_LABELS.get(wait) if wait else None,
         "level": level,
         "approver": approver.display_name if approver else None,
@@ -581,24 +636,21 @@ APPROVAL_EXPORTS = {
 @api_bp.get("/ra/approvals/<view>.xlsx")
 @require_permission(*ANY_ACCESS)
 def ra_approvals_export(view: str):
-    """Excel of an Approval tab: my inbox, my history, the BCM board (with its filters)."""
+    """Excel of an Approval tab: my inbox, my history, the BCM board (with its filters), in the
+    table's order (`?sort=`, as SCCA's)."""
     if view not in APPROVAL_EXPORTS:
         abort(404)
     kind = require_kind(kind_arg(), "manage" if view == "board" else "access")
     title, filter_text = APPROVAL_EXPORTS[view]
     if view == "inbox":
-        rows = monitoring.inbox(kind, current_user())
+        rows = _sorted_objects(monitoring.inbox(kind, current_user()), _signoff, SIGNOFF_SORT)
         columns = monitoring.signoff_columns(kind)
     elif view == "history":
-        rows = monitoring.history(
-            kind,
-            current_user(),
-            request.args.get("action"),
-            request.args.get("q", "").strip() or None,
-        )
-        columns = monitoring.history_columns(kind)
+        rows = _sorted_objects(_history_rows(kind), _history_event, HISTORY_SORT)
+        columns = monitoring.history_columns(kind, current_user())
     else:
-        rows, described = _board(kind)
+        board_rows, described = _board(kind)
+        rows = _sorted_objects(board_rows, _signoff, SIGNOFF_SORT)
         filter_text = monitoring.describe_board(described)
         columns = monitoring.signoff_columns(kind, board=True)
     content, count = monitoring.write_workbook(kind, title, filter_text, columns, rows)

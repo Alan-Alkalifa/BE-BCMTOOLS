@@ -9723,6 +9723,93 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: No such building. }
+  /api/ra/locations/{location_id}/past-disasters/records:
+    get:
+      tags: [RA locations]
+      summary: What each outside source recorded for one hazard around the building, per month
+      description: |
+        The Historical card of the hazard rating form. One entry per source that is switched on in
+        RA configuration and linked to the hazard `code`, in the order BNPB DIBI, BCM Sites,
+        GDACS, NASA FIRMS, BMKG weather warnings, WHO outbreak news, OpenAQ, Media Cloud, GDELT,
+        over the review years (`from` and `to`, both included; without them the last `dibi_years`
+        years). Each entry has its `columns` (`key`, `label`, `type`: text, month, datetime,
+        number or link) and its `rows`, newest first: one per month (BCM Sites: one per event),
+        built only from what the source already stores, values as stored. A month is `YYYY-MM`;
+        a link column's address is the row's `<key>_url`. `read_at` is null while the source
+        isn't read yet, and `error` is why its last read failed. Same access as the
+        past-disasters answer.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: location_id, in: path, required: true, schema: { type: integer } }
+        - { name: code, in: query, required: true, schema: { type: string, example: H03 } }
+        - { name: from, in: query, schema: { type: integer, example: 2016 } }
+        - { name: to, in: query, schema: { type: integer, example: 2026 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from_year: { type: integer }
+                  to_year: { type: integer }
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string, example: gdacs }
+                        name: { type: string, example: GDACS }
+                        read_at: { type: string, format: date-time, nullable: true }
+                        error: { type: string, nullable: true }
+                        total: { type: number }
+                        columns:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              key: { type: string }
+                              label: { type: string }
+                              type: { type: string, enum: [text, month, datetime, number, link] }
+                        rows:
+                          type: array
+                          items: { type: object, additionalProperties: true }
+        "403":
+          description: Not allowed to read this building.
+        "404":
+          description: No such building.
+        "422":
+          description: A missing or malformed `code`, or invalid years.
+  /api/ra/locations/{location_id}/past-disasters/records/export:
+    get:
+      tags: [RA locations]
+      summary: Download the Historical card as Excel
+      description: |
+        The same records as one Excel file named `<building code> <hazard code> past occurrences
+        <from>-<to>.xlsx`: a sheet per source in the same order, with the same columns and every
+        row (all pages); a source without rows has its header only, a source without a section
+        has no sheet. Same query and access as the records.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: location_id, in: path, required: true, schema: { type: integer } }
+        - { name: code, in: query, required: true, schema: { type: string, example: H03 } }
+        - { name: from, in: query, schema: { type: integer, example: 2016 } }
+        - { name: to, in: query, schema: { type: integer, example: 2026 } }
+      responses:
+        "200":
+          description: The Excel file.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "403":
+          description: Not allowed to read this building.
+        "404":
+          description: No such building.
+        "422":
+          description: A missing or malformed `code`, or invalid years.
   /api/ra/locations/{location_id}/contacts:
     parameters:
       - $ref: "#/components/parameters/LocationId"
@@ -10614,7 +10701,10 @@ paths:
         that their assessor hasn't accepted yet), `in_revision` (accepted, being changed), `returned`
         (both), in sign-off, overdue renewals, due in 90 days, High residual risk, and stuck approvals: RAs whose current step has waited past
         the escalation threshold in `ra_settings`), locations by the highest residual level of
-        the current RA, and RAs approved in each of the last 12 months.
+        the current RA, and RAs approved in each of the last 12 months. For SCCA's grouped cards
+        also `waiting_submission` (drafts never returned), `escalated` (the stuck approvals),
+        `overdue`, `due_30` (renewal within 0–30 days) and `due_90` (31–90 days), and BIA's split
+        of `due_90`: `due_31_60` and `due_61_90`.
       security:
         - sessionCookie: []
       parameters:
@@ -10635,8 +10725,8 @@ paths:
           schema: { type: string, enum: [Low, Medium, High, none] }
         - name: state
           in: query
-          description: "Has an approved RA, has a draft never returned (`draft`), a draft a signer returned for changes (`returned`, Revision, as SCCA's), one in sign-off, or never approved."
-          schema: { type: string, enum: [approved, draft, need_revision, in_revision, returned, in_signoff, none] }
+          description: "Grouped as SCCA's: has an approved RA (`approved`); Draft: every draft (`draft`), a draft never returned (`waiting_submission`), returned and not accepted yet (`need_revision`), accepted and being changed (`in_revision`), either of those two (`returned`); In approval: every one (`in_signoff`), its waiting step past the escalation threshold (`escalated`); or never approved (`none`)."
+          schema: { type: string, enum: [approved, draft, waiting_submission, need_revision, in_revision, returned, in_signoff, escalated, none] }
       responses:
         "200":
           description: The overview.
@@ -10653,7 +10743,8 @@ paths:
       tags: [RA monitoring and approval]
       summary: Locations whose current RA is overdue or due within 90 days
       description: |
-        Soonest first, with `counts` per bucket (`overdue`, `due_30`, `due_90`). As SCCA's:
+        Soonest first, with `counts` per bucket (`overdue`, `due_30`, `due_90`, and BIA's split of
+        `due_90`: `due_31_60`, `due_61_90`; `bucket=` takes any of them). As SCCA's:
         with `ra.monitor` / `ra.manage` (RA Branch: the ra_branch ones) every location of the
         side; otherwise the locations of the RAs the user makes, is the LIC or LICOM of or
         signs, and those their access scope opens for an Annual review. Each row has
@@ -10684,8 +10775,8 @@ paths:
           schema: { type: string, enum: [Low, Medium, High, none] }
         - name: state
           in: query
-          description: "Has an approved RA, has a draft never returned (`draft`), a draft a signer returned for changes (`returned`, Revision, as SCCA's), one in sign-off, or never approved."
-          schema: { type: string, enum: [approved, draft, need_revision, in_revision, returned, in_signoff, none] }
+          description: "Grouped as SCCA's: has an approved RA (`approved`); Draft: every draft (`draft`), a draft never returned (`waiting_submission`), returned and not accepted yet (`need_revision`), accepted and being changed (`in_revision`), either of those two (`returned`); In approval: every one (`in_signoff`), its waiting step past the escalation threshold (`escalated`); or never approved (`none`)."
+          schema: { type: string, enum: [approved, draft, waiting_submission, need_revision, in_revision, returned, in_signoff, escalated, none] }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -10730,8 +10821,8 @@ paths:
           schema: { type: string, enum: [Low, Medium, High, none] }
         - name: state
           in: query
-          description: "Has an approved RA, has a draft never returned (`draft`), a draft a signer returned for changes (`returned`, Revision, as SCCA's), one in sign-off, or never approved."
-          schema: { type: string, enum: [approved, draft, need_revision, in_revision, returned, in_signoff, none] }
+          description: "Grouped as SCCA's: has an approved RA (`approved`); Draft: every draft (`draft`), a draft never returned (`waiting_submission`), returned and not accepted yet (`need_revision`), accepted and being changed (`in_revision`), either of those two (`returned`); In approval: every one (`in_signoff`), its waiting step past the escalation threshold (`escalated`); or never approved (`none`)."
+          schema: { type: string, enum: [approved, draft, waiting_submission, need_revision, in_revision, returned, in_signoff, escalated, none] }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
       responses:
@@ -11035,7 +11126,10 @@ paths:
     get:
       tags: [RA monitoring and approval]
       summary: RAs in sign-off where I sign a later step
-      description: 10 a page by default.
+      description: |
+        10 a page by default, nearest first. As SCCA's Coming up, each row also has `my_step`
+        (my first later step), `my_step_title`, `my_step_short` and `steps_before_mine` (the
+        steps that sign before mine, the waiting one included; 1 when mine is next).
       security:
         - sessionCookie: []
       parameters:
@@ -11071,9 +11165,18 @@ paths:
         - $ref: "#/components/parameters/RaSort"
         - $ref: "#/components/parameters/RaSortDir"
         - { name: q, in: query, description: "Building name or ID, or RA code.", schema: { type: string } }
+        - name: decision
+          in: query
+          description: "As SCCA's: `approved` (by me), `rejected` (returned for changes), `approved_on_behalf` (BCM approved my step for me), `reassigned` (my step given to someone else), `submitted`."
+          schema: { type: string, enum: [approved, rejected, approved_on_behalf, reassigned, submitted] }
+        - { name: step, in: query, description: "The sign-off step.", schema: { type: string } }
+        - { name: level, in: query, description: "The RA's highest residual; `none` for not rated.", schema: { type: string, enum: [Low, Medium, High, none] } }
+        - { name: reason, in: query, schema: { type: string, enum: [annual_review, new_building, structural_change] } }
+        - { name: from, in: query, description: "Decided on or after (WIB); `date_from` also works.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "Decided on or before (WIB); `date_to` also works.", schema: { type: string, format: date } }
         - name: action
           in: query
-          description: "`on_behalf`: approvals BCM gave on my behalf; `reassigned`: signer changes (steps taken from me, or that I made as BCM)."
+          description: "The older filter. `on_behalf`: approvals BCM gave on my behalf; `reassigned`: signer changes (steps taken from me, or that I made as BCM)."
           schema: { type: string, enum: [approved, returned, submitted, reassigned, on_behalf] }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
@@ -11092,7 +11195,11 @@ paths:
                         items:
                           type: object
                           properties:
-                            action: { type: string, enum: [approved, returned, submitted] }
+                            action: { type: string, enum: [approved, returned, submitted, accepted, reassigned] }
+                            kind: { type: string, description: "My view of the event: approved, rejected, approved_on_behalf, reassigned, submitted, signer_changed, accepted." }
+                            decision: { type: string, description: "`kind` in words (Approved on my behalf)." }
+                            by: { type: string, nullable: true, description: "Who acted, when it wasn't me." }
+                            note: { type: string, nullable: true, description: "The comment." }
                             role: { type: string, nullable: true }
                             comment: { type: string, nullable: true }
                             at: { type: string, format: date-time }
@@ -11114,6 +11221,7 @@ paths:
         - $ref: "#/components/parameters/RaSort"
         - $ref: "#/components/parameters/RaSortDir"
         - { name: step, in: query, schema: { type: string } }
+        - { name: reason, in: query, description: "The RA's reason for assessment.", schema: { type: string, enum: [annual_review, new_building, structural_change] } }
         - { name: wait, in: query, description: "Waiting time.", schema: { type: string, enum: [ok, reminder, escalated] } }
         - { name: level, in: query, description: "The RA's highest residual.", schema: { type: string } }
         - { name: approver_id, in: query, description: "Who signs the waiting step.", schema: { type: integer } }
@@ -11147,13 +11255,19 @@ paths:
     get:
       tags: [RA monitoring and approval]
       summary: Export an RA approval tab to Excel
-      description: "`inbox`, `history` or `board` (`board` needs `ra.manage` and takes the board's filters). One sheet, with the filters in words."
+      description: "`inbox`, `history` or `board` (`board` needs `ra.manage` and takes the board's filters; `history` takes My history's). One sheet, with the filters in words, in the table's order (`sort`, `dir`)."
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/RaKind"
+        - $ref: "#/components/parameters/RaSort"
+        - $ref: "#/components/parameters/RaSortDir"
         - { name: q, in: query, schema: { type: string } }
         - { name: action, in: query, description: "History only.", schema: { type: string } }
+        - { name: decision, in: query, description: "History only.", schema: { type: string } }
+        - { name: reason, in: query, description: "History and board.", schema: { type: string } }
+        - { name: from, in: query, description: "History: decided on or after.", schema: { type: string, format: date } }
+        - { name: to, in: query, description: "History: decided on or before.", schema: { type: string, format: date } }
         - { name: step, in: query, schema: { type: string } }
         - { name: wait, in: query, schema: { type: string, enum: [ok, reminder, escalated] } }
         - { name: level, in: query, schema: { type: string } }
@@ -16894,6 +17008,7 @@ components:
         renewal_date: { type: string, format: date, nullable: true }
         days_left: { type: integer, nullable: true }
         bucket: { type: string, nullable: true, enum: [overdue, due_30, due_90, later] }
+        renewal_band: { type: string, nullable: true, enum: [overdue, due_30, due_31_60, due_61_90, later], description: "The renewal cards' split, as BIA's: 0–30, 31–60 and 61–90 days." }
         assessor: { type: string, nullable: true, description: "Who made the RA shown (the current one, else the open one), as SCCA's Assessor." }
         licom: { type: string, nullable: true, description: "That RA's LICOM." }
         renewal_status: { type: string, description: "Renewals only: the open RA's status, or `not_started`." }
@@ -16904,6 +17019,10 @@ components:
         - type: object
           properties:
             step: { type: string }
+            my_step: { type: string, description: "Coming up only: my first later step." }
+            my_step_title: { type: string, nullable: true, description: "Coming up only." }
+            my_step_short: { type: string, nullable: true, description: "Coming up only." }
+            steps_before_mine: { type: integer, description: "Coming up only: steps that sign before mine, the waiting one included." }
             step_title: { type: string, description: "The step's title, from the assessment's configuration version." }
             step_short: { type: string, nullable: true, description: "The step's short name (e.g. LIC), as the tables show it, like SCCA's." }
             signer: { $ref: "#/components/schemas/RaUserRef" }
