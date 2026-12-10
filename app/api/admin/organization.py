@@ -16,11 +16,20 @@ from ...extensions import db
 from ...models import OrganizationDetected, OrganizationUnit, User
 from ...schemas.common import Medium, Name, Schema, text
 from ...services.admin import audit
-from ...services.bianca import lookups, org_changes, org_impact
+from ...services.bianca import lookups, org_changes, org_impact, org_sources
 from ...services.bianca import organization as org
 from ...services.sanitize import append_safe
 from .. import api_bp
 from .common import _body
+
+# Export labels for a change's source and a unit's origin, in the words the screens use: the
+# LDAP data is "Directory" (D96, D97). Before 10 Dec 2026 an LDAP import was written as "Manual".
+SOURCE_LABELS = {
+    "manual": "Manual",
+    "hr_import": "HR data import",
+    "ldap_import": "Directory import",
+}
+ORIGIN_LABELS = {"ldap": "Directory", "hr": "HR data", "manual": "Manual", "bia": "BIA"}
 
 
 class UnitPath(Schema):
@@ -97,6 +106,13 @@ def organization_update():
         db.session.add(row)
     if existing["source"] == "bia" and existing["is_active"] and not data.unit.is_active:
         org_changes.record(new, None, actor=current_user(), move=False)
+    if not existing["is_active"] and data.unit.is_active:
+        # Reopening is a change of the structure too (audit B2): it needs an active parent and
+        # goes into the history as a new unit, keeping the unit's origin.
+        parents = list(org.prefixes(new))[:-1]
+        if any(not register.get(parent, {}).get("available") for parent in parents):
+            raise ValidationFailed({"organization": "Reopen the parent unit first."})
+        org_changes.record(None, new, actor=current_user(), origin=row.origin or "manual")
     for key, value in _values(data.unit).items():
         setattr(row, key, value)
     _save(row, "update", data.unit, previous=data.path.model_dump())
@@ -116,14 +132,20 @@ def _values(data):
 
 def _validate_metadata(data, register, path, old=None):
     size = org.depth(path)
-    for other, row in register.items():
+    for other in register:
         if other == old or org.depth(other) != size or other[: size - 1] != path[: size - 1]:
             continue
         if other[size - 1].casefold() == path[size - 1].casefold():
             raise Conflict("This unit already exists under the selected parent.")
-        code = row["code"]
-        if data.code and code and data.code.casefold() == code.casefold():
-            raise ValidationFailed({"code": "This code already exists under the selected parent."})
+    previous_code = ((register.get(old) or {}).get("code") or "").casefold()
+    if data.code and data.code.casefold() != previous_code:
+        # A code is unique in the whole structure (D98 Q5): Monitoring and reports use it as the
+        # Group ID. A duplicate made before 10 Dec 2026 is left alone until someone changes it.
+        if any(
+            other != old and (row["code"] or "").casefold() == data.code.casefold()
+            for other, row in register.items()
+        ):
+            raise ValidationFailed({"code": "Another unit already uses this code."})
     if data.owner_id is not None:
         owner = db.session.get(User, data.owner_id)
         previous = (register.get(old) or {}).get("owner") or {}
@@ -181,6 +203,7 @@ def organization_export():
                 "Description",
                 "Source",
                 "Is active",
+                "Available",
             ]
         )
         for row in rows:
@@ -196,7 +219,8 @@ def organization_export():
                     owner.get("name"),
                     owner.get("email"),
                     row["description"],
-                    row["source"].upper(),
+                    ORIGIN_LABELS.get(row["origin"], row["origin"]),
+                    row["is_active"],
                     row["available"],
                 ]
             )
@@ -286,7 +310,7 @@ def organization_change_add():
     return jsonify(org_changes.serialize(change)), 201
 
 
-def _record(data, source):
+def _record(data, source, origin="manual"):
     return org_changes.record(
         _path_arg(data.previous),
         _path_arg(data.current),
@@ -295,6 +319,7 @@ def _record(data, source):
         note=data.note,
         source=source,
         actor=current_user(),
+        origin=origin,
     )
 
 
@@ -357,7 +382,7 @@ def organization_changes_export():
                 *[cur[field] or None for field, _ in levels],
                 row.reference,
                 row.note,
-                "HR import" if row.source == "hr_import" else "Manual",
+                SOURCE_LABELS.get(row.source, row.source),
                 (item["recorded_by"] or {}).get("name"),
                 row.recorded_at,
             ],
@@ -418,7 +443,13 @@ def organization_detected_confirm(detected_id):
         data.current = PathIn(**dict(zip(org.FIELDS, org_changes.cur_of(row), strict=True)))
     if row.status != "pending":
         raise Conflict("This change was already handled.")
-    change = _record(data, "hr_import")
+    directory = row.source_upload_id is not None
+    if directory:
+        # A directory proposal (10 Dec 2026) is checked against the structure as it is now.
+        org_sources.check_still_applies(row)
+    change = _record(
+        data, "ldap_import" if directory else "hr_import", origin="ldap" if directory else "manual"
+    )
     org_changes.resolve(row, "confirmed", current_user(), change)
     db.session.commit()
     return jsonify(org_changes.serialize(change)), 201

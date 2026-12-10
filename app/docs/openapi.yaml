@@ -655,6 +655,150 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/masterdata/organization/sources:
+    get:
+      tags: [BIANCA]
+      summary: The directory and HR data in use
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`. The latest upload of each
+        source (the directory is primary, the HR data only compared with it), the unit changes
+        waiting for review and the people placed in their HR unit.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: The data sources.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationSources" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/masterdata/organization/sources/{source}:
+    post:
+      tags: [BIANCA]
+      summary: Upload the directory or HR export
+      description: |
+        Needs `masterdata.organization.manage`. The file (.xlsx or .csv, 10 MB and 20,000 people
+        at most) has the HR columns; NIP, Emp Name, Directorate, Sub Directorate and Group are
+        read. Only each person's NIP, name and unit are kept. A directory upload ends the "Use
+        HR data" choices it caught up with and proposes unit changes (read them with
+        `GET /api/masterdata/organization/detected`); none are proposed when more than 10% of
+        the units would close (`warning`).
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { name: source, in: path, required: true, schema: { type: string, enum: [directory, hr] } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: The upload and the data sources after it.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/OrganizationSourceUpload" }
+                  - { $ref: "#/components/schemas/OrganizationSources" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/organization/unit-check:
+    get:
+      tags: [BIANCA]
+      summary: People the directory and HR data place in different units
+      description: |
+        Needs `masterdata.access` or `masterdata.organization.manage`. Compares the latest
+        directory and HR uploads by NIP; only the unit is compared. `view=unit` sums the people
+        per unit the app places them in now.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: view, in: query, schema: { type: string, enum: [person, unit], default: person } }
+        - { name: q, in: query, schema: { type: string }, description: NIP or name. }
+        - name: level
+          in: query
+          schema: { type: string, enum: [directorate, sub_directorate, org_group] }
+        - { name: using_hr, in: query, schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The differences, or the summary per unit.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      oneOf:
+                        - { $ref: "#/components/schemas/OrganizationUnitDifference" }
+                        - { $ref: "#/components/schemas/OrganizationUnitDifferenceSummary" }
+                  total: { type: integer }
+                  directory: { $ref: "#/components/schemas/OrganizationSourceUpload" }
+                  hr: { $ref: "#/components/schemas/OrganizationSourceUpload" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/masterdata/organization/unit-check/{nip}/use-hr:
+    post:
+      tags: [BIANCA]
+      summary: Place a person in their HR unit
+      description: |
+        Needs `masterdata.organization.manage`. The app uses the HR unit for this person instead
+        of the directory's until someone stops it or the directory shows the same unit. A reason
+        is required. 404 when both sources place the person in the same unit; 409 when the HR
+        unit is already used.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { name: nip, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, maxLength: 1000 }
+      responses:
+        "200":
+          description: The person's row of the Unit check.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationUnitDifference" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/masterdata/organization/unit-check/{nip}/stop-hr:
+    post:
+      tags: [BIANCA]
+      summary: Go back to the directory unit for a person
+      description: Needs `masterdata.organization.manage`. 409 when the directory is already used.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { name: nip, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The person's row of the Unit check.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationUnitDifference" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /api/masterdata/organization/impact:
     get:
       tags: [BIANCA]
@@ -14929,12 +15073,57 @@ components:
         detected_at: { type: string, format: date-time, nullable: true }
         status: { type: string, enum: [pending, confirmed, dismissed] }
         change_id: { type: integer, nullable: true }
+        upload_id: { type: integer, nullable: true, description: The directory upload that proposed it. }
+    OrganizationSourceUpload:
+      type: object
+      nullable: true
+      properties:
+        id: { type: integer }
+        source: { type: string, enum: [directory, hr] }
+        file_name: { type: string }
+        people: { type: integer }
+        warning: { type: string, nullable: true, description: Why no unit changes were proposed. }
+        uploaded_by: { $ref: "#/components/schemas/OrganizationOwner" }
+        uploaded_at: { type: string, format: date-time, nullable: true }
+    OrganizationSources:
+      type: object
+      properties:
+        directory: { $ref: "#/components/schemas/OrganizationSourceUpload" }
+        hr: { $ref: "#/components/schemas/OrganizationSourceUpload" }
+        proposals_pending: { type: integer }
+        hr_choices: { type: integer, description: People placed in their HR unit. }
+    OrganizationUnitDifference:
+      type: object
+      properties:
+        nip: { type: string }
+        name: { type: string, nullable: true }
+        level: { type: string, enum: [directorate, sub_directorate, org_group], description: The highest level that differs. }
+        directory: { $ref: "#/components/schemas/OrganizationChangePath" }
+        hr: { $ref: "#/components/schemas/OrganizationChangePath" }
+        used: { type: string, enum: [directory, hr] }
+        used_unit: { $ref: "#/components/schemas/OrganizationChangePath" }
+        override:
+          type: object
+          nullable: true
+          properties:
+            unit: { $ref: "#/components/schemas/OrganizationChangePath" }
+            reason: { type: string }
+            set_by: { $ref: "#/components/schemas/OrganizationOwner" }
+            set_at: { type: string, format: date-time, nullable: true }
+    OrganizationUnitDifferenceSummary:
+      allOf:
+        - { $ref: "#/components/schemas/OrganizationChangePath" }
+        - type: object
+          properties:
+            people: { type: integer }
+            using_hr: { type: integer }
     OrganizationRegisterUnit:
       allOf:
         - { $ref: "#/components/schemas/OrganizationPath" }
         - type: object
           properties:
             id: { type: integer, nullable: true }
+            parent_id: { type: integer, nullable: true, description: The unit one level up. }
             level: { type: string, enum: [directorate, sub_directorate, org_group] }
             code: { type: string, nullable: true }
             description: { type: string, nullable: true }
@@ -15102,7 +15291,7 @@ components:
         requested_at: { type: string, format: date-time, nullable: true }
         published_by: { type: string, nullable: true }
         published_at: { type: string, format: date-time, nullable: true }
-        used_by: { type: integer }
+        used_by: { type: integer, description: BCPs on this version (made on it or moved to it). }
     BcpConfigVersion:
       allOf:
         - $ref: "#/components/schemas/BcpConfigVersionMeta"

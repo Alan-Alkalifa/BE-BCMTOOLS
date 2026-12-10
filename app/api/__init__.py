@@ -10,6 +10,7 @@ from .admin import (  # noqa: E402, F401
     menus,
     organization,
     organization_imports,
+    organization_sources,
     ra_migration,
     roles,
     scca_migration,  # noqa: E402, F401

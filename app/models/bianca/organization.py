@@ -24,6 +24,11 @@ class OrganizationUnit(db.Model):
     org_group: Mapped[str] = mapped_column(String(255), default="")
     code: Mapped[str | None] = mapped_column(String(64))
     description: Mapped[str | None] = mapped_column(Text)
+    # The unit one level up (D98, 10 Dec 2026); None for a Directorate. Kept in step with the
+    # three name columns by services/bianca/organization.link_parent.
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bianca_organization_units.id", ondelete="SET NULL"), index=True
+    )
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     is_active: Mapped[bool] = mapped_column(default=True)
     hr_overlay: Mapped[bool] = mapped_column(default=False)

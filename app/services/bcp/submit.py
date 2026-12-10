@@ -15,6 +15,41 @@ from ..admin import audit
 from ..scca.workdays import now_utc
 from . import completeness, config, plans, signers
 
+# The BCP page's tabs that can miss something, in the order the page shows them; the workaround
+# conditions sit between Recovery priority and Crisis teams (FE BcpRecord.vue).
+TABS_BEFORE = {"summary": "Summary BIA", "locations": "Locations", "recovery": "Recovery priority"}
+TABS_AFTER = {
+    "teams": "Crisis teams",
+    "staff": "Staff",
+    "contacts": "Contacts",
+    "readiness": "Readiness",
+    "document": "Document",
+}
+
+
+def incomplete_message(missing: dict[str, list[str]], payload: dict) -> str:
+    """Why Submit refuses, naming every tab that still misses something and how many things (T4:
+    the message used to stop after the first three items). The first such tab's items are spelled
+    out; the others are listed by name and count, since each tab lists its own items above its
+    form and counts them on its badge."""
+    conditions = {
+        row["code"]: row["title"].split(":")[0].strip() or row["title"]
+        for row in payload["workaround"]["conditions"]
+    }
+    labels = {**TABS_BEFORE, **conditions, **TABS_AFTER}
+    tabs = [(code, label, missing[code]) for code, label in labels.items() if missing.get(code)]
+    tabs += [(code, code, items) for code, items in missing.items() if items and code not in labels]
+    total = sum(len(items) for _, _, items in tabs)
+    _, first_label, first_items = tabs[0]
+    message = (
+        f"The BCP isn't complete: {total} {'item' if total == 1 else 'items'} to fill in. "
+        f"{first_label} ({len(first_items)}): {' '.join(first_items)}"
+    )
+    if len(tabs) > 1:
+        rest = ", ".join(f"{label} ({len(items)})" for _, label, items in tabs[1:])
+        message += f" Also: {rest}. Each tab lists what it still needs."
+    return message
+
 
 def submit(plan: BcpPlan, revision: int, actor: User) -> BcpPlan:
     if plan.status == "draft" and not plans.can_edit(plan, actor):
@@ -24,12 +59,9 @@ def submit(plan: BcpPlan, revision: int, actor: User) -> BcpPlan:
     if plan.revision != revision:
         raise Conflict("This BCP changed. Reload it before continuing.")
     payload = config.load(plan.config_version_id).payload
-    missing = [item for items in completeness.missing(plan, payload).values() for item in items]
-    if missing:
-        shown = "; ".join(missing[:3]) + (
-            f"; and {len(missing) - 3} more" if len(missing) > 3 else ""
-        )
-        raise ValidationFailed({"bcp": f"The BCP isn't complete: {shown}"})
+    missing = completeness.missing(plan, payload)
+    if any(missing.values()):
+        raise ValidationFailed({"bcp": incomplete_message(missing, payload)})
     now = now_utc()
     plan.signoffs.clear()
     db.session.flush()
