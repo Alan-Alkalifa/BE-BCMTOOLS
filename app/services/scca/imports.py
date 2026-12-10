@@ -27,8 +27,10 @@ import warnings as python_warnings
 import zipfile
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
+from pathlib import Path
 
 import openpyxl
+from flask import current_app
 from pydantic import ValidationError
 
 from ...errors import ValidationFailed
@@ -49,8 +51,9 @@ from . import config as scca_config
 from .calculator import calculate, missing_codes
 from .formula import load_config
 from .recovery import FIELD_LISTS, PERCENT_DR_CAPACITY_KINDS
-from .reports import excel
+from .reports import excel, layout, workbook_builder
 from .reports.context import PLEASE_SELECT, ReportData, build_report_data
+from .workdays import local_today
 
 MAX_BYTES = 10 * 1024 * 1024
 # What a workbook may hold once unzipped. openpyxl keeps every cell in memory (about 25 bytes of
@@ -137,6 +140,9 @@ class Workbook:
 
     is_template: bool = False
     template_version: str | None = None
+    # The very hidden `_meta` sheet BCM Tools writes since 10 Dec 2026 (version, status,
+    # configuration hash, cell map); None for older workbooks and the official form.
+    meta: dict | None = None
     # False: not the V4.2 form (other sheets or questions); only the header was read.
     layout_ok: bool = True
     layout_problem: str | None = None
@@ -366,6 +372,7 @@ def read_workbook(data: bytes, version: SccaFormulaVersion) -> Workbook:
     book = open_book(data)
     cfg = scca_config.for_version(version)
     result = Workbook()
+    result.meta = layout.read_meta(book)
     details = _details(book)
     if details:
         result.is_template = True
@@ -633,7 +640,43 @@ def build_template(version: SccaFormulaVersion, application: Application | None 
             db.session.expunge(blank)
     data.ref_no = "Template"
     data.gaps = []
-    return excel.render_excel(data)
+    return excel.render_excel(data, version, kind="template")
+
+
+def version_template(version: SccaFormulaVersion) -> bytes:
+    """The blank template of `version`. A published version never changes, so its file is
+    kept on disk (config SCCA_TEMPLATE_CACHE, default instance/scca_templates; empty turns it
+    off), keyed by the version, its configuration hash, the builder and the day (the template
+    carries the date). A draft is built on every download."""
+    if version.status == "draft":
+        return build_template(version)
+    setting = current_app.config.get("SCCA_TEMPLATE_CACHE")
+    if setting == "":
+        return build_template(version)
+    folder = Path(setting or Path(current_app.instance_path) / "scca_templates")
+    name = re.sub(r"[^A-Za-z0-9.]+", "-", version.code)
+    key = f"{workbook_builder.config_hash(version)}-{workbook_builder.builder_hash()}"
+    path = folder / f"{name}-{key}-{local_today():%Y%m%d}.xlsx"
+    try:
+        return path.read_bytes()
+    except OSError:
+        pass
+    data = build_template(version)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_bytes(data)
+        temporary.replace(path)
+    except OSError:
+        current_app.logger.warning("SCCA template cache not writable: %s", folder)
+    return data
+
+
+def version_template_filename(version: SccaFormulaVersion) -> str:
+    """SCCA_Template_<version>[_DRAFT]_<YYYYMMDD>.xlsx (the day in WIB)."""
+    code = re.sub(r"[^A-Za-z0-9.]+", "-", version.code)
+    draft = "_DRAFT" if version.status == "draft" else ""
+    return f"SCCA_Template_{code}{draft}_{local_today():%Y%m%d}.xlsx"
 
 
 def template_filename(version: SccaFormulaVersion, application: Application | None = None) -> str:
@@ -738,9 +781,34 @@ def link_items(
 
 
 def _check_template(result: Workbook, version: SccaFormulaVersion) -> None:
+    """Upload Excel takes only a template or export BCM Tools built from `version`: not one of
+    a draft version (D1), not one of another version, and not one made before templates
+    followed the configuration (D2; SCCA migration still reads those)."""
     again = "Download the current template (New assessment > Upload Excel) and fill that in."
     if not result.is_template:
         raise ValidationFailed({"file": f"This isn't the BCM Tools SCCA template. {again}"})
+    meta = result.meta
+    if meta is None:
+        raise ValidationFailed(
+            {
+                "file": "This template was made before templates followed the SCCA "
+                f"configuration. {again}"
+            }
+        )
+    if meta.get("status") == "draft":
+        raise ValidationFailed(
+            {
+                "file": f"This template is for draft {meta.get('version') or '?'}. Download the "
+                "template of the active version."
+            }
+        )
+    if meta.get("version") != version.code:
+        raise ValidationFailed(
+            {
+                "file": f"This template is for configuration {meta.get('version') or '?'}; this "
+                f"SCCA uses {version.code}. {again}"
+            }
+        )
     if result.template_version != version.code:
         raise ValidationFailed(
             {

@@ -11,7 +11,7 @@ from __future__ import annotations
 from functools import cache
 from pathlib import Path
 
-from ....models import SccaAssessment
+from ....models import SccaAssessment, SccaFormulaVersion
 from ...reports.xlsx_styled import Cell, StyledSheet, estimate_height
 from ...reports.xlsx_template import XlsxTemplate
 from .context import (
@@ -116,19 +116,33 @@ def load_template() -> XlsxTemplate:
 
 
 def build_excel(assessment: SccaAssessment) -> bytes:
-    return render_excel(build_report_data(assessment))
+    return render_excel(build_report_data(assessment), assessment.formula_version)
 
 
-def render_excel(data: ReportData) -> bytes:
+def render_excel(data: ReportData, version: SccaFormulaVersion, kind: str = "export") -> bytes:
+    """The form built from `version` (workbook_builder), filled with `data`. `kind` is
+    "template" or "export", recorded in the workbook's `_meta` sheet."""
+    from .workbook_builder import prepare
+
     template = load_template()
+    build = prepare(version, kind)
+    inputs = {**build.inputs, **workbook_inputs(data, _rating_rows(template))}
+    for key in build.formulas:
+        inputs.pop(key, None)
+    details = details_sheet(data, build.lists.ranges, draft=version.status == "draft")
     return template.fill(
-        workbook_inputs(data, _rating_rows(template)), styled_sheets=[details_sheet(data)]
+        inputs,
+        styled_sheets=[*build.styled_sheets, details],
+        formulas=build.formulas,
+        data_sheets=build.data_sheets,
+        finish=build.finish,
     )
 
 
 DETAILS = "SCCA details"
 DETAILS_TITLE = "SCCA details (BCM Tools)"
 DETAILS_WIDTHS = [36.0, 46.0, 64.0]
+DRAFT_TEXT = "DRAFT – not for upload"
 
 
 def _field_rows(data: ReportData) -> list[tuple[str, object, str, str]]:
@@ -206,13 +220,20 @@ DR_LIST_ROWS = {"alt", "accepts"}
 
 def _dr_question_rows(data: ReportData) -> list[tuple[str, object, str, str]]:
     inputs = (data.dr or {}).get("inputs") or {}
-    return [
-        (label, inputs.get(key, ""), "fill_in", f"DR Decision Tree. {use}")
-        for label, key, use in DR_QUESTIONS
-    ]
+    asked = {
+        "alt": (data.dr_questions or {}).get("alt"),
+        "accepts": (data.dr_questions or {}).get("accepts"),
+    }
+    rows = []
+    for label, key, use in DR_QUESTIONS:
+        question = f"{asked[key]} " if asked.get(key) else ""
+        rows.append((label, inputs.get(key, ""), "fill_in", f"DR Decision Tree. {question}{use}"))
+    return rows
 
 
-def details_sheet(data: ReportData) -> StyledSheet:
+def details_sheet(
+    data: ReportData, list_ranges: dict[str, str] | None = None, draft: bool = False
+) -> StyledSheet:
     """The SCCA details sheet, first in the workbook: what Manage holds that the V4.2 form has
     no cell for (ref. no., code, reason, renewal date, contributor, steps without a box, the gap
     summary). Column A is the label and column B the value, which an upload reads back."""
@@ -240,6 +261,14 @@ def details_sheet(data: ReportData) -> StyledSheet:
         merge="A:C",
         height=34,
     )
+    if draft:
+        add(
+            Cell(DRAFT_TEXT, "draft"),
+            Cell(None, "draft"),
+            Cell(None, "draft"),
+            merge="A:C",
+            height=24,
+        )
     note = "Values the SCCA Tools form has no cell for. Review notes are not included."
     add(
         Cell(note, "subtitle"),
@@ -273,11 +302,16 @@ def details_sheet(data: ReportData) -> StyledSheet:
             ),
         )
 
-    lists = [
-        (f"B{index + 1}", ["Yes", "No"])
-        for index, row in enumerate(rows)
-        if row and row[0] and row[0].value in {q[0] for q in DR_QUESTIONS if q[1] in DR_LIST_ROWS}
-    ]
+    ranges = list_ranges or {}
+    yes_no: list[str] | str = ranges.get("yes_no") or ["Yes", "No"]
+    dr_list_labels = {q[0] for q in DR_QUESTIONS if q[1] in DR_LIST_ROWS}
+    lists: list[tuple[str, list[str] | str]] = []
+    for index, row in enumerate(rows):
+        first_cell = row[0].value if row and row[0] else None
+        if first_cell in dr_list_labels:
+            lists.append((f"B{index + 1}", yes_no))
+        elif first_cell == "Reason for assessment" and ranges.get("assessment_reason"):
+            lists.append((f"B{index + 1}", ranges["assessment_reason"]))
 
     _a3_references(data, add, band, a, b, c)
     _dr_section(data, add, band, a, b, c)

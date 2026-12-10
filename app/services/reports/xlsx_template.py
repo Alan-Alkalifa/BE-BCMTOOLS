@@ -11,10 +11,11 @@ from __future__ import annotations
 import io
 import re
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
 from functools import cached_property
 from posixpath import join, normpath
+from typing import cast
 
 import openpyxl
 from lxml import etree
@@ -120,6 +121,9 @@ class XlsxTemplate:
         extra_sheets: Mapping[str, list[list[object]]] | None = None,
         styled_sheets: Sequence[StyledSheet] = (),
         lenient: bool = False,
+        formulas: Mapping[CellKey, str] | None = None,
+        data_sheets: Mapping[str, list[list[object]]] | None = None,
+        finish: Callable[[dict[str, bytes]], None] | None = None,
     ) -> bytes:
         """Return a copy of the workbook with `inputs` written and all formulas re-cached.
 
@@ -129,28 +133,52 @@ class XlsxTemplate:
         `styled_sheets` adds designed sheets, each in front of the sheet it names. With
         `lenient`, a formula the evaluator can't work out keeps the value it had (Excel works it
         out on open) instead of failing the whole file.
+
+        `formulas` replaces (or adds) formulas: sheet cell -> formula text without "=".
+        `data_sheets` are plain sheets (numbers stay numbers) that the formulas may read: they
+        are appended after the template's sheets and evaluated with it. `finish` gets the
+        package parts last, after every sheet is added, to change them in place (validations,
+        protection, sheet states).
         """
         inputs = {(sheet, normalise_ref(ref)): value for (sheet, ref), value in inputs.items()}
-        for sheet, _ref in inputs:
+        overrides = {
+            (sheet, normalise_ref(ref)): text.lstrip("=")
+            for (sheet, ref), text in (formulas or {}).items()
+        }
+        for sheet, _ref in [*inputs, *overrides]:
             if sheet not in self.sheet_parts:
                 raise KeyError(f"Unknown sheet {sheet!r}")
 
         values = dict(self.values)
-        formulas = dict(self.formulas)
+        all_formulas = dict(self.formulas)
         for key, value in inputs.items():
-            formulas.pop(key, None)
+            all_formulas.pop(key, None)
             if value is None:
                 values.pop(key, None)
             else:
                 values[key] = _engine_value(value)
-        results = Workbook(values, formulas, self.names).evaluate_all(skip_unsupported=lenient)
+        for key, text in overrides.items():
+            values.pop(key, None)
+            all_formulas[key] = text
+        for name, rows in (data_sheets or {}).items():
+            for number, row_values in enumerate(rows, start=1):
+                for index, value in enumerate(row_values, start=1):
+                    if value is not None and value != "":
+                        key = (name, f"{get_column_letter(index)}{number}")
+                        values[key] = _engine_value(value)
+        results = Workbook(values, all_formulas, self.names).evaluate_all(skip_unsupported=lenient)
 
         members = dict(self.members)
         by_sheet: dict[str, dict[str, tuple[str, object]]] = {}
         for (sheet, ref), value in inputs.items():
             by_sheet.setdefault(sheet, {})[ref] = ("value", value)
         for (sheet, ref), value in results.items():
-            by_sheet.setdefault(sheet, {})[ref] = ("cached", value)
+            if sheet not in self.sheet_parts:
+                continue  # a data sheet's own formulas (it has none)
+            if (sheet, ref) in overrides:
+                by_sheet.setdefault(sheet, {})[ref] = ("formula", (overrides[(sheet, ref)], value))
+            else:
+                by_sheet.setdefault(sheet, {})[ref] = ("cached", value)
         for sheet, cells in by_sheet.items():
             part = self.sheet_parts[sheet]
             members[part] = _write_sheet(members[part], cells)
@@ -161,9 +189,11 @@ class XlsxTemplate:
         self._sync_checkboxes(members, lookup)
         _drop_calc_chain(members)
         members["xl/workbook.xml"] = _full_calc_on_load(members["xl/workbook.xml"])
-        added = _add_sheets(members, extra_sheets or {})
-        for sheet in styled_sheets:
-            added.append(add_styled_sheet(members, sheet, clean_text))
+        added = _add_sheets(members, {**(extra_sheets or {}), **(data_sheets or {})})
+        for styled in styled_sheets:
+            added.append(add_styled_sheet(members, styled, clean_text))
+        if finish is not None:
+            finish(members)
 
         out = io.BytesIO()
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -258,10 +288,8 @@ def _plain_sheet(rows: list[list[object]]) -> bytes:
             if value is None or value == "":
                 continue
             ref = f"{get_column_letter(index)}{number}"
-            cell = etree.SubElement(row, f"{M}c", {"r": ref, "t": "inlineStr"})
-            text = etree.SubElement(etree.SubElement(cell, f"{M}is"), f"{M}t")
-            text.text = clean_text(str(value))
-            text.set(XML_SPACE, "preserve")
+            cell = etree.SubElement(row, f"{M}c", {"r": ref})
+            _set_value(cell, value)
     return _serialise(root)
 
 
@@ -382,6 +410,11 @@ def _write_sheet(data: bytes, cells: Mapping[str, tuple[str, object]]) -> bytes:
         cell = _find_or_insert_cell(row, ref)
         if mode == "value":
             _set_value(cell, value)
+        elif mode == "formula":
+            text, cached = cast(tuple[str, object], value)
+            _clear(cell, keep_formula=False)
+            etree.SubElement(cell, f"{M}f").text = text
+            _set_cached(cell, cached)
         else:
             _set_cached(cell, value)
     return _serialise(root)

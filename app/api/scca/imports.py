@@ -79,8 +79,13 @@ def _application(application_id) -> Application | None:
 def scca_import_template():
     version = _active_version()
     application = _application(request.args.get("application_id"))
+    data = (
+        imports.build_template(version, application)
+        if application is not None
+        else imports.version_template(version)
+    )
     return send_file(
-        io.BytesIO(imports.build_template(version, application)),
+        io.BytesIO(data),
         mimetype=excel.MIME_TYPE,
         as_attachment=True,
         download_name=imports.template_filename(version, application),

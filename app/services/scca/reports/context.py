@@ -136,6 +136,8 @@ class ReportData:
     gaps: list[str] = field(default_factory=list)
     # The DR decision block (services/scca/dr.py report_block).
     dr: dict = field(default_factory=dict)
+    # The two DR questions as the version words them ("alt", "accepts").
+    dr_questions: dict[str, str] = field(default_factory=dict)
 
     @property
     def is_complete(self) -> bool:
@@ -300,6 +302,7 @@ def build_report_data(assessment: SccaAssessment) -> ReportData:
         signoffs=signoffs,
         gaps=gap_lines(assessment),
         dr=dr.report_block(assessment),
+        dr_questions=_dr_questions(version),
     )
 
 
@@ -371,3 +374,11 @@ def format_date(value: date | datetime | None) -> str:
     if value is None:
         return ""
     return value.strftime("%d-%b-%Y")
+
+
+def _dr_questions(version) -> dict[str, str]:
+    settings = dr.config_of(version)["settings"]
+    return {
+        "alt": settings.get("question_alt_process") or "",
+        "accepts": settings.get("question_accept") or "",
+    }
