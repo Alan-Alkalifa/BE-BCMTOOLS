@@ -226,7 +226,7 @@ def test_the_sign_off_history_downloads_as_excel(ra):
     assert [(row[1], row[2] or "", row[4]) for row in events[:5]] == [
         ("Submitted for approval", "", ALAN["name"]),
         ("Approved", steps["prepared_by"], ALAN["name"]),
-        ("Returned for changes", steps["acknowledged_by_unit"], RINA["name"]),
+        ("Rejected", steps["acknowledged_by_unit"], RINA["name"]),
         ("Accepted the revision", "", ALAN["name"]),
         ("Submitted for approval", "", ALAN["name"]),
     ]
@@ -237,7 +237,7 @@ def test_the_sign_off_history_downloads_as_excel(ra):
     assert times == sorted(times)
     # A comment that starts like a formula stays text.
     returned = next(
-        row for row in sheet.iter_rows(min_row=header + 2) if row[1].value.startswith("Returned")
+        row for row in sheet.iter_rows(min_row=header + 2) if row[1].value == "Rejected"
     )
     assert returned[5].value.startswith("=HYPERLINK(") and returned[5].data_type == "s"
     assert sheet.freeze_panes == f"A{header + 2}"

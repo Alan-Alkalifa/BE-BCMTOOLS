@@ -8,6 +8,7 @@ import pytest
 
 from app.extensions import db
 from app.models import RaAssessment, RaSignoff, User
+from app.services.ra import monitoring
 from app.services.scca.workdays import local_today
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import seed_ra_formula
@@ -15,6 +16,7 @@ from tests.ra.test_ra_api import ASSESSMENTS, create, create_location
 from tests.ra.test_ra_signoff import (
     BUDI,
     DEWI,
+    HO_ROLES,
     act,
     as_user,
     assign,
@@ -88,6 +90,13 @@ def test_overview(ra, portfolio):
         "due_in_90_days": 1,
         "high_residual": data["cards"]["high_residual"],
         "stuck_approvals": 0,
+        "waiting_submission": 2,
+        "escalated": 0,
+        "overdue": 0,
+        "due_30": 1,
+        "due_90": 0,
+        "due_31_60": 0,
+        "due_61_90": 0,
     }
     assert sum(row["locations"] for row in data["by_level"]) == 1
     assert len(data["approved_per_month"]) == 12
@@ -120,17 +129,46 @@ def test_org_values_loads_assessments_in_one_query(ra, portfolio):
 
 def test_renewals(ra, portfolio):
     data = ra.get(f"{MONITORING}/renewals").json
-    assert data["counts"] == {"overdue": 0, "due_30": 1, "due_90": 0}
+    assert data["counts"] == {
+        "overdue": 0, "due_30": 1, "due_90": 0, "due_31_60": 0, "due_61_90": 0,
+    }  # fmt: skip
     row = data["items"][0]
     assert row["location"]["name"] == "Griya"
     assert row["approved"]["id"] == portfolio["approved"]["id"]
     assert row["open"]["id"] == portfolio["renewal"]["id"]
-    assert (row["bucket"], row["days_left"]) == ("due_30", 20)
+    assert (row["bucket"], row["renewal_band"], row["days_left"]) == ("due_30", "due_30", 20)
 
     set_due(portfolio["approved"]["id"], local_today() - timedelta(days=3))
     overdue = ra.get(f"{MONITORING}/renewals").json
     assert overdue["counts"]["overdue"] == 1
     assert ra.get(f"{MONITORING}/overview").json["cards"]["overdue_renewals"] == 1
+
+
+def test_renewal_cards_split_31_to_90_days_in_two_as_bias(ra, portfolio):
+    """Due in 60 days is 31–60 days, Due in 90 days 61–90; due_90 stays 31–90 days."""
+    approved = portfolio["approved"]["id"]
+    for days, band in ((45, "due_31_60"), (75, "due_61_90")):
+        set_due(approved, local_today() + timedelta(days=days))
+        data = ra.get(f"{MONITORING}/renewals").json
+        other = "due_61_90" if band == "due_31_60" else "due_31_60"
+        assert (data["counts"]["due_90"], data["counts"][band], data["counts"][other]) == (1, 1, 0)
+        assert data["items"][0]["renewal_band"] == band
+        assert ra.get(f"{MONITORING}/renewals?bucket={band}").json["total"] == 1
+        assert ra.get(f"{MONITORING}/renewals?bucket={other}").json["total"] == 0
+        assert ra.get(f"{MONITORING}/renewals?bucket=due_90").json["total"] == 1
+        cards = ra.get(f"{MONITORING}/overview").json["cards"]
+        assert (cards["due_90"], cards[band], cards[other]) == (1, 1, 0)
+    for days, band in (
+        (-1, "overdue"),
+        (0, "due_30"),
+        (30, "due_30"),
+        (31, "due_31_60"),
+        (60, "due_31_60"),
+        (61, "due_61_90"),
+        (90, "due_61_90"),
+        (91, "later"),
+    ):
+        assert monitoring.renewal_band(days) == band, days
 
 
 def test_register_and_filters(ra, portfolio):
@@ -244,6 +282,134 @@ def test_history(ra, portfolio):
     assert ("submitted", portfolio["pending"]["id"]) in actions
     only = ra.get(f"{APPROVALS}/history?action=approved").json["items"]
     assert {row["action"] for row in only} == {"approved"}
+
+
+def test_coming_up_names_my_step_and_how_many_steps_sign_before_it(ra, portfolio):
+    """As SCCA's Coming up: the user's later step and how far away it is, nearest first."""
+    pending = portfolio["pending"]["id"]
+    for person, steps in ((RINA, 1), (BUDI, 2), (DEWI, 3)):
+        row = as_user(ra, person).get(f"{APPROVALS}/upcoming").json["items"][0]
+        assert (row["id"], row["steps_before_mine"]) == (pending, steps)
+        assert row["my_step"] == HO_ROLES[steps]
+        assert row["my_step_title"] and row["my_step_short"]
+        # Still the step it waits for now.
+        assert row["step"] == "prepared_by"
+    # The inbox doesn't carry them.
+    assert "my_step" not in as_user(ra, ALAN).get(f"{APPROVALS}/inbox").json["items"][0]
+
+
+def test_my_history_filters_and_words_as_sccas(ra, portfolio):
+    """Decision, step, highest residual, reason and the day filter My history; each row says
+    the decision in SCCA's words, who acted when it wasn't me and the note."""
+    approved, pending = portfolio["approved"], portfolio["pending"]
+    assert act(ra, pending, "return", comment="Fix H05.").status_code == 200
+
+    def items(query=""):
+        return ra.get(f"{APPROVALS}/history?{query}").json["items"]
+
+    rejected = items("decision=rejected")
+    assert [(row["assessment"]["id"], row["decision"]) for row in rejected] == [
+        (pending["id"], "Rejected")
+    ]
+    assert (rejected[0]["note"], rejected[0]["by"], rejected[0]["kind"]) == (
+        "Fix H05.", None, "rejected",
+    )  # fmt: skip
+    assert {row["kind"] for row in items("decision=approved")} == {"approved"}
+    assert {row["assessment"]["id"] for row in items("decision=submitted")} == {
+        approved["id"],
+        pending["id"],
+    }
+    assert {row["role"] for row in items("step=prepared_by")} == {"prepared_by"}
+    reason = rejected[0]["assessment"]["reason"]
+    assert items(f"reason={reason}")
+    other = next(value for value in ("annual_review", "structural_change") if value != reason)
+    assert items(f"reason={other}") == []
+    assert items("level=none") == [
+        row for row in items() if row["assessment"]["highest_residual_level"] is None
+    ]
+    today = local_today().isoformat()
+    assert len(items(f"from={today}&to={today}")) == len(items())
+    assert items("to=2000-01-01") == []
+    # An unknown decision is ignored, and the older action filter still works.
+    assert len(items("decision=nonsense")) == len(items())
+    assert {row["action"] for row in items("action=returned")} == {"returned"}
+    # The Excel follows the filters.
+    response = ra.get(f"{APPROVALS}/history.xlsx?decision=rejected")
+    sheet = openpyxl.load_workbook(io.BytesIO(response.data)).active
+    header = [cell.value for cell in sheet[5]]
+    rows = [[cell.value for cell in row] for row in sheet.iter_rows(min_row=6)]
+    assert [row[header.index("Decision")] for row in rows] == ["Rejected"]
+
+
+def test_history_names_approvals_on_my_behalf_and_steps_taken_from_me():
+    """The user's view of an event: BCM approving for them, or giving their step to someone
+    else, reads Approved on my behalf / Reassigned away from me, with who did it."""
+    from types import SimpleNamespace
+
+    from app.services.ra import monitoring
+
+    me, bcm = SimpleNamespace(id=1), SimpleNamespace(id=2, display_name="Bea BCM")
+
+    def event(action, actor, for_user=None):
+        return SimpleNamespace(
+            action=action, user_id=actor.id, user=actor,
+            for_user_id=for_user.id if for_user else None,
+        )  # fmt: skip
+
+    cases = [
+        (event("approved", me), "approved", None),
+        (event("approved", bcm, for_user=me), "approved_on_behalf", "Bea BCM"),
+        (event("approved", me, for_user=bcm), "approved", None),
+        (event("returned", me), "rejected", None),
+        (event("reassigned", bcm, for_user=me), "reassigned", "Bea BCM"),
+        (event("reassigned", me, for_user=bcm), "signer_changed", None),
+        (event("submitted", me), "submitted", None),
+    ]
+    for item, kind, by in cases:
+        assert (monitoring.history_kind(item, me), monitoring.history_by(item, me)) == (kind, by)
+
+
+def test_board_reason_filter(ra, portfolio):
+    sign_in(ra, RINA, roles=("bcm_admin",))
+    row = ra.get(f"{APPROVALS}/board").json["items"][0]
+    assert ra.get(f"{APPROVALS}/board?reason={row['reason']}").json["total"] == 1
+    other = next(
+        value for value in ("annual_review", "structural_change") if value != row["reason"]
+    )
+    assert ra.get(f"{APPROVALS}/board?reason={other}").json["total"] == 0
+    response = ra.get(f"{APPROVALS}/board.xlsx?reason={other}")
+    sheet = openpyxl.load_workbook(io.BytesIO(response.data)).active
+    assert "Reason " in sheet["A2"].value
+
+
+def test_approval_exports_follow_the_tables_sort(ra, portfolio):
+    """As SCCA's: the Excel lists the rows in the order the table shows them."""
+
+    def buildings(direction):
+        response = ra.get(f"{APPROVALS}/history.xlsx?sort=assessment&dir={direction}")
+        sheet = openpyxl.load_workbook(io.BytesIO(response.data)).active
+        column = [cell.value for cell in sheet[5]].index("Building")
+        return [row[column].value for row in sheet.iter_rows(min_row=6)]
+
+    ascending = buildings("asc")
+    assert ascending == sorted(ascending)
+    assert buildings("desc") == sorted(ascending, reverse=True)
+    assert set(ascending) == {"Griya", "Graha"}
+
+
+def test_waiting_submission_and_escalated_states(ra, portfolio):
+    def names(state):
+        rows = watching(ra).get(f"{MONITORING}/register?state={state}").json["items"]
+        return sorted(row["location"]["name"] for row in rows)
+
+    assert names("waiting_submission") == ["Griya", "Menara"]
+    assert names("escalated") == []
+    pending = db.session.get(RaAssessment, portfolio["pending"]["id"])
+    pending.submitted_at -= timedelta(days=21)
+    db.session.commit()
+    assert names("escalated") == ["Graha"]
+    assert names("in_signoff") == ["Graha"]
+    assert watching(ra).get(f"{MONITORING}/overview").json["cards"]["escalated"] == 1
 
 
 def test_manage_lists_drafts_and_mine(ra, portfolio):
@@ -391,7 +557,14 @@ def test_revision_lists_the_rs_returned_for_changes_as_sccas(ra, portfolio):
                 row["location"]["name"]
                 for row in ra.get(f"{MONITORING}/register?state={state}").json["items"]
             ]
-            for state in ("need_revision", "in_revision", "returned", "draft", "in_signoff")
+            for state in (
+                "need_revision",
+                "in_revision",
+                "returned",
+                "draft",
+                "waiting_submission",
+                "in_signoff",
+            )  # fmt: skip
         }
         return cards, names
 
@@ -404,10 +577,12 @@ def test_revision_lists_the_rs_returned_for_changes_as_sccas(ra, portfolio):
 
     cards, names = states()
     assert (cards["drafts"], cards["need_revision"], cards["in_revision"]) == (2, 1, 0)
-    assert (cards["returned"], cards["in_signoff"]) == (1, 0)
+    assert (cards["returned"], cards["in_signoff"], cards["waiting_submission"]) == (1, 0, 2)
+    # Draft is every draft (SCCA's "Draft: All"); Waiting for submission those never returned.
     assert names == {
         "need_revision": ["Graha"], "in_revision": [], "returned": ["Graha"],
-        "draft": ["Griya", "Menara"], "in_signoff": [],
+        "draft": ["Graha", "Griya", "Menara"], "waiting_submission": ["Griya", "Menara"],
+        "in_signoff": [],
     }  # fmt: skip
     graha = ra.get(f"{MONITORING}/register?state=need_revision").json["items"][0]
     assert (graha["open"]["is_returned"], graha["open"]["revision_state"]) == (
