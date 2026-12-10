@@ -13,7 +13,9 @@ Scheduler).
 - A returned RA its assessor hasn't accepted yet (Need revision) reminds the assessor once each
   working day, from the working day after the return, until they accept it.
 - Buildings and disasters waiting for approval remind their approvers (approvals.py, Task
-  Management): buildings like a sign-off step, disasters every few hours at any hour.
+  Management): buildings like a sign-off step, disasters every few hours at any hour. While the
+  Sites menu is off (Administration > Menus) disasters and incidents send nothing; buildings
+  keep their reminders.
 - Annual review assessment windows: an email when a window opens and on its reminder days
   (window_notices.py).
 - Emails go out on weekdays inside the sending window (WIB), except disaster reminders. Every
