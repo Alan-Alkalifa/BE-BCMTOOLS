@@ -47,6 +47,7 @@ class Style:
     valign: str = "center"
     wrap: bool = True
     indent: int = 0
+    locked: bool = True  # False: the cell stays editable on a protected sheet
 
 
 STYLES: dict[str, Style] = {
@@ -55,13 +56,14 @@ STYLES: dict[str, Style] = {
     "band": Style(12, True, color=DARK_BLUE, fill=LIGHT_BLUE, border="band", indent=1, wrap=False),
     "head": Style(11, True, fill=MID_BLUE, border="thin", indent=1),
     "label": Style(11, True, border="thin", indent=1),
-    "fill_in": Style(11, fill=INPUT, border="thin", indent=1),
+    "fill_in": Style(11, fill=INPUT, border="thin", indent=1, locked=False),
     "set_by": Style(11, fill=GREY, border="thin", indent=1),
     "note": Style(10, italic=True, color="FF595959", border="thin", indent=1),
     "text": Style(11, border="thin", indent=1),
     "legend_fill_in": Style(10, True, fill=INPUT, border="thin", align="center"),
     "legend_set_by": Style(10, True, fill=GREY, border="thin", align="center"),
     "plain": Style(11),
+    "draft": Style(12, True, color="FFFFFFFF", fill="FFC00000", indent=1, wrap=False),
 }
 
 
@@ -79,8 +81,8 @@ class StyledSheet:
     before: str  # the sheet this one is placed in front of
     merges: list[str] = field(default_factory=list)
     heights: dict[int, float] = field(default_factory=dict)
-    # (cell, allowed values): a drop-down list.
-    lists: list[tuple[str, list[str]]] = field(default_factory=list)
+    # (cell, allowed values or a range formula such as "Lists!$A$2:$A$6"): a drop-down list.
+    lists: list[tuple[str, list[str] | str]] = field(default_factory=list)
     tab_color: str = BLUE
 
 
@@ -171,6 +173,9 @@ def register_styles(styles: bytes, names: list[str]) -> tuple[bytes, dict[str, i
             alignment.set("wrapText", "1")
         if style.indent:
             alignment.set("indent", str(style.indent))
+        if not style.locked:
+            xf.set("applyProtection", "1")
+            _append(xf, "protection").set("locked", "0")
         ids[name] = len(xfs) - 1
     for parent in (fonts, fills, borders, xfs):
         parent.set("count", str(len(parent)))
@@ -233,7 +238,9 @@ def _sheet_xml(sheet: StyledSheet, ids: dict[str, int], clean) -> bytes:
             item.attrib.update(
                 {"type": "list", "allowBlank": "1", "showErrorMessage": "1", "sqref": ref}
             )
-            _append(item, "formula1").text = '"' + ",".join(allowed) + '"'
+            _append(item, "formula1").text = (
+                allowed if isinstance(allowed, str) else '"' + ",".join(allowed) + '"'
+            )
     margins = _append(root, "pageMargins")
     margins.attrib.update(
         {

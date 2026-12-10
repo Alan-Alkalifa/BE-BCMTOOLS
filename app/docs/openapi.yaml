@@ -8046,6 +8046,31 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/admin/scca-config/versions/{code}/template.xlsx:
+    get:
+      tags: [Administration]
+      summary: Download the Excel template of a version
+      description: |
+        The SCCA Tools workbook built from this version's configuration (draft, active or
+        retired): its lists as drop-downs, questions and guides, formula, CIMBN standards,
+        sign-off step titles, a read-only Configuration sheet and the very hidden `_meta`
+        sheet (version, status, configuration hash, cell map). A draft's template is marked
+        DRAFT and is refused on upload. Logged as `scca.config_template_downloaded`. Needs
+        `scca.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, example: V4.3 } }
+      responses:
+        "200":
+          description: "The workbook, `SCCA_Template_<version>[_DRAFT]_<YYYYMMDD>.xlsx`."
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/admin/scca-config/versions/{code}/request-publish:
     post:
       tags: [Administration]
@@ -8346,10 +8371,12 @@ paths:
       tags: [SCCA]
       summary: Download the SCCA upload template
       description: |
-        The SCCA Tools workbook of the active configuration with nothing filled in, carrying the
-        `SCCA details` sheet that marks it as the BCM Tools template (and its configuration
-        version). With `application_id`, the header of that application (from its latest SCCA) is
-        filled in. Needs `scca.create`.
+        The SCCA Tools workbook built from the active configuration version (lists, questions,
+        formula, standards, step titles) with nothing filled in, carrying the `SCCA details`
+        sheet that marks it as the BCM Tools template and the very hidden `_meta` sheet with its
+        version. Upload takes only a template or export of the SCCA's own, published version.
+        With `application_id`, the header of that application (from its latest SCCA) is filled
+        in. Needs `scca.create`.
       security:
         - sessionCookie: []
       parameters:

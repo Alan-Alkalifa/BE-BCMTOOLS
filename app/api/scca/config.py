@@ -4,10 +4,13 @@ Sign-off steps tab. The reminder rules (`/admin/settings/scca`) are its Reminder
 
 from __future__ import annotations
 
-from flask import jsonify, request
+import io
+
+from flask import jsonify, request, send_file
 
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
+from ...extensions import db
 from ...schemas.scca.config import (
     CalculateDraftIn,
     DraftCreate,
@@ -22,10 +25,12 @@ from ...schemas.scca.config import (
     VersionUpdate,
     WindowsIn,
 )
-from ...services.scca import admin_config
+from ...services.admin import audit
+from ...services.scca import admin_config, imports
 from ...services.scca import config as scca_config
 from ...services.scca.calculator import missing_codes, validate_ratings
 from ...services.scca.formula import load_config
+from ...services.scca.reports import excel
 from .. import api_bp
 from .assessments import _result
 
@@ -179,6 +184,28 @@ def scca_config_diff(code: str):
     other = request.args.get("against")
     return jsonify(
         admin_config.diff(admin_config.get(code), admin_config.get(other) if other else None)
+    )
+
+
+@api_bp.get(f"{BASE}/<code>/template.xlsx")
+@require_permission("scca.config.view")
+def scca_config_template(code: str):
+    """The Excel template of any version (draft, active or retired), built from its
+    configuration. A draft's is marked DRAFT and is refused on upload."""
+    version = admin_config.get(code)
+    data = imports.version_template(version)
+    audit.record(
+        "scca.config_template_downloaded",
+        current_user(),
+        target=version,
+        detail={"version": version.code, "status": version.status},
+    )
+    db.session.commit()
+    return send_file(
+        io.BytesIO(data),
+        mimetype=excel.MIME_TYPE,
+        as_attachment=True,
+        download_name=imports.version_template_filename(version),
     )
 
 

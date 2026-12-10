@@ -15,3 +15,6 @@ test-results/
 .coverage.*
 coverage.xml
 .mypy_cache/
+
+# Flask instance folder (local caches such as scca_templates)
+instance/
