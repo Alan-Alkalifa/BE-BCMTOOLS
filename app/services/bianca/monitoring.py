@@ -38,6 +38,7 @@ from . import (
     comments,
     config,
     lookups,
+    org_changes,
     period,
     renewal,
     windows,
@@ -3100,6 +3101,7 @@ def assessment_detail(
         "renewal_date": r_date.isoformat() if r_date else None,
         "reason": reason,
         "status": _status_ui(bia),
+        "invalid_reason": bia.invalid_reason,
         "is_returned": bia.in_revision,
         "revision_state": _revision_state(bia),
         "status_group": s_group,
@@ -3242,6 +3244,9 @@ def assessment_detail(
         "comments": comments.comment_rows(bia),
         "org_structure": attachments.attachment_dict(bia, attachments.org_structure(bia)),
         "org_structure_versions": attachments.versions_list(bia),
+        **org_changes.unit_timeline(
+            (bia.directorate or "", bia.sub_directorate or "", bia.org_group or "")
+        ),
     }
 
 

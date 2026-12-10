@@ -298,6 +298,102 @@ def _touches(row, names) -> bool:
     return False
 
 
+def unit_timeline(path, limit: int = 50) -> dict:
+    """Current live organization unit status and chronological change history for `path`.
+
+    Includes parent (Directorate / Sub Directorate) and Group-level changes along the unit's
+    rename/move lineage so BIA monitoring can display why a BIA changed or became invalid without
+    requiring Master Data permissions."""
+    recorded = clean(path)
+    if not depth(recorded):
+        return {"organization_unit": None, "changes": []}
+
+    rows = db.session.scalars(
+        db.select(OrganizationChange).order_by(
+            OrganizationChange.effective_date.asc(),
+            OrganizationChange.id.asc(),
+        )
+    ).all()
+
+    # Connected rename/move lineage covering ancestors (directorate/sub_directorate) and this unit.
+    path_variants: dict[tuple[str, ...], tuple[str, ...]] = {
+        tuple(part.casefold() for part in recorded): recorded
+    }
+    changed = True
+    while changed:
+        changed = False
+        for row in rows:
+            if row.kind not in ("rename", "move"):
+                continue
+            prev = clean(prev_of(row))
+            cur = clean(cur_of(row))
+            size = depth(prev)
+            if not size or size != depth(cur):
+                continue
+            for val in list(path_variants.values()):
+                if same(val[:size], prev[:size]):
+                    nxt = cur[:size] + val[size:]
+                    key = tuple(part.casefold() for part in nxt)
+                    if key not in path_variants:
+                        path_variants[key] = nxt
+                        changed = True
+                if same(val[:size], cur[:size]):
+                    old = prev[:size] + val[size:]
+                    key = tuple(part.casefold() for part in old)
+                    if key not in path_variants:
+                        path_variants[key] = old
+                        changed = True
+
+    variants = list(path_variants.values())
+    matched = []
+    for row in rows:
+        prev = clean(prev_of(row))
+        cur = clean(cur_of(row))
+        p_depth = depth(prev)
+        c_depth = depth(cur)
+        if any(
+            (p_depth and same(val[:p_depth], prev[:p_depth]))
+            or (c_depth and same(val[:c_depth], cur[:c_depth]))
+            for val in variants
+        ):
+            matched.append(row)
+
+    # Resolve where this unit lives right now in the live OrganizationUnit table.
+    latest_path = recorded
+    if organization.unit_at(recorded) is None:
+        for row in rows:
+            if row.kind not in ("rename", "move"):
+                continue
+            prev = clean(prev_of(row))
+            cur = clean(cur_of(row))
+            size = depth(prev)
+            if size and size == depth(cur) and same(latest_path[:size], prev[:size]):
+                latest_path = cur[:size] + latest_path[size:]
+
+    unit = organization.unit_at(latest_path)
+    prefix_rows = [organization.unit_at(p) for p in organization.prefixes(latest_path)]
+    is_active = (
+        all(row is not None and bool(row.is_active) for row in prefix_rows)
+        if prefix_rows
+        else False
+    )
+
+    return {
+        "organization_unit": {
+            "directorate": latest_path[0] or None,
+            "sub_directorate": latest_path[1] or None,
+            "org_group": latest_path[2] or None,
+            "code": unit.code if unit else None,
+            "origin": unit.origin if unit else None,
+            "description": unit.description if unit else None,
+            "is_active": is_active,
+            "exists": unit is not None,
+            "path_changed": not same(recorded, latest_path),
+        },
+        "org_changes": [serialize(row) for row in reversed(matched)][:limit],
+    }
+
+
 def history(filters: dict, page: int = 1, per_page: int = 20) -> tuple[list, int]:
     query = db.select(OrganizationChange)
     c = OrganizationChange
