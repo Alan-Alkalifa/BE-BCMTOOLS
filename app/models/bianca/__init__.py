@@ -16,6 +16,7 @@ from .config import BiancaConfigVersion
 from .mtd import BiancaMtd
 from .org_change import OrganizationChange, OrganizationDetected
 from .org_import import OrganizationImport, OrganizationImportUnit
+from .org_source import OrgSourcePerson, OrgSourceUpload, OrgUnitOverride
 from .organization import OrganizationUnit
 
 __all__ = [
@@ -36,4 +37,7 @@ __all__ = [
     "OrganizationImportUnit",
     "OrganizationDetected",
     "OrganizationUnit",
+    "OrgSourcePerson",
+    "OrgSourceUpload",
+    "OrgUnitOverride",
 ]
