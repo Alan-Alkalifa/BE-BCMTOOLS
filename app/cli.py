@@ -1267,6 +1267,22 @@ def bianca_seed_config():
 
 
 @bianca_group.command(
+    "sync-function-master",
+    help="Record every BIA's business functions in Master data > Business functions (one version"
+    " per BIA). Safe to run again; the master also fills itself the first time it is read.",
+)
+def bianca_sync_function_master():
+    from .services.bianca import function_master
+
+    result = function_master.sync_all()
+    db.session.commit()
+    click.echo(
+        f"{result['assessments']} BIA(s) read: {result['masters']} business function(s) in the"
+        f" master, {result['removed']} no longer in any BIA removed."
+    )
+
+
+@bianca_group.command(
     "seed-org-demo",
     help="Demo data for Administration > Organization structure, named after the BIA workbook: "
     "units with HR users, unit details and history before a reorganisation, and (with --file) "

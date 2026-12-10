@@ -26,7 +26,7 @@ from ...models import (
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn, FunctionIn, ItDependencyIn
 from ...services.sanitize import clean_text
-from . import activity, completeness, config, lookups, period
+from . import activity, completeness, config, function_master, lookups, period
 from . import calculator as calc
 
 VIEW_ALL = "bianca.view_all"
@@ -273,6 +273,7 @@ def update(bia: BiancaAssessment, data: AssessmentIn, user: User) -> BiancaAsses
 
 
 def delete(bia: BiancaAssessment) -> None:
+    function_master.forget(bia)  # its versions, and the master rows only it had
     db.session.delete(bia)
 
 
@@ -356,10 +357,16 @@ def apply(bia: BiancaAssessment, data: AssessmentIn, *, enforce_signer_sod: bool
     if errors:
         raise ValidationFailed(errors)
     if "functions" in sent and data.functions is not None:
+        linked = {fn.lookup_master_id for fn in bia.functions if fn.lookup_master_id}
+        made = [
+            build_function(seq, item, cfg, linked) for seq, item in enumerate(data.functions, 1)
+        ]
         bia.functions = []
         db.session.flush()  # free the old (assessment, seq) slots before reusing them
-        bia.functions = [_function(seq, item, cfg) for seq, item in enumerate(data.functions, 1)]
+        bia.functions = made
     _refresh(bia)
+    db.session.flush()
+    function_master.sync(bia)  # the functions as the master records them
 
 
 def _joined(values, limit: int) -> str | None:
@@ -486,11 +493,22 @@ def copy_person(bia: BiancaAssessment, role: str, person: User) -> None:
             setattr(bia, f"{role}{suffix}", found[key])
 
 
-def _function(seq: int, item: FunctionIn, cfg=None) -> BiancaFunction:
+def build_function(
+    seq: int, item: FunctionIn, cfg=None, linked: set[int] | None = None
+) -> BiancaFunction:
+    """The function `item` as row `seq`. Looked up from the master (`lookup_master_id`): named
+    as the master row; `linked`, the rows the BIA had already (one taken off the lookup since
+    stays)."""
     fn = BiancaFunction(seq=seq)
     for name in SCALAR_FUNCTION_FIELDS:
         value = getattr(item, name)
         setattr(fn, name, clean_text(value) if isinstance(value, str) else value)
+    if item.lookup_master_id is not None:
+        try:
+            master = function_master.check_lookup(item.lookup_master_id, linked or set())
+        except LookupError as error:
+            raise ValidationFailed({f"functions.{seq}.name": str(error)}) from error
+        fn.name = master.name
     fn.category = calc.category_for(fn.expected_mtd, cfg)
     fn.it_dependencies = [_it_row(i, row, fn, cfg) for i, row in enumerate(item.it_dependencies, 1)]
     fn.dependencies = [
@@ -566,6 +584,7 @@ def function_dict(fn: BiancaFunction, cfg=None) -> dict:
     data = {name: _num(getattr(fn, name)) for name in SCALAR_FUNCTION_FIELDS}
     data["id"] = fn.id
     data["seq"] = fn.seq
+    data["lookup"] = function_master.lookup_info(fn)
     data["category"] = fn.category
     data["within_suggested_mtd"] = calc.mtd_within_suggested(fn.expected_mtd, fn.suggested_mtd, cfg)
     data["it_dependencies"] = [
