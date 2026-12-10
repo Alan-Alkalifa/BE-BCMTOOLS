@@ -195,7 +195,7 @@ def test_menus_edit_reorder_hide_and_add(admin):
     assert [c["code"] for c in scca["children"]] == [
         "scca.monitoring",
         "scca.manage",
-        "scca.window_exceptions",
+        "scca.control_center",
     ]
 
     order = [{"id": menus["admin"]["id"], "parent_id": None, "sort_order": 5}]
