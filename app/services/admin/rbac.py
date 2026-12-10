@@ -121,6 +121,16 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "Add and change the MTD choices of the BIA in Master data > Master MTD (used from the"
         " next BIA configuration version)",
     ),
+    "masterdata.business_function.view": (
+        "masterdata",
+        "Read Master data > Business functions: the business functions put in the BIAs, with"
+        " the history of their content",
+    ),
+    "masterdata.business_function.manage": (
+        "masterdata",
+        "Rename a business function in Master data > Business functions, or take it off the"
+        " lookup of the BIA form",
+    ),
     "masterdata.bcp_scenario.view": (
         "masterdata",
         "Read Master data > BCP scenario and procedure",
@@ -350,7 +360,13 @@ BCP_GRANTS: dict[str, tuple[str, ...]] = {
 # masterdata.access to every role holding sites.master or bianca.config.view.
 MASTERDATA_GRANTS: dict[str, tuple[str, ...]] = {
     # The BCM team keeps the organization structure with the administrators (2026-11-24).
-    "bcm_admin": ("masterdata.access", "masterdata.organization.manage"),
+    "bcm_admin": (
+        "masterdata.access",
+        "masterdata.organization.manage",
+        # Master business function (MoM 10 Dec): the BCM team keeps it.
+        "masterdata.business_function.view",
+        "masterdata.business_function.manage",
+    ),
 }
 
 DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
@@ -815,6 +831,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "masterdata.mtd.view",
     ),
     (
+        "masterdata.business_function",
+        "Business functions",
+        "i-lucide-briefcase-business",
+        "/masterdata/business-functions",
+        "admin.masterdata",
+        37,
+        "masterdata.business_function.view",
+    ),
+    (
         "masterdata.bcp_scenario",
         "BCP scenario and procedure",
         "i-lucide-route",
@@ -985,6 +1010,7 @@ SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
         "masterdata.access": ("masterdata.organization.manage",),
         "masterdata.bcm_roles.view": ("masterdata.bcm_roles.manage",),
         "masterdata.mtd.view": ("masterdata.mtd.manage",),
+        "masterdata.business_function.view": ("masterdata.business_function.manage",),
         "masterdata.bcp_scenario.view": ("masterdata.bcp_scenario.manage",),
         "scca.application.view": ("scca.application.manage",),
     },

@@ -539,6 +539,7 @@ def test_master_data_holds_only_its_own_masters(admin):
         "masterdata.bcm_roles",
         "masterdata.building",
         "masterdata.mtd",
+        "masterdata.business_function",
         "masterdata.bcp_scenario",
     ]
     # The BIA configuration and Applications keep their own Administration menus.

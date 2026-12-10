@@ -27,6 +27,7 @@ from .bcp import settings as bcp_settings  # noqa: E402, F401
 from .bianca import assessments as bianca_assessments  # noqa: E402, F401
 from .bianca import bcm_roles as bianca_bcm_roles  # noqa: E402, F401
 from .bianca import config as bianca_config  # noqa: E402, F401
+from .bianca import function_master as bianca_function_master  # noqa: E402, F401
 from .bianca import imports as bianca_imports  # noqa: E402, F401
 from .bianca import monitoring as bianca_monitoring  # noqa: E402, F401
 from .bianca import mtd_master as bianca_mtd_master  # noqa: E402, F401

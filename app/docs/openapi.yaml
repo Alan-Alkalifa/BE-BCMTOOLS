@@ -692,6 +692,114 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/bianca/function-masters:
+    get:
+      tags: [BIANCA]
+      summary: Business functions to look up in the BIA form
+      description: |
+        Active rows of Master data > Business functions (one per Group and function name), each with its latest
+        version. `q` matches the name, the Group or the Directorate; `assessment_id` leaves out the functions only
+        that BIA has. Needs `bianca.access`.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: assessment_id, in: query, schema: { type: integer } }
+      responses:
+        "200":
+          description: The rows found (at most 30).
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/bianca/function-masters/{master_id}/content:
+    get:
+      tags: [BIANCA]
+      summary: What a function looked up from a master row starts with
+      description: |
+        The row's latest version (Part 1 to Part 4), named as the master row, with `lookup_master_id` set: send it
+        as the function to save it as looked up (its name can't be typed then). Needs `bianca.access`.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: master_id, in: path, required: true, schema: { type: integer } }
+        - { name: assessment_id, in: query, schema: { type: integer } }
+      responses:
+        "200":
+          description: "`function` and `master`."
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: No such active row. }
+
+  /api/masterdata/business-functions:
+    get:
+      tags: [BIANCA]
+      summary: Master data > Business functions
+      description: |
+        Paginated rows (`q`, `active` 1 or 0, `directorate`, `page`, `per_page`) with their latest version and how
+        many BIA functions are looked up from them. Needs `masterdata.business_function.view` or `.manage`.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: A page of rows and the directorates to filter by.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/masterdata/business-functions/{master_id}:
+    get:
+      tags: [BIANCA]
+      summary: A business function of the master, with its history
+      description: |
+        The row, its versions (one per BIA, oldest first) each with what changed from the one before (`report`), and
+        the changes made in Master data (`events`). Needs `masterdata.business_function.view` or `.manage`.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: master_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: No such row. }
+    patch:
+      tags: [BIANCA]
+      summary: Rename a business function of the master, or take it off the lookup
+      description: |
+        `name` renames the row (unique in its Group); `is_active` false takes it off the BIA form's lookup (true puts it
+        back). Recorded in `events` and the audit log. Needs `masterdata.business_function.manage`.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: master_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 255 }
+                is_active: { type: boolean }
+      responses:
+        "200":
+          description: The row as GET returns it.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: No such row. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/masterdata/mtd:
     get:
       tags: [BIANCA]
@@ -12766,7 +12874,9 @@ paths:
       description: |
         The file (`file`, .xlsx, 10 MB or less) must be a BIANCA template of a Group in the organisation list, recognised
         by its content whatever it is called. Every required cell must be filled.
-        Returns `can_import` and `problems` (level, message, sheet, cell). Needs `bianca.create`.
+        Returns `can_import` and `problems` (level, message, sheet, cell), and `master_matches`: the file's functions
+        already in Master data > Business functions (by name, case and extra spaces aside), each with the rows it
+        matches. Needs `bianca.create`.
       security:
         - sessionCookie: []
       requestBody:
@@ -12802,6 +12912,11 @@ paths:
               type: object
               properties:
                 file: { type: string, format: binary }
+                use_master:
+                  type: string
+                  description: |
+                    JSON {function number: master row id}: those functions take the Master business function's content
+                    (and name) instead of the file's, looked up from it (`master_matches` of the preview).
       responses:
         "201":
           description: OK
@@ -12817,7 +12932,8 @@ paths:
       summary: Read a filled template for an open draft
       description: |
         The file (`file`, .xlsx, 10 MB or less) must be the BIANCA template of this BIA's Group, recognised
-        by its content whatever it is called. Every required cell must be filled.
+        by its content whatever it is called. Every required cell must be filled. `master_matches` as the preview
+        of a new draft (the functions only this BIA has left out).
         Needs `bianca.access`; only the creator, only a draft.
       security:
         - sessionCookie: []
@@ -12866,6 +12982,11 @@ paths:
               type: object
               properties:
                 file: { type: string, format: binary }
+                use_master:
+                  type: string
+                  description: |
+                    JSON {function number: master row id}: those functions take the Master business function's content
+                    (and name) instead of the file's, looked up from it (`master_matches` of the preview).
       responses:
         "200":
           description: OK
