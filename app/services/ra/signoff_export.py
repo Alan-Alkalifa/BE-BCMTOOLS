@@ -28,7 +28,7 @@ ACTION_LABELS = {
     "submitted": "Submitted for approval",
     "approved": "Approved",
     "on_behalf": "Approved on behalf",
-    "returned": "Returned for changes",
+    "returned": "Rejected",
     "accepted": "Accepted the revision",
     "reassigned": "Signer changed",
 }

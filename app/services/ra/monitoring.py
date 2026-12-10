@@ -71,7 +71,10 @@ class Filters:
     q: str | None = None
     region: str | None = None
     level: str | None = None  # highest residual of the current RA, or "none" (not rated)
-    state: str | None = None  # approved | draft | in_signoff | none (never approved)
+    # approved | draft (every draft) | waiting_submission (a draft never returned) |
+    # need_revision | in_revision | in_signoff | escalated (its waiting step is escalated) |
+    # none (never approved)
+    state: str | None = None
     date_from: date | None = None  # assessment date on or after
     date_to: date | None = None  # assessment date on or before
     reason: str | None = None  # of the current RA or the one being worked on
@@ -121,6 +124,12 @@ class LocationRow:
     days_left: int | None = None
     bucket: str | None = None  # overdue | due_30 | due_90 | later
 
+    @property
+    def band(self) -> str | None:
+        """The renewal cards' finer split, as BIA's: overdue | due_30 | due_31_60 | due_61_90 |
+        later. `bucket` keeps due_90 for 31–90 days (access rules and Tasks read it)."""
+        return None if self.days_left is None else renewal_band(self.days_left)
+
 
 @dataclass
 class SignoffRow:
@@ -135,6 +144,10 @@ class SignoffRow:
     reminders_sent: int = 0
     escalated_at: datetime | None = None
     level: str = "ok"  # ok | reminder | escalated
+    # Coming up: the user's later step and how many steps sign before it (the waiting one
+    # included), as SCCA's.
+    my_step: str | None = None
+    steps_before_mine: int | None = None
 
 
 @dataclass
@@ -166,6 +179,24 @@ def _bucket(days_left: int) -> str:
     return "later"
 
 
+# The renewal cards, as BIA's: 0–30, 31–60 and 61–90 days.
+BAND_60_DAYS = 60
+BANDS = ("overdue", "due_30", "due_31_60", "due_61_90")
+
+
+def renewal_band(days_left: int) -> str:
+    """Overdue, or due in 0–30, 31–60 or 61–90 days, or later."""
+    if days_left < 0:
+        return "overdue"
+    if days_left <= SOON_DAYS:
+        return "due_30"
+    if days_left <= BAND_60_DAYS:
+        return "due_31_60"
+    if days_left <= RENEWAL_WINDOW_DAYS:
+        return "due_61_90"
+    return "later"
+
+
 def _newest_first(rows):
     return sorted(rows, key=lambda row: (row.period_year, row.id), reverse=True)
 
@@ -193,7 +224,9 @@ def _matches(row: LocationRow, filters: Filters) -> bool:
             return False
     if filters.state == "approved" and row.approved is None:
         return False
-    if filters.state in OPEN_STATUSES and (row.open is None or row.open.status != filters.state):
+    if filters.state in (*OPEN_STATUSES, "escalated") and (
+        row.open is None or row.open.status != OPEN_STATE.get(filters.state, filters.state)
+    ):
         return False
     # Need revision / In revision: the open RA is a draft a signer returned, not accepted by its
     # assessor yet / accepted. "returned" (older links) is either. A Draft open was never
@@ -202,7 +235,12 @@ def _matches(row: LocationRow, filters: Filters) -> bool:
         return False
     if filters.state in REVISION_LABELS and signoff.revision_state(row.open) != filters.state:
         return False
-    if filters.state == "draft" and is_returned(row.open):
+    # Draft is every draft, as SCCA's "Draft: All"; Waiting for submission one never returned.
+    if filters.state == "waiting_submission" and (
+        row.open is None or row.open.status != "draft" or is_returned(row.open)
+    ):
+        return False
+    if filters.state == "escalated" and not _escalated(row.open):
         return False
     if filters.state == "none" and row.approved is not None:
         return False
@@ -219,6 +257,17 @@ def _matches(row: LocationRow, filters: Filters) -> bool:
         if dated and not any(_matches_period(assessment, filters) for assessment in dated):
             return False
     return True
+
+
+# The open RA's status each state needs (Escalated: in approval).
+OPEN_STATE = {"escalated": "in_signoff"}
+
+
+def _escalated(assessment: RaAssessment | None) -> bool:
+    """An RA in approval whose waiting step is past the escalation threshold."""
+    if assessment is None or assessment.status != "in_signoff":
+        return False
+    return _signoff_row(assessment, now_utc()).level == "escalated"
 
 
 def location_rows(filters: Filters, today: date | None = None) -> list[LocationRow]:
@@ -311,6 +360,15 @@ def overview(filters: Filters, today: date | None = None) -> dict:
             "due_in_90_days": sum(1 for row in rows if row.bucket in ("due_30", "due_90")),
             "high_residual": by_level["High"],
             "stuck_approvals": sum(1 for row in stuck if row.level == "escalated"),
+            # The overview's groups, as SCCA's: Draft (Need revision, In revision, Waiting for
+            # submission: the drafts never returned), In approval (Escalated), In renewal.
+            "waiting_submission": statuses["draft"],
+            "escalated": sum(1 for row in stuck if row.level == "escalated"),
+            "overdue": sum(1 for row in rows if row.bucket == "overdue"),
+            "due_30": sum(1 for row in rows if row.bucket == "due_30"),
+            "due_90": sum(1 for row in rows if row.bucket == "due_90"),
+            "due_31_60": sum(1 for row in rows if row.band == "due_31_60"),
+            "due_61_90": sum(1 for row in rows if row.band == "due_61_90"),
         },
         "by_level": [{"level": level, "locations": count} for level, count in by_level.items()],
         "approved_per_month": _approved_per_month(ids, today),
@@ -352,6 +410,8 @@ def renewals(filters: Filters, today: date | None = None) -> tuple[list[Location
     rows.sort(key=lambda row: (row.renewal_date, row.location.name))
     counts = {bucket: sum(1 for row in rows if row.bucket == bucket) for bucket in
               ("overdue", "due_30", "due_90")}  # fmt: skip
+    # The finer split of due_90 for BIA's cards: 31–60 and 61–90 days.
+    counts.update({band: sum(1 for row in rows if row.band == band) for band in BANDS[2:]})
     return rows, counts
 
 
@@ -452,11 +512,13 @@ def bottlenecks(
     wait: str | None = None,
     level: str | None = None,
     approver_id: int | None = None,
+    reason: str | None = None,
 ) -> list[SignoffRow]:
     """Every RA in sign-off (with an assessment date in the period, if one is given), the
     longest-waiting step first. `filters` adds the org filters and the user's scope. The BCM
     board also filters by `wait` (on time, reminder sent, escalated), `level` (the RA's highest
-    residual) and `approver_id` (who signs the waiting step), as SCCA's."""
+    residual), `approver_id` (who signs the waiting step) and `reason` (the RA's reason for
+    assessment), as SCCA's."""
     now = now or now_utc()
     in_signoff = _in_signoff(kind, q, date_from, date_to, filters)
     rows = [_signoff_row(assessment, now) for assessment in in_signoff]
@@ -468,6 +530,8 @@ def bottlenecks(
         rows = [row for row in rows if (row.assessment.highest_residual_level or "none") == level]
     if approver_id:
         rows = [row for row in rows if row.signer is not None and row.signer.id == approver_id]
+    if reason:
+        rows = [row for row in rows if row.assessment.reason == reason]
     rows.sort(key=lambda row: (-row.working_days_waiting, row.assessment.id))
     return rows
 
@@ -543,7 +607,9 @@ def inbox(kind: str, user: User) -> list[SignoffRow]:
 
 
 def upcoming(kind: str, user: User) -> list[SignoffRow]:
-    """RAs in sign-off where the user signs a later step."""
+    """RAs in sign-off where the user signs a later step, as SCCA's Coming up: each with the
+    user's first later step and how many steps sign before it (the waiting one included),
+    nearest first."""
     rows = []
     for row in bottlenecks(kind):
         mine = {
@@ -552,21 +618,69 @@ def upcoming(kind: str, user: User) -> list[SignoffRow]:
             if item.signer_id == user.id and item.role in row.later_roles
         }
         if mine:
+            first = next(code for code in row.later_roles if code in mine)
+            row.my_step = first
+            row.steps_before_mine = row.later_roles.index(first) + 1
             rows.append(row)
+    rows.sort(key=lambda row: (row.steps_before_mine or 0, -row.working_days_waiting))
     return rows
 
 
 # My history filters: the user's own actions, plus approvals given on their behalf and steps
-# taken from them (signer changed).
+# taken from them (signer changed). `action` keeps the older filter's words.
 HISTORY_ACTIONS = ("approved", "returned", "submitted", "reassigned", "on_behalf")
+# The Decision filter and column, in SCCA's words (the user's view of each event).
+HISTORY_KINDS = {
+    "approved": "Approved",
+    "rejected": "Rejected",
+    "approved_on_behalf": "Approved on my behalf",
+    "reassigned": "Reassigned away from me",
+    "submitted": "Submitted",
+    "signer_changed": "Signer changed",
+    "accepted": "Accepted the revision",
+}
+DECISIONS = ("approved", "rejected", "approved_on_behalf", "reassigned", "submitted")
+
+
+def history_kind(event: RaSignoffEvent, user: User | None) -> str:
+    """The event as My history names it for `user`: an approval given for them is Approved on
+    my behalf, a step taken from them Reassigned away from me, a return Rejected."""
+    mine = user is not None and event.user_id == user.id
+    for_me = user is not None and event.for_user_id == user.id
+    if event.action == "approved":
+        return "approved_on_behalf" if for_me and not mine else "approved"
+    if event.action == "returned":
+        return "rejected"
+    if event.action == "reassigned":
+        return "reassigned" if for_me and not mine else "signer_changed"
+    return event.action
+
+
+def history_by(event: RaSignoffEvent, user: User | None) -> str | None:
+    """Who acted, when it wasn't the user (BCM approving or reassigning for them)."""
+    if event.user is None or (user is not None and event.user_id == user.id):
+        return None
+    return event.user.display_name
 
 
 def history(
-    kind: str, user: User, action: str | None = None, q: str | None = None
+    kind: str,
+    user: User,
+    action: str | None = None,
+    q: str | None = None,
+    *,
+    decision: str | None = None,
+    step: str | None = None,
+    level: str | None = None,
+    reason: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
 ) -> list[RaSignoffEvent]:
     """The user's own sign-off actions and those taken for them by BCM (an approval on their
-    behalf, their step given to someone else), newest first. `action`: one of HISTORY_ACTIONS;
-    "on_behalf" is an approval given for the user."""
+    behalf, their step given to someone else), newest first. Filters, as SCCA's: `decision` (one
+    of DECISIONS, see history_kind), the step, the RA's highest residual (`level`, "none" when
+    not rated) and reason, and the day it happened (WIB). `action`, the older filter: one of
+    HISTORY_ACTIONS; "on_behalf" is an approval given for the user."""
     mine = RaSignoffEvent.user_id == user.id
     for_me = RaSignoffEvent.for_user_id == user.id
     query = (
@@ -589,7 +703,28 @@ def history(
         query = query.where(RaSignoffEvent.action == "approved", mine)
     elif action in HISTORY_ACTIONS:
         query = query.where(RaSignoffEvent.action == action)
-    return list(db.session.scalars(query))
+    if step:
+        query = query.where(RaSignoffEvent.role == step)
+    if level == "none":
+        query = query.where(RaAssessment.highest_residual_level.is_(None))
+    elif level:
+        query = query.where(RaAssessment.highest_residual_level == level)
+    if reason:
+        query = query.where(RaAssessment.reason == reason)
+    events = list(db.session.scalars(query))
+    if decision:
+        events = [event for event in events if history_kind(event, user) == decision]
+    if date_from or date_to:
+        events = [event for event in events if _on_day(event, date_from, date_to)]
+    return events
+
+
+def _on_day(event: RaSignoffEvent, date_from: date | None, date_to: date | None) -> bool:
+    """The event happened (WIB) between the two days, either end open."""
+    day = _wib_date(event.created_at)
+    if day is None:
+        return False
+    return (date_from is None or day >= date_from) and (date_to is None or day <= date_to)
 
 
 def org_values(filters: Filters) -> dict[str, list[str]]:
@@ -921,23 +1056,8 @@ def signoff_columns(kind: str, board: bool = False) -> list[tuple[str, object, b
     return columns
 
 
-HISTORY_DECISIONS = {
-    "approved": "Approved",
-    "returned": "Returned for changes",
-    "submitted": "Submitted",
-    "reassigned": "Signer changed",
-    "accepted": "Accepted the revision",
-}
-
-
-def _decision(event: RaSignoffEvent) -> str:
-    if event.action == "approved" and event.on_behalf:
-        return "Approved on behalf"
-    return HISTORY_DECISIONS.get(event.action, event.action)
-
-
-def history_columns(kind: str) -> list[tuple[str, object, bool]]:
-    """My history, one row a sign-off event."""
+def history_columns(kind: str, user: User | None = None) -> list[tuple[str, object, bool]]:
+    """My history, one row a sign-off event, in SCCA's words for `user`."""
     return [
         (
             "Decided on",
@@ -946,12 +1066,14 @@ def history_columns(kind: str) -> list[tuple[str, object, bool]]:
         ),
         ("Building", lambda e: e.assessment.location.name, False),
         ("RA ref. no.", lambda e: e.assessment.ref_no, False),
+        ("Highest residual", lambda e: e.assessment.highest_residual_level, False),
+        ("Reason", lambda e: REASONS.get(e.assessment.reason, e.assessment.reason), False),
         (
             "Approval step",
             lambda e: role_title(e.assessment.formula_version, e.role) if e.role else None,
             False,
         ),
-        ("Decision", _decision, False),
+        ("Decision", lambda e: HISTORY_KINDS.get(history_kind(e, user), e.action), False),
         ("By", lambda e: e.user.display_name if e.user else None, False),
         ("For", lambda e: e.for_user.display_name if e.for_user else None, False),
         ("Comment", lambda e: e.comment, False),
@@ -988,6 +1110,7 @@ def describe_board(args: dict) -> str:
 
 BOARD_LABELS = {
     "step": "Step",
+    "reason": "Reason",
     "wait": "Waiting time",
     "level": "Highest residual",
     "approver": "Approver",
