@@ -1531,7 +1531,7 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `POST` | `/api/ra/assessments/{id}/change-signer` | Give the waiting step to another signer, with a reason (`ra.manage`, BCM board) |
 | `POST` | `/api/ra/assessments/{id}/approve-on-behalf` | Approve the waiting step for its signer, with a reason and the evidence (multipart; `ra.manage`) |
 | `GET` | `/api/ra/assessments/{id}/attachments/{attachment_id}` | Download the evidence of an approval on the signer's behalf |
-| `GET` | `/api/ra/monitoring/overview` | Monitoring cards and charts (`kind`, `q`, `region`, `level`, `state`) |
+| `GET` | `/api/ra/monitoring/overview` | Monitoring cards and charts (`kind`, `q`, `region`, `level`, `state`); the cards include SCCA's groups: `waiting_submission`, `escalated`, `overdue`, `due_30`, `due_90`. `state` is grouped as SCCA's: `draft` (every draft), `waiting_submission`, `need_revision`, `in_revision`, `in_signoff`, `escalated`, `approved`, `none` |
 | `GET` | `/api/ra/monitoring/renewals`, `/register` | Locations with their current RA, renewal date and open RA (same filters, paginated; renewals with `counts` per bucket) |
 | `GET` | `/api/ra/monitoring/bottlenecks` | RAs in sign-off by working days waiting (`kind`, `q`, `step`, paginated) |
 | `GET` | `/api/ra/monitoring/regions` | The branch regions, for the filter |
@@ -1540,10 +1540,10 @@ These are the RA configuration versions above. Hazard categories, the 33 hazards
 | `GET` | `/api/ra/org-values` · `/api/ra/locations/scope` | A building's organization values; the locations the access scope opens for a reason |
 | `GET`, `POST`, `PUT`, `DELETE` | `/api/admin/ra-config/access-rules` (`/{id}`, `/check`) | RA access scope rules (`ra.config.view`; changes `ra.config.manage`) |
 | `GET` | `/api/ra/regions` | The region directory (regions with their heads and areas), for a branch's Region and Area |
-| `GET` | `/api/ra/approvals/inbox`, `/upcoming`, `/history` | My steps waiting, the ones coming to me, my own actions (`kind`, `action` for history, paginated) |
-| `GET` | `/api/ra/approvals/board` | Every RA in sign-off (`ra.manage`; `kind`, `step`, `wait`, `level`, `approver_id`, `date_from`, `date_to`, `q`, paginated) |
+| `GET` | `/api/ra/approvals/inbox`, `/upcoming`, `/history` | My steps waiting; the ones coming to me (with `my_step` and `steps_before_mine`, nearest first); my own actions and those BCM took for me (`decision`: approved, rejected, approved_on_behalf, reassigned, submitted; `step`, `level`, `reason`, `from`, `to`, `q`; rows with `decision`, `by`, `note`). `kind`, paginated |
+| `GET` | `/api/ra/approvals/board` | Every RA in sign-off (`ra.manage`; `kind`, `step`, `reason`, `wait`, `level`, `approver_id`, `date_from`, `date_to`, `q`, paginated) |
 | `POST` | `/api/ra/approvals/nudge` | BCM board: remind the signers of the selected RAs (`ra.manage`; `{sent, skipped, failed}`) |
-| `GET` | `/api/ra/approvals/{inbox,history,board}.xlsx` | Excel of an Approval tab |
+| `GET` | `/api/ra/approvals/{inbox,history,board}.xlsx` | Excel of an Approval tab, with its filters and in the table's order (`sort`, `dir`) |
 | `GET` | `/api/ra/assessments/export.xlsx` | Excel of Manage (its filters) |
 | `GET` | `/api/ra/assessments/{id}/report.xlsx`, `report.pdf` | The filled official workbook or the PDF report (see *Reports*) |
 | `GET` | `/api/ra/map` | Every pinned building and branch with its latest RA, `is_active`, `in_service` and where its approval stands (`approval`: `{status, action}`; inactive, waiting and rejected places are listed too), the open disasters (only places in service are affected), and how many places in service have no pin |
