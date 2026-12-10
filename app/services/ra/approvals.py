@@ -11,6 +11,10 @@
   - a disaster every `incident_reminder_hours`, and escalates once after
     `incident_escalate_hours`, at any hour: a disaster can't wait for office hours.
 - "Remind now" on Task Management sends a reminder at once; it counts as one.
+- While the Sites menu is off (Administration > Menus, `menus.sites_shown`), disasters and
+  incidents send nothing: no email when one is declared, no reminder, no escalation. Buildings
+  are RA's and keep theirs. Switched back on, a waiting event gets one reminder at the next run
+  (and its escalation, once, if already due), then the normal interval: no catch-up burst.
 Every reminder is counted on the record (`approval_reminders_sent`, `approval_reminded_at`,
 `approval_escalated_at`) and logged as RA activity, so a second run sends nothing new.
 """
@@ -28,6 +32,7 @@ from sqlalchemy import or_
 from ...extensions import db
 from ...models import RaCrisisEvent, RaLocation, User
 from ..admin import mail, rbac
+from ..menus import sites_shown
 from ..scca.workdays import in_window, now_utc, working_days_between
 from . import activity
 from .access import APPROVE, MASTER
@@ -272,7 +277,15 @@ def _email(task: Task, recipients: list[User], intro: str, subject: str, extra=N
 
 
 def notify_new(task: Task) -> bool:
-    """At once, to every approver but the requester."""
+    """At once, to every approver but the requester. Not for a disaster or incident while the
+    Sites menu is off."""
+    if task.type == "incident" and not sites_shown():
+        skipped = "Sites menu off"
+        activity.record(
+            "approval_notice_sent", None, task.record, task=task.action, sent=False, skipped=skipped
+        )
+        db.session.commit()
+        return False
     if task.type == "incident":
         noun = _noun(task.record)
         intro = f"A {noun} was declared and waits for your approval before it shows as open."
@@ -359,15 +372,17 @@ def _due(task: Task, now: datetime, every_days: int | None, every_hours: int | N
 
 
 def run(config, now: datetime | None = None, *, ignore_window: bool = False) -> ApprovalRun:
-    """Remind and escalate what waits for approval. Disasters at any hour; buildings inside
-    the sending window, like the sign-off reminders."""
+    """Remind and escalate what waits for approval. Disasters at any hour, and only while the
+    Sites menu is on; buildings inside the sending window, like the sign-off reminders, either
+    way. At most one reminder per record per run, so switching Sites back on sends no burst."""
     now = now or now_utc()
     result = ApprovalRun()
     extra = list(config.extra_escalation_emails or [])
     every_hours = max(int(config.incident_reminder_hours or 1), 1)
     escalate_hours = max(int(config.incident_escalate_hours or 4), 1)
     window = ignore_window or in_window(now, config.window_start_hour, config.window_end_hour)
-    for task in tasks(now=now):
+    sites = sites_shown()
+    for task in tasks(type_=None if sites else "building", now=now):
         if task.type == "incident":
             if task.escalated_at is None and task.hours >= escalate_hours:
                 escalate(task, extra, now)

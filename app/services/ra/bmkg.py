@@ -21,6 +21,9 @@ and 334 km at M6.0) and happened in the last 24 hours, the users
 who may update and close disasters (`sites.disaster.update`, BCM) are emailed once, with the
 places, the distances and a link to the building map, where a disaster can be declared from
 it. Nothing is declared automatically: the disaster still waits for someone else's approval.
+While the Sites menu is off (Administration > Menus), BMKG is still polled and stored but no
+email goes out: the earthquake is marked handled (`alerted_at` set, `alert_sent` false), so
+switching Sites back on never sends old alerts.
 
 BMKG must be credited as the data source wherever the data is shown (`SOURCE`).
 """
@@ -45,6 +48,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import RaEarthquake, RaLocation, User
 from ..admin import audit, mail, rbac
+from ..menus import sites_shown
 from ..scca.workdays import LOCAL_OFFSET
 from . import admin_config, crisis
 from .access import UPDATE
@@ -370,7 +374,11 @@ def title(row: RaEarthquake, found: list[Nearby]) -> str:
 
 
 def alert(row: RaEarthquake, found: list[Nearby], at: datetime | None = None) -> bool:
-    """Email the users who may declare disasters, once per earthquake."""
+    """Email the users who may declare disasters, once per earthquake. While the Sites menu is
+    off nothing is sent, and the earthquake is marked handled all the same."""
+    if not sites_shown():
+        _handled(row, found, at, sent=False, skipped="Sites menu off")
+        return False
     base = current_app.config["PUBLIC_BASE_URL"]
     lines = [
         f"<b>Magnitude:</b> {format_magnitude(row.magnitude)}",
@@ -406,21 +414,31 @@ def alert(row: RaEarthquake, found: list[Nearby], at: datetime | None = None) ->
             sent = bool(mail.send(to, f"{title(row, found)}: declare a disaster?", body))
         except Exception as error:  # noqa: BLE001 (never block the run)
             logger.warning("Could not send the earthquake email to %s: %s", to, error)
+    _handled(row, found, at, sent=sent)
+    return sent
+
+
+def _handled(
+    row: RaEarthquake,
+    found: list[Nearby],
+    at: datetime | None,
+    *,
+    sent: bool,
+    skipped: str | None = None,
+) -> None:
+    """Mark the earthquake alerted, so it is never emailed again, and audit it."""
     row.alerted_at = at or now()
     row.alert_sent = sent
     row.alerted_location_ids = [item.location.id for item in found]
-    audit.record(
-        "ra.earthquake_alert_sent",
-        None,
-        target=row,
-        detail={
-            "magnitude": str(row.magnitude),
-            "places": [item.location.name for item in found[:20]],
-            "sent": sent,
-        },
-    )
+    detail: dict = {
+        "magnitude": str(row.magnitude),
+        "places": [item.location.name for item in found[:20]],
+        "sent": sent,
+    }
+    if skipped:
+        detail["skipped"] = skipped
+    audit.record("ra.earthquake_alert_sent", None, target=row, detail=detail)
     db.session.commit()
-    return sent
 
 
 # --- views -------------------------------------------------------------------------------------

@@ -209,13 +209,12 @@ def workflow(assessment: RaAssessment) -> dict:
     """Status, who is up next, what the current user may do, and the sign-off history."""
     user, permissions = current_user(), current_permissions()
     awaiting = signoff.awaiting(assessment)
-    # Need revision: nothing can change until the assessor accepts the return. Past its
-    # assessment window and grace: read-only until a new window or an exception.
+    # Past its assessment window and grace: read-only until a new window or an exception. A
+    # rejected draft can be changed straight away, as SCCA's.
     editable = (
         assessment.status == "draft"
         and access.can(permissions, assessment.formula_version.kind, "edit")
         and scope.is_editor(assessment, user)
-        and not signoff.needs_acceptance(assessment)
         and not windows.is_closed(assessment)
     )
     accepted_by = assessment.revision_accepted_by
@@ -247,7 +246,8 @@ def workflow(assessment: RaAssessment) -> dict:
         "returned_at": json_value(assessment.returned_at),
         "returned_by": display_name(assessment.returned_by),
         "returned_comment": assessment.returned_comment,
-        # need_revision (waiting for the assessor to accept the return), in_revision, or None.
+        # need_revision (rejected, no change saved since), in_revision (changed since), or None.
+        # revision_accepted_at / _by: the first change saved after the rejection.
         "revision_state": signoff.revision_state(assessment),
         "revision_accepted_at": json_value(assessment.revision_accepted_at),
         "revision_accepted_by": display_name(accepted_by) if accepted_by else None,
@@ -420,9 +420,9 @@ def next_step(assessment: RaAssessment) -> str | None:
         return None
     state = signoff.revision_state(assessment)
     if state == "need_revision":
-        return "Returned. Accept the return to fix it"
+        return "Rejected. Fix and resubmit"
     if state == "in_revision":
-        return "Returned. Fix and resubmit"
+        return "Rejected. Revision in progress"
     if signoff.location_problem(assessment):
         noun = "branch" if assessment.formula_version.kind == "branch" else "building"
         return f"The {noun} isn't ready for sign-off"
