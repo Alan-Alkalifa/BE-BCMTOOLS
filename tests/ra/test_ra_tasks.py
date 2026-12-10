@@ -6,7 +6,9 @@ from datetime import datetime, timedelta
 import pytest
 
 from app.extensions import db
-from app.models import RaCrisisEvent, RaLocation
+from app.models import AuditEvent, Menu, RaCrisisEvent, RaLocation
+from app.services import menus
+from app.services.menus import SITES_MENU
 from app.services.ra import approvals, reminders
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import ADDRESS, approve_location, sample_ratings_body, seed_ra_formula
@@ -233,3 +235,81 @@ def test_both_reminder_commands_run(app, ra, mails):
     result = runner.invoke(args=["ra", "run-reminders", "--ignore-window"])
     assert result.exit_code == 0, result.output
     assert "0 approval reminders, 0 approval escalations" in result.output
+
+
+def set_sites_menu(active: bool) -> None:
+    """Administration > Menus: switch the Sites menu (code "locations") on or off."""
+    row = db.session.scalar(db.select(Menu).filter_by(code=SITES_MENU))
+    if row is None:
+        row = Menu(code=SITES_MENU, label="Sites", route="/sites")
+        db.session.add(row)
+    row.is_active = active
+    db.session.commit()
+
+
+def waiting_building_and_incident(client):
+    """A building and a disaster both waiting for approval since Monday 09:00 WIB."""
+    make_user(APPROVER, roles=("bcm_management",))
+    building = add_building(client)
+    db.session.get(RaLocation, building["id"]).requested_at = MONDAY
+    sign_in(client, ALAN, roles=("bcm_admin",))
+    point = {"latitude": -6.2, "longitude": 106.8, "radius_m": 500}
+    incident = client.post("/api/ra/crises", json={"hazard_code": "H01", **point}).json
+    db.session.get(RaCrisisEvent, incident["id"]).created_at = MONDAY
+    db.session.commit()
+    return building, incident
+
+
+def test_with_the_sites_menu_off_events_send_no_email_and_buildings_keep_theirs(ra, mails):
+    set_sites_menu(False)
+    building, incident = waiting_building_and_incident(ra)
+    # Declaring a disaster emails nobody.
+    assert not any(mail["subject"].startswith("Approve the disaster") for mail in mails)
+    notice = db.session.scalars(
+        db.select(AuditEvent).filter_by(
+            event="ra.approval_notice_sent",
+            target_type=RaCrisisEvent.__tablename__,
+            target_id=incident["id"],
+        )
+    ).one()
+    assert notice.detail["sent"] is False and notice.detail["skipped"] == "Sites menu off"
+    mails.clear()
+
+    # Hours later, and past the escalation time: no disaster reminder or escalation.
+    result = reminders.run(MONDAY + timedelta(hours=6))
+    assert (result.approvals_reminded, result.approvals_escalated) == (0, 0)
+    event = db.session.get(RaCrisisEvent, incident["id"])
+    assert (event.approval_reminders_sent or 0, event.approval_escalated_at) == (0, None)
+    # The building is reminded as usual: after 3 working days, inside the window.
+    thursday = MONDAY + timedelta(days=3, hours=1)
+    assert reminders.run(thursday).approvals_reminded == 1
+    assert db.session.get(RaLocation, building["id"]).approval_reminders_sent == 1
+
+
+def test_switching_sites_back_on_sends_one_reminder_per_waiting_event(ra, mails):
+    set_sites_menu(False)
+    _, incident = waiting_building_and_incident(ra)
+    for hours in range(1, 9):  # a working day of runs while Sites is off
+        assert reminders.run(MONDAY + timedelta(hours=hours)).approvals_reminded == 0
+    mails.clear()
+
+    set_sites_menu(True)
+    back = MONDAY + timedelta(hours=9)
+    result = reminders.run(back)
+    # One reminder and the escalation (already due), not one per hour it waited.
+    assert (result.approvals_reminded, result.approvals_escalated) == (1, 1)
+    assert sorted(mail["subject"].split(":")[0] for mail in mails) == ["Escalation", "Reminder"]
+    event = db.session.get(RaCrisisEvent, incident["id"])
+    assert event.approval_reminders_sent == 1
+    # Then the normal interval (every hour), and the escalation never again.
+    assert reminders.run(back + timedelta(minutes=30)).approvals_reminded == 0
+    result = reminders.run(back + timedelta(hours=1))
+    assert (result.approvals_reminded, result.approvals_escalated) == (1, 0)
+
+
+def test_the_sites_menu_on_keeps_the_declared_email(ra, mails):
+    set_sites_menu(True)
+    _, incident = waiting_building_and_incident(ra)
+    assert any(mail["subject"].startswith("Approve the disaster:") for mail in mails)
+    assert menus.sites_shown() is True
+    assert incident["status"] == "pending"

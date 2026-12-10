@@ -108,19 +108,19 @@ def reminder(
 def revision_requested(
     assessment: RaAssessment, assessor: User | None, actor: User | None, comment: str | None
 ) -> bool:
-    """To the assessor when a signer returns their RA: accept the revision to work on it."""
+    """To the assessor when an approver rejects their RA back to draft (Need revision)."""
     body = mail.layout(
         _title(assessment),
-        f"<p>{_who(actor, 'A signer')} returned this risk assessment for revision.</p>"
+        f"<p>{_who(actor, 'An approver')} rejected this risk assessment back to draft.</p>"
         f"<p><b>Comment:</b> {escape(comment or '—')}</p>"
-        "<p>Open it and press <b>Accept revision</b>. You can change it after that.</p>"
+        "<p>Open it, make the changes and submit it again.</p>"
         f"{_details(assessment)}",
         _link(assessment, "manage"),
         "Open the assessment",
     )
     return _send(
         [assessor],
-        f"Returned for revision: {_title(assessment)}",
+        f"Rejected: {_title(assessment)}",
         body,
         actor=actor,
         related=assessment,
@@ -128,20 +128,20 @@ def revision_requested(
 
 
 def revision_reminder(assessment: RaAssessment, assessor: User | None, working_days: int) -> bool:
-    """Each working day until the assessor accepts the return (Need revision)."""
+    """Each working day while the rejected RA has no change saved (Need revision)."""
     body = mail.layout(
         _title(assessment),
-        f"<p>This risk assessment was returned for revision {working_days} working day"
-        f"{'' if working_days == 1 else 's'} ago and is not accepted yet.</p>"
+        f"<p>This risk assessment was rejected {working_days} working day"
+        f"{'' if working_days == 1 else 's'} ago and has no change saved since.</p>"
         f"<p><b>Comment:</b> {escape(assessment.returned_comment or '—')}</p>"
-        "<p>Open it and press <b>Accept revision</b> to start the changes.</p>"
+        "<p>Open it, make the changes and submit it again.</p>"
         f"{_details(assessment)}",
         _link(assessment, "manage"),
         "Open the assessment",
     )
     return _send(
         [assessor],
-        f"Reminder: accept the revision of {_title(assessment)}",
+        f"Reminder: revise {_title(assessment)}",
         body,
         related=assessment,
     )

@@ -44,7 +44,6 @@ from ..models import (
     BiancaApprovalEvent,
     BiancaAssessment,
     BiancaSignoff,
-    Menu,
     RaAssessment,
     SccaApprovalEvent,
     SccaAssessment,
@@ -54,6 +53,7 @@ from ..models import (
 from .admin import rbac
 from .bianca import approval as bia_approval
 from .bianca import monitoring as bia_monitoring
+from .menus import sites_shown
 from .ra import approvals as ra_approvals
 from .ra import monitoring as ra_monitoring
 from .ra import signoff as ra_signoff
@@ -65,7 +65,6 @@ from .scca.workdays import local_today, now_utc
 
 MODULES = ("scca", "ra", "ra_branch", "bia", "sites")
 # The top-level Sites menu (Administration > Menus).
-SITES_MENU = "locations"
 TYPES = ("signoff", "renewal", "building", "disaster", "incident")
 # Waiting for approval: decided by whoever approves (sites.approve or a manage permission).
 APPROVAL_TYPES = ("building", "disaster", "incident")
@@ -102,13 +101,6 @@ def _name(user: User | None) -> str | None:
 
 
 # --- who sees what ------------------------------------------------------------------------
-
-
-def sites_shown() -> bool:
-    """Whether the Sites menu is shown (Administration > Menus). Hidden, Sites is out of the Home
-    overview and Task Management too; the buildings waiting for approval stay with RA."""
-    active = db.session.scalar(db.select(Menu.is_active).where(Menu.code == SITES_MENU))
-    return active is not False
 
 
 def tabs(permissions) -> list[str]:

@@ -10823,13 +10823,14 @@ paths:
       - $ref: "#/components/parameters/AssessmentId"
     post:
       tags: [RA]
-      summary: Accept a return for revision (Need revision becomes In revision)
+      summary: Start the revision of a rejected RA without a change (kept for older screens)
       description: |
-        A returned RA is Need revision until its assessor (who made it, its LIC) accepts the return.
-        Before that it can't be edited, moved to another version or submitted (422 `status`), and the
-        assessor is reminded once each working day. Accepting makes it In revision and editable again
-        and stops the reminders; it is in the sign-off history (`accepted`) and RA activity
-        (`ra.revision_accepted`). Anyone else is a 403; an RA with nothing to accept is a 422.
+        As SCCA's, a rejected RA is Need revision until a change to its content is saved (its
+        header, ratings, an Excel upload or a version move; not its signers), then In revision.
+        It can be edited and submitted straight away. The screens no longer call this route; it
+        still makes the RA In revision for its assessor (who made it, its LIC), with `accepted` in
+        the sign-off history and `ra.revision_accepted` in RA activity. Anyone else is a 403; an RA
+        that isn't Need revision is a 422.
       security:
         - sessionCookie: []
       parameters:
@@ -17138,10 +17139,10 @@ components:
             returned_at: { type: string, format: date-time, nullable: true }
             returned_by: { type: string, nullable: true }
             returned_comment: { type: string, nullable: true, description: The latest return, until the next submission. }
-            revision_state: { type: string, nullable: true, enum: [need_revision, in_revision], description: "A returned draft: need_revision until its assessor accepts the return (it can't be edited before), then in_revision." }
-            revision_accepted_at: { type: string, format: date-time, nullable: true }
-            revision_accepted_by: { type: string, nullable: true }
-            can_accept_revision: { type: boolean, description: "The signed-in user is the assessor of a Need revision RA: POST …/accept-revision." }
+            revision_state: { type: string, nullable: true, enum: [need_revision, in_revision], description: "A rejected draft, as SCCA's: need_revision until a change to its content is saved, then in_revision. It can be edited either way." }
+            revision_accepted_at: { type: string, format: date-time, nullable: true, description: "When the first change after the rejection was saved." }
+            revision_accepted_by: { type: string, nullable: true, description: "Who saved the first change after the rejection." }
+            can_accept_revision: { type: boolean, description: "Kept for older screens: the signed-in user is the assessor of a Need revision RA (POST …/accept-revision)." }
             signoff_history:
               type: array
               items:
