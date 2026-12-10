@@ -10,15 +10,21 @@ reason outside the assessment windows, until a date with no maximum.
 
 Every change is in the audit log: scca.window_exception_granted, scca.window_exception_changed,
 scca.window_exception_revoked.
+
+The BCM Control Center (PRD 10 Dec 2026) adds the statuses Expiring (active, ends within 7
+days), Used (an SCCA was started under it) and Unused (ended, not revoked, no SCCA started),
+and lists the SCCAs started under each exception.
 """
 
 from __future__ import annotations
+
+from datetime import date, timedelta
 
 from werkzeug.exceptions import Conflict, NotFound
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import Application, SccaWindowException, User
+from ...models import Application, SccaAssessment, SccaWindowException, User
 from ...schemas.scca.window import ExceptionCreate, ExceptionUpdate
 from ..admin import audit
 from . import config as scca_config
@@ -26,7 +32,8 @@ from . import scope, windows
 from .formula import active_version
 from .workdays import local_today, now_utc
 
-STATUSES = ("active", "ended", "revoked", "all")
+STATUSES = ("active", "ended", "revoked", "all", "expiring", "used", "unused")
+EXPIRING_DAYS = 7
 
 
 def _cfg():
@@ -58,6 +65,20 @@ def listing(status: str = "active", reason: str | None = None, q: str | None = N
         )
     elif status == "revoked":
         query = query.where(SccaWindowException.revoked_at.is_not(None))
+    elif status == "expiring":
+        query = query.where(
+            SccaWindowException.revoked_at.is_(None),
+            SccaWindowException.ends_on >= today,
+            SccaWindowException.ends_on <= today + timedelta(days=EXPIRING_DAYS),
+        )
+    elif status == "used":
+        query = query.where(_started.exists())
+    elif status == "unused":
+        query = query.where(
+            SccaWindowException.revoked_at.is_(None),
+            SccaWindowException.ends_on < today,
+            ~_started.exists(),
+        )
     if reason:
         query = query.where(SccaWindowException.reason == reason)
     if q:
@@ -71,8 +92,65 @@ def listing(status: str = "active", reason: str | None = None, q: str | None = N
                 SccaWindowException.note.ilike(like),
             )
         )
-    query = query.order_by(SccaWindowException.ends_on.desc(), SccaWindowException.id.desc())
-    return [windows.exception_view(row) for row in db.session.scalars(query.limit(500))]
+    if status == "expiring":
+        query = query.order_by(SccaWindowException.ends_on, SccaWindowException.id)
+    else:
+        query = query.order_by(SccaWindowException.ends_on.desc(), SccaWindowException.id.desc())
+    rows = list(db.session.scalars(query.limit(500)))
+    return views(rows, today)
+
+
+# An SCCA was started under the exception (correlated with the exception row in the query).
+_started = (
+    db.select(SccaAssessment.id)
+    .where(SccaAssessment.exception_id == SccaWindowException.id)
+    .correlate(SccaWindowException)
+)
+
+
+def started_under(ids: list[int]) -> dict[int, list[dict]]:
+    """The SCCAs started under each exception (id, ref. no., status), oldest first."""
+    found: dict[int, list[dict]] = {}
+    if not ids:
+        return found
+    rows = db.session.execute(
+        db.select(
+            SccaAssessment.exception_id,
+            SccaAssessment.id,
+            SccaAssessment.ref_no,
+            SccaAssessment.status,
+        )
+        .where(SccaAssessment.exception_id.in_(ids))
+        .order_by(SccaAssessment.id)
+    ).all()
+    for exception_id, sid, ref_no, status in rows:
+        found.setdefault(exception_id, []).append({"id": sid, "ref_no": ref_no, "status": status})
+    return found
+
+
+def state(row: SccaWindowException, used: bool, today: date) -> str:
+    """revoked, active, expiring (active, ends within 7 days), used (ended after an SCCA was
+    started under it) or unused (ended with none started)."""
+    if row.revoked_at is not None:
+        return "revoked"
+    if row.ends_on >= today:
+        return "expiring" if row.ends_on <= today + timedelta(days=EXPIRING_DAYS) else "active"
+    return "used" if used else "unused"
+
+
+def views(rows: list[SccaWindowException], today: date | None = None) -> list[dict]:
+    """exception_view of each row, with the SCCAs started under it and its state."""
+    today = today or local_today()
+    sccas = started_under([row.id for row in rows])
+    items = []
+    for row in rows:
+        mine = sccas.get(row.id, [])
+        view = windows.exception_view(row) or {}
+        view["sccas"] = mine
+        view["state"] = state(row, bool(mine), today)
+        view["days_left"] = (row.ends_on - today).days
+        items.append(view)
+    return items
 
 
 def reasons() -> list[dict]:
@@ -191,11 +269,15 @@ def update(row: SccaWindowException, data: ExceptionUpdate, actor: User | None):
     return row
 
 
-def revoke(row: SccaWindowException, actor: User | None) -> SccaWindowException:
+def revoke(
+    row: SccaWindowException, actor: User | None, note: str | None = None
+) -> SccaWindowException:
+    """End the exception now. `note` (why), when given, goes to the audit log."""
     if row.revoked_at is not None:
         return row
     row.revoked_by = actor
     row.revoked_at = now_utc()
-    audit.record("scca.window_exception_revoked", actor, target=row, detail=_detail(row))
+    detail = _detail(row) | ({"revoke_note": note} if note else {})
+    audit.record("scca.window_exception_revoked", actor, target=row, detail=detail)
     db.session.commit()
     return row

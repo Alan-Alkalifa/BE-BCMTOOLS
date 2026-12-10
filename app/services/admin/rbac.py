@@ -54,6 +54,10 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "scca",
         "Open one application for one reason outside the assessment windows (window exceptions)",
     ),
+    "scca.control_center.view": (
+        "scca",
+        "Open the BCM Control Center: one view of every SCCA in flight, for BCM Admin",
+    ),
     "bianca.access": ("bianca", "See the BIANCA menu and open the BIAs you take part in"),
     "bianca.config.view": ("bianca", "Read BIA parameter and approval-template versions"),
     "bianca.config.manage": ("bianca", "Edit draft BIA configurations and request publication"),
@@ -120,6 +124,16 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "masterdata",
         "Add and change the MTD choices of the BIA in Master data > Master MTD (used from the"
         " next BIA configuration version)",
+    ),
+    "masterdata.business_function.view": (
+        "masterdata",
+        "Read Master data > Business functions: the business functions put in the BIAs, with"
+        " the history of their content",
+    ),
+    "masterdata.business_function.manage": (
+        "masterdata",
+        "Rename a business function in Master data > Business functions, or take it off the"
+        " lookup of the BIA form",
     ),
     "masterdata.bcp_scenario.view": (
         "masterdata",
@@ -350,7 +364,13 @@ BCP_GRANTS: dict[str, tuple[str, ...]] = {
 # masterdata.access to every role holding sites.master or bianca.config.view.
 MASTERDATA_GRANTS: dict[str, tuple[str, ...]] = {
     # The BCM team keeps the organization structure with the administrators (2026-11-24).
-    "bcm_admin": ("masterdata.access", "masterdata.organization.manage"),
+    "bcm_admin": (
+        "masterdata.access",
+        "masterdata.organization.manage",
+        # Master business function (MoM 10 Dec): the BCM team keeps it.
+        "masterdata.business_function.view",
+        "masterdata.business_function.manage",
+    ),
 }
 
 DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
@@ -379,6 +399,7 @@ DEFAULT_ROLES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
             "scca.application.manage",
             "scca.migrate",
             "scca.window.exception",
+            "scca.control_center.view",
             *RA_GRANTS["bcm_admin"],
             *BIANCA_GRANTS["bcm_admin"],
             *BCP_GRANTS["bcm_admin"],
@@ -459,14 +480,16 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         30,
         "scca.access",
     ),
+    # The BCM board and the window exceptions are tabs of the BCM Control Center (PRD
+    # 10 Dec 2026); SCCA > Window exceptions is a retired menu.
     (
-        "scca.window_exceptions",
-        "Window exceptions",
-        "i-lucide-calendar-clock",
-        "/scca/window-exceptions",
+        "scca.control_center",
+        "BCM Control Center",
+        "i-lucide-layout-dashboard",
+        "/scca/control-center",
         "scca",
         40,
-        "scca.window.exception",
+        "scca.control_center.view",
     ),
     ("bianca", "BIANCA", "i-lucide-file-spreadsheet", None, None, 25, None),
     # BCP: the Group's business continuity plan, made from its final BIA.
@@ -815,6 +838,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "masterdata.mtd.view",
     ),
     (
+        "masterdata.business_function",
+        "Business functions",
+        "i-lucide-briefcase-business",
+        "/masterdata/business-functions",
+        "admin.masterdata",
+        37,
+        "masterdata.business_function.view",
+    ),
+    (
         "masterdata.bcp_scenario",
         "BCP scenario and procedure",
         "i-lucide-route",
@@ -955,7 +987,8 @@ class MenuNode:
 # the Overview page and the shortcuts to Applications and the BIA configuration (each has its
 # own menu under Administration). Master MTD (masterdata.mtd) is a master of its own, not one
 # of those shortcuts. Master data > Organization structure (masterdata.structure) is now
-# Administration > Organization structure (admin.organization, 2026-12-02).
+# Administration > Organization structure (admin.organization, 2026-12-02). SCCA > Window
+# exceptions (scca.window_exceptions) is a tab of SCCA > BCM Control Center (2026-12-10).
 RETIRED_MENUS = (
     "locations.crises",
     "locations.register",
@@ -972,6 +1005,7 @@ RETIRED_MENUS = (
     "masterdata.usage",
     "masterdata.capacity",
     "masterdata.structure",
+    "scca.window_exceptions",
 )
 # Groups that sit under another group (code -> parent). `sync` moves them back there when they
 # are found at the top level (e.g. added by an older build); a move inside the group is kept.
@@ -985,6 +1019,7 @@ SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
         "masterdata.access": ("masterdata.organization.manage",),
         "masterdata.bcm_roles.view": ("masterdata.bcm_roles.manage",),
         "masterdata.mtd.view": ("masterdata.mtd.manage",),
+        "masterdata.business_function.view": ("masterdata.business_function.manage",),
         "masterdata.bcp_scenario.view": ("masterdata.bcp_scenario.manage",),
         "scca.application.view": ("scca.application.manage",),
     },

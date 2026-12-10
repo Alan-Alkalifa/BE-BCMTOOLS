@@ -195,7 +195,7 @@ def test_menus_edit_reorder_hide_and_add(admin):
     assert [c["code"] for c in scca["children"]] == [
         "scca.monitoring",
         "scca.manage",
-        "scca.window_exceptions",
+        "scca.control_center",
     ]
 
     order = [{"id": menus["admin"]["id"], "parent_id": None, "sort_order": 5}]
@@ -539,6 +539,7 @@ def test_master_data_holds_only_its_own_masters(admin):
         "masterdata.bcm_roles",
         "masterdata.building",
         "masterdata.mtd",
+        "masterdata.business_function",
         "masterdata.bcp_scenario",
     ]
     # The BIA configuration and Applications keep their own Administration menus.

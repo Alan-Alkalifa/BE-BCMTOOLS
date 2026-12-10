@@ -49,9 +49,11 @@ def test_seed_makes_every_case_and_reset_removes_it(ra):
         ("structural_change", True),
     ]
 
-    # Monitoring (RA): renewals overdue, due in 30 and in 31-90 days.
+    # Monitoring (RA): renewals overdue, due in 30 and in 31-90 days (here 61-90, BIA's split).
     renewals = ra.get(f"{MONITORING}/renewals").json["counts"]
-    assert renewals == {"overdue": 1, "due_30": 1, "due_90": 1}
+    assert renewals == {
+        "overdue": 1, "due_30": 1, "due_90": 1, "due_31_60": 0, "due_61_90": 1,
+    }  # fmt: skip
     register = {
         row["location"]["name"]: row for row in ra.get(f"{MONITORING}/register").json["items"]
     }

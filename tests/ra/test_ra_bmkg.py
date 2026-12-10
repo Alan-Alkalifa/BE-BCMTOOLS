@@ -10,7 +10,8 @@ import pytest
 
 from app.cli import ra_poll_bmkg
 from app.extensions import db
-from app.models import Permission, RaEarthquake, Role
+from app.models import AuditEvent, Menu, Permission, RaEarthquake, Role
+from app.services.menus import SITES_MENU
 from app.services.ra import admin_config, bmkg
 from app.services.ra.crisis import QUAKE_HAZARD
 from tests.conftest import ALAN, RINA, sign_in
@@ -360,3 +361,29 @@ def test_sites_configuration_has_its_own_permissions(ra):
 def test_the_alert_radius_follows_the_magnitude(magnitude, km):
     """e^(M / 1.01 - 0.13) km, one decimal."""
     assert bmkg.alert_radius_km(magnitude) == km
+
+
+def test_with_the_sites_menu_off_bmkg_is_stored_but_bcm_is_not_emailed(ra, mails):
+    places(ra)
+    sites = db.session.scalar(db.select(Menu).filter_by(code=SITES_MENU))
+    if sites is None:
+        sites = Menu(code=SITES_MENU, label="Sites", route="/sites")
+        db.session.add(sites)
+    sites.is_active = False
+    db.session.commit()
+    data = feeds(near=stamp(1), felt_small=stamp(30), far=stamp(3), small=stamp(4))
+    result = bmkg.poll(feeder(data))
+    # Polled and kept as usual, but no "declare a disaster?" email.
+    assert (result.kept, result.alerts, mails) == (3, 0, [])
+    row = db.session.scalars(db.select(RaEarthquake).filter_by(magnitude=Decimal("5.6"))).one()
+    # Marked handled, so switching Sites on later never sends this old alert.
+    assert row.alerted_at is not None and row.alert_sent is False
+    audit = db.session.scalars(
+        db.select(AuditEvent).filter_by(event="ra.earthquake_alert_sent", target_id=row.id)
+    ).one()
+    assert audit.detail["sent"] is False and audit.detail["skipped"] == "Sites menu off"
+
+    sites.is_active = True
+    db.session.commit()
+    assert bmkg.poll(feeder(data)).alerts == 0
+    assert mails == []

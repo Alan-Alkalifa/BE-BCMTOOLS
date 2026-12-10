@@ -2,6 +2,7 @@
 draft from it. The file is checked by its content, not its name (services/bianca/imports.py)."""
 
 import io
+import json
 
 from flask import jsonify, request, send_file
 
@@ -20,6 +21,20 @@ def _user_with_group():
             {"org_group": "Your profile has no Group: pick one for the template."}
         )
     return user
+
+
+def _use_master() -> dict[int, int]:
+    """The form field `use_master`: {function number: master row} (JSON), the functions of the
+    file that take a Master business function's content instead of the file's."""
+    raw = request.form.get("use_master")
+    if not raw:
+        return {}
+    try:
+        return {int(seq): int(master_id) for seq, master_id in json.loads(raw).items()}
+    except (ValueError, TypeError, AttributeError) as error:
+        raise ValidationFailed(
+            {"use_master": "Use master must map a function number to a master business function."}
+        ) from error
 
 
 def _upload() -> bytes:
@@ -71,7 +86,7 @@ def bianca_import_preview():
 def bianca_import_create():
     """Makes a draft from the workbook; 422 with the list of problems while anything is
     missing or wrong."""
-    bia, result = imports.import_new(_upload(), current_user())
+    bia, result = imports.import_new(_upload(), current_user(), _use_master())
     if bia is None:
         return jsonify(
             error="import_failed", message="The workbook can't be imported.", **result
@@ -94,7 +109,7 @@ def bianca_import_into_preview(bia_id: int):
 def bianca_import_into(bia_id: int):
     """Replaces an open draft's content with the workbook's."""
     bia = _get(bia_id, edit=True)
-    done, result = imports.import_into(bia, _upload(), current_user())
+    done, result = imports.import_into(bia, _upload(), current_user(), _use_master())
     if not done:
         return jsonify(
             error="import_failed", message="The workbook can't be imported.", **result

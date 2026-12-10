@@ -238,10 +238,13 @@ def scca_group():
 def scca_run_reminders(now_text: str | None, ignore_window: bool):
     from datetime import datetime
 
-    from .services.scca import reminders
+    from .services.scca import job_runs, reminders
 
     now = datetime.fromisoformat(now_text) if now_text else None
-    result = reminders.run(now, ignore_window=ignore_window)
+    # Recorded for the BCM Control Center's health panel (skipped runs count as runs).
+    result = job_runs.run(
+        job_runs.REMINDERS, lambda: reminders.run(now, ignore_window=ignore_window)
+    )
     if result.skipped:
         click.echo(f"Nothing sent: {result.skipped}")
         return
@@ -1261,6 +1264,22 @@ def bianca_seed_config():
     db.session.commit()
     rbac.sync()
     click.echo(f"Active BIA configuration: {row.code}. Existing configuration was preserved.")
+
+
+@bianca_group.command(
+    "sync-function-master",
+    help="Record every BIA's business functions in Master data > Business functions (one version"
+    " per BIA). Safe to run again; the master also fills itself the first time it is read.",
+)
+def bianca_sync_function_master():
+    from .services.bianca import function_master
+
+    result = function_master.sync_all()
+    db.session.commit()
+    click.echo(
+        f"{result['assessments']} BIA(s) read: {result['masters']} business function(s) in the"
+        f" master, {result['removed']} no longer in any BIA removed."
+    )
 
 
 @bianca_group.command(
