@@ -4081,15 +4081,55 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { description: There is no active SCCA configuration version. }
 
+  /api/scca/control-center/overview:
+    get:
+      tags: [SCCA]
+      summary: BCM Control Center overview
+      description: "Everything the Overview tab of SCCA > BCM Control Center shows, in one request: `kpis`, the assessment `windows` and the Annual review campaign, the BCM `board` summary (needs `scca.approval.manage`, else null), the window `exceptions` summary (needs `scca.window.exception`, else null), the `renewals` pipeline, the configuration status `config` (needs `scca.config.view`, else null), reminder and email `health`, and the `attention` list (most urgent first, at most 50). Counts match Monitoring, the BCM board and the window exceptions for the same filters; `config` and `health` cover the whole bank. Needs `scca.control_center.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: division, in: query, schema: { type: string } }
+        - { name: department, in: query, schema: { type: string } }
+        - { name: category, in: query, description: "Category codes, repeated or comma-separated.", schema: { type: string } }
+        - { name: reason, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The overview.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  generated_at: { type: string, format: date-time }
+                  today: { type: string, format: date }
+                  kpis: { type: object, additionalProperties: { type: integer, nullable: true } }
+                  windows:
+                    type: object
+                    properties:
+                      off: { type: boolean, description: No reason is Windows only. }
+                      reasons: { type: array, items: { type: object } }
+                      campaign: { type: object, nullable: true, description: "The open or next Annual review window: in_scope, not_started, draft, in_approval, final, started_percent, cut_off, notices, open_drafts." }
+                  board: { type: object, nullable: true, description: "total, escalated, steps (waiting, oldest_working_days, escalated per step) and the 5 longest-waiting rows of the BCM board." }
+                  exceptions: { type: object, nullable: true, description: "active, expiring, unused, granted_this_month and the expiring exceptions." }
+                  renewals: { type: object, description: "buckets: overdue, due_30, due_90 with total, with_draft and no_draft." }
+                  config: { type: object, nullable: true, description: "The active version, drafts waiting for publication approval, and draft SCCAs on an older version." }
+                  health: { type: object, description: "state (running, late, failing or never), the last reminder run, SCCA emails of the last 7 days (sent, retrying, failed) and outbox_link." }
+                  attention: { type: object, description: "total and items: kind, title, detail, age_days, age_unit and the record to open." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/scca/window-exceptions:
     get:
       tags: [SCCA]
       summary: Window exceptions
-      description: "Exceptions that open one application for one reason outside the assessment windows (at most 500, latest end date first), and the reasons one can be granted for. Needs `scca.window.exception`."
+      description: "Exceptions that open one application for one reason outside the assessment windows (at most 500, latest end date first; `expiring` soonest end first), and the reasons one can be granted for. `expiring`: active and ending within 7 days; `used`: an SCCA was started under it; `unused`: ended (not revoked) with no SCCA started. Needs `scca.window.exception`."
       security:
         - sessionCookie: []
       parameters:
-        - { name: status, in: query, schema: { type: string, enum: [active, ended, revoked, all], default: active } }
+        - { name: status, in: query, schema: { type: string, enum: [active, expiring, ended, used, unused, revoked, all], default: active } }
         - { name: reason, in: query, schema: { type: string } }
         - { name: q, in: query, description: "Part of the application code or name, or of the note.", schema: { type: string } }
       responses:
@@ -4164,11 +4204,20 @@ paths:
     delete:
       tags: [SCCA]
       summary: Revoke a window exception
-      description: "Ends the exception now. SCCAs started under it keep their edit-until date. Logged as `scca.window_exception_revoked`. Needs `scca.window.exception`."
+      description: "Ends the exception now. SCCAs started under it keep their edit-until date. Logged as `scca.window_exception_revoked`, with the optional `note` as `revoke_note`. Needs `scca.window.exception`."
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, maxLength: 2000, description: Why it ends now. }
       responses:
         "200":
           description: The revoked exception.
@@ -15417,6 +15466,12 @@ components:
         revoked_by: { type: string, nullable: true }
         revoked_at: { type: string, format: date-time, nullable: true }
         active: { type: boolean }
+        state: { type: string, enum: [active, expiring, used, unused, revoked] }
+        days_left: { type: integer, description: "Days to the end date (negative once it passed)." }
+        sccas:
+          type: array
+          description: SCCAs started under the exception, oldest first.
+          items: { type: object, properties: { id: { type: integer }, ref_no: { type: string, nullable: true }, status: { type: string } } }
     SccaWindowExceptionIn:
       type: object
       additionalProperties: false

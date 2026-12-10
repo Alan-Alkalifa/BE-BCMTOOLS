@@ -65,6 +65,7 @@ from .constants import (
     VERSION_STATUSES,
     Score,
 )
+from .job_run import SccaJobRun
 from .window import (
     AVAILABILITY,
     DEFAULT_REMINDER_DAYS,
@@ -125,6 +126,7 @@ __all__ = [
     "SccaComment",
     "SccaFormulaVersion",
     "SccaInterdependency",
+    "SccaJobRun",
     "SccaMigrationRun",
     "SccaLevelThreshold",
     "SccaListItem",
