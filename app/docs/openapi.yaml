@@ -14790,7 +14790,7 @@ components:
         requested_at: { type: string, format: date-time, nullable: true }
         published_by: { type: string, nullable: true }
         published_at: { type: string, format: date-time, nullable: true }
-        used_by: { type: integer }
+        used_by: { type: integer, description: BCPs on this version (made on it or moved to it). }
     BcpConfigVersion:
       allOf:
         - $ref: "#/components/schemas/BcpConfigVersionMeta"
