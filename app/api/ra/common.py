@@ -40,6 +40,7 @@ LOCATION_FIELDS = (
     "regency_code",
     "district_code",
     "onsite_capacity",
+    "evacuee_allowance",
     "hyspace_available",
     "hyspace_floor",
     "hyspace_capacity",

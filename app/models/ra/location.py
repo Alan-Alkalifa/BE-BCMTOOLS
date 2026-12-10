@@ -59,6 +59,10 @@ class RaLocation(db.Model):
     # How many people the building can hold on site (Buildings: On-site Capacity): 0 until
     # someone says, never empty.
     onsite_capacity: Mapped[int | None] = mapped_column(Integer, default=0, server_default="0")
+    # How many evacuees from other buildings it can receive during an event; None is not set
+    # (it receives nobody). Never above the on-site capacity when that is set. The Sites app
+    # shows it (sites_export.py).
+    evacuee_allowance: Mapped[int | None] = mapped_column(Integer)
     # Whether the building has a Hyspace (Building details: "Hyspace Available?"), and then on
     # which floor and for how many people. Both are cleared when it has none.
     hyspace_available: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")

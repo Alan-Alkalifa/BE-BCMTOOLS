@@ -16,7 +16,13 @@ def test_the_sites_app_pulls_buildings_and_hazards_with_the_key(signed_in, app, 
     seed_ra_formula()
     sign_in(signed_in, ALAN, roles=("bcm_admin",))
     kept = create_location(
-        signed_in, name="KC Bekasi", city="Kota Bekasi", latitude=-6.2349, longitude=106.9896
+        signed_in,
+        name="KC Bekasi",
+        city="Kota Bekasi",
+        latitude=-6.2349,
+        longitude=106.9896,
+        onsite_capacity=120,
+        evacuee_allowance=30,
     )
     gone = create_location(signed_in, name="KC Lama", city="Kota Bogor")
     db.session.add(
@@ -41,6 +47,10 @@ def test_the_sites_app_pulls_buildings_and_hazards_with_the_key(signed_in, app, 
         "Kota Bekasi",
         -6.2349,
     )
+    # The Sites app shows the evacuees it can receive; FORMAT stays 1 (additive).
+    assert (bekasi["onsite_capacity"], bekasi["evacuee_allowance"]) == (120, 30)
+    assert data["format"] == 1
+    assert buildings[gone["id"]]["evacuee_allowance"] is None  # not set
     assert bekasi["contacts"] == [
         {
             "seq": 1,

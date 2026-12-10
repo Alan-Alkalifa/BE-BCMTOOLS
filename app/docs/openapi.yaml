@@ -16328,6 +16328,7 @@ components:
         regency_code: { type: string, nullable: true, example: "31.74" }
         district_code: { type: string, nullable: true, example: "31.74.07" }
         onsite_capacity: { type: integer, nullable: true, minimum: 0, maximum: 100000, default: 0, description: "How many people the building can hold on site (Buildings: On-site Capacity). 0 when left out or sent as null: it is never empty." }
+        evacuee_allowance: { type: integer, nullable: true, minimum: 0, maximum: 100000, description: "Evacuees it can receive: how many evacuees from other buildings it can receive during an event. Null is not set (it receives nobody). Not above onsite_capacity when that is above 0 (422 on evacuee_allowance, \"Can't be more than the on-site capacity (N).\"). Sent to the Sites app in the buildings snapshot." }
         hyspace_available: { type: boolean, default: false, description: "Building details: Hyspace Available? With true, hyspace_floor and hyspace_capacity are required (422 on each, \"Enter the Hyspace floor.\", \"Enter the Hyspace capacity, 1 or more.\"). With false both are cleared." }
         hyspace_floor: { type: string, nullable: true, maxLength: 32, example: Lantai 12, description: "Stored as \"Lantai 12\" (at most 32 characters in all): \"12\", \"B1\" and \"lantai12\" are accepted and stored the same way; empty with a Hyspace is a 422." }
         hyspace_capacity: { type: integer, nullable: true, minimum: 1, maximum: 100000 }
@@ -16379,6 +16380,7 @@ components:
         regency_code: { type: string, nullable: true }
         district_code: { type: string, nullable: true }
         onsite_capacity: { type: integer, nullable: true, description: "How many people the building can hold on site (0 until someone says)." }
+        evacuee_allowance: { type: integer, nullable: true, description: "How many evacuees from other buildings it can receive during an event; null is not set (receives nobody)." }
         hyspace_available: { type: boolean, description: "The building has a Hyspace." }
         hyspace_floor: { type: string, nullable: true, description: "Its floor, with a Hyspace." }
         hyspace_capacity: { type: integer, nullable: true, description: "How many people it holds, with a Hyspace." }
