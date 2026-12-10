@@ -41,6 +41,9 @@ from .bianca import (
     OrganizationImport,
     OrganizationImportUnit,
     OrganizationUnit,
+    OrgSourcePerson,
+    OrgSourceUpload,
+    OrgUnitOverride,
 )
 from .ra import (
     RaAccessRule,
@@ -168,6 +171,9 @@ __all__ = [
     "OrganizationImport",
     "OrganizationImportUnit",
     "OrganizationUnit",
+    "OrgSourcePerson",
+    "OrgSourceUpload",
+    "OrgUnitOverride",
     "RaAccessRule",
     "RaAirDaily",
     "RaAirQuality",

@@ -51,3 +51,7 @@ class OrganizationDetected(_Paths, db.Model):  # type: ignore[name-defined]  # d
     change_id: Mapped[int | None] = mapped_column(
         ForeignKey("bianca_organization_changes.id", ondelete="SET NULL")
     )
+    # The directory upload that proposed it (10 Dec 2026); None for the Users import's.
+    source_upload_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bianca_org_source_uploads.id", ondelete="SET NULL"), index=True
+    )
