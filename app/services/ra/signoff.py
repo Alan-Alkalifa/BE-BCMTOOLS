@@ -40,7 +40,6 @@ LOCKED = {
     "in_signoff": "This assessment is in sign-off. The current signer can return it for changes.",
     "approved": "This assessment is approved and can no longer be changed.",
 }
-NEED_REVISION = "This assessment was returned for revision. Its assessor accepts it first."
 
 
 class NotAllowed(Exception):
@@ -82,17 +81,26 @@ TEAM_NAMES = {"lic": "lic", "licom": "licom"}
 
 
 def ensure_draft(assessment: RaAssessment) -> None:
-    """A draft that may be changed: not in sign-off or approved, not waiting for its assessor
-    to accept a return (Need revision), and not past its assessment window (409)."""
+    """A draft that may be changed: not in sign-off or approved, and not past its assessment
+    window (409). A rejected draft (Need revision) may be changed straight away, as SCCA's."""
     if assessment.status != "draft":
         raise ValidationFailed({"status": LOCKED[assessment.status]})
-    if needs_acceptance(assessment):
-        raise ValidationFailed({"status": NEED_REVISION})
     windows.ensure_editable(assessment)
 
 
+def mark_changed(assessment: RaAssessment, user: User | None) -> None:
+    """A change to a rejected draft's content was saved: Need revision becomes In revision, as
+    SCCA's (`scca/revision.py`). Signer changes and comments are not content changes. The first
+    change is kept in `revision_accepted_at` / `_by` (the column of the former Accept revision)."""
+    if not needs_acceptance(assessment):
+        return
+    assessment.revision_accepted_at = _now()
+    assessment.revision_accepted_by = user
+    activity.record("revision_started", user, assessment)
+
+
 def needs_acceptance(assessment: RaAssessment) -> bool:
-    """Need revision: a signer returned the RA and its assessor hasn't accepted it yet."""
+    """Need revision: an approver rejected the RA and no change to it has been saved since."""
     return (
         assessment.status == "draft"
         and assessment.returned_at is not None
@@ -101,8 +109,8 @@ def needs_acceptance(assessment: RaAssessment) -> bool:
 
 
 def revision_state(assessment: RaAssessment | None) -> str | None:
-    """need_revision (returned, not accepted yet), in_revision (accepted, being worked on), or
-    None for an RA that isn't a returned draft."""
+    """need_revision (rejected, no change saved since), in_revision (a change saved since), or
+    None for an RA that isn't a rejected draft. As SCCA's."""
     if assessment is None or assessment.status != "draft" or assessment.returned_at is None:
         return None
     return "in_revision" if assessment.revision_accepted_at is not None else "need_revision"
@@ -114,7 +122,8 @@ def assessor_of(assessment: RaAssessment) -> User | None:
 
 
 def can_accept_revision(assessment: RaAssessment, user: User | None) -> bool:
-    """Only the assessor accepts the return of their own RA."""
+    """Kept for older screens: the assessor may still start the revision without a change. The
+    screens now start it by saving a change, as SCCA's."""
     return bool(
         user is not None
         and needs_acceptance(assessment)

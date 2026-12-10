@@ -591,9 +591,9 @@ def test_revision_lists_the_rs_returned_for_changes_as_sccas(ra, portfolio):
     )
     assert exported("need_revision") == [("Graha", "Need revision")]
 
-    # The assessor accepts it: In revision.
-    url = f"/api/ra/assessments/{portfolio['pending']['id']}/accept-revision"
-    assert as_user(ra, ALAN).post(url).status_code == 200
+    # The assessor saves a change: In revision, as SCCA's.
+    url = f"/api/ra/assessments/{portfolio['pending']['id']}"
+    assert as_user(ra, ALAN).put(url, json={"lic_phone": "0812-7777-8888"}).status_code == 200
     cards, names = states()
     assert (cards["need_revision"], cards["in_revision"], cards["returned"]) == (0, 1, 1)
     assert (names["need_revision"], names["in_revision"]) == ([], ["Graha"])
