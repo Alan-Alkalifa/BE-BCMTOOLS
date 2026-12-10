@@ -291,6 +291,8 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
         activity.record(
             "assessment_updated", user, assessment, fields=edited or None, signers=steps or None
         )
+    if edited:
+        signoff.mark_changed(assessment, user)  # a signer change alone is not a revision
     return _save(assessment, user)
 
 
@@ -318,6 +320,7 @@ def set_ratings(assessment: RaAssessment, items: list[RatingIn], user: User | No
     if touched:
         hazards_changed = sorted(set(touched))
         activity.record("ratings_saved", user, assessment, hazards=hazards_changed)
+        signoff.mark_changed(assessment, user)
     return _save(assessment, user)
 
 
@@ -615,12 +618,13 @@ def move_version(
     cleared, for the editor to redo."""
     if assessment.status != "draft":
         raise Conflict("Only a draft can move to another configuration version.")
-    signoff.ensure_draft(assessment)  # not while it waits for its assessor (Need revision)
+    signoff.ensure_draft(assessment)
     if version.kind != assessment.formula_version.kind:
         raise Conflict("That version is for the other kind of RA.")
     if assessment.formula_version_id == version.id:
         raise Conflict(f"This RA already uses {version.code}.")
     old_code = assessment.formula_version.code
+    signoff.mark_changed(assessment, user)
     hazards = {hazard.code: hazard for hazard in version.hazards}
     cleared: list[str] = []
     for row in list(assessment.ratings):
