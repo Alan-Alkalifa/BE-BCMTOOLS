@@ -25,7 +25,7 @@ from ...schemas.bianca.assessment import AssessmentIn
 from ..auth import users as user_service
 from ..scca.demo import _sub_working
 from ..scca.workdays import now_utc
-from . import assessments, attachments, config, renewal
+from . import assessments, attachments, config, function_master, renewal
 
 # A tiny placeholder for the demo BIAs' organisation structure.
 DEMO_ORG_PDF = b"%PDF-1.4\n% BIANCA demo organisation structure\n"
@@ -558,6 +558,7 @@ def seed_all_groups(fallback_owner: str | None = None) -> dict:
         kind, age_days = STATES[seq % len(STATES)]
         _apply_state(bia, kind, age_days, rep, cfg, now)
         db.session.flush()
+        function_master.sync(bia)  # its master versions in the period of its (earlier) date
         created.append({"ref_no": bia.ref_no, "group": g_name, "status": kind})
 
         # On multi-group seeds, also create a linked renewal draft on one overdue group.
