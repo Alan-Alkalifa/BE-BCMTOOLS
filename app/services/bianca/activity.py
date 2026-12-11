@@ -10,8 +10,8 @@ from datetime import timedelta
 from typing import Any
 
 from ...extensions import db
-from ...models import BiancaApprovalEvent, BiancaAssessment, User
-from ..admin import audit
+from ...models import BiancaApprovalEvent, BiancaAssessment, EmailOutbox, User
+from ..admin import audit, mail
 from ..scca.workdays import now_utc
 from . import calculator as calc
 
@@ -121,6 +121,75 @@ def record(
         target=bia,
         detail=clean_payload or None,
     )
+
+
+def last_mail_error(
+    recipients: list[str] | None,
+    target: object | None = None,
+    *,
+    fallback: str | None = None,
+) -> str:
+    """Best human-readable reason why a notification email for `target` failed."""
+    clean = [e.strip().lower() for e in (recipients or []) if e and "@" in e]
+    target_id = getattr(target, "id", None)
+    related_type = getattr(type(target), "__tablename__", None)
+    if target is not None and target_id is not None and isinstance(related_type, str):
+        outbox = db.session.scalar(
+            db.select(EmailOutbox)
+            .where(
+                EmailOutbox.related_type == related_type,
+                EmailOutbox.related_id == target_id,
+            )
+            .order_by(EmailOutbox.id.desc())
+            .limit(1)
+        )
+        if outbox is not None and outbox.status == "failed" and outbox.last_error:
+            return short(outbox.last_error) or "Email delivery failed."
+    if not clean:
+        return "No recipient email address."
+    real, dummy = mail.split_recipients(clean)
+    if not real and dummy:
+        if mail.active_provider() is None:
+            return (
+                "Email is off: no SMTP provider is active. Choose one in Administration >"
+                " Email settings."
+            )
+        return "Recipient uses a placeholder email address."
+    return short(fallback) or "Email could not be delivered."
+
+
+def record_failure(
+    event: str,
+    bia: BiancaAssessment | None,
+    actor: User | None = None,
+    *,
+    error: str | None = None,
+    persist: bool = False,
+    **detail: Any,
+) -> None:
+    """Record a failed BIANCA action (`outcome='failed'`) with a short failure reason.
+
+    Pass `persist=True` right before raising an HTTP error (e.g. ValidationFailed 422) so
+    half-applied changes are rolled back while the failed audit entry still commits.
+    """
+    bia_id = bia.id if bia is not None else None
+    actor_id = actor.id if actor is not None else None
+    target = bia
+    who = actor
+    if persist:
+        db.session.rollback()
+        target = db.session.get(BiancaAssessment, bia_id) if bia_id is not None else None
+        who = db.session.get(User, actor_id) if actor_id is not None else None
+    record(
+        event,
+        target,
+        who,
+        outcome="failed",
+        error=short(error) or "Action failed.",
+        **detail,
+    )
+    if persist:
+        db.session.commit()
 
 
 def _row_values(row) -> tuple[str, ...]:

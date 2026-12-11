@@ -210,7 +210,7 @@ def _meta(ws, user: User, cfg) -> None:
 def _sign(ws, user: User, sizes, cfg) -> None:
     _title(
         ws,
-        "BIANCA - Business Impact Analysis: Sign Off Page",
+        "BIA - Business Impact Analysis: Sign Off Page",
         "Fill every white cell. Grey cells are fixed. Pick from the lists where there is one.",
     )
     ws.column_dimensions["A"].width = 3
@@ -398,7 +398,7 @@ def _part2a(ws, sizes, c) -> None:
         "other_name": ("Others: system name", 26),
         "other_rto": ("Others: RTO", 12),
         "other_rpo": ("Others: RPO", 12),
-        "daat": ("DAAT (hours) - worked out by BIANCA", 18),
+        "daat": ("DAAT (hours) - worked out by BIA", 18),
     }
     for name, (text, width) in heads.items():
         _head(ws, L.BLOCK_FIRST_ROW - 1, cols[name], text, width)

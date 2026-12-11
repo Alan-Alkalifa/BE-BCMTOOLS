@@ -26,7 +26,7 @@ from ...models import (
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn, FunctionIn, ItDependencyIn
 from ...services.sanitize import clean_text
-from . import activity, completeness, config, function_master, lookups, period
+from . import activity, completeness, config, function_master, lookups, org_changes, period
 from . import calculator as calc
 
 VIEW_ALL = "bianca.view_all"
@@ -219,6 +219,7 @@ def create(
     configuration=None,
     *,
     enforce_signer_sod: bool = True,
+    check_window: bool = True,
     check_period: bool = True,
 ) -> BiancaAssessment:
     """A new draft. `check_period=False`: seeded demo BIAs, which are history (one BIA a Group
@@ -248,6 +249,14 @@ def create(
         created_by_id=user.id,
         updated_by_id=user.id,
     )
+    for name in ORG_FIELDS:
+        if name in data.model_fields_set:
+            value = getattr(data, name)
+            setattr(bia, name, clean_text(value) if isinstance(value, str) else value)
+    if check_window:
+        from . import windows
+
+        windows.stamp(bia, windows.check_start(configuration or config.load(bia), bia))
     db.session.add(bia)
     apply(bia, data, enforce_signer_sod=enforce_signer_sod)
     db.session.flush()
@@ -255,6 +264,9 @@ def create(
 
 
 def update(bia: BiancaAssessment, data: AssessmentIn, user: User) -> BiancaAssessment:
+    from . import windows
+
+    windows.ensure_editable(bia)
     before = tuple(getattr(bia, name) for name in ORG_FIELDS)
     _check_org(data, before, user)
     sent = data.model_fields_set
@@ -267,6 +279,9 @@ def update(bia: BiancaAssessment, data: AssessmentIn, user: User) -> BiancaAsses
         if message := period.problem(wanted, period.day_of(bia), bia.id):  # type: ignore[arg-type]
             raise ValidationFailed({"org_group": message})
     apply(bia, data)
+    new_org = tuple(getattr(bia, name) for name in ORG_FIELDS)
+    if any(name in data.model_fields_set for name in ORG_FIELDS) and before != new_org:
+        windows.stamp(bia, windows.check_start(config.load(bia), bia))
     bia.updated_by_id = user.id
     db.session.flush()
     return bia
@@ -614,12 +629,17 @@ def function_dict(fn: BiancaFunction, cfg=None) -> dict:
 
 def summary(bia: BiancaAssessment) -> dict:
     """The row of the Manage list."""
+    from . import windows
+
     return {
         "id": bia.id,
         "ref_no": bia.ref_no,
         "directorate": bia.directorate,
         "sub_directorate": bia.sub_directorate,
         "org_group": bia.org_group,
+        "assessment_reason": bia.assessment_reason,
+        "edit_until": bia.edit_until.isoformat() if bia.edit_until else None,
+        "window_phase": windows.window_phase(bia),
         "status": bia.status,
         "invalid_reason": bia.invalid_reason,
         "pending_role": bia.pending_role,
@@ -709,6 +729,11 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     data["org_structure"] = attachments.attachment_dict(bia, attachments.org_structure(bia))
     data["org_structure_versions"] = attachments.versions_list(bia)
     data["signoffs"] = approval.signoff_rows(bia)
+    data.update(
+        org_changes.unit_timeline(
+            (bia.directorate or "", bia.sub_directorate or "", bia.org_group or "")
+        )
+    )
     data["can_decide"] = approval.can_decide(bia, user)
     data["main_location"] = _location(bia.main_location)
     for role in PEOPLE:
@@ -729,8 +754,13 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     from .submit import assignments
 
     data["approval_problems"] = assignments(bia, cfg)[1] if bia.status == "draft" else []
-    data["can_edit"] = can_edit(bia, user)
-    data["can_delete"] = can_edit(bia, user)
+    from . import windows
+
+    win_state = windows.state(bia)
+    win_closed = win_state is not None and win_state["phase"] == "closed"
+    data["window"] = win_state
+    data["can_edit"] = can_edit(bia, user) and not win_closed
+    data["can_delete"] = can_edit(bia, user) and not win_closed
     from . import comments, renewal
 
     data["my_role"] = (

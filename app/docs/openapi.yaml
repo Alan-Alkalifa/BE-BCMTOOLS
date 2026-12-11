@@ -15096,6 +15096,231 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/admin/bianca-config/versions/{version_id}/windows:
+    parameters:
+      - { name: version_id, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [BIANCA]
+      summary: Configure BIA assessment windows and reason availability on a draft version
+      description: Requires `bianca.config.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Updated configuration version
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/bianca-config/window-transition:
+    post:
+      tags: [BIANCA]
+      summary: Set or clear transition open date for BIA assessment windows
+      description: Requires `bianca.config.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                until: { type: string, format: date }
+      responses:
+        "200":
+          description: Transition state
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/bianca/windows/current:
+    get:
+      tags: [BIANCA]
+      summary: Active BIA assessment window and reason availability today
+      description: Requires `bianca.access`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Current BIA window availability per reason
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/bianca/window-exceptions:
+    get:
+      tags: [BIANCA]
+      summary: List BIA window exceptions
+      description: Requires `bianca.window.exception`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [active, expiring, ended, used, unused, revoked, all], default: active } }
+        - { name: reason, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Exception items and selectable reasons
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      tags: [BIANCA]
+      summary: Grant a BIA window exception
+      description: Requires `bianca.window.exception`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "201":
+          description: Created window exception
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: Conflict with existing exception or missing active configuration }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/bianca/window-exceptions/{exception_id}:
+    parameters:
+      - { name: exception_id, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [BIANCA]
+      summary: Update a BIA window exception
+      description: Requires `bianca.window.exception`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ends_on: { type: string, format: date }
+                note: { type: string }
+      responses:
+        "200":
+          description: Updated exception
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: The exception was already revoked }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [BIANCA]
+      summary: Revoke a BIA window exception
+      description: Requires `bianca.window.exception`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: Revoked exception
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/bianca/email-templates:
+    get:
+      tags: [BIANCA]
+      summary: Get configurable BIA email templates and placeholder catalog
+      description: Requires `bianca.config.view`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Templates, defaults, and placeholders
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [BIANCA]
+      summary: Save BIA email template overrides
+      description: Requires `bianca.config.manage` or `bianca.settings.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Updated templates
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/bianca/email-templates/preview:
+    post:
+      tags: [BIANCA]
+      summary: Render a live preview for a BIA email template
+      description: Requires `bianca.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Rendered HTML, subject, and resolved sample fields
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
 components:
   securitySchemes:
     sessionCookie:

@@ -66,17 +66,17 @@ def is_admin(user: User | None) -> bool:
 
 
 def is_participant(plan: BcpPlan, user: User | None) -> bool:
-    """True when `user` created or coordinates this BCP (cannot act on its board unless Admin)."""
+    """True when `user` created, coordinates or alternates this BCP (cannot act on its board)."""
     if user is None:
         return False
     return user.id in {plan.created_by_id, plan.coordinator_id, plan.alternate_id}
 
 
 def can_board_act(plan: BcpPlan, user: User | None) -> bool:
-    """True when `user` has board permission and is allowed to intervene on this BCP."""
+    """True when `user` has board permission and is not a participant on this BCP."""
     if user is None or "bcp.approval.manage" not in rbac.permission_codes(user):
         return False
-    return is_admin(user) or not is_participant(plan, user)
+    return not is_participant(plan, user)
 
 
 def current_step(plan: BcpPlan) -> BcpSignoff | None:
@@ -86,6 +86,35 @@ def current_step(plan: BcpPlan) -> BcpSignoff | None:
     return next((s for s in plan.signoffs if s.step_code == plan.pending_step), None)
 
 
+def _participant_ids(plan: BcpPlan) -> set[int]:
+    return {
+        uid
+        for uid in (plan.created_by_id, plan.coordinator_id, plan.alternate_id)
+        if uid is not None
+    }
+
+
+def _reassigned_by_other_admin(plan: BcpPlan, step: BcpSignoff) -> bool:
+    """True when a non-participant admin explicitly reassigned `step` to its current user."""
+    if step.user_id is None:
+        return False
+    participants = _participant_ids(plan)
+    for event in sorted(plan.events, key=lambda e: e.id or 0, reverse=True):
+        if event.action == "submitted":
+            break
+        if event.action != "reassigned":
+            continue
+        detail = event.detail or {}
+        if detail.get("step") != step.step_code:
+            continue
+        return (
+            detail.get("to_user_id") == step.user_id
+            and event.actor_id is not None
+            and event.actor_id not in participants
+        )
+    return False
+
+
 def can_decide(plan: BcpPlan, user: User | None) -> bool:
     step = current_step(plan)
     return (
@@ -93,7 +122,11 @@ def can_decide(plan: BcpPlan, user: User | None) -> bool:
         and step is not None
         and step.status == "pending"
         and step.user_id == user.id
-        and (step.step_group == "prepared" or not is_participant(plan, user))
+        and (
+            step.step_group == "prepared"
+            or not is_participant(plan, user)
+            or _reassigned_by_other_admin(plan, step)
+        )
     )
 
 
@@ -224,7 +257,11 @@ def _check_signer(plan: BcpPlan, user: User) -> BcpSignoff:
         raise Conflict("This BCP has no sign-off step waiting.")
     if step.user_id != user.id:
         raise Forbidden("Only the signer of the current step decides it.")
-    if step.step_group != "prepared" and is_participant(plan, user):
+    if (
+        step.step_group != "prepared"
+        and is_participant(plan, user)
+        and not _reassigned_by_other_admin(plan, step)
+    ):
         raise Forbidden(
             "You created or coordinate this BCP, so you cannot approve or reject it."
             " Ask BCM to reassign the step."
@@ -622,7 +659,11 @@ def inbox(
             step is None
             or step.status != "pending"
             or step.user_id != user.id
-            or (step.step_group != "prepared" and is_participant(plan, user))
+            or (
+                step.step_group != "prepared"
+                and is_participant(plan, user)
+                and not _reassigned_by_other_admin(plan, step)
+            )
         ):
             continue
         cfg = config.load(plan.config_version_id)
@@ -686,7 +727,11 @@ def upcoming(
                 if s.seq > cur.seq
                 and s.status == "pending"
                 and s.user_id == user.id
-                and (s.step_group == "prepared" or not is_participant(plan, user))
+                and (
+                    s.step_group == "prepared"
+                    or not is_participant(plan, user)
+                    or _reassigned_by_other_admin(plan, s)
+                )
             ),
             None,
         )
@@ -871,7 +916,6 @@ def board(
     ).all()
     term = (q or "").strip().lower()
     can_manage = "bcp.approval.manage" in rbac.permission_codes(actor)
-    admin = is_admin(actor)
     items: list[dict] = []
     for plan in rows:
         step = current_step(plan)
@@ -937,7 +981,7 @@ def board(
             "last_reminded_at": rem_last,
             "escalated_at": _escalated_on(plan, step, wait_days),
             "comment_count": _comment_count(plan),
-            "can_act": can_manage and (admin or not is_participant(plan, actor)),
+            "can_act": can_manage and not is_participant(plan, actor),
             "can_nudge": can_manage,
         }
         if include_steps:
@@ -950,7 +994,7 @@ def _check_board_step(plan: BcpPlan, actor: User, step_code: str | None = None) 
     admin = is_admin(actor)
     if plan.status != "in_approval":
         raise Conflict("This BCP isn't waiting for approval.")
-    if not admin and is_participant(plan, actor):
+    if is_participant(plan, actor):
         raise Forbidden(
             "You created or coordinate this BCP, so you cannot intervene in its approval."
         )
@@ -997,13 +1041,8 @@ def reassign(
         (s for s in payload["approval_steps"] if s["code"] == step.step_code),
         {"code": step.step_code, "group": step.step_group, "bcm_role": None},
     )
-    admin = is_admin(actor)
     if problem := signers.role_problem(target.id, cfg_step.get("bcm_role")):
         raise ValidationFailed({"user_id": f"{target.display_name or target.email} {problem}."})
-    if not admin and step.step_group != "prepared" and is_participant(plan, target):
-        raise ValidationFailed(
-            {"user_id": "The BCP creator, coordinator or alternate cannot approve their own BCP."}
-        )
 
     previous_id = step.user_id
     prev_status = step.status
@@ -1035,6 +1074,7 @@ def reassign(
                 "title": step.title,
                 "from": previous_name,
                 "to": step.name,
+                "to_user_id": target.id,
                 "note": clean_reason,
             },
         )
@@ -1104,9 +1144,13 @@ def approve_on_behalf(
         )
     approver_id = step.user_id
     approver = db.session.get(User, approver_id) if approver_id else None
-    if not is_admin(actor) and approver_id == actor.id:
+    if approver_id == actor.id:
         raise Conflict("You are the assigned signer of this step. Approve it normally instead.")
-    if not is_admin(actor) and step.step_group != "prepared" and is_participant(plan, approver):
+    if (
+        step.step_group != "prepared"
+        and is_participant(plan, approver)
+        and not _reassigned_by_other_admin(plan, step)
+    ):
         raise Conflict(
             "This step's approver created or coordinates this BCP and can't approve it."
             " Reassign the step to someone else first."

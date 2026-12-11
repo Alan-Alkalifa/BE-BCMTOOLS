@@ -1254,7 +1254,29 @@ def bianca_run_reminders(now_text: str | None, ignore_window: bool):
         return
     click.echo(
         f"{result.reminded} reminders, {result.escalated} escalations, "
-        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
+        f"{result.window_notices} window emails."
+    )
+
+
+@bianca_group.command(
+    "window-transition",
+    help="Rollout of BIANCA assessment windows: unsubmitted drafts of a Windows-only reason "
+    "with no edit-until date can be changed and submitted until --until.",
+)
+@click.option("--until", "until_text", required=True, help="Last day to edit, like 2027-01-31.")
+def bianca_window_transition(until_text: str):
+    from datetime import date
+
+    from .services.bianca import windows
+
+    try:
+        until = date.fromisoformat(until_text)
+    except ValueError as error:
+        raise click.ClickException("Use an ISO date like 2027-01-31.") from error
+    result = windows.transition(until)
+    click.echo(
+        f"{result['drafts']} draft(s) updated for {', '.join(result['reasons']) or 'no reason'}."
     )
 
 
@@ -1268,6 +1290,50 @@ def bianca_seed_config():
     db.session.commit()
     rbac.sync()
     click.echo(f"Active BIA configuration: {row.code}. Existing configuration was preserved.")
+
+
+@bianca_group.command(
+    "seed-function-master-demo",
+    help="Demo data for Master data > Business functions: for a few Groups, the BIAs of three"
+    " periods (final two years ago and last year, a draft this year) whose functions change from"
+    " one period to the next, a function looked up by another Group, one row renamed and one"
+    " taken off the lookup. OWNER makes the Master data changes and the BIAs of Groups without"
+    " a user (a BCM Admin). Not in production.",
+)
+@click.option("--owner", required=True, help="Email (or username) of a BCM Admin.")
+@click.option("--groups", default=4, show_default=True, help="How many Groups get demo BIAs.")
+@click.option("--reset", is_flag=True, help="Delete the demo BIAs first, then create them again.")
+def bianca_seed_function_master_demo(owner: str, groups: int, reset: bool):
+    from .errors import ValidationFailed
+    from .services.bianca import function_master_demo
+
+    _refuse_in_production("BIA demo data is not allowed in production.")
+    if reset:
+        click.echo(f"Removed {function_master_demo.reset()} demo BIA(s).")
+    try:
+        result = function_master_demo.seed(owner, groups)
+    except (ValueError, ValidationFailed) as error:
+        detail = error.details if isinstance(error, ValidationFailed) else str(error)
+        raise click.ClickException(str(detail)) from error
+    for row in result["bias"]:
+        made = row["ref_no"] or "skipped (the Group has a BIA this year)"
+        click.echo(f"  {row['group']} {row['period']}: {made}")
+    click.echo(f"Looked up: {result['looked_up'] or '-'}")
+    click.echo(f"Renamed: {result['renamed'] or '-'}")
+    click.echo(f"Off the lookup: {result['off'] or '-'}")
+    click.echo("Open Administration > Master data > Business functions.")
+
+
+@bianca_group.command(
+    "reset-function-master-demo",
+    help="Delete the demo BIAs of `flask bianca seed-function-master-demo` and the master rows"
+    " only they had.",
+)
+def bianca_reset_function_master_demo():
+    from .services.bianca import function_master_demo
+
+    _refuse_in_production("BIA demo data is not allowed in production.")
+    click.echo(f"Removed {function_master_demo.reset()} demo BIA(s).")
 
 
 @bianca_group.command(

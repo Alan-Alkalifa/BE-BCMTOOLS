@@ -132,6 +132,11 @@ def link(src: BiancaAssessment, draft: BiancaAssessment, actor: User) -> None:
                 "draft copied from it is ready for you to review, update and submit."
             ],
             config.load(draft),
+            template_key="renewal_draft_created",
+            context={
+                "source_ref_no": src.ref_no or f"BIA #{src.id}",
+                "actor_name": actor.display_name or actor.username,
+            },
         )
 
 

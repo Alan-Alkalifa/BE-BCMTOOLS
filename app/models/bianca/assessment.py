@@ -7,12 +7,13 @@ function) and Part 2b `bianca_dependencies` (four upstream/downstream rows per f
 application and office-location masters are the `applications` and `ra_locations` tables.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -129,6 +130,16 @@ class BiancaAssessment(db.Model):
     renewal_of_id: Mapped[int | None] = mapped_column(
         ForeignKey("bianca_assessments.id", ondelete="SET NULL"), index=True
     )
+    # Assessment windows: reason (`new_group` / `annual_review`), the window or exception an
+    # unsubmitted draft started under, and the last day it can be changed and submitted.
+    assessment_reason: Mapped[str | None] = mapped_column(String(20))
+    window_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bianca_assessment_windows.id", ondelete="SET NULL")
+    )
+    exception_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bianca_window_exceptions.id", ondelete="SET NULL")
+    )
+    edit_until: Mapped[date | None] = mapped_column(Date)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -143,6 +154,8 @@ class BiancaAssessment(db.Model):
     created_by = relationship("User", foreign_keys=[created_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])
     renewal_of = relationship("BiancaAssessment", remote_side=[id], foreign_keys=[renewal_of_id])
+    window = relationship("BiancaAssessmentWindow", foreign_keys=[window_id])
+    window_exception = relationship("BiancaWindowException", foreign_keys=[exception_id])
     functions: Mapped[list["BiancaFunction"]] = relationship(
         order_by="BiancaFunction.seq", cascade="all, delete-orphan"
     )

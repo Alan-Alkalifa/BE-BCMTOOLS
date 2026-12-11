@@ -14,7 +14,6 @@ reader loading remote images and also in development, where no public URL exists
 
 from __future__ import annotations
 
-import re
 from html import escape
 from pathlib import Path
 
@@ -37,8 +36,71 @@ LIST = f"margin:0 0 14px;padding-left:22px;font-size:15px;line-height:1.6;color:
 ITEM = "margin:0 0 4px"
 LINK = f"color:{BUTTON};text-decoration:underline"
 
-_PLAIN_P = re.compile(r"<p>(.*?)</p>", re.S)
-_LABEL = re.compile(r"^\s*<b>([^<]+?):?</b>:?\s*(.*?)\s*$", re.S)
+
+def _split_br(inner: str) -> list[str]:
+    """Split on `<br>`, `<br/>`, or `<br />` in linear time without backtracking."""
+    parts: list[str] = []
+    pos = 0
+    while True:
+        idx = inner.find("<br", pos)
+        if idx == -1:
+            parts.append(inner[pos:])
+            break
+        gt = inner.find(">", idx + 3)
+        if gt == -1:
+            parts.append(inner[pos:])
+            break
+        middle = inner[idx + 3 : gt]
+        if middle in ("", "/") or (middle.strip() in ("", "/") and len(middle) <= 8):
+            parts.append(inner[pos:idx])
+            pos = gt + 1
+        else:
+            parts.append(inner[pos : idx + 3])
+            pos = idx + 3
+    return parts
+
+
+def _parse_label_line(line: str) -> tuple[str, str] | None:
+    stripped = line.lstrip()
+    if not stripped.startswith("<b>"):
+        return None
+    close = stripped.find("</b>", 3)
+    if close == -1:
+        return None
+    raw_label = stripped[3:close]
+    if "<" in raw_label:
+        return None
+    if raw_label.endswith(":"):
+        raw_label = raw_label[:-1]
+    label = raw_label.strip()
+    if not label:
+        return None
+    rest = stripped[close + 4 :]
+    if rest.startswith(":"):
+        rest = rest[1:]
+    value = rest.strip()
+    if not value:
+        return None  # a bare "<b>Heading:</b>" is a heading, not a fact
+    return label, value
+
+
+def _style_links(html: str) -> str:
+    out: list[str] = []
+    pos = 0
+    while True:
+        idx = html.find("<a ", pos)
+        if idx == -1:
+            out.append(html[pos:])
+            break
+        gt = html.find(">", idx + 3)
+        if gt == -1:
+            out.append(html[pos:])
+            break
+        out.append(html[pos : idx + 3])
+        if "style=" not in html[idx + 3 : gt]:
+            out.append(f'style="{LINK}" ')
+        pos = idx + 3
+    return "".join(out)
 
 
 def _facts_table(rows: list[tuple[str, str]]) -> str:
@@ -61,11 +123,11 @@ def _facts_table(rows: list[tuple[str, str]]) -> str:
 def _paragraph_facts(inner: str) -> list[tuple[str, str]] | None:
     """The (label, value) lines of a paragraph that is only `<b>Label:</b> value` lines."""
     rows = []
-    for line in re.split(r"<br\s*/?>", inner):
-        match = _LABEL.match(line)
-        if match is None or not match.group(2).strip():
+    for line in _split_br(inner):
+        parsed = _parse_label_line(line)
+        if parsed is None:
             return None  # a bare "<b>Heading:</b>" is a heading, not a fact
-        rows.append((match.group(1).strip(), match.group(2)))
+        rows.append(parsed)
     return rows
 
 
@@ -81,9 +143,17 @@ def _style_body(body_html: str) -> str:
             parts.append(_facts_table(pending))
             pending = []
 
-    for match in _PLAIN_P.finditer(body_html):
-        between = body_html[position : match.start()]
-        facts = _paragraph_facts(match.group(1))
+    while True:
+        start = body_html.find("<p>", position)
+        if start == -1:
+            break
+        end = body_html.find("</p>", start + 3)
+        if end == -1:
+            break
+        between = body_html[position:start]
+        inner = body_html[start + 3 : end]
+        whole_end = end + 4
+        facts = _paragraph_facts(inner)
         if facts is not None and not between.strip():
             pending.extend(facts)
         else:
@@ -92,15 +162,15 @@ def _style_body(body_html: str) -> str:
             if facts is not None:
                 pending.extend(facts)
             else:
-                parts.append(match.group(0))
-        position = match.end()
+                parts.append(body_html[start:whole_end])
+        position = whole_end
     flush()
     parts.append(body_html[position:])
     styled = "".join(parts)
     styled = styled.replace("<p>", f'<p style="{PARAGRAPH}">')
-    styled = re.sub(r"<(ul|ol)>", rf'<\1 style="{LIST}">', styled)
+    styled = styled.replace("<ul>", f'<ul style="{LIST}">').replace("<ol>", f'<ol style="{LIST}">')
     styled = styled.replace("<li>", f'<li style="{ITEM}">')
-    return re.sub(r"<a (?![^>]*style=)", f'<a style="{LINK}" ', styled)
+    return _style_links(styled)
 
 
 def _button(url: str, label: str) -> str:

@@ -39,8 +39,10 @@ from . import (
     config,
     function_master,
     lookups,
+    org_changes,
     period,
     renewal,
+    windows,
 )
 from . import calculator as calc
 from . import settings as bianca_settings
@@ -688,6 +690,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
         )
 
         can_generate = bool(approved_ref and not approved_expired and open_ref is None)
+        renewal_problem = None
         if (
             can_generate
             and approved_bia is not None
@@ -695,6 +698,19 @@ def _load_group_rows(filters: Filters) -> list[dict]:
             and filters.permissions is not None
         ):
             can_generate = renewal.can_start(approved_bia, filters.user, filters.permissions)
+        if can_generate:
+            live_cfg = config.load()
+            renewal_problem = windows.start_problem(
+                live_cfg,
+                "annual_review",
+                directorate,
+                sub_directorate,
+                g_name,
+                r_date,
+                today,
+            )
+            if renewal_problem is not None:
+                can_generate = False
 
         rows.append(
             {
@@ -712,6 +728,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                 "group_users": group_users,
                 "directorate_users": directorate_users,
                 "can_generate": can_generate,
+                "renewal_problem": renewal_problem,
                 "history": history_refs,
             }
         )
@@ -2543,6 +2560,27 @@ def generate_renewals(
             )
             continue
 
+        live_cfg = config.load()
+        win_problem = windows.start_problem(
+            live_cfg,
+            "annual_review",
+            src.directorate,
+            src.sub_directorate,
+            src.org_group,
+            renewal.due_date(src),
+            today,
+        )
+        if win_problem is not None:
+            refused.append(
+                {
+                    "id": src.id,
+                    "ref_no": src.ref_no,
+                    "group": src.org_group,
+                    "reason": win_problem,
+                }
+            )
+            continue
+
         draft = BiancaAssessment(
             ref_no=assessments.next_ref_no(today),
             directorate=src.directorate,
@@ -2613,6 +2651,13 @@ def generate_renewals(
         # active is left out).
         draft.alternates = assessments.copied_alternates(src)
         assessments.sync_alternate_columns(draft)
+        draft.renewal_of = src
+        windows.stamp(
+            draft,
+            windows.check_start(
+                live_cfg, draft, is_renewal=True, reason_override="annual_review", today=today
+            ),
+        )
         db.session.add(draft)
         db.session.flush()
 
@@ -3059,6 +3104,7 @@ def assessment_detail(
         "renewal_date": r_date.isoformat() if r_date else None,
         "reason": reason,
         "status": _status_ui(bia),
+        "invalid_reason": bia.invalid_reason,
         "is_returned": bia.in_revision,
         "revision_state": _revision_state(bia),
         "status_group": s_group,
@@ -3201,6 +3247,9 @@ def assessment_detail(
         "comments": comments.comment_rows(bia),
         "org_structure": attachments.attachment_dict(bia, attachments.org_structure(bia)),
         "org_structure_versions": attachments.versions_list(bia),
+        **org_changes.unit_timeline(
+            (bia.directorate or "", bia.sub_directorate or "", bia.org_group or "")
+        ),
     }
 
 
@@ -3397,7 +3446,7 @@ def export_register_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
             ]
         )
     return _render_xlsx(
-        "BIANCA Monitoring Register",
+        "BIA Monitoring Register",
         f"Filters: {filters.describe(selected_count)}",
         f"{len(rows)} groups",
         columns,
@@ -3452,7 +3501,7 @@ def export_assessments_xlsx(filters: Filters, bia_ids: set[int] | None = None) -
             ]
         )
     return _render_xlsx(
-        "BIANCA Monitoring All BIA",
+        "BIA Monitoring All BIA",
         f"Filters: {filters.describe(selected_count)}",
         f"{len(rows)} BIAs",
         columns,
@@ -3524,7 +3573,7 @@ def export_renewals_xlsx(filters: Filters, group_ids: set[int] | None = None) ->
             ]
         )
     return _render_xlsx(
-        "BIANCA Monitoring Renewals",
+        "BIA Monitoring Renewals",
         f"Filters: {filters.describe(selected_count)}",
         f"{len(due)} renewals",
         columns,
@@ -3574,7 +3623,7 @@ def export_bottlenecks_xlsx(filters: Filters, bia_ids: set[int] | None = None) -
         for r in rows
     ]
     return _render_xlsx(
-        "BIANCA Approval Bottlenecks",
+        "BIA Approval Bottlenecks",
         f"Filters: {filters.describe()}",
         f"{len(rows)} BIAs in approval",
         columns,

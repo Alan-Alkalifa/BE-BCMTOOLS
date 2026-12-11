@@ -205,7 +205,7 @@ def remind_renewals(ids: list[int], actor: User | None) -> dict:
                 plan,
                 [
                     line,
-                    "The BCP follows its BIA: renew the Group's BIA in BIANCA, then bring the BCP "
+                    "The BCP follows its BIA: renew the Group's BIA, then bring the BCP "
                     "up to the new BIA in BCP > Manage.",
                 ],
             ),
@@ -481,7 +481,7 @@ def _renewals(now: datetime, rules: dict, bcm: list[str], result: RunResult) -> 
                         f"The review of the BCP of <b>{group}</b> is due on "
                         f"<b>{due:%d %b %Y}</b> ({days_left} days left), when its BIA is due "
                         "for renewal.",
-                        "The BCP follows its BIA: renew the Group's BIA in BIANCA, then bring "
+                        "The BCP follows its BIA: renew the Group's BIA, then bring "
                         "the BCP up to the new BIA in BCP > Manage.",
                     ],
                 ),
