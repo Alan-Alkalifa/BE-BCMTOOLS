@@ -68,6 +68,7 @@ BIANCA_GROUPS: dict[str, tuple[str, ...]] = {
         "bianca.renewal_nudged",
         "bianca.renewal_started",
         "bianca.renewal_created",
+        "bianca.email_failed",
     ),
     "exports": (
         "bianca.workbook_exported",
@@ -77,43 +78,55 @@ BIANCA_GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "settings": (
         "bianca.settings_updated",
+        "bianca.email_templates_updated",
+        "bianca.window_exception_granted",
+        "bianca.window_exception_changed",
+        "bianca.window_exception_revoked",
+        "bianca.window_transition",
         "bianca.bcm_role.%",
     ),
 }
 
 ACTION_LABELS: dict[str, str] = {
-    "created": "Created BIA",
-    "updated": "Edited BIA",
-    "uploaded": "Uploaded Excel workbook",
-    "deleted": "Deleted BIA",
-    "attached": "Attached org structure",
-    "detached": "Removed org structure",
+    "created": "Created BIA draft",
+    "updated": "Updated BIA assessment data",
+    "uploaded": "Uploaded BIA Excel workbook",
+    "deleted": "Deleted BIA assessment",
+    "attached": "Attached organization structure",
+    "detached": "Removed organization structure",
     "comment_added": "Added review comment",
-    "submitted": "Submitted for approval",
-    "approved": "Approved step",
-    "email_approved": "Approved step (via email)",
-    "rejected": "Returned for changes",
-    "email_rejected": "Returned for changes (via email)",
-    "finalised": "Final approved",
-    "reassigned": "Step reassigned",
-    "approved_on_behalf": "Approved on behalf",
-    "invalidated": "Invalid after an organization change",
-    "nudged": "Manual reminder sent",
-    "approval_nudged": "Manual reminder sent",
-    "reminded": "Automatic reminder sent",
-    "escalated": "Approval escalated",
-    "approval_escalated": "Approval escalated",
-    "renewal_notice": "Renewal notice sent",
-    "renewal_nudged": "Manual renewal reminder sent",
-    "renewal_started": "Renewal draft started",
-    "renewal_created": "Renewal draft created",
-    "workbook_exported": "Exported BIA workbook",
+    "submitted": "Submitted BIA for approval",
+    "approved": "Approved sign-off step",
+    "email_approved": "Approved sign-off step via email",
+    "rejected": "Returned BIA for revision",
+    "email_rejected": "Returned BIA for revision via email",
+    "finalised": "Completed final BIA approval",
+    "reassigned": "Reassigned sign-off step",
+    "approved_on_behalf": "Approved sign-off step on behalf",
+    "invalidated": "Invalidated BIA after organization change",
+    "nudged": "Sent manual sign-off reminder",
+    "approval_nudged": "Sent manual sign-off reminder",
+    "reminded": "Sent automatic sign-off reminder",
+    "escalated": "Escalated overdue sign-off",
+    "approval_escalated": "Escalated overdue sign-off",
+    "escalation_notice": "Escalated overdue sign-off",
+    "email_failed": "Failed to send notification email",
+    "renewal_notice": "Sent annual renewal notice",
+    "renewal_nudged": "Sent manual renewal reminder",
+    "renewal_started": "Started annual renewal draft",
+    "renewal_created": "Created annual renewal draft",
+    "workbook_exported": "Exported BIA Excel workbook",
     "report_downloaded": "Downloaded BIA PDF report",
     "section_exported": "Exported monitoring section",
     "monitoring_exported": "Exported monitoring workbook",
-    "settings_updated": "Reminder settings updated",
-    "bcm_role.create": "Operational BCM role created",
-    "bcm_role.update": "Operational BCM role updated",
+    "settings_updated": "Updated reminder & escalation settings",
+    "email_templates_updated": "Updated BIA email templates",
+    "window_exception_granted": "Granted BIA window exception",
+    "window_exception_changed": "Updated BIA window exception",
+    "window_exception_revoked": "Revoked BIA window exception",
+    "window_transition": "Set BIA window rollout deadline",
+    "bcm_role.create": "Assigned operational BCM role",
+    "bcm_role.update": "Updated operational BCM role",
 }
 
 SECTION_LABELS = {
@@ -124,6 +137,8 @@ SECTION_LABELS = {
 }
 
 STATUS_LABELS = {
+    "success": "Success",
+    "failed": "Failed",
     "changed": "Status changes",
     "draft": "Draft",
     "returned": "Returned for changes",
@@ -202,14 +217,14 @@ class BiancaAuditFilters:
         if self.status and self.status != "all":
             parts.append(f"Status: {STATUS_LABELS.get(self.status, self.status)}")
         if self.event:
-            parts.append(f"Action: {action_label(f'bianca.{self.event}')}")
+            parts.append(f"Activity: {action_label(f'bianca.{self.event}')}")
         if self.date_from or self.date_to:
             start = self.date_from.strftime("%d %b %Y") if self.date_from else "…"
             end = self.date_to.strftime("%d %b %Y") if self.date_to else "…"
             parts.append(f"Period: {start} – {end}")
         if self.q:
             parts.append(f"Search: “{self.q}”")
-        return " · ".join(parts) if parts else "All BIANCA activity"
+        return " · ".join(parts) if parts else "All BIA activity"
 
 
 def action_label(event: str) -> str:
@@ -234,6 +249,124 @@ def _status_label(value: object) -> str:
     return STATUS_LABELS.get(key, key.replace("_", " ").capitalize())
 
 
+_TASK_SECTION_LABELS = {
+    "signoff": "Sign-off Page",
+    "ra": "Risk Assessment Questionnaire",
+    "functions": "Business Functions",
+    "approval": "Approval Template",
+}
+
+_TASK_ROLE_LABELS = {
+    "bcm_coordinator": "BCM Coordinator",
+    "group_head": "Group Head",
+    "head_of": "Head Of",
+    "bcm_head": "BCM Head",
+    "bcm_admin": "BCM Admin",
+    "prepared_by": "Prepared By",
+    "acknowledged_by_group": "Acknowledged By Group",
+    "approved_by": "Approved By",
+    "received_by_bcm": "Received By BCM",
+}
+
+
+def _task_role(role: object) -> str | None:
+    if not isinstance(role, str) or not role.strip():
+        return None
+    key = role.strip().lower()
+    return _TASK_ROLE_LABELS.get(key, role.strip().replace("_", " ").title())
+
+
+def task_label(row: AuditEvent) -> str:
+    """Return a formal, descriptive workflow task label for a BIANCA audit row."""
+    action = row.event.removeprefix("bianca.")
+    detail = row.detail if isinstance(row.detail, dict) else {}
+    role = _task_role(detail.get("role"))
+
+    if action == "created":
+        return "BIA Assessment Creation"
+    if action == "uploaded":
+        return "BIA Workbook Import"
+    if action == "updated":
+        sections = detail.get("sections")
+        if isinstance(sections, list) and len(sections) == 1:
+            sec = str(sections[0])
+            return f"BIA Assessment Update — {_TASK_SECTION_LABELS.get(sec, sec)}"
+        return "BIA Assessment Update"
+    if action == "deleted":
+        return "BIA Assessment Deletion"
+    if action in ("attached", "detached"):
+        return "Organization Structure Attachment"
+    if action == "comment_added":
+        if tab := detail.get("tab"):
+            tab_key = str(tab)
+            tab_label = _TASK_SECTION_LABELS.get(tab_key, tab_key.replace("_", " ").title())
+            return f"Assessment Review Commentary — {tab_label}"
+        return f"Assessment Review Commentary — {role}" if role else "Assessment Review Commentary"
+    if action == "submitted":
+        return "Sign-off Workflow Submission"
+    if action == "finalised":
+        return "Final Approval Completion"
+    if action in ("approved", "email_approved"):
+        return f"Approval Sign-off — {role}" if role else "Approval Sign-off Review"
+    if action in ("rejected", "email_rejected"):
+        return f"Revision Return Review — {role}" if role else "Revision Return Review"
+    if action == "reassigned":
+        return f"Signer Reassignment — {role}" if role else "Signer Reassignment"
+    if action == "approved_on_behalf":
+        return f"On-Behalf Approval — {role}" if role else "On-Behalf Approval"
+    if action in ("nudged", "approval_nudged"):
+        return f"Manual Approval Reminder — {role}" if role else "Manual Approval Reminder"
+    if action == "reminded":
+        return f"Scheduled Approval Reminder — {role}" if role else "Scheduled Approval Reminder"
+    if action in ("escalation_notice", "escalated", "approval_escalated"):
+        return f"Approval Escalation Notice — {role}" if role else "Approval Escalation Notice"
+    if action == "email_failed":
+        return f"Email Notification Delivery — {role}" if role else "Email Notification Delivery"
+    if action == "renewal_notice":
+        return "Annual Review Notice Delivery"
+    if action == "renewal_nudged":
+        return "Manual Annual Renewal Reminder"
+    if action in ("renewal_started", "renewal_created"):
+        return "Annual BIA Renewal Initiation"
+    if action == "workbook_exported":
+        return "BIA Workbook Export"
+    if action == "report_downloaded":
+        return "BIA PDF Report Generation"
+    if action == "section_exported":
+        return "Monitoring Section Export"
+    if action == "monitoring_exported":
+        return "Monitoring Register Export"
+    if action == "settings_updated":
+        return "Reminder & Escalation Configuration"
+    if action == "email_templates_updated":
+        return "Email Template Configuration"
+    if action == "window_exception_granted":
+        return "Window Exception Grant"
+    if action == "window_exception_changed":
+        return "Window Exception Update"
+    if action == "window_exception_revoked":
+        return "Window Exception Revocation"
+    if action == "window_transition":
+        return "Assessment Window Rollout"
+    if action.startswith("bcm_role."):
+        return "Operational BCM Role Management"
+    return "BIA Assessment Activity"
+
+
+def row_status(row: AuditEvent) -> str:
+    """Resolve the action outcome status (`Success` or `Failed`) for a BIANCA audit row."""
+    detail = row.detail if isinstance(row.detail, dict) else {}
+    action = row.event.removeprefix("bianca.")
+    if (
+        detail.get("outcome") == "failed"
+        or detail.get("failed") is True
+        or action == "email_failed"
+        or action.endswith("_failed")
+    ):
+        return "Failed"
+    return "Success"
+
+
 def format_detail(row: AuditEvent) -> str:
     detail = row.detail if isinstance(row.detail, dict) else {}
     action = row.event.removeprefix("bianca.")
@@ -249,41 +382,45 @@ def format_detail(row: AuditEvent) -> str:
     if sections := detail.get("sections"):
         if isinstance(sections, list):
             parts.append(
-                "Changed " + ", ".join(SECTION_LABELS.get(str(s), str(s)) for s in sections)
+                "Sections changed: "
+                + ", ".join(SECTION_LABELS.get(str(s), str(s)) for s in sections)
             )
     if detail.get("category_from") and detail.get("category_to"):
-        parts.append(f"Category {detail['category_from']} → {detail['category_to']}")
+        parts.append(f"Risk category: {detail['category_from']} → {detail['category_to']}")
     elif detail.get("category_to"):
-        parts.append(f"Category {detail['category_to']}")
+        parts.append(f"Risk category: {detail['category_to']}")
     if role := _role_title(detail.get("role")):
-        parts.append(role)
+        parts.append(f"Next signer: {role}" if action == "submitted" else f"Step: {role}")
     if action == "reassigned" and (detail.get("from_name") or detail.get("to_name")):
-        parts.append(f"{detail.get('from_name') or '—'} → {detail.get('to_name') or '—'}")
+        parts.append(
+            f"Signer changed: {detail.get('from_name') or '—'} → {detail.get('to_name') or '—'}"
+        )
     elif detail.get("to_name"):
-        parts.append(f"to {detail['to_name']}")
+        parts.append(f"Sent to {detail['to_name']}")
     if detail.get("approver"):
-        parts.append(f"for {detail['approver']}")
+        parts.append(f"On behalf of {detail['approver']}")
     if detail.get("attachment_name"):
-        parts.append(f"evidence {detail['attachment_name']}")
+        parts.append(f"Evidence: {detail['attachment_name']}")
     if detail.get("filename"):
         parts.append(str(detail["filename"]))
     if detail.get("replaced"):
-        parts.append(f"replaces {detail['replaced']}")
-    if detail.get("section"):
-        parts.append(f"section: {detail['section']}")
+        parts.append(f"Replaces {detail['replaced']}")
+    if sec := detail.get("section"):
+        sec_str = str(sec)
+        parts.append(f"Section: {SECTION_LABELS.get(sec_str, sec_str)}")
     if detail.get("tab") and action in ("comment_added", "monitoring_exported"):
-        parts.append(f"tab: {detail['tab']}")
+        parts.append(f"Tab: {detail['tab']}")
     if detail.get("renewal_of"):
-        parts.append(f"renews {detail['renewal_of']}")
+        parts.append(f"Renews {detail['renewal_of']}")
     if detail.get("draft_ref"):
-        parts.append(f"draft {detail['draft_ref']}")
+        parts.append(f"Draft {detail['draft_ref']}")
     if isinstance(detail.get("working_days"), int):
         parts.append(f"{detail['working_days']} working days waiting")
     if isinstance(detail.get("days_left"), int):
         days_left = detail["days_left"]
         parts.append(f"{-days_left} days overdue" if days_left < 0 else f"{days_left} days left")
     elif detail.get("kind") == "overdue":
-        parts.append("Overdue")
+        parts.append("Overdue annual review")
     if renewal_date := detail.get("renewal_date"):
         parts.append(f"due {renewal_date}")
     if detail.get("via") == "email" and not action.startswith("email_"):
@@ -292,6 +429,15 @@ def format_detail(row: AuditEvent) -> str:
         parts.append("Earlier history")
     if note := detail.get("note"):
         parts.append(f"“{note}”")
+    if reason := (
+        detail.get("error")
+        or detail.get("reason")
+        or detail.get("last_error")
+        or detail.get("message")
+    ):
+        parts.append(f"Reason: {reason}")
+    elif row_status(row) == "Failed":
+        parts.append("Reason: Action failed without a specific error detail.")
     return " · ".join(parts)
 
 
@@ -306,34 +452,50 @@ def bianca_query(filters: BiancaAuditFilters):
         query = query.where(or_(*(AuditEvent.event.like(p) for p in patterns)))
     if filters.status and filters.status != "all":
         st = filters.status.strip().lower()
+        outcome_col = AuditEvent.detail["outcome"].as_string()
         status_col = AuditEvent.detail["status"].as_string()
         from_col = AuditEvent.detail["status_from"].as_string()
         to_col = AuditEvent.detail["status_to"].as_string()
         no_explicit = and_(to_col.is_(None), status_col.is_(None))
-        if st == "changed":
+        not_failed = and_(
+            or_(outcome_col.is_(None), outcome_col != "failed"),
+            AuditEvent.event != "bianca.email_failed",
+        )
+        if st == "failed":
             query = query.where(
+                or_(outcome_col == "failed", AuditEvent.event == "bianca.email_failed")
+            )
+        elif st == "success":
+            query = query.where(not_failed)
+        elif st == "changed":
+            query = query.where(
+                not_failed,
                 or_(
                     to_col.is_not(None),
                     and_(no_explicit, AuditEvent.event.in_(LEGACY_STATUS_EVENTS["changed"])),
-                )
+                ),
             )
         elif st == "returned":
             query = query.where(
+                not_failed,
                 or_(
                     and_(from_col == "in_approval", to_col == "draft"),
                     AuditEvent.event.in_(LEGACY_STATUS_EVENTS["returned"]),
-                )
+                ),
             )
         elif st in LEGACY_STATUS_EVENTS:
             query = query.where(
+                not_failed,
                 or_(
                     to_col == st,
                     and_(to_col.is_(None), status_col == st),
                     and_(no_explicit, AuditEvent.event.in_(LEGACY_STATUS_EVENTS[st])),
-                )
+                ),
             )
         else:
-            query = query.where(or_(to_col == st, and_(to_col.is_(None), status_col == st)))
+            query = query.where(
+                not_failed, or_(to_col == st, and_(to_col.is_(None), status_col == st))
+            )
     if filters.event:
         clean = filters.event.removeprefix("bianca.")
         query = query.where(AuditEvent.event == f"bianca.{clean}")
@@ -391,11 +553,11 @@ def _target_meta(
     )
     directorate = detail.get("directorate") or (fallback_bia.directorate if fallback_bia else None)
     if not ref and row.event.startswith("bianca.settings"):
-        org_group = org_group or "BIANCA Reminder & Escalation Settings"
+        org_group = org_group or "BIA Reminder & Escalation Settings"
     elif not ref and row.event.startswith("bianca.bcm_role"):
         org_group = org_group or "Operational BCM Roles"
     elif not ref and row.event == "bianca.monitoring_exported":
-        org_group = org_group or "BIANCA Monitoring"
+        org_group = org_group or "BIA Monitoring"
     return str(ref or "—"), str(org_group or "—"), str(directorate or "—")
 
 
@@ -433,12 +595,12 @@ def build_xlsx(
     scope_label = (
         f"{bia.ref_no or f'BIA #{bia.id}'} — {bia.org_group or '—'}"
         if bia is not None
-        else (f"BIA #{filters.assessment_id}" if filters.assessment_id else "All BIANCA Activity")
+        else (f"BIA #{filters.assessment_id}" if filters.assessment_id else "All BIA Activity")
     )
     generated_at = _wib_str(now_utc()) + " WIB"
     printer = (printed_by.display_name or printed_by.username) if printed_by else "—"
 
-    ws_sum.append(["BIANCA Audit Trail Report"])
+    ws_sum.append(["BIA Audit Trail Report"])
     ws_sum["A1"].font = Font(bold=True, size=14, color="790008")
     ws_sum.append(
         [f"PT Bank CIMB Niaga Tbk · Business Continuity Management · Scope: {scope_label}"]
@@ -466,7 +628,7 @@ def build_xlsx(
         ws_sum.cell(r, 2).border = cell_border
 
     ws_sum.append([])
-    append_safe(ws_sum, ["Breakdown by Action", "Count"])
+    append_safe(ws_sum, ["Breakdown by Activity", "Count"])
     hdr = ws_sum.max_row
     for col in range(1, 3):
         cell = ws_sum.cell(hdr, col)
@@ -487,7 +649,7 @@ def build_xlsx(
 
     # Sheet 2: Detailed chronological events
     ws_log.views.sheetView[0].showGridLines = True
-    ws_log.append(["BIANCA Audit Trail Log"])
+    ws_log.append(["BIA Audit Trail Log"])
     ws_log["A1"].font = Font(bold=True, size=13, color="790008")
     ws_log.append(
         [f"Filters: {filters.describe(bia)} · Exported {local_today().strftime('%d %b %Y')}"]
@@ -497,12 +659,14 @@ def build_xlsx(
 
     columns = [
         ("#", "int"),
-        ("Timestamp (WIB)", "text"),
+        ("Created at (WIB)", "text"),
         ("BIA Ref. No.", "text"),
         ("Group", "text"),
         ("Directorate", "text"),
-        ("Action", "text"),
-        ("Actor", "text"),
+        ("Task", "text"),
+        ("Activity", "text"),
+        ("Status", "text"),
+        ("Name", "text"),
         ("Username", "text"),
         ("Details", "text"),
         ("IP Address", "text"),
@@ -530,7 +694,9 @@ def build_xlsx(
                 ref,
                 org_group,
                 directorate,
+                task_label(row),
                 action_label(row.event),
+                row_status(row),
                 actor_name,
                 username,
                 format_detail(row) or "—",
@@ -552,7 +718,7 @@ def build_xlsx(
     ws_log.freeze_panes = ws_log.cell(row=log_hdr + 1, column=1)
     last_col = ws_log.cell(log_hdr, len(columns)).column_letter
     ws_log.auto_filter.ref = f"A{log_hdr}:{last_col}{ws_log.max_row}"
-    widths = [7, 20, 18, 28, 24, 28, 24, 26, 48, 16]
+    widths = [7, 20, 18, 28, 24, 24, 30, 20, 24, 26, 48, 16]
     for col_idx, width in enumerate(widths, start=1):
         ws_log.column_dimensions[ws_log.cell(log_hdr, col_idx).column_letter].width = width
 
@@ -570,9 +736,9 @@ class _AuditPdfDoc(BaseDocTemplate):
             rightMargin=report_pdf.MARGIN,
             topMargin=report_pdf.MARGIN + 4,
             bottomMargin=report_pdf.MARGIN + 4,
-            title=f"BIANCA Audit Trail Report · {scope}",
+            title=f"BIA Audit Trail Report · {scope}",
             author="PT Bank CIMB Niaga Tbk · BCM Tools",
-            subject="BIANCA Audit Trail",
+            subject="BIA Audit Trail",
         )
         self.scope = scope
         self.generated = generated
@@ -605,7 +771,7 @@ class _AuditPdfDoc(BaseDocTemplate):
         canvas.drawString(
             report_pdf.MARGIN,
             report_pdf.MARGIN - 2,
-            f"BIANCA Audit Trail ({self.scope}) · Generated {self.generated}",
+            f"BIA Audit Trail ({self.scope}) · Generated {self.generated}",
         )
         canvas.drawRightString(
             report_pdf.PAGE[0] - report_pdf.MARGIN,
@@ -665,14 +831,12 @@ def build_pdf(
     scope = (
         f"{bia.ref_no or f'BIA #{bia.id}'} – {bia.org_group or '—'}"
         if bia is not None
-        else (f"BIA #{filters.assessment_id}" if filters.assessment_id else "All BIANCA")
+        else (f"BIA #{filters.assessment_id}" if filters.assessment_id else "All BIA")
     )
     printer = (printed_by.display_name or printed_by.username) if printed_by else "—"
     limited = rows[:PDF_ROW_LIMIT]
     report_title = (
-        f"BIANCA Audit Trail Report · {bia.ref_no}"
-        if bia and bia.ref_no
-        else "BIANCA Audit Trail Report"
+        f"BIA Audit Trail Report · {bia.ref_no}" if bia and bia.ref_no else "BIA Audit Trail Report"
     )
 
     doc = _AuditPdfDoc(buffer, scope, generated)
@@ -697,10 +861,10 @@ def build_pdf(
             ]
         ),
         Spacer(1, 8),
-        report_pdf._band("Activity Summary by Action"),
+        report_pdf._band("Activity Summary"),
         Spacer(1, 3),
         report_pdf._grid(
-            ["Action", "Count"],
+            ["Activity", "Count"],
             [
                 [label, count]
                 for label, count in Counter(action_label(r.event) for r in rows).most_common()
@@ -711,12 +875,23 @@ def build_pdf(
         report_pdf._band("Audit Events (Newest First)"),
         Spacer(1, 3),
         report_pdf._grid(
-            ["When (WIB)", "BIA / Group", "Action", "Details", "Actor", "IP"],
+            [
+                "Created at (WIB)",
+                "BIA / Group",
+                "Task",
+                "Activity",
+                "Status",
+                "Details",
+                "Name",
+                "IP",
+            ],
             [
                 [
                     _wib_str(row.created_at),
                     (f"{ref}\n{org_group}" if org_group != "—" else ref),
+                    task_label(row),
                     action_label(row.event),
+                    row_status(row),
                     format_detail(row) or "—",
                     actor_name,
                     row.ip or "—",
@@ -725,7 +900,7 @@ def build_pdf(
                 for ref, org_group, _ in (_target_meta(row, bia),)
                 for actor_name, _ in (_actor_label(row),)
             ],
-            [26, 38, 32, 62, 26, 18],
+            [23, 32, 24, 28, 19, 44, 22, 16],
         ),
     ]
     doc.build(story, canvasmaker=report_pdf._NumberedCanvas)
@@ -744,5 +919,5 @@ def report_filename(
         ref_slug = slug(bia.ref_no if bia else None) or f"BIA-{filters.assessment_id}"
         grp_slug = slug(bia.org_group if bia else None)
         suffix = f"{ref_slug}_{grp_slug}" if grp_slug else ref_slug
-        return f"BIANCA_Audit_Trail_{suffix}.{ext}"
-    return f"BIANCA_Audit_Trail_{local_today().isoformat()}.{ext}"
+        return f"BIA_Audit_Trail_{suffix}.{ext}"
+    return f"BIA_Audit_Trail_{local_today().isoformat()}.{ext}"

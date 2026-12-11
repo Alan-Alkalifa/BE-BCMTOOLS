@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ...extensions import db
 
@@ -27,3 +27,9 @@ class BiancaConfigVersion(db.Model):
     published_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     published_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    windows = relationship(
+        "BiancaAssessmentWindow",
+        order_by="BiancaAssessmentWindow.sort_order, BiancaAssessmentWindow.id",
+        cascade="all, delete-orphan",
+    )

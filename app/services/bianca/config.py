@@ -7,10 +7,13 @@ from werkzeug.exceptions import Conflict, Forbidden, NotFound
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BiancaAssessment, BiancaConfigVersion, User
+from ...models import BiancaAssessment, BiancaAssessmentWindow, BiancaConfigVersion, User
+from ...models.bianca import BIA_WINDOW_REASONS
 from ...models.bianca import constants as c
 from ...models.bianca.bcm_role import BcmRoleAssignment
 from ...schemas.bianca.config import FIXED_LIST_KEYS, LIST_KEYS, ConfigPayload
+from ...schemas.bianca.window import BiancaWindowsIn
+from .. import assessment_windows
 from ..admin import audit, rbac
 from ..scca.workdays import now_utc
 from . import mtd_master
@@ -137,7 +140,7 @@ def load(bia: BiancaAssessment | None = None) -> Configuration:
 def signer_problem(user_id: int, bcm_role: str | None = None) -> str | None:
     user = db.session.get(User, user_id)
     if user is None or not user.is_active or "bianca.access" not in rbac.permission_codes(user):
-        return "Choose an active user with BIANCA access."
+        return "Choose an active user with BIA access."
     if bcm_role and not db.session.scalar(
         db.select(BcmRoleAssignment.id).where(
             BcmRoleAssignment.user_id == user_id,
@@ -246,15 +249,39 @@ def validate_content(data, cfg: Configuration) -> None:
         raise ValidationFailed(errors)
 
 
+def window_payload(row: BiancaAssessmentWindow) -> dict:
+    return {
+        "key": row.key,
+        "name": row.name,
+        "reasons": list(row.reasons or []),
+        "starts_on": row.starts_on.isoformat(),
+        "ends_on": row.ends_on.isoformat(),
+        "grace_days": row.grace_days or 0,
+        "reminder_days": list(row.reminder_days or []),
+        "due_by": row.due_by.isoformat() if row.due_by else None,
+        "repeat_yearly": bool(row.repeat_yearly),
+    }
+
+
 def view(row: BiancaConfigVersion) -> dict:
     base = db.session.get(BiancaConfigVersion, row.based_on_id) if row.based_on_id else None
     payload = supplementary_payload(row.payload)
     rows = list_items(payload)
     payload.pop("list_items", None)
+    windows_after = [window_payload(w) for w in row.windows]
     before = {}
-    after = {**payload, **rows}
+    after = {
+        **payload,
+        **rows,
+        "windows": [{k: v for k, v in w.items() if k != "key"} for w in windows_after],
+    }
     if base:
-        before = {**supplementary_payload(base.payload), **list_items(base.payload)}
+        base_windows = [window_payload(w) for w in base.windows]
+        before = {
+            **supplementary_payload(base.payload),
+            **list_items(base.payload),
+            "windows": [{k: v for k, v in w.items() if k != "key"} for w in base_windows],
+        }
         before.pop("list_items", None)
     return {
         "id": row.id,
@@ -267,6 +294,7 @@ def view(row: BiancaConfigVersion) -> dict:
         "requested_at": row.requested_at.isoformat() + "Z" if row.requested_at else None,
         "published_at": row.published_at.isoformat() + "Z" if row.published_at else None,
         "payload": payload,
+        "windows": windows_after,
         "previous_version": base.code if base else None,
         "current_version": row.code,
         "reference_guides": {**REFERENCE_GUIDES, "attestation": ATTESTATION},
@@ -329,6 +357,21 @@ def start(actor: User) -> BiancaConfigVersion:
         based_on_id=base.id,
         created_by_id=actor.id,
     )
+    for win in base.windows:
+        row.windows.append(
+            BiancaAssessmentWindow(
+                key=win.key,
+                name=win.name,
+                reasons=list(win.reasons or []),
+                starts_on=win.starts_on,
+                ends_on=win.ends_on,
+                grace_days=win.grace_days,
+                reminder_days=list(win.reminder_days or []),
+                due_by=win.due_by,
+                repeat_yearly=win.repeat_yearly,
+                sort_order=win.sort_order,
+            )
+        )
     db.session.add(row)
     # Preserve inherited text. Workbook replacements are explicit edits in the guide editor.
     db.session.flush()
@@ -375,6 +418,65 @@ def update(version_id: int, data, actor: User) -> BiancaConfigVersion:
     return row
 
 
+def set_windows(version_id: int, data: BiancaWindowsIn, actor: User | None) -> BiancaConfigVersion:
+    """Replace the draft version's assessment windows and optional per-reason availability."""
+    row = get(version_id, lock=True)
+    if row.status != "draft":
+        raise Conflict("Only a draft configuration can be changed.")
+    windows = [w.model_copy() for w in data.windows]
+    reasons = dict(BIA_WINDOW_REASONS)
+    for window in windows:
+        if "annual_review" in window.reasons and window.due_by is None:
+            window.due_by = window.ends_on
+        window.reminder_days = sorted(set(window.reminder_days), reverse=True)
+    errors = assessment_windows.window_errors(windows, reasons, "annual_review")
+    keys = [w.key for w in windows if w.key]
+    if len(set(keys)) != len(keys):
+        errors["windows"] = "Each window once."
+    if errors:
+        raise ValidationFailed(errors)
+    before_windows = [window_payload(w) for w in row.windows]
+    before_payload = deepcopy(row.payload)
+    if data.window_reasons is not None:
+        current_reasons = dict(supplementary_payload(row.payload).get("window_reasons") or {})
+        current_reasons.update(data.window_reasons)
+        row.payload = {**row.payload, "window_reasons": current_reasons}
+    row.windows = []
+    db.session.flush()
+    ordered = sorted(enumerate(windows), key=lambda pair: (pair[1].starts_on, pair[0]))
+    for sort_order, (_index, window) in enumerate(ordered):
+        item = BiancaAssessmentWindow(
+            name=window.name,
+            reasons=list(window.reasons),
+            starts_on=window.starts_on,
+            ends_on=window.ends_on,
+            grace_days=window.grace_days,
+            reminder_days=list(window.reminder_days),
+            due_by=window.due_by,
+            repeat_yearly=window.repeat_yearly,
+            sort_order=sort_order,
+        )
+        if window.key:
+            item.key = window.key
+        row.windows.append(item)
+    db.session.flush()
+    after_windows = [window_payload(w) for w in row.windows]
+    row.requested_by_id, row.requested_at = None, None
+    row.revision += 1
+    if before_windows != after_windows or before_payload != row.payload:
+        audit.record(
+            "admin.bianca_config.updated",
+            actor,
+            target=row,
+            detail={
+                "before": {**before_payload, "windows": before_windows},
+                "after": {**row.payload, "windows": after_windows},
+            },
+        )
+    db.session.commit()
+    return row
+
+
 def _check_rule(payload: dict) -> None:
     """The Suggested MTD rule may only name a Suggested MTD that Master MTD keeps active."""
     active = set(payload["suggested_mtd"])
@@ -400,6 +502,11 @@ def action(version_id: int, revision: int, operation: str, actor: User):
         row.payload = mtd_master.apply(row.payload)
         _check_rule(row.payload)
         ConfigPayload.model_validate({k: v for k, v in row.payload.items() if k != "list_items"})
+        win_errors = assessment_windows.window_errors(
+            list(row.windows), dict(BIA_WINDOW_REASONS), "annual_review"
+        )
+        if win_errors:
+            raise ValidationFailed(win_errors)
         for step in row.payload["signoff_steps"]:
             if step["user_id"] and (
                 problem := signer_problem(step["user_id"], step.get("bcm_role"))

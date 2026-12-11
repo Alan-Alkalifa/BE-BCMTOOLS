@@ -122,7 +122,7 @@ def build_template(
     package.sheet(L.RA).set(L.RA_COMPLETED_CELL, None)  # the sample answered "Yes"
     if fill is not None:
         fill(package)
-    package.set_properties(title=f"BIA {org.org_group or ''}".strip(), author="BIANCA - BCM Tools")
+    package.set_properties(title=f"BIA {org.org_group or ''}".strip(), author="BIA - BCM Tools")
     finished = _finish(package.to_bytes(), org, cfg)
     # The formulas' results, cached in the file (a formula the evaluator doesn't know keeps the
     # template's own; Excel works everything out again on open).
@@ -131,7 +131,7 @@ def build_template(
 
 def template_filename(org: Org) -> str:
     group = re.sub(r"[^A-Za-z0-9]+", "-", org.org_group or "").strip("-")
-    return f"BIANCA_BIA-template{'_' + group if group else ''}.xlsx"
+    return f"BIA-template{'_' + group if group else ''}.xlsx"
 
 
 # --- the list sheets -----------------------------------------------------------------------

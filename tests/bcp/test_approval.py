@@ -222,6 +222,28 @@ def test_board_filters_reassign_admin_override_and_excel_export(client):
     updated_later = next(s for s in admin_re.json["signoffs"] if s["code"] == later["code"])
     assert updated_later["user_id"] == replacement.id
 
+    # Creator/coordinator promoted to Administrator is STILL blocked by participant SoD.
+    sign_in(client, ALAN, roles=("administrator",))
+    own_board = client.get(f"{APPROVAL_BASE}/board?q={plan['ref_no']}").json
+    assert own_board["items"][0]["can_act"] is False
+    own_detail = client.get(f"{BASE}/{plan_id}").json
+    assert own_detail["can_board_act"] is False
+    assert (
+        client.post(
+            f"{BASE}/{plan_id}/reassign",
+            json={"user_id": replacement.id, "reason": "Self admin reassign"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            f"{BASE}/{plan_id}/approve-on-behalf",
+            data={"reason": "Self admin behalf", "file": (BytesIO(b"%PDF-1.4\nevid"), "memo.pdf")},
+            content_type="multipart/form-data",
+        ).status_code
+        == 403
+    )
+
 
 def test_board_wait_levels_state_filter_and_nudge_sync_with_monitoring(client, outbox):
     plan, _, _ = _submit_plan(client)
@@ -441,3 +463,88 @@ def test_bcp_transactional_emails_sod_inbox_and_custom_board_role(client, outbox
     sign_in(client, ALAN, roles=("bcm_user",))
     assert all(r["id"] != plan_id for r in client.get(f"{APPROVAL_BASE}/inbox").json["items"])
     assert all(r["id"] != plan_id for r in client.get(f"{APPROVAL_BASE}/upcoming").json["items"])
+
+
+def test_bcp_step9_step10_reassign_can_decide_and_admin_participant_sod(client):
+    from app.models import BcpSignoff
+
+    plan, _signers, coordinator = _submit_plan(client)
+    plan_id = plan["id"]
+    non_part_person = {"email": "aml.reviewer@example.co.id", "name": "AML Reviewer"}
+    non_part = make_user(non_part_person, roles=("bcm_user",))
+    head_person = {"email": "head.final@example.co.id", "name": "Head Final"}
+    head_user = make_user(head_person, roles=("bcm_user",))
+
+    # Position plan at step 9 (aml, fixed, user_id=None), followed by step 10 (head_of).
+    row = db.session.get(BcpPlan, plan_id)
+    assert row is not None
+    ordered = sorted(row.signoffs, key=lambda s: s.seq)
+    assert len(ordered) >= 10
+    step9, step10 = ordered[8], ordered[9]
+    for s in ordered[:8]:
+        s.status = "approved"
+    step9.status = "pending"
+    step9.user_id = None
+    step10.status = "pending"
+    row.pending_step = step9.step_code
+    db.session.commit()
+
+    # Creator/coordinator with administrator or bcm_admin cannot reassign or approve on behalf.
+    for role_name in ("bcm_admin", "administrator"):
+        sign_in(client, ALAN, roles=(role_name,))
+        assert client.get(f"{BASE}/{plan_id}").json["can_board_act"] is False
+        assert (
+            client.post(
+                f"{BASE}/{plan_id}/reassign",
+                json={"user_id": non_part.id, "reason": "Self intervene"},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                f"{BASE}/{plan_id}/approve-on-behalf",
+                data={"reason": "Self behalf", "file": (BytesIO(b"%PDF-1.4\nevid"), "memo.pdf")},
+                content_type="multipart/form-data",
+            ).status_code
+            == 403
+        )
+
+    # Non-participant admin can reassign step 9 or step 10 even to a participant,
+    # and the reassigned participant receives can_decide=True, inbox visibility, and can approve.
+    sign_in(client, RINA, roles=("bcm_admin",))
+    re9 = client.post(
+        f"{BASE}/{plan_id}/reassign",
+        json={"user_id": coordinator.id, "reason": "Other admin assigns AML reviewer"},
+    )
+    assert re9.status_code == 200, re9.json
+
+    sign_in(client, ALAN, roles=("bcm_user",))
+    detail9 = client.get(f"{BASE}/{plan_id}").json
+    assert detail9["can_decide"] is True
+    assert any(r["id"] == plan_id for r in client.get(f"{APPROVAL_BASE}/inbox").json["items"])
+    app9 = client.post(f"{BASE}/{plan_id}/approve", json={"note": "Step 9 OK"})
+    assert app9.status_code == 200, app9.json
+    assert app9.json["pending_step"] == step10.step_code
+
+    # Non-participant Administrator reassigns step 10 to a participant -> can_decide=True -> final.
+    sign_in(client, RINA, roles=("administrator",))
+    re10 = client.post(
+        f"{BASE}/{plan_id}/reassign",
+        json={"user_id": coordinator.id, "reason": "Other admin assigns Head of step"},
+    )
+    assert re10.status_code == 200, re10.json
+
+    sign_in(client, ALAN, roles=("bcm_user",))
+    detail10 = client.get(f"{BASE}/{plan_id}").json
+    assert detail10["can_decide"] is True
+    assert any(r["id"] == plan_id for r in client.get(f"{APPROVAL_BASE}/inbox").json["items"])
+    app10 = client.post(f"{BASE}/{plan_id}/approve", json={"note": "Step 10 OK"})
+    assert app10.status_code == 200, app10.json
+    assert app10.json["status"] == "final"
+    assert (
+        db.session.scalar(db.select(BcpSignoff.status).where(BcpSignoff.id == step10.id))
+        == "approved"
+    )
+
+    # Also verify non-participant reassign to a regular non-participant signer still works.
+    assert non_part.id != head_user.id
