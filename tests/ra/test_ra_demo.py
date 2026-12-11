@@ -200,3 +200,50 @@ def test_a_signer_without_hr_fields_becomes_otaais_d2(ra):
         "D-2",
         "Operations Support",
     )
+
+
+def test_each_place_rates_its_own_hazards_and_has_the_people_sites_evacuates(ra):
+    """The Hazards tab reads as the place's own (a mitigation for that hazard, an action plan
+    for a High one), and every place has its occupant units, capacity and evacuee allowance for
+    the Sites app's Evacuation card."""
+    from app.models import RaCrisisEvent
+
+    demo.seed(ALAN["email"], "Demo-Check-2026-x")
+    places = {
+        row.name.removeprefix(demo.PREFIX): row
+        for row in db.session.scalars(db.select(RaLocation).where(RaLocation.name.like("DEMO %")))
+    }
+
+    bintaro = places["Gedung Bintaro"].assessments[0]
+    rated = {row.hazard.code: row for row in bintaro.ratings if row.mitigation}
+    assert set(rated) == set(demo.HAZARDS["Gedung Bintaro"])
+    assert rated["H28"].mitigation == demo.MITIGATION["H28"]
+    assert rated["H28"].action_plan == demo.ACTION_PLAN["H28"]
+    assert rated["H14"].action_plan is None
+    assert bintaro.highest_residual_level == "High"
+    bogor = places["KCP Bogor Pajajaran"].assessments[0]
+    assert bogor.highest_residual_level == "High"
+    # The draft in Bandung rates only the first 12 hazards: its own among them.
+    bandung = places["KC Bandung Asia Afrika"].assessments[0]
+    assert {row.hazard.code for row in bandung.ratings if row.mitigation} == {
+        "H01", "H03", "H05", "H07", "H08", "H10",
+    }  # fmt: skip
+
+    names = dict(zip(demo.PEOPLE, demo.HAZARDS, strict=True))
+    for key, (capacity, allowance, units) in demo.PEOPLE.items():
+        place = places[names[key]]
+        employees = sum(unit[2] for unit in units)
+        assert place.onsite_capacity == capacity and place.evacuee_allowance == allowance
+        assert employees == sum(row.employee_count for row in place.occupants) < capacity
+        assert allowance is None or allowance <= capacity - employees
+    assert sum(row.employee_count for row in places["Menara Sudirman"].occupants) == 750
+
+    # The disasters: a local flood at Sudirman, an earthquake (not a landslide) at Bogor.
+    crises = {
+        row.location.name: (row.hazard_code, row.radius_m)
+        for row in db.session.scalars(db.select(RaCrisisEvent))
+    }
+    assert crises == {
+        "DEMO Menara Sudirman": ("H01", 1000),
+        "DEMO KCP Bogor Pajajaran": ("H03", 10000),
+    }
