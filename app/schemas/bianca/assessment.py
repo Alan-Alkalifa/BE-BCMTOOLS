@@ -82,6 +82,8 @@ class DependencyIn(Schema):
 
 class FunctionIn(Schema):
     name: Name
+    # Looked up from Master business function: the master row (its name replaces `name`).
+    lookup_master_id: int | None = None
     # Part 1: eight values each, one per period (constants.PERIODS); null = left empty.
     loss: list[float | None] | None = None
     regulatory_scores: list[int | None] | None = None

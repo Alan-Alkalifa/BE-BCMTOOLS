@@ -4,6 +4,7 @@ import pytest
 
 from app.extensions import db
 from app.services.bcp import config as bcp_config
+from app.services.bcp import submit as submit_service
 from tests.bcp.factories import complete_template, make_active_config, make_final_bia
 from tests.conftest import ALAN, RINA, make_user, sign_in
 
@@ -186,6 +187,45 @@ def test_submit_needs_a_complete_bcp(plan):
     response = submit(client, body)
     assert response.status_code == 422
     assert "Choose the signer for" in response.json["details"]["bcp"]
+
+
+def test_submit_names_every_tab_that_still_misses_something(plan):
+    client, body = plan
+    response = submit(client, body)
+    assert response.status_code == 422
+    message = response.json["details"]["bcp"]
+    missing = {tab: items for tab, items in body["missing"].items() if items}
+    total = sum(len(items) for items in missing.values())
+    assert message.startswith(f"The BCP isn't complete: {total} items to fill in. Summary BIA (")
+    # Every item of the first tab is spelled out, not only the first three (T4).
+    for item in missing["summary"]:
+        assert item in message
+    assert f"Crisis teams ({len(missing['teams'])})" in message
+    assert "more" not in message
+
+
+def test_the_incomplete_message_follows_the_tab_order_and_names_conditions_short():
+    payload = {
+        "workaround": {
+            "conditions": [{"code": "k2_system_network", "title": "Kondisi 2: Gangguan Sistem"}]
+        }
+    }
+    missing = {
+        "summary": [],
+        "k2_system_network": ["Core System of Kliring is required."],
+        "teams": ["Enter the director of the unit (Appendix 5).", "Only one lead per team (RTF)."],
+        "locations": ["Enter the building and address of the main location."],
+    }
+    assert submit_service.incomplete_message(missing, payload) == (
+        "The BCP isn't complete: 4 items to fill in. Locations (1): Enter the building and "
+        "address of the main location. Also: Kondisi 2 (1), Crisis teams (2). Each tab lists "
+        "what it still needs."
+    )
+    one = {"document": ["Add at least one document history row."]}
+    assert submit_service.incomplete_message(one, payload) == (
+        "The BCP isn't complete: 1 item to fill in. Document (1): Add at least one document "
+        "history row."
+    )
 
 
 def test_submit_rejects_an_inactive_signer(plan):

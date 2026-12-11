@@ -37,6 +37,7 @@ from . import (
     attachments,
     comments,
     config,
+    function_master,
     lookups,
     org_changes,
     period,
@@ -2665,6 +2666,7 @@ def generate_renewals(
                 assessment_id=draft.id,
                 seq=fn.seq,
                 name=fn.name,
+                lookup_master_id=fn.lookup_master_id,
                 loss=list(fn.loss) if fn.loss else None,
                 regulatory_scores=list(fn.regulatory_scores) if fn.regulatory_scores else None,
                 customer_scores=list(fn.customer_scores) if fn.customer_scores else None,
@@ -2733,6 +2735,7 @@ def generate_renewals(
 
         db.session.flush()
         db.session.refresh(draft)
+        function_master.sync(draft)  # the next version of each function in the master
         renewal.link(src, draft, actor)
         created.append(
             {

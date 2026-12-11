@@ -199,6 +199,16 @@ class BiancaFunction(db.Model):
     )
     seq: Mapped[int] = mapped_column(SmallInteger)
     name: Mapped[str] = mapped_column(String(255))
+    # Looked up from Master business function (function_master.py): its content was copied
+    # from that master row and the name is the master's (it can't be typed). None: typed.
+    lookup_master_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "bianca_function_masters.id",
+            name="fk_bianca_functions_lookup_master_id",
+            ondelete="SET NULL",
+        ),
+        index=True,
+    )
 
     # Part 1, over the eight periods (constants.PERIODS): cumulative loss in IDR and the
     # regulatory (A) and customer service (B) scores 1-3. Lists of eight; None = left empty.
@@ -241,6 +251,7 @@ class BiancaFunction(db.Model):
     dependencies: Mapped[list["BiancaDependency"]] = relationship(
         order_by="BiancaDependency.seq", cascade="all, delete-orphan"
     )
+    lookup_master = relationship("BiancaFunctionMaster")
 
 
 class BiancaItDependency(db.Model):

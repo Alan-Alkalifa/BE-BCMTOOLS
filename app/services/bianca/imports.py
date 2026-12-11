@@ -26,7 +26,15 @@ from ...models import BiancaAssessment, BiancaConfigVersion, User
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn
 from ..scca.imports import MAX_BYTES, open_book
-from . import assessments, completeness, config, imports_compact, location_choices, lookups
+from . import (
+    assessments,
+    completeness,
+    config,
+    function_master,
+    imports_compact,
+    location_choices,
+    lookups,
+)
 from . import layout as L
 
 CODE_SUFFIX = re.compile(r"\(([^()]+)\)\s*$")
@@ -559,9 +567,12 @@ def _schema_problems(error: ValidationError) -> list[Problem]:
     return out
 
 
-def _build(data: bytes, user: User, bia: BiancaAssessment | None):
+def _build(
+    data: bytes, user: User, bia: BiancaAssessment | None, use_master: dict[int, int] | None = None
+):
     """Read the file and put it on a new draft (or `bia`); returns (bia, reading). Nothing is
-    committed: the caller commits or rolls back."""
+    committed: the caller commits or rolls back. `use_master`: the functions (by number) that
+    take a Master business function's content instead of the file's."""
     reading = read_workbook(data, bia, user)
     if reading.errors:
         return None, reading
@@ -576,6 +587,12 @@ def _build(data: bytes, user: User, bia: BiancaAssessment | None):
         else:
             assessments.update(bia, content, user)
             bia.input_method = "excel"
+    except ValidationFailed as error:
+        for field_name, message in error.details.items():
+            reading.error(f"{field_name}: {message}")
+        return None, reading
+    try:
+        function_master.use_master(bia, use_master or {})
     except ValidationFailed as error:
         for field_name, message in error.details.items():
             reading.error(f"{field_name}: {message}")
@@ -605,14 +622,22 @@ def summary(reading: Reading, bia: BiancaAssessment | None) -> dict:
 
 
 def preview(data: bytes, user: User, into: BiancaAssessment | None = None) -> dict:
-    """What an import would do, without keeping anything (`into`: the BIA it would replace)."""
+    """What an import would do, without keeping anything (`into`: the BIA it would replace),
+    with the file's functions that are in the Master business function already."""
+    into_id = into.id if into is not None else None
     bia, reading = _build(data, user, into)
     db.session.rollback()
-    return summary(reading, bia)
+    out = summary(reading, bia)
+    function_master.fill_once()
+    names = [fn.get("name") or "" for fn in reading.payload.get("functions", [])]
+    out["master_matches"] = function_master.matches(names, into_id)
+    return out
 
 
-def import_new(data: bytes, user: User) -> tuple[BiancaAssessment | None, dict]:
-    bia, reading = _build(data, user, None)
+def import_new(
+    data: bytes, user: User, use_master: dict[int, int] | None = None
+) -> tuple[BiancaAssessment | None, dict]:
+    bia, reading = _build(data, user, None, use_master)
     if reading.errors:
         db.session.rollback()
         return None, summary(reading, None)
@@ -620,8 +645,10 @@ def import_new(data: bytes, user: User) -> tuple[BiancaAssessment | None, dict]:
     return bia, summary(reading, bia)
 
 
-def import_into(bia: BiancaAssessment, data: bytes, user: User) -> tuple[bool, dict]:
-    done, reading = _build(data, user, bia)
+def import_into(
+    bia: BiancaAssessment, data: bytes, user: User, use_master: dict[int, int] | None = None
+) -> tuple[bool, dict]:
+    done, reading = _build(data, user, bia, use_master)
     if reading.errors:
         db.session.rollback()
         return False, summary(reading, None)
