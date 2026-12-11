@@ -139,3 +139,49 @@ def test_monitoring_shows_an_invalid_bia_apart_from_the_running_ones():
 
     assert shown("invalid") and not shown("open") and not shown("draft_group")
     assert not shown("final_group") and not shown("in_signoff")
+
+
+def test_assessment_detail_includes_organization_unit_and_changes(admin):
+    client, owner = admin
+    signer = make_user(RINA, roles=("bcm_user", "bia_user"), **unit(NET))
+    waiting = bia_at(NET, "in_approval", "BIA-2026-0040", owner, signer)
+
+    before = client.get(f"/api/bianca/assessments/{waiting}").json
+    assert before["organization_unit"]["exists"] is True
+    assert before["organization_unit"]["path_changed"] is False
+    initial_count = len(before["org_changes"])
+    assert initial_count >= 1
+    assert all(ev["kind"] == "new" for ev in before["org_changes"])
+
+    # Rename parent Sub directorate Ops -> Operations while BIA is in_approval.
+    res = client.post(
+        f"{API}/changes",
+        json={
+            "previous": {"directorate": "Bank", "sub_directorate": "Ops", "org_group": ""},
+            "current": {"directorate": "Bank", "sub_directorate": "Operations", "org_group": ""},
+            "effective_date": "2026-12-08",
+            "reference": "SK-APPROVAL-01",
+        },
+    )
+    assert res.status_code == 201, res.json
+
+    # Assessment detail (used by Approval and Manage) exposes org_changes + live unit state.
+    after_invalid = client.get(f"/api/bianca/assessments/{waiting}").json
+    assert after_invalid["status"] == "invalid"
+    assert len(after_invalid["org_changes"]) == initial_count + 1
+    assert any(
+        ev["kind"] == "rename" and ev["reference"] == "SK-APPROVAL-01"
+        for ev in after_invalid["org_changes"]
+    )
+
+    # A new in_approval BIA for the renamed unit also carries prior history in its detail payload.
+    renewed_waiting = bia_at(
+        ("Bank", "Operations", "Net"), "in_approval", "BIA-2026-0041", owner, signer
+    )
+    detail = client.get(f"/api/bianca/assessments/{renewed_waiting}").json
+    assert detail["status"] == "in_approval"
+    assert detail["organization_unit"]["exists"] is True
+    assert detail["organization_unit"]["sub_directorate"] == "Operations"
+    renamed = next(ev for ev in detail["org_changes"] if ev["reference"] == "SK-APPROVAL-01")
+    assert renamed["previous"]["sub_directorate"] == "Ops"
+    assert renamed["current"]["sub_directorate"] == "Operations"

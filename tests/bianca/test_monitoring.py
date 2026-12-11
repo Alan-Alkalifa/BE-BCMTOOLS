@@ -264,7 +264,7 @@ def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
 
     wb = openpyxl.load_workbook(BytesIO(xlsx.data))
     ws = wb.active
-    assert ws["A1"].value == "BIANCA Monitoring Register"
+    assert ws["A1"].value == "BIA Monitoring Register"
     assert ws["A5"].value == "Group"
     assert ws.freeze_panes == "A6"
     assert ws.auto_filter.ref is not None
@@ -292,13 +292,13 @@ def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
     assert ren_xlsx.status_code == 200
     ren_wb = openpyxl.load_workbook(BytesIO(ren_xlsx.data))
     ren_ws = ren_wb.active
-    assert ren_ws["A1"].value == "BIANCA Monitoring Renewals"
+    assert ren_ws["A1"].value == "BIA Monitoring Renewals"
 
     bot_xlsx = client.get("/api/bianca/monitoring/export.xlsx?tab=bottlenecks")
     assert bot_xlsx.status_code == 200
     bot_wb = openpyxl.load_workbook(BytesIO(bot_xlsx.data))
     bot_ws = bot_wb.active
-    assert bot_ws["A1"].value == "BIANCA Approval Bottlenecks"
+    assert bot_ws["A1"].value == "BIA Approval Bottlenecks"
 
     all_bia = client.get("/api/bianca/monitoring/assessments").json
     assert all_bia["total"] == 2
@@ -308,13 +308,19 @@ def test_monitoring_bottlenecks_and_detail_and_export(client, monitoring_setup):
     assert all_xlsx.status_code == 200
     all_wb = openpyxl.load_workbook(BytesIO(all_xlsx.data))
     all_ws = all_wb.active
-    assert all_ws["A1"].value == "BIANCA Monitoring All BIA"
+    assert all_ws["A1"].value == "BIA Monitoring All BIA"
 
 
 def test_bianca_reminder_settings_get_and_save(client, monitoring_setup):
     initial = client.get("/api/bianca/settings").json
     assert initial["reminder_after_days"] == 3
     assert initial["escalate_after_days"] == 7
+
+    bad_email = client.put(
+        "/api/bianca/settings",
+        json={"extra_escalation_emails": ["!@" + ("!." * 500)]},
+    )
+    assert bad_email.status_code == 422
 
     saved = client.put(
         "/api/bianca/settings",

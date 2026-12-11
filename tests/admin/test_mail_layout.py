@@ -67,3 +67,11 @@ def test_a_message_without_the_logo_reference_gets_no_attachment():
     row = SimpleNamespace(subject="S", to=["a@example.com"], reply_to=None, html_body="<p>x</p>")
     message = mail._message(provider, row)
     assert not [part for part in message.walk() if part.get_content_type() == "image/png"]
+
+
+def test_long_repetitive_html_renders_without_backtracking():
+    # Regression guard for ReDoS on unclosed tags or long repeated characters.
+    payload = "<p><b>Label:</b> " + ("a" * 50_000) + "</p><p>" + ("a" * 50_000)
+    html = mail.layout("T", payload)
+    assert ">Label</td>" in html
+    assert "aaaa" in html

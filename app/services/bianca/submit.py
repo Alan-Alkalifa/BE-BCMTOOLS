@@ -13,7 +13,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaApprovalEvent, BiancaAssessment, BiancaSignoff, User
 from ..scca.workdays import now_utc
-from . import activity, approval, assessments, completeness, config, period
+from . import activity, approval, assessments, completeness, config, period, windows
 
 
 def assignments(
@@ -47,6 +47,7 @@ def submit(
         raise Conflict("Only the BCM Coordinator who made this BIA submits it.")
     if bia.status != "draft":
         raise Conflict("Only a draft can be submitted.")
+    windows.ensure_editable(bia)
     if check_period:
         period.check(bia)  # one BIA a Group a period
     cfg = config.load(bia)

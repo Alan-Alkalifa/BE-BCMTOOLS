@@ -233,3 +233,93 @@ def test_bcm_admin_keeps_the_structure(client):
     sign_in(client, RINA, roles=("bcm_admin",))
     assert client.post(f"{API}/changes", json={"current": path("Made by BCM")}).status_code == 201
     assert client.get(f"{API}/detected").status_code == 200
+
+
+def test_monitoring_detail_exposes_organization_unit_status_and_change_timeline(client):
+    people(1, **OPS)
+    viewer = {"email": "viewer-org@example.co.id", "name": "Org Viewer"}
+    make_user(viewer, roles=("bcm_user",), **OPS)
+    sign_in(client, ALAN, roles=("administrator",))
+    assert client.put(API, json={"path": OPS, "unit": {**OPS, "code": "NET"}}).status_code == 200
+    bia = client.post("/api/bianca/assessments", json=OPS)
+    assert bia.status_code == 201, bia.json
+    bia_id = bia.json["id"]
+
+    # Unrelated branch change should not leak into OPS's timeline.
+    other = path("Bank", "OtherSub", "Unrelated")
+    assert (
+        client.post(f"{API}/changes", json={"current": other, "reference": "SK-OTHER"}).status_code
+        == 201
+    )
+
+    # Rename the directorate, then move+rename the group; both touch the BIA's unit lineage.
+    assert (
+        client.post(
+            f"{API}/changes",
+            json={
+                "previous": path("Bank"),
+                "current": path("Bank Group"),
+                "effective_date": "2026-10-01",
+                "reference": "SK-DIR-1",
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"{API}/changes",
+            json={
+                "previous": path("Bank Group", "Ops", "Net"),
+                "current": path("Bank Group", "Infra", "Net Core"),
+                "effective_date": "2026-10-15",
+                "reference": "SK-GRP-2",
+                "note": "Consolidated under Infrastructure",
+            },
+        ).status_code
+        == 201
+    )
+
+    sign_in(client, viewer, roles=("bcm_user",))
+    assert client.get(f"{API}/changes").status_code == 403
+
+    res = client.get(f"/api/bianca/monitoring/assessments/{bia_id}")
+    assert res.status_code == 200, res.json
+    data = res.json
+    assert data["status"] == "invalid"
+    assert data["invalid_reason"]
+    unit = data["organization_unit"]
+    assert unit == {
+        "directorate": "Bank Group",
+        "sub_directorate": "Infra",
+        "org_group": "Net Core",
+        "code": "NET",
+        "origin": "manual",
+        "description": None,
+        "is_active": True,
+        "exists": True,
+        "path_changed": True,
+    }
+    refs = [c["reference"] for c in data["org_changes"]]
+    assert "SK-DIR-1" in refs
+    assert "SK-GRP-2" in refs
+    assert "SK-OTHER" not in refs
+
+    # Closing the unit updates is_active to False and adds the closed event to the timeline.
+    sign_in(client, ALAN, roles=("administrator",))
+    assert (
+        client.post(
+            f"{API}/changes",
+            json={
+                "previous": path("Bank Group", "Infra", "Net Core"),
+                "effective_date": "2026-11-01",
+                "reference": "SK-CLOSE-3",
+            },
+        ).status_code
+        == 201
+    )
+    sign_in(client, viewer, roles=("bcm_user",))
+    closed_res = client.get(f"/api/bianca/monitoring/assessments/{bia_id}")
+    assert closed_res.status_code == 200
+    assert closed_res.json["organization_unit"]["is_active"] is False
+    assert closed_res.json["org_changes"][0]["reference"] == "SK-CLOSE-3"
+    assert closed_res.json["org_changes"][0]["kind"] == "closed"

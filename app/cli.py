@@ -1250,7 +1250,29 @@ def bianca_run_reminders(now_text: str | None, ignore_window: bool):
         return
     click.echo(
         f"{result.reminded} reminders, {result.escalated} escalations, "
-        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices."
+        f"{result.renewal_notices} renewal notices, {result.overdue_notices} overdue notices, "
+        f"{result.window_notices} window emails."
+    )
+
+
+@bianca_group.command(
+    "window-transition",
+    help="Rollout of BIANCA assessment windows: unsubmitted drafts of a Windows-only reason "
+    "with no edit-until date can be changed and submitted until --until.",
+)
+@click.option("--until", "until_text", required=True, help="Last day to edit, like 2027-01-31.")
+def bianca_window_transition(until_text: str):
+    from datetime import date
+
+    from .services.bianca import windows
+
+    try:
+        until = date.fromisoformat(until_text)
+    except ValueError as error:
+        raise click.ClickException("Use an ISO date like 2027-01-31.") from error
+    result = windows.transition(until)
+    click.echo(
+        f"{result['drafts']} draft(s) updated for {', '.join(result['reasons']) or 'no reason'}."
     )
 
 

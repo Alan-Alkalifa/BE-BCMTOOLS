@@ -37,11 +37,18 @@ def _use_master() -> dict[int, int]:
         ) from error
 
 
-def _upload() -> bytes:
+def _upload() -> tuple[str | None, bytes]:
     file = request.files.get("file")
     if file is None:
         raise ValidationFailed({"file": "Choose the workbook (.xlsx)."})
-    return file.read(imports.MAX_BYTES + 1)
+    return file.filename or None, file.read(imports.MAX_BYTES + 1)
+
+
+def _failure_reason(result: dict) -> str:
+    for item in result.get("problems") or []:
+        if item.get("level") == "error" and item.get("message"):
+            return str(item["message"])
+    return "The workbook can't be imported."
 
 
 @api_bp.get("/bianca/imports/template")
@@ -78,7 +85,8 @@ def bianca_import_template():
 @api_bp.post("/bianca/imports/preview")
 @require_permission("bianca.create")
 def bianca_import_preview():
-    return jsonify(imports.preview(_upload(), current_user()))
+    _, data = _upload()
+    return jsonify(imports.preview(data, current_user()))
 
 
 @api_bp.post("/bianca/imports")
@@ -86,13 +94,32 @@ def bianca_import_preview():
 def bianca_import_create():
     """Makes a draft from the workbook; 422 with the list of problems while anything is
     missing or wrong."""
-    bia, result = imports.import_new(_upload(), current_user(), _use_master())
+    try:
+        filename, data = _upload()
+    except ValidationFailed as err:
+        activity.record_failure(
+            "uploaded",
+            None,
+            current_user(),
+            error=" ".join(err.details.values()),
+            persist=True,
+        )
+        raise
+    bia, result = imports.import_new(data, current_user(), _use_master())
     if bia is None:
+        activity.record_failure(
+            "uploaded",
+            None,
+            current_user(),
+            filename=filename,
+            error=_failure_reason(result),
+            persist=True,
+        )
         return jsonify(
             error="import_failed", message="The workbook can't be imported.", **result
         ), 422
     activity.log(bia, "uploaded", current_user(), mirror_audit=False)
-    activity.record("uploaded", bia, current_user(), status_to=bia.status)
+    activity.record("uploaded", bia, current_user(), filename=filename, status_to=bia.status)
     db.session.commit()
     return jsonify(**_detail(bia), import_result=result), 201
 
@@ -101,7 +128,8 @@ def bianca_import_create():
 @require_permission("bianca.access")
 def bianca_import_into_preview(bia_id: int):
     bia = _get(bia_id, edit=True)
-    return jsonify(imports.preview(_upload(), current_user(), bia))
+    _, data = _upload()
+    return jsonify(imports.preview(data, current_user(), bia))
 
 
 @api_bp.post("/bianca/assessments/<int:bia_id>/import")
@@ -109,8 +137,27 @@ def bianca_import_into_preview(bia_id: int):
 def bianca_import_into(bia_id: int):
     """Replaces an open draft's content with the workbook's."""
     bia = _get(bia_id, edit=True)
-    done, result = imports.import_into(bia, _upload(), current_user(), _use_master())
+    try:
+        filename, data = _upload()
+    except ValidationFailed as err:
+        activity.record_failure(
+            "uploaded",
+            bia,
+            current_user(),
+            error=" ".join(err.details.values()),
+            persist=True,
+        )
+        raise
+    done, result = imports.import_into(bia, data, current_user(), _use_master())
     if not done:
+        activity.record_failure(
+            "uploaded",
+            bia,
+            current_user(),
+            filename=filename,
+            error=_failure_reason(result),
+            persist=True,
+        )
         return jsonify(
             error="import_failed", message="The workbook can't be imported.", **result
         ), 422

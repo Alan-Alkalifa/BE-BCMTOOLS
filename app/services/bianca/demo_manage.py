@@ -249,6 +249,7 @@ def seed(owner: User, count: int = 10) -> list[BiancaAssessment]:
             owner,
             input_method="excel" if index % 3 == 2 else "web",
             enforce_signer_sod=not used_owner_fallback,
+            check_window=False,
             check_period=False,
         )
         # The demo mark finds the BIA again for --reset: keep it over the master description.

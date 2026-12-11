@@ -33,6 +33,7 @@ from ...services.bianca import (
     report_pdf,
     report_xlsx,
     submit,
+    windows,
 )
 from ...services.bianca import calculator as calc
 from .. import api_bp
@@ -47,15 +48,15 @@ def _get(bia_id: int, edit: bool = False) -> BiancaAssessment:
     if bia is None or not assessments.can_view(bia, current_user(), current_permissions()):
         abort(404)
     if edit:
+        if assessments.is_owner(bia, current_user()) and bia.status == "invalid":
+            raise Conflict(
+                "This BIA is invalid after an organization change. Start a new BIA for the unit."
+            )
+        if assessments.is_owner(bia, current_user()) and bia.status != "draft":
+            raise Conflict("Only a draft can be changed.")
         if not assessments.can_edit(bia, current_user()):
-            if assessments.is_owner(bia, current_user()) and bia.status == "invalid":
-                raise Conflict(
-                    "This BIA is invalid after an organization change. Start a new BIA for"
-                    " the unit."
-                )
-            if assessments.is_owner(bia, current_user()) and bia.status != "draft":
-                raise Conflict("Only a draft can be changed.")
             abort(403)
+        windows.ensure_editable(bia)
     return bia
 
 
@@ -192,7 +193,17 @@ def bianca_delete_assessment(bia_id: int):
 def bianca_submit_assessment(bia_id: int):
     """Sends a complete draft to approval (422 while anything required is empty)."""
     bia = _get(bia_id)
-    submit.submit(bia, current_user())
+    try:
+        submit.submit(bia, current_user())
+    except ValidationFailed as err:
+        activity.record_failure(
+            "submitted",
+            bia,
+            current_user(),
+            error=" ".join(err.details.values()),
+            persist=True,
+        )
+        raise
     db.session.commit()
     return jsonify(_detail(bia))
 
@@ -207,13 +218,32 @@ def bianca_upload_org_structure(bia_id: int):
     BIA's history of files (MoM 9 Dec)."""
     bia = _get(bia_id, edit=True)
     upload = request.files.get("file")
+    filename = upload.filename if upload else None
     data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
     if len(data) > attachments.MAX_BYTES:
-        raise ValidationFailed({"file": "Use a file of 10 MB or less."})
+        message = "Use a file of 10 MB or less."
+        activity.record_failure(
+            "attached",
+            bia,
+            current_user(),
+            filename=filename,
+            error=message,
+            persist=True,
+        )
+        raise ValidationFailed({"file": message})
     old = attachments.org_structure(bia)
-    row = attachments.store_org_structure(
-        bia, current_user(), upload.filename if upload else None, data
-    )
+    try:
+        row = attachments.store_org_structure(bia, current_user(), filename, data)
+    except ValidationFailed as err:
+        activity.record_failure(
+            "attached",
+            bia,
+            current_user(),
+            filename=filename,
+            error=" ".join(err.details.values()),
+            persist=True,
+        )
+        raise
     activity.log(bia, "attached", current_user(), row.filename, mirror_audit=False)
     activity.record(
         "attached",
@@ -611,7 +641,7 @@ def bianca_approvals_export(view: str):
             for r in rows
         ]
         content = bia_monitoring._render_xlsx(
-            "BIANCA BCM approval board",
+            "BIA BCM approval board",
             "Filters: BCM board",
             f"{len(rows)} BIAs in approval",
             columns,
@@ -653,7 +683,7 @@ def bianca_approvals_export(view: str):
             for r in rows
         ]
         content = bia_monitoring._render_xlsx(
-            "BIANCA My approval history",
+            "BIA My approval history",
             f"Action: {action or 'all'}",
             f"{len(rows)} events",
             columns,
@@ -687,7 +717,7 @@ def bianca_approvals_export(view: str):
             for r in rows
         ]
         content = bia_monitoring._render_xlsx(
-            "BIANCA My approval inbox",
+            "BIA My approval inbox",
             "Waiting for my sign-off",
             f"{len(rows)} BIAs",
             columns,
@@ -697,7 +727,7 @@ def bianca_approvals_export(view: str):
         BytesIO(content),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         as_attachment=True,
-        download_name=f"BIANCA-approval-{view}.xlsx",
+        download_name=f"BIA-approval-{view}.xlsx",
         max_age=0,
     )
 
@@ -752,16 +782,39 @@ def bianca_reassign_assessment(bia_id: int):
 def bianca_approve_on_behalf(bia_id: int):
     bia = db.get_or_404(BiancaAssessment, bia_id)
     upload = request.files.get("file")
+    filename = upload.filename if upload else ""
     data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
     if len(data) > attachments.MAX_BYTES:
-        raise ValidationFailed({"file": "Use a file of 10 MB or less."})
-    bia, email_sent = approval.approve_on_behalf(
-        bia,
-        current_user(),
-        request.form.get("reason"),
-        upload.filename if upload else "",
-        data,
-    )
+        message = "Use a file of 10 MB or less."
+        activity.record_failure(
+            "approved_on_behalf",
+            bia,
+            current_user(),
+            role=bia.pending_role,
+            attachment_name=filename or None,
+            error=message,
+            persist=True,
+        )
+        raise ValidationFailed({"file": message})
+    try:
+        bia, email_sent = approval.approve_on_behalf(
+            bia,
+            current_user(),
+            request.form.get("reason"),
+            filename,
+            data,
+        )
+    except ValidationFailed as err:
+        activity.record_failure(
+            "approved_on_behalf",
+            bia,
+            current_user(),
+            role=bia.pending_role,
+            attachment_name=filename or None,
+            error=" ".join(err.details.values()),
+            persist=True,
+        )
+        raise
     db.session.commit()
     return jsonify({**_detail(bia), "email_sent": email_sent})
 

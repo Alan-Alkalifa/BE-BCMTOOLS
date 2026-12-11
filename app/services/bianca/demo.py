@@ -458,7 +458,7 @@ def seed_single(owner_email: str) -> tuple[BiancaAssessment | None, bool]:
             ],
         }
     )
-    bia = assessments.create(data, user, check_period=False)
+    bia = assessments.create(data, user, check_window=False, check_period=False)
     # The label finds the draft again: keep it over the Group's master description.
     bia.group_description = label
     db.session.commit()
@@ -550,7 +550,9 @@ def seed_all_groups(fallback_owner: str | None = None) -> dict:
         payload = _build_payload(
             g_name, seq, rep, coord_email or "", cfg, locs, apps, alt_user=alt_user
         )
-        bia = assessments.create(payload, rep, configuration=cfg, check_period=False)
+        bia = assessments.create(
+            payload, rep, configuration=cfg, check_window=False, check_period=False
+        )
         # The demo mark finds the BIA again for --reset: keep it over the master description.
         bia.group_description = payload.group_description
         # Submit needs the Group's organisation structure: a placeholder file.
@@ -566,7 +568,9 @@ def seed_all_groups(fallback_owner: str | None = None) -> dict:
             ren_payload = _build_payload(
                 g_name, seq + 1, rep, coord_email or "", cfg, locs, apps, alt_user=alt_user
             )
-            ren_draft = assessments.create(ren_payload, rep, configuration=cfg, check_period=False)
+            ren_draft = assessments.create(
+                ren_payload, rep, configuration=cfg, check_window=False, check_period=False
+            )
             ren_draft.group_description = ren_payload.group_description
             _apply_state(ren_draft, "draft", 1, rep, cfg, now)
             db.session.flush()

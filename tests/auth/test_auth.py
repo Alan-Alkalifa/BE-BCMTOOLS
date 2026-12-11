@@ -299,7 +299,9 @@ def test_menu_follows_permissions(app, client):
             "locations",
             "guides",
             "steps",
+            "windows",
             "reminders",
+            "email-templates",
             "changes",
         )
     ]

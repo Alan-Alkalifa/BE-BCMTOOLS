@@ -89,7 +89,7 @@ def _append_banner(ws, detail: dict[str, Any], section_title: str) -> None:
         f"Exported: {local_today().isoformat()}"
     )
 
-    append_safe(ws, [f"BIANCA Monitoring Detail — {section_title}"])
+    append_safe(ws, [f"BIA Monitoring Detail — {section_title}"])
     ws[ws.max_row][0].font = _TITLE_FONT
     append_safe(ws, [subtitle])
     ws[ws.max_row][0].font = _SUBTITLE_FONT
