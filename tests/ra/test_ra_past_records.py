@@ -110,7 +110,8 @@ def test_dibi_rows_are_the_records_of_the_regency_grouped_by_the_month_they_happ
         "Type of hazard",
         "Name of hazard",
         "Area",
-        "Month year",
+        "Year",
+        "Month",
         "Times",
     ]
     assert rows_of(source) == [
@@ -119,7 +120,8 @@ def test_dibi_rows_are_the_records_of_the_regency_grouped_by_the_month_they_happ
             "hazard_type": "Banjir",
             "hazard": "Banjir bandang",
             "area": "Kota Adm. Jakarta Selatan, DKI Jakarta",
-            "month": "2022-01",
+            "year": 2022,
+            "month": 1,
             "times": 1,
         },
         {
@@ -127,7 +129,8 @@ def test_dibi_rows_are_the_records_of_the_regency_grouped_by_the_month_they_happ
             "hazard_type": "Banjir",
             "hazard": "Banjir",
             "area": "Kota Adm. Jakarta Selatan, DKI Jakarta",
-            "month": "2021-03",
+            "year": 2021,
+            "month": 3,
             "times": 2,
         },
     ]
@@ -152,7 +155,7 @@ def test_the_review_years_default_to_the_last_ten(ra, building):
     found = ra.get(f"/api/ra/locations/{building['id']}/past-disasters/records?code=H01").json
     assert (found["from_year"], found["to_year"]) == (2017, 2026)
     source = next(item for item in found["sources"] if item["key"] == "dibi")
-    assert [row["month"] for row in source["rows"]] == ["2017-03"]
+    assert [(row["year"], row["month"]) for row in source["rows"]] == [(2017, 3)]
 
 
 # --- BCM Sites -----------------------------------------------------------------------------------
@@ -194,7 +197,10 @@ def test_sites_has_a_row_per_event_that_affected_the_building(ra, building):
     db.session.commit()
 
     source = records(ra, building, "H01")["sites"]
+    # Year and Month of the start come first; Started keeps the exact date and time.
     assert [column["label"] for column in source["columns"]] == [
+        "Year",
+        "Month",
         "Reference",
         "Started",
         "Status",
@@ -204,6 +210,8 @@ def test_sites_has_a_row_per_event_that_affected_the_building(ra, building):
     ]
     assert rows_of(source) == [
         {
+            "year": 2021,
+            "month": 3,
             "ref_no": "DS-2021-0001",
             "started_at": "2021-03-04T05:06:00Z",
             "status": "Closed",
@@ -214,6 +222,46 @@ def test_sites_has_a_row_per_event_that_affected_the_building(ra, building):
     ]
     assert source["rows"][0]["ref_no_url"] == "https://sites.example/DS-2021-0001"
     assert source["total"] == 1
+    assert [(column["key"], column["type"]) for column in source["columns"][:2]] == [
+        ("year", "year"),
+        ("month", "month"),
+    ]
+
+
+def test_sites_events_come_newest_year_month_and_start_first(ra, building):
+    admin_config.settings().sites_events_read_at = READ
+    starts = [
+        datetime(2021, 3, 4),
+        datetime(2022, 1, 9),
+        datetime(2021, 3, 20),
+        datetime(2021, 11, 1),
+    ]  # noqa: E501
+    for number, start in enumerate(starts, 1):
+        event = RaSitesEvent(
+            ref_no=f"DS-{number}",
+            type="disaster",
+            hazard_code="H01",
+            status="open",
+            started_at=start,
+            latitude=Decimal("-6.2"),
+            longitude=Decimal("106.8"),
+            radius_m=5000,
+            read_at=READ,
+        )
+        db.session.add(event)
+        db.session.flush()
+        db.session.add(
+            RaSitesEventLocation(event_id=event.id, location_id=building["id"], distance_km=1)
+        )
+    db.session.commit()
+
+    rows = records(ra, building, "H01")["sites"]["rows"]
+    assert [(row["year"], row["month"], row["ref_no"]) for row in rows] == [
+        (2022, 1, "DS-2"),
+        (2021, 11, "DS-4"),
+        (2021, 3, "DS-3"),  # the 20th before the 4th
+        (2021, 3, "DS-1"),
+    ]
 
 
 # --- GDACS ---------------------------------------------------------------------------------------
@@ -249,15 +297,16 @@ def test_gdacs_counts_the_alerts_within_the_radius_per_month(ra, building):
 
     source = records(ra, building, "H01")["gdacs"]
     assert [column["label"] for column in source["columns"]] == [
-        "Month year",
+        "Year",
+        "Month",
         "Alerts",
         "Highest alert level",
         "Nearest distance",
     ]
     rows = rows_of(source)
-    assert [(row["month"], row["alerts"], row["highest"]) for row in rows] == [
-        ("2022-01", 1, "Green"),
-        ("2021-03", 2, "Orange"),
+    assert [(row["year"], row["month"], row["alerts"], row["highest"]) for row in rows] == [
+        (2022, 1, 1, "Green"),
+        (2021, 3, 2, "Orange"),
     ]
     assert rows[1]["nearest_km"] == pytest.approx(5.5, abs=0.5)
     assert source["total"] == 3
@@ -291,11 +340,12 @@ def test_firms_counts_the_days_with_hotspots_and_the_hotspots_per_month(ra, buil
 
     source = records(ra, building, "H09")["firms"]
     assert [column["label"] for column in source["columns"]] == [
-        "Month year",
+        "Year",
+        "Month",
         "Days with hotspots",
         "Hotspots",
     ]
-    assert rows_of(source) == [{"month": "2021-03", "days": 2, "hotspots": 5}]
+    assert rows_of(source) == [{"year": 2021, "month": 3, "days": 2, "hotspots": 5}]
     assert (source["total"], source["read_at"]) == (5, "2026-11-22T01:00:00Z")
 
 
@@ -332,7 +382,7 @@ def test_weather_counts_the_warnings_over_the_building_and_names_their_types(ra,
 
     source = records(ra, building, "H06")["weather"]
     assert rows_of(source) == [
-        {"month": "2021-03", "warnings": 3, "types": "Angin kencang, Hujan lebat"}
+        {"year": 2021, "month": 3, "warnings": 3, "types": "Angin kencang, Hujan lebat"}
     ]
     assert source["total"] == 3
 
@@ -353,10 +403,10 @@ def test_who_counts_the_news_items_per_month_they_are_about(ra, building):
     db.session.commit()
 
     source = records(ra, building, "H11")["who"]
-    assert [column["label"] for column in source["columns"]] == ["Month year", "News items"]
+    assert [column["label"] for column in source["columns"]] == ["Year", "Month", "News items"]
     assert rows_of(source) == [
-        {"month": "2022-06", "items": 1},
-        {"month": "2021-03", "items": 2},
+        {"year": 2022, "month": 6, "items": 1},
+        {"year": 2021, "month": 3, "items": 2},
     ]
     assert source["total"] == 3
 
@@ -389,13 +439,14 @@ def test_openaq_counts_the_days_above_the_threshold_and_the_highest_day_per_mont
 
     source = records(ra, building, "H10")["openaq"]
     assert [column["label"] for column in source["columns"]] == [
-        "Month year",
+        "Year",
+        "Month",
         "Days above the threshold",
         "Highest daily PM2.5",
     ]
     assert rows_of(source) == [
-        {"month": "2021-04", "days_above": 0, "highest": 20.0},
-        {"month": "2021-03", "days_above": 2, "highest": 80.0},
+        {"year": 2021, "month": 4, "days_above": 0, "highest": 20.0},
+        {"year": 2021, "month": 3, "days_above": 2, "highest": 80.0},
     ]
     assert source["total"] == 2
 
@@ -436,13 +487,14 @@ def test_media_cloud_counts_the_stories_per_month_with_the_latest_headline(
 
     source = records(ra, building, "H14")["mediacloud"]
     assert [column["label"] for column in source["columns"]] == [
-        "Month year",
+        "Year",
+        "Month",
         "Stories",
         "Latest headline",
     ]
     assert rows_of(source) == [
-        {"month": "2021-04", "stories": 1, "headline": ""},  # no longer kept
-        {"month": "2021-03", "stories": 3, "headline": "Newer fire"},
+        {"year": 2021, "month": 4, "stories": 1, "headline": ""},  # no longer kept
+        {"year": 2021, "month": 3, "stories": 3, "headline": "Newer fire"},
     ]
     assert source["rows"][1]["headline_url"] == "https://news.example/new"
     assert source["total"] == 4
@@ -471,11 +523,14 @@ def test_gdelt_counts_the_articles_per_month_with_the_latest_headline(ra, buildi
 
     source = records(ra, building, "H01")["gdelt"]
     assert [column["label"] for column in source["columns"]] == [
-        "Month year",
+        "Year",
+        "Month",
         "Articles",
         "Latest headline",
     ]
-    assert rows_of(source) == [{"month": "2021-03", "articles": 7, "headline": "Banjir di Jakarta"}]
+    assert rows_of(source) == [
+        {"year": 2021, "month": 3, "articles": 7, "headline": "Banjir di Jakarta"}
+    ]
     assert source["rows"][0]["headline_url"] == "https://news.example/a"
 
 
@@ -566,27 +621,32 @@ def test_the_export_has_a_sheet_per_source_with_the_columns_and_rows_of_the_card
     assert book.sheetnames == ["BNPB DIBI", "BCM Sites", "GDACS", "GDELT"]
     sheet = book["BNPB DIBI"]
     rows = [[cell.value for cell in row] for row in sheet.iter_rows()]
+    # The header row in capitals; Year and Month in the card's place, newest first.
     assert rows[0] == [
-        "Type of event",
-        "Type of hazard",
-        "Name of hazard",
-        "Area",
-        "Month year",
-        "Times",
-    ]
-    assert rows[1][2:] == ["=SUM(1)", "Kota Adm. Jakarta Selatan, DKI Jakarta", "Jan 2022", 1]
+        "TYPE OF EVENT",
+        "TYPE OF HAZARD",
+        "NAME OF HAZARD",
+        "AREA",
+        "YEAR",
+        "MONTH",
+        "TIMES",
+    ]  # noqa: E501
+    assert rows[1][2:] == ["=SUM(1)", "Kota Adm. Jakarta Selatan, DKI Jakarta", 2022, "January", 1]
     assert sheet["C2"].data_type == "s"
-    assert rows[2][4:] == ["Mar 2021", 2]
+    assert sheet["E2"].data_type == "n"  # the year is a number
+    assert rows[2][4:] == [2021, "March", 2]
     assert sheet["A1"].font.bold
     assert [cell.value for cell in book["GDACS"][1]] == [
-        "Month year",
-        "Alerts",
-        "Highest alert level",
-        "Nearest distance",
+        "YEAR",
+        "MONTH",
+        "ALERTS",
+        "HIGHEST ALERT LEVEL",
+        "NEAREST DISTANCE",
     ]
     assert book["GDACS"].max_row == 1
     assert [[c.value for c in row] for row in book["GDELT"].iter_rows()][1] == [
-        "Mar 2021",
+        2021,
+        "March",
         3,
         None,
     ]

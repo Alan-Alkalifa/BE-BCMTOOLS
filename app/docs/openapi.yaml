@@ -10078,10 +10078,13 @@ paths:
         RA configuration and linked to the hazard `code`, in the order BNPB DIBI, BCM Sites,
         GDACS, NASA FIRMS, BMKG weather warnings, WHO outbreak news, OpenAQ, Media Cloud, GDELT,
         over the review years (`from` and `to`, both included; without them the last `dibi_years`
-        years). Each entry has its `columns` (`key`, `label`, `type`: text, month, datetime,
-        number or link) and its `rows`, newest first: one per month (BCM Sites: one per event),
-        built only from what the source already stores, values as stored. A month is `YYYY-MM`;
-        a link column's address is the row's `<key>_url`. `read_at` is null while the source
+        years). Each entry has its `columns` (`key`, `label`, `type`: text, year, month,
+        datetime, number or link) and its `rows`: one per month (BCM Sites: one per event), built
+        only from what the source already stores, values as stored. Every source has a Year
+        column then a Month column (`year`: a number; `month`: 1-12; BCM Sites: from the event's
+        start, as its first two columns, before Started); a monthly source has them where the
+        single month column was. Rows come newest year first, then newest month (BCM Sites: then
+        the newest start). A link column's address is the row's `<key>_url`. `read_at` is null while the source
         isn't read yet, and `error` is why its last read failed. Same access as the
         past-disasters answer.
       security:
@@ -10118,7 +10121,7 @@ paths:
                             properties:
                               key: { type: string }
                               label: { type: string }
-                              type: { type: string, enum: [text, month, datetime, number, link] }
+                              type: { type: string, enum: [text, year, month, datetime, number, link] }
                         rows:
                           type: array
                           items: { type: object, additionalProperties: true }
@@ -10134,8 +10137,9 @@ paths:
       summary: Download the Historical card as Excel
       description: |
         The same records as one Excel file named `<building code> <hazard code> past occurrences
-        <from>-<to>.xlsx`: a sheet per source in the same order, with the same columns and every
-        row (all pages); a source without rows has its header only, a source without a section
+        <from>-<to>.xlsx`: a sheet per source in the same order, with the same columns (Year as a
+        number, Month by name, e.g. "March"), the header row in capitals, and every row (all
+        pages) in the same default order; a source without rows has its header only, a source without a section
         has no sheet. Same query and access as the records.
       security:
         - sessionCookie: []

@@ -12,8 +12,10 @@ sections come in SOURCE_ORDER. Each is one function that reuses the source's own
 rows (the same radius, regency, city and hazard as its `view`), so the counts agree with the
 suggestion.
 
-Months are `YYYY-MM` strings (they sort as text); the client and the Excel file show them as
-"Mar 2021".
+Every row has its `year` (a number) and `month` (1-12) as two columns, Year then Month (BCM
+Sites: from the event's start, before its exact Started), and the rows come newest first: by
+year, then month (Sites: then the newest start). The client shows the month by name ("March"),
+and so does the Excel file, whose header row is in capitals.
 """
 
 from __future__ import annotations
@@ -66,7 +68,10 @@ from . import (
 )
 
 XLSX_MIMETYPE = dibi_records.XLSX_MIMETYPE
-MONTHS = dibi.MONTHS
+MONTH_NAMES = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)  # fmt: skip
 NO_COORDINATES = "The building has no coordinates, so this source can't be matched to it."
 
 # (key, name) of every source, in the order the card and the Excel file show them.
@@ -97,8 +102,8 @@ class Context:
 
 
 def _column(key: str, label: str, kind: str = "text") -> dict:
-    """A column. `kind`: text, month, datetime, number, link (the cell is a headline; its
-    address is the row's `<key>_url`)."""
+    """A column. `kind`: text, year (a number shown as it is), month (1-12, shown by name),
+    datetime, number, link (the cell is a headline; its address is the row's `<key>_url`)."""
     return {"key": key, "label": label, "type": kind}
 
 
@@ -108,14 +113,17 @@ def _iso(moment: datetime | date | None) -> str | None:
     return f"{moment.isoformat()}Z" if isinstance(moment, datetime) else moment.isoformat()
 
 
-def month_of(moment: datetime | date) -> str:
-    return f"{moment.year:04d}-{moment.month:02d}"
+def month_of(moment: datetime | date) -> tuple[int, int]:
+    """The (year, month) a moment falls in: how every source groups its rows."""
+    return moment.year, moment.month
 
 
-def month_label(month: str) -> str:
-    """`2021-03` as "Mar 2021"."""
-    year, number = month.split("-")
-    return f"{MONTHS[int(number) - 1]} {year}"
+# The Year and Month columns every section has (BCM Sites: first, before Started).
+YEAR_MONTH = [_column("year", "Year", "year"), _column("month", "Month", "month")]
+
+
+def _year_month(month: tuple[int, int]) -> dict[str, int]:
+    return {"year": month[0], "month": month[1]}
 
 
 def _section(
@@ -135,7 +143,9 @@ def _section(
 
 
 def _newest_first(rows: list[dict]) -> list[dict]:
-    return sorted(rows, key=lambda row: row["month"], reverse=True)
+    """The default order: newest year first, then newest month (stable, so the rows of one
+    month keep the order they came in)."""
+    return sorted(rows, key=lambda row: (row["year"], row["month"]), reverse=True)
 
 
 # --- the sections --------------------------------------------------------------------------------
@@ -154,7 +164,7 @@ def _dibi(ctx: Context) -> dict | None:
         _column("hazard_type", "Type of hazard"),
         _column("hazard", "Name of hazard"),
         _column("area", "Area"),
-        _column("month", "Month year", "month"),
+        *YEAR_MONTH,
         _column("times", "Times", "number"),
     ]
     error = settings.dibi_error
@@ -187,13 +197,13 @@ def _dibi(ctx: Context) -> dict | None:
                 "hazard_type": row.category or "",
                 "hazard": row.kind or "",
                 "area": dibi_records.area_label(row.regency, row.province),
-                "month": month,
+                **_year_month(month),
                 "times": 0,
             },
         )
         item["times"] += 1
-    shown = sorted(
-        counted.values(), key=lambda r: (r["month"], r["hazard_type"], r["hazard"]), reverse=True
+    shown = _newest_first(
+        sorted(counted.values(), key=lambda r: (r["hazard_type"], r["hazard"]), reverse=True)
     )
     return _section(settings.dibi_synced_at, error, columns, shown, sum(r["times"] for r in shown))
 
@@ -208,6 +218,7 @@ def _sites(ctx: Context) -> dict | None:
     if version is None or ctx.code not in {hazard.code for hazard in version.hazards}:
         return None
     columns = [
+        *YEAR_MONTH,
         _column("ref_no", "Reference", "link"),
         _column("started_at", "Started", "datetime"),
         _column("status", "Status"),
@@ -220,8 +231,11 @@ def _sites(ctx: Context) -> dict | None:
     )["hazards"].get(ctx.code)
     rows: list[dict[str, Any]] = []
     for item in found["items"] if found else []:
+        started = str(item["started_at"] or "")
         rows.append(
             {
+                "year": int(started[:4]) if started[:4].isdigit() else None,
+                "month": int(started[5:7]) if started[5:7].isdigit() else None,
                 "ref_no": item["ref_no"],
                 "ref_no_url": item["url"],
                 "event_id": item["event_id"],
@@ -235,6 +249,11 @@ def _sites(ctx: Context) -> dict | None:
                 "description": item["description"],
             }
         )
+    # Newest year, month and start first; an event without a start goes last.
+    rows.sort(
+        key=lambda row: (row["year"] or 0, row["month"] or 0, str(row["started_at"] or "")),
+        reverse=True,
+    )
     return _section(
         settings.sites_events_read_at, settings.sites_events_error, columns, rows, len(rows)
     )
@@ -251,7 +270,7 @@ def _gdacs(ctx: Context) -> dict | None:
     if not settings.gdacs_enabled or not kinds:
         return None
     columns = [
-        _column("month", "Month year", "month"),
+        *YEAR_MONTH,
         _column("alerts", "Alerts", "number"),
         _column("highest", "Highest alert level"),
         _column("nearest_km", "Nearest distance", "number"),
@@ -270,7 +289,7 @@ def _gdacs(ctx: Context) -> dict | None:
             RaGdacsEvent.event_type.in_(kinds),
         )
     ).all()
-    months: dict[str, list[tuple[str, float]]] = defaultdict(list)
+    months: dict[tuple[int, int], list[tuple[str, float]]] = defaultdict(list)
     for event in events:
         meters = crisis.distance_m(
             where[0], where[1], float(event.latitude), float(event.longitude)
@@ -279,7 +298,7 @@ def _gdacs(ctx: Context) -> dict | None:
             months[month_of(max(event.from_at, ctx.start))].append((event.alert_level, meters))
     rows: list[dict[str, Any]] = [
         {
-            "month": month,
+            **_year_month(month),
             "alerts": len(found),
             "highest": max((level for level, _m in found), key=gdacs.LEVELS.index),
             "nearest_km": round(min(m for _l, m in found) / 1000, 1),
@@ -295,7 +314,7 @@ def _firms(ctx: Context) -> dict | None:
     if not (settings.firms_enabled and firms.configured()) or settings.firms_hazard != ctx.code:
         return None
     columns = [
-        _column("month", "Month year", "month"),
+        *YEAR_MONTH,
         _column("days", "Days with hotspots", "number"),
         _column("hotspots", "Hotspots", "number"),
     ]
@@ -311,11 +330,11 @@ def _firms(ctx: Context) -> dict | None:
             RaFirmsDaily.day <= ctx.end.date(),
         )
     ).all()
-    months: dict[str, list[RaFirmsDaily]] = defaultdict(list)
+    months: dict[tuple[int, int], list[RaFirmsDaily]] = defaultdict(list)
     for day in days:
         months[month_of(day.day)].append(day)
     rows: list[dict[str, Any]] = [
-        {"month": month, "days": len(found), "hotspots": sum(d.count for d in found)}
+        {**_year_month(month), "days": len(found), "hotspots": sum(d.count for d in found)}
         for month, found in months.items()
     ]
     return _section(read_at, error, columns, _newest_first(rows), sum(r["hotspots"] for r in rows))
@@ -327,7 +346,7 @@ def _weather(ctx: Context) -> dict | None:
     if not settings.weather_enabled or settings.weather_hazard != ctx.code:
         return None
     columns = [
-        _column("month", "Month year", "month"),
+        *YEAR_MONTH,
         _column("warnings", "Warnings", "number"),
         _column("types", "Warning types"),
     ]
@@ -346,13 +365,13 @@ def _weather(ctx: Context) -> dict | None:
             RaWeatherWarning.effective_at <= ctx.end,
         )
     ).all()
-    months: dict[str, list[RaWeatherWarning]] = defaultdict(list)
+    months: dict[tuple[int, int], list[RaWeatherWarning]] = defaultdict(list)
     for warning in found:
         if weather.covers(warning, *where):
             months[month_of(warning.effective_at)].append(warning)
     rows: list[dict[str, Any]] = [
         {
-            "month": month,
+            **_year_month(month),
             "warnings": len(warned),
             "types": ", ".join(sorted({w.event for w in warned if w.event})),
         }
@@ -367,17 +386,17 @@ def _who(ctx: Context) -> dict | None:
     settings = ctx.settings
     if not settings.who_enabled or settings.who_hazard != ctx.code:
         return None
-    columns = [_column("month", "Month year", "month"), _column("items", "News items", "number")]
+    columns = [*YEAR_MONTH, _column("items", "News items", "number")]
     items = db.session.scalars(
         db.select(RaOutbreakNews).where(
             RaOutbreakNews.occurred_on >= ctx.start.date(),
             RaOutbreakNews.occurred_on <= ctx.end.date(),
         )
     ).all()
-    months: dict[str, int] = defaultdict(int)
+    months: dict[tuple[int, int], int] = defaultdict(int)
     for item in items:
         months[month_of(item.occurred_on)] += 1
-    rows = [{"month": month, "items": count} for month, count in months.items()]
+    rows = [{**_year_month(month), "items": count} for month, count in months.items()]
     return _section(
         settings.who_synced_at, settings.who_error, columns, _newest_first(rows), len(items)
     )
@@ -391,7 +410,7 @@ def _openaq(ctx: Context) -> dict | None:
     if settings.openaq_hazard != ctx.code:
         return None
     columns = [
-        _column("month", "Month year", "month"),
+        *YEAR_MONTH,
         _column("days_above", "Days above the threshold", "number"),
         _column("highest", "Highest daily PM2.5", "number"),
     ]
@@ -410,12 +429,12 @@ def _openaq(ctx: Context) -> dict | None:
             RaAirDaily.day <= ctx.end.date(),
         )
     ).all()
-    months: dict[str, list[float]] = defaultdict(list)
+    months: dict[tuple[int, int], list[float]] = defaultdict(list)
     for day, value in days:
         months[month_of(day)].append(float(value))
     rows: list[dict[str, Any]] = [
         {
-            "month": month,
+            **_year_month(month),
             "days_above": sum(1 for value in values if value > threshold),
             "highest": max(values),
         }
@@ -428,7 +447,7 @@ def _openaq(ctx: Context) -> dict | None:
 
 def _headlines(counts_label: str, key: str) -> list[dict]:
     return [
-        _column("month", "Month year", "month"),
+        *YEAR_MONTH,
         _column(key, counts_label, "number"),
         _column("headline", "Latest headline", "link"),
     ]
@@ -467,7 +486,7 @@ def _mediacloud(ctx: Context) -> dict | None:
         )
         .order_by(RaMediacloudStory.published_on.desc(), RaMediacloudStory.id.desc())
     ).all()
-    latest: dict[str, RaMediacloudStory] = {}
+    latest: dict[tuple[int, int], RaMediacloudStory] = {}
     for story in stories:
         latest.setdefault(month_of(story.published_on), story)
     return _count_rows(read_at, error, columns, days, latest, "stories")
@@ -506,7 +525,7 @@ def _gdelt(ctx: Context) -> dict | None:
         )
         .order_by(RaGdeltArticle.seen_at.desc(), RaGdeltArticle.id.desc())
     ).all()
-    latest: dict[str, RaGdeltArticle] = {}
+    latest: dict[tuple[int, int], RaGdeltArticle] = {}
     for article in articles:
         latest.setdefault(month_of(article.seen_at), article)
     return _count_rows(read_at, error, columns, days, latest, "articles")
@@ -515,7 +534,7 @@ def _gdelt(ctx: Context) -> dict | None:
 def _count_rows(read_at, error, columns, days, latest: dict, key: str) -> dict:
     """The months of a daily count, each with its latest kept headline (empty when the month's
     stories and articles are no longer kept)."""
-    months: dict[str, int] = defaultdict(int)
+    months: dict[tuple[int, int], int] = defaultdict(int)
     for day, count in days:
         months[month_of(day)] += count
     rows: list[dict[str, Any]] = []
@@ -523,7 +542,7 @@ def _count_rows(read_at, error, columns, days, latest: dict, key: str) -> dict:
         kept = latest.get(month)
         rows.append(
             {
-                "month": month,
+                **_year_month(month),
                 key: count,
                 "headline": (kept.title or kept.url) if kept else "",
                 "headline_url": kept.url if kept else None,
@@ -580,10 +599,10 @@ def _cell(sheet, column: dict, row: dict):
     value = row.get(column["key"])
     if value is None or value == "":
         return None
-    if column["type"] == "number":
+    if column["type"] in ("number", "year"):
         return value
     if column["type"] == "month":
-        return _text_cell(sheet, month_label(value))
+        return _text_cell(sheet, MONTH_NAMES[int(value) - 1])
     if column["type"] == "datetime":
         return _text_cell(sheet, str(value).replace("T", " ").removesuffix("Z")[:16])
     return _text_cell(sheet, str(value))
@@ -603,15 +622,18 @@ def export(
     to_year: int | None = None,
     at: datetime | None = None,
 ) -> tuple[IO[bytes], str]:
-    """The card as an Excel file: a sheet per source, with the same columns and rows (all of
-    them, not a page); a source without rows has its header only. Written row by row to a
+    """The card as an Excel file: a sheet per source, with the same columns and rows in the same
+    default order (all of them, not a page), the header row in capitals; a source without rows
+    has its header only. Written row by row to a
     temporary file. Returns the file and its name."""
     found = records(location, code, from_year, to_year, at)
     book = Workbook(write_only=True)
     for source in found["sources"]:
         sheet = book.create_sheet(source["name"])
         sheet.freeze_panes = "A2"
-        header = [WriteOnlyCell(sheet, value=column["label"]) for column in source["columns"]]
+        header = [
+            WriteOnlyCell(sheet, value=column["label"].upper()) for column in source["columns"]
+        ]
         for cell in header:
             cell.font = Font(bold=True)
         sheet.append(header)
