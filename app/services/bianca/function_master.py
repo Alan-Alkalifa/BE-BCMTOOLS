@@ -142,6 +142,7 @@ def prune(master_ids: Iterable[int] | None = None) -> int:
             .values(lookup_master_id=None)
         )
     for row in rows:
+        db.session.expire(row, ["versions"])  # a loaded list may still hold the deleted ones
         db.session.delete(row)
     db.session.flush()
     return len(rows)
@@ -225,18 +226,24 @@ def lookup_row(master: BiancaFunctionMaster, exclude_assessment: int | None = No
     }
 
 
+def _in_a_bia(exclude_assessment: int | None = None):
+    """A row some BIA still has (other than `exclude_assessment`): a row whose BIAs were all
+    deleted (a demo reset, say) is left out until `prune` removes it."""
+    if exclude_assessment is None:
+        return BiancaFunctionMaster.versions.any()
+    return BiancaFunctionMaster.versions.any(
+        BiancaFunctionVersion.assessment_id != exclude_assessment
+    )
+
+
 def search(
     q: str | None, exclude_assessment: int | None = None, limit: int = 30
 ) -> list[dict]:  # fmt: skip
     """Active rows to look up, matching `q` in the name or the Group; `exclude_assessment`: the
     BIA asking, whose own functions are no lookup for it."""
-    query = db.select(BiancaFunctionMaster).where(BiancaFunctionMaster.is_active.is_(True))
-    if exclude_assessment is not None:
-        query = query.where(
-            BiancaFunctionMaster.versions.any(
-                BiancaFunctionVersion.assessment_id != exclude_assessment
-            )
-        )
+    query = db.select(BiancaFunctionMaster).where(
+        BiancaFunctionMaster.is_active.is_(True), _in_a_bia(exclude_assessment)
+    )
     for word in (q or "").split():
         like = f"%{word}%"
         query = query.where(
@@ -298,14 +305,10 @@ def matches(
     if not keys:
         return []
     query = db.select(BiancaFunctionMaster).where(
-        BiancaFunctionMaster.is_active.is_(True), BiancaFunctionMaster.name_key.in_(keys)
+        BiancaFunctionMaster.is_active.is_(True),
+        BiancaFunctionMaster.name_key.in_(keys),
+        _in_a_bia(exclude_assessment),
     )
-    if exclude_assessment is not None:
-        query = query.where(
-            BiancaFunctionMaster.versions.any(
-                BiancaFunctionVersion.assessment_id != exclude_assessment
-            )
-        )
     by_key: dict[str, list[BiancaFunctionMaster]] = {}
     for row in db.session.scalars(query.order_by(BiancaFunctionMaster.org_group)):
         by_key.setdefault(row.name_key, []).append(row)
@@ -357,7 +360,7 @@ def use_master(bia: BiancaAssessment, choices: dict[int, int]) -> None:
 
 
 def admin_query(q: str | None, active: str | None, directorate: str | None):
-    query = db.select(BiancaFunctionMaster)
+    query = db.select(BiancaFunctionMaster).where(_in_a_bia())
     if active in {"1", "0"}:
         query = query.where(BiancaFunctionMaster.is_active.is_(active == "1"))
     if directorate:
