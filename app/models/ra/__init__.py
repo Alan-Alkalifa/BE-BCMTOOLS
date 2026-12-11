@@ -13,6 +13,7 @@ from .access_rule import RENEWAL_STATUSES, SCOPED_REASONS, RaAccessRule
 from .assessment import (
     RaAssessment,
     RaAttachment,
+    RaComment,
     RaDiagram,
     RaMigrationRun,
     RaNotice,
@@ -37,6 +38,7 @@ from .constants import (
     BUILDING_PENDING_STEP,
     CALL_TREE_FIELDS,
     CALL_TREE_LEVELS,
+    COMMENT_TABS,
     CONFIG_STATUSES,
     CONTACT_KINDS,
     CRISIS_ACTIONS,
@@ -60,6 +62,7 @@ from .constants import (
     MTD_BANDS,
     NOT_APPLICABLE,
     OCCUPANT_FIELDS,
+    OPEN_COMMENT_TABS,
     PLAYBOOK_PHASES,
     RATING_INPUTS,
     RATING_TEXT_FIELDS,
@@ -102,6 +105,7 @@ from .crisis import (
     RaWeatherWarning,
 )
 from .emergency_place import RaEmergencyPlace, RaEmergencyPlaceArea, RaGeoapifyUsage
+from .job_run import RaJobRun
 from .location import (
     RaCallTreeEntry,
     RaContact,
@@ -129,6 +133,8 @@ __all__ = [
     "RaAirDaily",
     "RaAirQuality",
     "ALTERNATE_COUNT",
+    "COMMENT_TABS",
+    "OPEN_COMMENT_TABS",
     "CALL_TREE_FIELDS",
     "CALL_TREE_LEVELS",
     "CONFIG_STATUSES",
@@ -207,6 +213,7 @@ __all__ = [
     "RaSettings",
     "RaRiskMatrix",
     "RaSignoff",
+    "RaComment",
     "RaSignoffEvent",
     "RaStepSigner",
     "RaVersionDiagram",
@@ -214,6 +221,7 @@ __all__ = [
     "RaAssessmentWindow",
     "RaWindowException",
     "RaWindowNotice",
+    "RaJobRun",
     "RaWeatherWarning",
     "SIGNOFF_ACTIONS",
     "REPORT_BOXES",

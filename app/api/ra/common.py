@@ -20,7 +20,16 @@ from ...models.ra import (
     RATING_TEXT_FIELDS,
     RECOVERY_TEAM_FIELDS,
 )
-from ...services.ra import access, assessments, locations, monitoring, scope, signoff, windows
+from ...services.ra import (
+    access,
+    assessments,
+    comments,
+    locations,
+    monitoring,
+    scope,
+    signoff,
+    windows,
+)
 from ...services.ra.calculator import HazardResult, Issue
 from ...services.ra.formula import active_version, load_config
 from ...services.ra.texts import role_short, role_title, team_name
@@ -40,6 +49,7 @@ LOCATION_FIELDS = (
     "regency_code",
     "district_code",
     "onsite_capacity",
+    "evacuee_allowance",
     "hyspace_available",
     "hyspace_floor",
     "hyspace_capacity",
@@ -253,6 +263,25 @@ def workflow(assessment: RaAssessment) -> dict:
         "revision_accepted_by": display_name(accepted_by) if accepted_by else None,
         "can_accept_revision": signoff.can_accept_revision(assessment, user),
         "signoff_history": [signoff_event(event) for event in assessment.signoff_events],
+        # Review comments, as SCCA's: the tabs the user may comment on now, and every comment
+        # (kept after a rejection, so the assessor reads them while revising).
+        "permissions": {
+            "comment_tabs": list(comments.comment_tabs(assessment, user, permissions)),
+        },
+        # assessor or licom: they read the review comments but don't add them.
+        "my_role": scope.my_role(assessment, user),
+        "comments": [comment_view(comment) for comment in assessment.comments],
+    }
+
+
+def comment_view(comment) -> dict:
+    return {
+        "id": comment.id,
+        "tab": comment.tab,
+        "body": comment.body,
+        "author": display_name(comment.author),
+        "author_role": comment.author_role,
+        "created_at": json_value(comment.created_at),
     }
 
 

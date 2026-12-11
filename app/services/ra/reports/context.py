@@ -20,12 +20,17 @@ from ..assessments import evaluate
 from ..calculator import HazardResult, Issue
 from ..formula import load_config
 from ..locations import snapshot_rows
-from ..texts import role_label, steps_when, text
+from ..texts import is_reopen, role_label, steps_when, text
 
 WIB_OFFSET = timedelta(hours=7)
 
 # The sign-off boxes of LRP (front): heading, and who signs (the workbook's designation).
-HISTORY_ACTIONS = {"submitted": "Submitted", "approved": "Approved", "returned": "Returned"}
+HISTORY_ACTIONS = {
+    "submitted": "Submitted",
+    "approved": "Approved",
+    "returned": "Rejected",
+    "reopened": "Reopened",
+}
 # As SCCA says them (the app uses the same words).
 STATUS_LABELS = {"draft": "Draft", "in_signoff": "In approval", "approved": "Final"}
 RECOVERY_TEAM_LABELS = {
@@ -372,7 +377,7 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
         history=[
             (
                 event.created_at,
-                HISTORY_ACTIONS.get(event.action, event.action),
+                HISTORY_ACTIONS.get("reopened" if is_reopen(event) else event.action, event.action),
                 _role_text(version, event.role),
                 event.user.name if event.user else "",
                 event.comment,

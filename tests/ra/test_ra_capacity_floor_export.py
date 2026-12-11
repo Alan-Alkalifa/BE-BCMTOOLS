@@ -10,7 +10,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
 from app.extensions import db
-from app.models import RaAssessment, RaAttachment, RaLocation
+from app.models import AuditEvent, RaAssessment, RaAttachment, RaLocation
 from app.services.ra import locations, reports, signoff_export
 from app.services.scca.workdays import local
 from tests.conftest import ALAN, RINA, sign_in
@@ -50,6 +50,49 @@ def test_a_building_saved_without_a_capacity_has_zero(ra):
     assert ra.put(url, json={"onsite_capacity": -1}).status_code == 422
     # Left out of an update, it stays.
     assert ra.put(url, json={"name": "Menara 2"}).json["onsite_capacity"] == 100_000
+
+
+def test_the_evacuees_a_building_can_receive_are_never_above_its_capacity(ra):
+    # Empty is not set (it receives nobody), on a new building and when cleared.
+    left_out = ra.post(LOCATIONS, json={**ADDRESS, "name": "Griya", "onsite_capacity": 150})
+    assert left_out.status_code == 201 and left_out.json["evacuee_allowance"] is None
+    url = f"{LOCATIONS}/{left_out.json['id']}"
+    assert ra.put(url, json={"evacuee_allowance": 40}).json["evacuee_allowance"] == 40
+    assert ra.put(url, json={"evacuee_allowance": None}).json["evacuee_allowance"] is None
+    # 0 or more.
+    assert ra.put(url, json={"evacuee_allowance": 0}).json["evacuee_allowance"] == 0
+    negative = ra.put(url, json={"evacuee_allowance": -1})
+    assert negative.status_code == 422 and "evacuee_allowance" in negative.json["details"]
+    # Not above the on-site capacity, on its own field; equal is fine.
+    above = ra.put(url, json={"evacuee_allowance": 151})
+    assert above.status_code == 422
+    assert above.json["details"] == {
+        "evacuee_allowance": "Can't be more than the on-site capacity (150)."
+    }
+    assert ra.put(url, json={"evacuee_allowance": 150}).json["evacuee_allowance"] == 150
+    # Lowering the capacity under it is refused too; both together are checked together.
+    assert ra.put(url, json={"onsite_capacity": 100}).status_code == 422
+    both = ra.put(url, json={"onsite_capacity": 100, "evacuee_allowance": 90})
+    assert both.json["onsite_capacity"] == 100 and both.json["evacuee_allowance"] == 90
+    # A new building is checked as well.
+    refused = ra.post(
+        LOCATIONS,
+        json={**ADDRESS, "name": "Graha", "onsite_capacity": 10, "evacuee_allowance": 11},
+    )
+    assert refused.status_code == 422 and "evacuee_allowance" in refused.json["details"]
+    # Without a capacity yet (0) there is nothing to compare with.
+    free = ra.post(LOCATIONS, json={**ADDRESS, "name": "Menara", "evacuee_allowance": 25})
+    assert free.status_code == 201 and free.json["evacuee_allowance"] == 25
+
+
+def test_a_change_to_the_evacuees_it_can_receive_is_audited(ra):
+    building = ra.post(LOCATIONS, json={**ADDRESS, "name": "Griya", "onsite_capacity": 150}).json
+    url = f"{LOCATIONS}/{building['id']}"
+    assert ra.put(url, json={"evacuee_allowance": 40}).status_code == 200
+    events = db.session.scalars(
+        db.select(AuditEvent).filter_by(event="ra.building_updated", target_id=building["id"])
+    ).all()
+    assert any("evacuee_allowance" in (event.detail.get("fields") or []) for event in events)
 
 
 def test_the_migration_turns_an_empty_capacity_into_zero_and_a_downgrade_keeps_values(ra):

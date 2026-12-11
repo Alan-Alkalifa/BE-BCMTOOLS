@@ -128,3 +128,8 @@ DISASTER_CATEGORY = "NAT"
 PLAYBOOK_PHASES = ("immediate", "stabilise", "recover")
 # How many alternate places (outside the affected area) an event suggests per location.
 ALTERNATE_COUNT = 3
+# Review comments on an RA's tabs while it is in approval, as SCCA's (RaComment).
+COMMENT_TABS = ("details", "hazards", "summary", "signoff")
+# The tab every approver can comment on; the others are for the signer of a step with comments
+# on every tab (RA configuration > Sign-off steps).
+OPEN_COMMENT_TABS = ("signoff",)

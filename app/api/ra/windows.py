@@ -53,7 +53,7 @@ def ra_window_exceptions():
     kind = _exception_kind()
     status = request.args.get("status") or "active"
     if status not in window_exceptions.STATUSES:
-        raise ValidationFailed({"status": "active, ended, revoked or all."})
+        raise ValidationFailed({"status": "active, ended, revoked, all, expiring, used or unused."})
     items = window_exceptions.listing(
         kind, status, request.args.get("reason") or None, request.args.get("q") or None
     )

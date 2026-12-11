@@ -5203,6 +5203,51 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/ra-config/step-comments:
+    get:
+      tags: [Administration]
+      summary: RA comments on every tab, per step
+      description: "Every step of the kind's active and draft versions with its live *Comments on every tab* (the live setting, else the step's flag in the version). Shown on RA configuration > Sign-off steps. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      responses:
+        "200":
+          description: The steps.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaStepComments" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/step-comments/{step_code}:
+    put:
+      tags: [Administration]
+      summary: Turn comments on every tab on or off for a step
+      description: "Live, like SCCA's: saved at once and applies to every RA of the kind in approval, on any version, overriding the version's flag. Logged as `ra.step_settings_changed`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: step_code, in: path, required: true, schema: { type: string, example: reviewed_by } }
+        - { name: kind, in: query, schema: { type: string, enum: [head_office, branch], default: head_office } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [comments_all_tabs], properties: { comments_all_tabs: { type: boolean } } }
+      responses:
+        "200":
+          description: The step.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaStepComments" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/ra-config/versions/{code}/texts:
     put:
       tags: [Administration]
@@ -10033,10 +10078,13 @@ paths:
         RA configuration and linked to the hazard `code`, in the order BNPB DIBI, BCM Sites,
         GDACS, NASA FIRMS, BMKG weather warnings, WHO outbreak news, OpenAQ, Media Cloud, GDELT,
         over the review years (`from` and `to`, both included; without them the last `dibi_years`
-        years). Each entry has its `columns` (`key`, `label`, `type`: text, month, datetime,
-        number or link) and its `rows`, newest first: one per month (BCM Sites: one per event),
-        built only from what the source already stores, values as stored. A month is `YYYY-MM`;
-        a link column's address is the row's `<key>_url`. `read_at` is null while the source
+        years). Each entry has its `columns` (`key`, `label`, `type`: text, year, month,
+        datetime, number or link) and its `rows`: one per month (BCM Sites: one per event), built
+        only from what the source already stores, values as stored. Every source has a Year
+        column then a Month column (`year`: a number; `month`: 1-12; BCM Sites: from the event's
+        start, as its first two columns, before Started); a monthly source has them where the
+        single month column was. Rows come newest year first, then newest month (BCM Sites: then
+        the newest start). A link column's address is the row's `<key>_url`. `read_at` is null while the source
         isn't read yet, and `error` is why its last read failed. Same access as the
         past-disasters answer.
       security:
@@ -10073,7 +10121,7 @@ paths:
                             properties:
                               key: { type: string }
                               label: { type: string }
-                              type: { type: string, enum: [text, month, datetime, number, link] }
+                              type: { type: string, enum: [text, year, month, datetime, number, link] }
                         rows:
                           type: array
                           items: { type: object, additionalProperties: true }
@@ -10089,8 +10137,9 @@ paths:
       summary: Download the Historical card as Excel
       description: |
         The same records as one Excel file named `<building code> <hazard code> past occurrences
-        <from>-<to>.xlsx`: a sheet per source in the same order, with the same columns and every
-        row (all pages); a source without rows has its header only, a source without a section
+        <from>-<to>.xlsx`: a sheet per source in the same order, with the same columns (Year as a
+        number, Month by name, e.g. "March"), the header row in capitals, and every row (all
+        pages) in the same default order; a source without rows has its header only, a source without a section
         has no sheet. Same query and access as the records.
       security:
         - sessionCookie: []
@@ -10266,12 +10315,12 @@ paths:
     get:
       tags: [RA]
       summary: Window exceptions of a module
-      description: "Exceptions that open one building or branch for one reason outside the assessment windows (at most 500, latest end date first), and the reasons one can be granted for. Needs `ra.window.exception` (RA Branch: `ra_branch.window.exception`)."
+      description: "Exceptions that open one building or branch for one reason outside the assessment windows (at most 500, latest end date first; `expiring` soonest end first), and the reasons one can be granted for. As SCCA's: `expiring`: active and ending within 7 days; `used`: an RA was started under it; `unused`: ended (not revoked) with no RA started. Each item also has `state` (active, expiring, used, unused or revoked), `days_left` and the `assessments` started under it (id, ref_no, status). Needs `ra.window.exception` (RA Branch: `ra_branch.window.exception`)."
       security:
         - sessionCookie: []
       parameters:
         - { $ref: "#/components/parameters/RaKind" }
-        - { name: status, in: query, schema: { type: string, enum: [active, ended, revoked, all], default: active } }
+        - { name: status, in: query, schema: { type: string, enum: [active, ended, revoked, all, expiring, used, unused], default: active } }
         - { name: reason, in: query, schema: { type: string } }
         - { name: q, in: query, description: "Part of the building ID or name, or of the note.", schema: { type: string } }
       responses:
@@ -10925,15 +10974,59 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/ra/assessments/{assessment_id}/comments:
+    parameters:
+      - $ref: "#/components/parameters/AssessmentId"
+    post:
+      tags: [RA]
+      summary: Add a review comment on one tab
+      description: |
+        While the RA is in approval, as SCCA's: anyone who can open it comments on Sign-off, except its assessor
+        (LIC / BOSM) and its LICOM / NRSOH, who only read the comments; the current step's signer comments on
+        every tab when that step has comments on every tab (RA configuration > Sign-off steps). The text is
+        cleaned (invisible characters removed), 2,000 characters at most. Logged as `ra.comment_added`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tab, body]
+              properties:
+                tab: { type: string, enum: [details, hazards, summary, signoff] }
+                body: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        "201":
+          description: The assessment, with the comment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RaAssessment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The RA is not in approval.
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
   /api/ra/assessments/{assessment_id}/return:
     parameters:
       - $ref: "#/components/parameters/AssessmentId"
     post:
       tags: [RA]
-      summary: Return the assessment to draft with a comment
+      summary: Reject the assessment, or reopen a final one, back to draft with a comment
       description: |
-        The signer of the current role (or someone with `ra.manage`) returns an assessment in sign-off; a
-        `ra.manage` can also reopen an approved one. Approvals are cleared; signers stay assigned.
+        Reject: the signer of the current role (or someone with `ra.manage`) sends an assessment in sign-off
+        back to draft (Need revision). Reopen: `ra.manage` sends an approved one back to draft. Approvals are
+        cleared; signers stay assigned. The history, My history, the email to the assessor and the activity
+        log (`ra.assessment_returned`, `decision` rejected or reopened) say Rejected or Reopened.
       security:
         - sessionCookie: []
       parameters:
@@ -11469,8 +11562,8 @@ paths:
         - { name: q, in: query, description: "Building name or ID, or RA code.", schema: { type: string } }
         - name: decision
           in: query
-          description: "As SCCA's: `approved` (by me), `rejected` (returned for changes), `approved_on_behalf` (BCM approved my step for me), `reassigned` (my step given to someone else), `submitted`."
-          schema: { type: string, enum: [approved, rejected, approved_on_behalf, reassigned, submitted] }
+          description: "As SCCA's: `approved` (by me), `rejected` (sent back to draft from approval), `reopened` (a final RA BCM sent back to draft), `approved_on_behalf` (BCM approved my step for me), `reassigned` (my step given to someone else), `submitted`, `comment` (My comments: the review comments I wrote)."
+          schema: { type: string, enum: [approved, rejected, reopened, approved_on_behalf, reassigned, submitted, comment] }
         - { name: step, in: query, description: "The sign-off step.", schema: { type: string } }
         - { name: level, in: query, description: "The RA's highest residual; `none` for not rated.", schema: { type: string, enum: [Low, Medium, High, none] } }
         - { name: reason, in: query, schema: { type: string, enum: [annual_review, new_building, structural_change] } }
@@ -11497,8 +11590,9 @@ paths:
                         items:
                           type: object
                           properties:
-                            action: { type: string, enum: [approved, returned, submitted, accepted, reassigned] }
-                            kind: { type: string, description: "My view of the event: approved, rejected, approved_on_behalf, reassigned, submitted, signer_changed, accepted." }
+                            action: { type: string, enum: [approved, returned, submitted, accepted, reassigned, comment] }
+                            kind: { type: string, description: "My view of the event: approved, rejected, reopened, approved_on_behalf, reassigned, submitted, signer_changed, accepted, comment." }
+                            tab: { type: string, nullable: true, description: "A review comment: the tab it is on." }
                             decision: { type: string, description: "`kind` in words (Approved on my behalf)." }
                             by: { type: string, nullable: true, description: "Who acted, when it wasn't me." }
                             note: { type: string, nullable: true, description: "The comment." }
@@ -11511,6 +11605,50 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /api/ra/control-center/overview:
+    get:
+      tags: [RA]
+      summary: BCM Control Center overview (RA HO or RA Branch)
+      description: "Everything the Overview tab of RA HO (or RA Branch, `kind=branch`) > BCM Control Center shows, in one request, as SCCA's: `kpis`, the assessment `windows` and the Annual review campaign, the BCM `board` summary (needs `ra.manage` / `ra_branch.manage`, else null), the window `exceptions` summary (needs `ra.window.exception` / `ra_branch.window.exception`, else null), the `renewals` pipeline, the configuration status `config` (needs `ra.config.view`, else null), reminder and email `health`, and the `attention` list (most urgent first, at most 50). Counts match Monitoring, the BCM board and the window exceptions for the same filters; `config` and `health` cover the whole module. Needs `ra.control_center.view` (RA Branch: `ra_branch.control_center.view`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { $ref: "#/components/parameters/RaKind" }
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: org_group, in: query, schema: { type: string } }
+        - { name: division, in: query, schema: { type: string } }
+        - { name: department, in: query, schema: { type: string } }
+        - { name: region, in: query, description: "RA Branch: the branch's region.", schema: { type: string } }
+        - { name: level, in: query, description: "Highest residual of the current RA, or none.", schema: { type: string } }
+        - { name: reason, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The overview.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  kind: { type: string, enum: [head_office, branch] }
+                  generated_at: { type: string, format: date-time }
+                  today: { type: string, format: date }
+                  kpis: { type: object, description: "drafts, waiting_submission, need_revision, in_revision, in_approval, escalated, overdue, overdue_no_draft, due_30, due_90, final, and active_exceptions / expiring_exceptions (null without the module's window exception permission).", additionalProperties: { type: integer, nullable: true } }
+                  windows:
+                    type: object
+                    properties:
+                      off: { type: boolean, description: No reason is Windows only. }
+                      reasons: { type: array, items: { type: object } }
+                      campaign: { type: object, nullable: true, description: "The open or next Annual review window: in_scope, not_started, draft, in_approval, final, started_percent, cut_off, notices (sent, scheduled, skipped or none_due), open_drafts." }
+                  board: { type: object, nullable: true, description: "total, escalated, steps (step, step_title, step_short, waiting, oldest_working_days, escalated) and the 5 longest-waiting rows, in the board tab's shape." }
+                  exceptions: { type: object, nullable: true, description: "active, expiring, unused, granted_this_month and the expiring exceptions." }
+                  renewals: { type: object, description: "buckets: overdue, due_30, due_90 with total, with_draft and no_draft." }
+                  config: { type: object, nullable: true, description: "The module's active version, drafts waiting for publication approval (working days), and draft RAs on an older version." }
+                  health: { type: object, description: "state (running, late after 2 hours in the sending hours, failing or never) of `flask ra run-reminders` (one job for both modules), its last run and last completed run, the sending hours, the module's emails of the last 7 days (sent, retrying, failed) and outbox_link (admin.audit.view)." }
+                  attention: { type: object, description: "total and items: kind (escalated, exception_ending, draft_closing, overdue_renewal, location_waiting, config_waiting, scheduler, emails_failed), title, detail, age_days, age_unit and the record to open (assessment_id, exception_id, location_id or version_id)." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/ra/approvals/board:
     get:
       tags: [RA monitoring and approval]
@@ -16081,6 +16219,25 @@ components:
           enum: [always, building_pending]
           default: always
           description: "When the step signs. `building_pending`: only an RA whose building is new and waiting for approval (the default steps start with such a step, the building approver). These steps always sign first, before the steps that always sign, whatever order they are sent in. Without one, that RA can't be submitted until the building is approved. At least one step must always sign."
+        comments_all_tabs: { type: boolean, default: false, description: "The signer of this step comments on every tab (Details, Hazards, Risk summary, Sign-off) while it is the current step, not only on Sign-off, as SCCA's. The live setting (`/api/admin/ra-config/step-comments`) overrides it." }
+    RaComment:
+      type: object
+      description: "A review comment on one tab of an RA, written while it was in approval; kept after a rejection."
+      properties:
+        id: { type: integer }
+        tab: { type: string, enum: [details, hazards, summary, signoff] }
+        body: { type: string }
+        author: { type: string, nullable: true }
+        author_role: { type: string, nullable: true, description: "The step the author signs (the current step for a tab only it comments on), or `admin` for BCM." }
+        created_at: { type: string, format: date-time }
+    RaStepComments:
+      type: object
+      properties:
+        code: { type: string }
+        label: { type: string }
+        title: { type: string }
+        versions: { type: array, items: { type: object, properties: { code: { type: string }, status: { type: string } } } }
+        comments_all_tabs: { type: boolean, description: "The live setting if set, else the step's flag in the version." }
     RaSignerStep:
       type: object
       properties:
@@ -16918,6 +17075,7 @@ components:
         regency_code: { type: string, nullable: true, example: "31.74" }
         district_code: { type: string, nullable: true, example: "31.74.07" }
         onsite_capacity: { type: integer, nullable: true, minimum: 0, maximum: 100000, default: 0, description: "How many people the building can hold on site (Buildings: On-site Capacity). 0 when left out or sent as null: it is never empty." }
+        evacuee_allowance: { type: integer, nullable: true, minimum: 0, maximum: 100000, description: "Evacuees it can receive: how many evacuees from other buildings it can receive during an event. Null is not set (it receives nobody). Not above onsite_capacity when that is above 0 (422 on evacuee_allowance, \"Can't be more than the on-site capacity (N).\"). Sent to the Sites app in the buildings snapshot." }
         hyspace_available: { type: boolean, default: false, description: "Building details: Hyspace Available? With true, hyspace_floor and hyspace_capacity are required (422 on each, \"Enter the Hyspace floor.\", \"Enter the Hyspace capacity, 1 or more.\"). With false both are cleared." }
         hyspace_floor: { type: string, nullable: true, maxLength: 32, example: Lantai 12, description: "Stored as \"Lantai 12\" (at most 32 characters in all): \"12\", \"B1\" and \"lantai12\" are accepted and stored the same way; empty with a Hyspace is a 422." }
         hyspace_capacity: { type: integer, nullable: true, minimum: 1, maximum: 100000 }
@@ -16969,6 +17127,7 @@ components:
         regency_code: { type: string, nullable: true }
         district_code: { type: string, nullable: true }
         onsite_capacity: { type: integer, nullable: true, description: "How many people the building can hold on site (0 until someone says)." }
+        evacuee_allowance: { type: integer, nullable: true, description: "How many evacuees from other buildings it can receive during an event; null is not set (receives nobody)." }
         hyspace_available: { type: boolean, description: "The building has a Hyspace." }
         hyspace_floor: { type: string, nullable: true, description: "Its floor, with a Hyspace." }
         hyspace_capacity: { type: integer, nullable: true, description: "How many people it holds, with a Hyspace." }
@@ -17557,12 +17716,18 @@ components:
             revision_accepted_at: { type: string, format: date-time, nullable: true, description: "When the first change after the rejection was saved." }
             revision_accepted_by: { type: string, nullable: true, description: "Who saved the first change after the rejection." }
             can_accept_revision: { type: boolean, description: "Kept for older screens: the signed-in user is the assessor of a Need revision RA (POST …/accept-revision)." }
+            permissions:
+              type: object
+              properties:
+                comment_tabs: { type: array, items: { type: string, enum: [details, hazards, summary, signoff] }, description: "The tabs the user may comment on now, as SCCA's: none outside approval and none for the assessor and the LICOM; Sign-off for anyone else who can open the RA; every tab for the current step's signer when that step has comments on every tab." }
+            comments: { type: array, items: { $ref: "#/components/schemas/RaComment" } }
+            my_role: { type: string, nullable: true, enum: [assessor, licom], description: "The signed-in user is the RA's assessor (its creator or LIC) or its LICOM: they read the review comments but don't add them." }
             signoff_history:
               type: array
               items:
                 type: object
                 properties:
-                  action: { type: string, enum: [submitted, approved, returned] }
+                  action: { type: string, enum: [submitted, approved, returned], description: "`returned` with a role is a rejection (Rejected); without one, BCM's reopen of a final RA (Reopened)." }
                   role: { allOf: [{ $ref: "#/components/schemas/RaSignoffRole" }], nullable: true }
                   user: { type: string, nullable: true }
                   comment: { type: string, nullable: true }

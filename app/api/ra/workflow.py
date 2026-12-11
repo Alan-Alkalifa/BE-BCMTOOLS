@@ -528,6 +528,8 @@ def _history_event(event) -> dict:
         "decision": monitoring.HISTORY_KINDS.get(kind, event.action),
         "by": monitoring.history_by(event, user),
         "note": event.comment,
+        # A review comment (My comments): the tab it is on.
+        "tab": getattr(event, "tab", None),
         "assessment": {
             **_ref(assessment),
             "location": pick(assessment.location, ("id", "code", "kind", "name", "region")),

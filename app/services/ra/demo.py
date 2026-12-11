@@ -6,18 +6,24 @@ demo.ra.*@example.com. `reset()` removes exactly the DEMO buildings with their R
 Dates are relative to the day it runs, so the renewal buckets and waiting times stay right.
 The signer (the user who runs the demo) sees the Approval and approval-request cases.
 
-D01  Menara Sudirman     HO      Approved RA, renewal overdue; an open flood disaster
+D01  Menara Sudirman     HO      Approved RA, renewal overdue; an open flood disaster (1 km)
 D02  Graha Thamrin       HO      Approved RA, renewal due within 30 days
 D03  Wisma Kuningan      HO      Approved RA due in 31-90 days, and the next cycle in draft
 D04  Plaza Senayan       HO      In sign-off, waiting for the signer (their Approval inbox)
 D05  Gedung Bintaro      HO      In sign-off, stuck 8 working days at Reviewed by: escalated
 D06  Tower Kemang        HO      Returned for changes by the BCM head
-D07  KCP Bogor Pajajaran Branch  Approved branch RA with a High residual; a pending disaster
+D07  KCP Bogor Pajajaran Branch  Approved branch RA with a High residual; a pending earthquake
+                                 (M5.1, 10 km)
 D08  KC Bandung          Branch  Draft, 12 of 33 hazards rated
 D09  Menara Cikini       HO      New building waiting for approval; its RA is complete and,
                                  submitted, is signed by the building approver too
 D10  KCP Depok Margonda  Branch  Approved branch RA; making the branch inactive waits for
                                  approval
+
+Each place rates the hazards its location and work expose it to (HAZARDS), each with its own
+mitigation, and has its occupant units, on-site capacity and evacuee allowance (PEOPLE), which
+the Sites app's Evacuation card reads: Menara Sudirman's 750 people fit in the places nearby
+outside the flood; the Bogor branch's 28 have no place within the evacuation distance.
 
 Assessment windows (left out with --no-windows): New building and Annual review are made
 "Windows only" in RA HO's active version, New building in RA Branch's, with these windows:
@@ -69,6 +75,7 @@ from ...schemas.ra import (
     CrisisCreate,
     LocationCreate,
     LocationUpdate,
+    OccupantIn,
     RatingIn,
     RecoveryTeamMemberIn,
     SignoffIn,
@@ -208,17 +215,98 @@ BRANCH_LEVELS = {
     "low": dict(historical=1, probability=1, residual_monetary=1, residual_human=1,
                 residual_reputation=1, residual_infrastructure=1),
 }  # fmt: skip
+# What each rated hazard's controls are (the workbook's "Mitigasi"), in the workbook's language,
+# so a hazard's mitigation reads as a control for that hazard whatever its level.
 MITIGATION = {
-    "high": "Pompa air dan genset di lantai dasar; prosedur evakuasi diuji dua kali setahun.",
-    "medium": "APAR di setiap lantai, CCTV 24 jam dan petugas keamanan berjaga.",
-    "low": "Inspeksi rutin oleh building management.",
+    "H01": "Pompa air dan pintu air di basement, panel listrik di atas muka banjir, karung pasir "
+    "disiapkan; peringatan dini BPBD dan pintu air Manggarai dipantau.",
+    "H02": "Dinding penahan tanah diperiksa setiap awal musim hujan; drainase lereng di belakang "
+    "kantor dibersihkan.",
+    "H03": "Struktur gedung sesuai SNI 1726 (gempa); jalur evakuasi dan titik kumpul ditandai; "
+    "simulasi evakuasi dua kali setahun.",
+    "H05": "Atap, kanopi dan papan nama diperiksa sebelum musim hujan; pohon di sekitar kantor "
+    "dipangkas.",
+    "H07": "Penangkal petir diuji setiap tahun; perangkat jaringan dan ATM dilindungi arrester.",
+    "H08": "Masker dan alat pembersih abu vulkanik disiapkan; status Gunung Tangkuban Parahu dari "
+    "PVMBG dipantau.",
+    "H10": "Masker N95 tersedia; filter AC diganti setiap triwulan; kerja dari rumah saat ISPU "
+    "tidak sehat.",
+    "H11": "Protokol kesehatan, kerja dari rumah bergilir dan desinfeksi ruang kerja.",
+    "H14": "APAR dan hidran di setiap lantai, sprinkler diuji setiap triwulan, floor warden "
+    "terlatih.",
+    "H16": "CCTV 24 jam, satpam dan alarm yang terhubung ke Polsek; uang tunai di teller dan ATM "
+    "dibatasi.",
+    "H19": "Koordinasi dengan aparat setempat; akses gedung ditutup saat demonstrasi; karyawan "
+    "bekerja dari lokasi alternatif.",
+    "H22": "Genset dan UPS dengan bahan bakar untuk 24 jam; uji beban genset setiap bulan.",
+    "H25": "Dua penyedia jaringan (dual link) dengan failover otomatis.",
+    "H28": "Firewall, SOC 24 jam, MFA untuk akses sistem dan uji penetrasi setiap tahun.",
+    "H29": "Server cadangan di DRC, pemantauan sistem 24 jam dan SLA vendor perangkat keras.",
 }
-# Which hazards a case rates, and how. Every other hazard is N/A (or left blank in a draft).
-PROFILES = {
-    "medium": {"H01": "medium", "H05": "medium", "H10": "low", "H17": "low", "H28": "medium"},
-    "high": {"H01": "high", "H05": "medium", "H10": "low", "H17": "medium", "H28": "high"},
-    "low": {"H01": "low", "H05": "low", "H10": "low", "H28": "medium"},
+# The follow-up of a hazard rated High (the workbook's "Action plan").
+ACTION_PLAN = {
+    "H01": "Pindahkan panel listrik basement ke lantai 1 dan tambah satu pompa sebelum musim "
+    "hujan berikutnya.",
+    "H03": "Audit struktur oleh konsultan bersertifikat dan perkuatan dinding lantai 2.",
+    "H28": "Lengkapi pemisahan jaringan core banking dan uji pemulihan siber dua kali setahun.",
 }
+# Which hazards each place rates, and how: what its location and its work expose it to. Every
+# other hazard is N/A (or left blank in a draft). The highest residual follows the case: High
+# for Gedung Bintaro and KCP Bogor Pajajaran, Low or Medium elsewhere. The Historical ratings
+# agree with what the hazard page shows from the Sites demo (`flask sites seed-demo`): the
+# robbery at Graha Thamrin, last month's fire at Wisma Kuningan, last year's flood at KC Bandung.
+HAZARDS = {
+    # Sudirman: a basement that floods, demonstrations on the avenue.
+    "Menara Sudirman": {"H01": "medium", "H03": "low", "H14": "medium", "H19": "low",
+                        "H22": "medium"},
+    # Thamrin: near the National Monument and the palace, where demonstrations gather; an ATM on
+    # the ground floor.
+    "Graha Thamrin": {"H01": "low", "H14": "low", "H16": "medium", "H19": "medium",
+                      "H22": "low"},
+    # Kuningan: the data centre's operations; a pantry fire last month.
+    "Wisma Kuningan": {"H01": "low", "H03": "low", "H14": "medium", "H22": "medium",
+                       "H29": "medium"},
+    # Senayan: the contact centre runs on its phone lines.
+    "Plaza Senayan": {"H01": "medium", "H11": "low", "H14": "medium", "H22": "low",
+                      "H25": "medium"},
+    # Bintaro: the core banking team, by the Pesanggrahan river.
+    "Gedung Bintaro": {"H01": "high", "H14": "low", "H22": "medium", "H28": "high",
+                       "H29": "medium"},
+    # Kemang: the Krukut river floods the street.
+    "Tower Kemang": {"H01": "medium", "H05": "low", "H14": "medium", "H22": "low"},
+    # Bogor: the rain city, its lightning, hills and the Cimandiri fault.
+    "KCP Bogor Pajajaran": {"H02": "medium", "H03": "high", "H05": "medium", "H07": "medium",
+                            "H16": "medium"},
+    # Bandung: the Lembang fault, Tangkuban Parahu and last year's flood (a draft: only H01-H12
+    # are rated yet).
+    "KC Bandung Asia Afrika": {"H01": "medium", "H03": "medium", "H05": "low", "H07": "low",
+                               "H08": "low", "H10": "low", "H16": "medium"},
+    # Cikini: by the Ciliwung.
+    "Menara Cikini": {"H01": "medium", "H14": "low", "H22": "low"},
+    "KCP Depok Margonda": {"H01": "low", "H14": "low", "H16": "low", "H22": "low"},
+}  # fmt: skip
+# Who works in each place (LCP-Profil Pengguna Gedung: unit, floor, employees, of which disabled
+# and pregnant, MTD) and what it can hold: on-site capacity and how many evacuees from other
+# buildings it can receive. The Sites app's Evacuation card reads them: the people of the
+# buildings a disaster affects, and the places nearby that can take them.
+PEOPLE = {
+    "D01": (1200, 150, [("Facility Management", "Lantai 3", 120, 1, 2, "4 jam"),
+                        ("Operations Support", "Lantai 5-8", 480, 3, 6, "1 hari"),
+                        ("Treasury Operations", "Lantai 9", 150, 0, 2, "2 jam")]),
+    "D02": (900, 200, [("Retail Back Office", "Lantai 2-6", 420, 2, 5, "1 hari"),
+                       ("Wealth Management", "Lantai 7", 160, 0, 2, "2 hari")]),
+    "D03": (700, 250, [("Data Center Operations", "Lantai 1-2", 90, 0, 1, "2 jam"),
+                       ("IT Infrastructure", "Lantai 3-5", 230, 1, 3, "4 jam")]),
+    "D04": (800, 120, [("Contact Center", "Lantai 2-5", 520, 4, 8, "2 jam"),
+                       ("Customer Care", "Lantai 6", 140, 1, 2, "1 hari")]),
+    "D05": (1000, 300, [("Core Banking Application", "Lantai 2-4", 380, 2, 4, "2 jam"),
+                        ("IT Application Support", "Lantai 5-6", 210, 1, 3, "4 jam")]),
+    "D06": (500, 150, [("SME Back Office", "Lantai 3-6", 260, 1, 3, "1 hari")]),
+    "D07": (60, None, [("Kantor Cabang Pembantu", "Lantai 1-2", 28, 0, 1, "1 hari")]),
+    "D08": (120, 40, [("Kantor Cabang", "Lantai 1-3", 54, 1, 2, "1 hari")]),
+    "D09": (600, 200, [("Retail Back Office Cikini", "Lantai 2-8", 310, 1, 4, "1 hari")]),
+    "D10": (50, 20, [("Kantor Cabang Pembantu", "Lantai 1", 22, 0, 1, "1 hari")]),
+}  # fmt: skip
 
 
 class DemoError(Exception):
@@ -489,17 +577,30 @@ def _organization(key: str, kind: str) -> dict:
 
 def _place(ctx: Context, key: str, kind: str, name: str, address: dict, pin: tuple) -> RaLocation:
     """Added by the BCM officer and, unless a case says otherwise, approved by the BCM head."""
+    capacity, allowance, units = PEOPLE[key]
     location = locations.create(
         LocationCreate(
             kind=kind,
             name=f"{PREFIX}{name}",
             latitude=pin[0],
             longitude=pin[1],
+            onsite_capacity=capacity,
+            evacuee_allowance=allowance,
             **address,
             **_organization(key, kind),
         ),
         ctx.users["officer"],
     )
+    locations.set_occupants(
+        location,
+        [
+            OccupantIn(unit_name=unit, floor=floor, employee_count=employees,
+                       disabled_count=disabled, pregnant_count=pregnant, mtd=mtd, has_bcp=True,
+                       alternate_site=kind == "head_office")
+            for unit, floor, employees, disabled, pregnant, mtd in units
+        ],
+        ctx.users["officer"],
+    )  # fmt: skip
     ctx.places[key] = location
     return location
 
@@ -554,12 +655,13 @@ def _team(location: RaLocation, ctx: Context) -> None:
     )  # fmt: skip
 
 
-def _ratings(kind: str, profile: str, rated: int | None = None) -> list[RatingIn]:
-    """Every hazard of the version: the profile's hazards rated, the rest N/A. With `rated`,
-    only the first `rated` hazards are filled in (a draft in progress)."""
+def _ratings(kind: str, place: str, rated: int | None = None) -> list[RatingIn]:
+    """Every hazard of the version: the place's hazards (HAZARDS) rated with their own
+    mitigation, the rest N/A. With `rated`, only the first `rated` hazards are filled in (a
+    draft in progress)."""
     version = active_version(kind)
     levels = BRANCH_LEVELS if kind == "branch" else HO_LEVELS
-    plan = PROFILES[profile]
+    plan = HAZARDS[place]
     items = []
     for index, hazard in enumerate(sorted(version.hazards, key=lambda h: h.no)):
         if rated is not None and index >= rated:
@@ -570,9 +672,9 @@ def _ratings(kind: str, profile: str, rated: int | None = None) -> list[RatingIn
             continue
         extra = {}
         if level == "high":
-            extra = {"action_plan": "Tindak lanjut melalui CIM: rencana pemulihan dan asuransi."}
+            extra = {"action_plan": ACTION_PLAN[hazard.code]}
         items.append(
-            RatingIn(code=hazard.code, **levels[level], mitigation=MITIGATION[level], **extra)
+            RatingIn(code=hazard.code, **levels[level], mitigation=MITIGATION[hazard.code], **extra)
         )
     return items
 
@@ -583,7 +685,6 @@ def _assessment(
     *,
     assessment_date: date,
     due_date: date | None = None,
-    profile: str = "medium",
     rated: int | None = None,
     signers: dict[str, str] | None = None,
     team: tuple[str, str] = ("lic", "licom"),
@@ -618,7 +719,8 @@ def _assessment(
         # Demo renewal dates (overdue, due soon) are set directly; the app gives one year.
         row.due_date = due_date
         db.session.commit()
-    assessments.set_ratings(row, _ratings(kind, profile, rated), lic)
+    place = location.name.removeprefix(PREFIX)
+    assessments.set_ratings(row, _ratings(kind, place, rated), lic)
     return row
 
 
@@ -832,8 +934,9 @@ def seed(signer_email: str, password: str | None = None, with_windows: bool = Tr
         CrisisCreate(
             hazard_code="H01",
             location_id=d01.id,
-            radius_m=3000,
-            description="Banjir setinggi 40 cm di basement; akses Jl. Sudirman ditutup.",
+            radius_m=1000,
+            description="Banjir setinggi 40 cm di sekitar gedung dan basement; jalan di depan "
+            "gedung ditutup.",
             started_at=now_utc() - timedelta(hours=5),
             note="Reported by building management (demo).",
         ),
@@ -850,7 +953,7 @@ def seed(signer_email: str, password: str | None = None, with_windows: bool = Tr
     _approve_place(ctx, d02)
     _contacts(d02, ctx)
     ra = _assessment(ctx, d02, assessment_date=today - timedelta(days=345),
-                     due_date=today + timedelta(days=20), profile="low")  # fmt: skip
+                     due_date=today + timedelta(days=20))  # fmt: skip
     _sign_until(ra)
     _retime(ra, _at_nine(today - timedelta(days=340)))
     ctx.cases["D02"] = f"{ra.ref_no} approved, renewal due in 20 days"
@@ -893,7 +996,7 @@ def seed(signer_email: str, password: str | None = None, with_windows: bool = Tr
                   "zip_code": "15224"}, (-6.2716, 106.7194))  # fmt: skip
     _approve_place(ctx, d05)
     _contacts(d05, ctx)
-    ra = _assessment(ctx, d05, assessment_date=today - timedelta(days=25), profile="high")
+    ra = _assessment(ctx, d05, assessment_date=today - timedelta(days=25))
     _sign_until(ra, stop_before="reviewed_by")
     _waiting(ra, 8)
     ctx.cases["D05"] = f"{ra.ref_no} waiting 8 working days at Reviewed by: escalated"
@@ -910,7 +1013,7 @@ def seed(signer_email: str, password: str | None = None, with_windows: bool = Tr
     head = ctx.users["bcmhead"]
     signoff.return_to_draft(
         ra,
-        "H05 (Kebakaran): describe the sprinkler test and the APAR inspection, then submit again.",
+        "H14 (Kebakaran): describe the sprinkler test and the APAR inspection, then submit again.",
         head,
         rbac.permission_codes(head),
     )
@@ -924,16 +1027,17 @@ def seed(signer_email: str, password: str | None = None, with_windows: bool = Tr
                  (-6.5944, 106.8060))  # fmt: skip
     _approve_place(ctx, d07)
     _contacts(d07, ctx)
-    ra = _assessment(ctx, d07, assessment_date=today - timedelta(days=150), profile="high",
+    ra = _assessment(ctx, d07, assessment_date=today - timedelta(days=150),
                      team=("bosm", "nrsoh"))  # fmt: skip
     _sign_until(ra)
     _retime(ra, _at_nine(today - timedelta(days=145)))
     quake = crisis.create(
         CrisisCreate(
-            hazard_code="H02",
+            hazard_code="H03",
             location_id=d07.id,
             radius_m=10000,
-            description="Gempa M5,1; retakan di dinding lantai 2 kantor cabang.",
+            description="Gempa M5,1 terasa kuat di kantor cabang; retakan di dinding lantai 2, "
+            "struktur sedang diperiksa.",
             started_at=now_utc() - timedelta(hours=1),
             note="Declared by the BCM officer (demo). Waiting for approval.",
         ),
@@ -961,7 +1065,7 @@ def seed(signer_email: str, password: str | None = None, with_windows: bool = Tr
                   "city": "Jakarta Pusat", "district": "Menteng", "zip_code": "10330"},
                  (-6.1889, 106.8394))  # fmt: skip
     _contacts(d09, ctx)
-    draft = _assessment(ctx, d09, assessment_date=today - timedelta(days=2), profile="low")
+    draft = _assessment(ctx, d09, assessment_date=today - timedelta(days=2))
     ctx.cases["D09"] = f"new building waiting for approval; {draft.ref_no} complete draft"
 
     # D10: branch approved; making it inactive waits for approval.
@@ -971,7 +1075,7 @@ def seed(signer_email: str, password: str | None = None, with_windows: bool = Tr
                  (-6.3693, 106.8326))  # fmt: skip
     _approve_place(ctx, d10)
     _contacts(d10, ctx)
-    ra = _assessment(ctx, d10, assessment_date=today - timedelta(days=200), profile="low",
+    ra = _assessment(ctx, d10, assessment_date=today - timedelta(days=200),
                      team=("bosm", "nrsoh"))  # fmt: skip
     _sign_until(ra)
     _retime(ra, _at_nine(today - timedelta(days=195)))

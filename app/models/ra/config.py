@@ -225,6 +225,9 @@ class RaStepSigner(db.Model):
     kind: Mapped[str] = mapped_column(String(16))
     step_code: Mapped[str] = mapped_column(String(32))
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # Comments on every tab for the signer of this step (live, like SCCA's SccaStepSigner): None
+    # follows the step's flag in the RA's configuration version.
+    comments_all_tabs: Mapped[bool | None] = mapped_column(Boolean)
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime | None] = mapped_column(DateTime)
 

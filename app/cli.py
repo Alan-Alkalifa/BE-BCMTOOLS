@@ -464,6 +464,7 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
         firms,
         gdacs,
         gdelt,
+        job_runs,
         outbreaks,
         reminders,
         sites_events,
@@ -538,7 +539,10 @@ def ra_run_reminders(now_text: str | None, ignore_window: bool):
     else:
         if corrected is not None:
             click.echo(sites_places.summary(corrected))
-    result = reminders.run(now, ignore_window=ignore_window)
+    # Recorded for the BCM Control Centers' health panel (skipped runs count as runs).
+    result = job_runs.run(
+        job_runs.REMINDERS, lambda: reminders.run(now, ignore_window=ignore_window)
+    )
     waiting = (
         f"{result.approvals_reminded} approval reminders, "
         f"{result.approvals_escalated} approval escalations"

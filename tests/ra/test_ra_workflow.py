@@ -343,16 +343,17 @@ def test_my_history_filters_and_words_as_sccas(ra, portfolio):
 
 def test_history_names_approvals_on_my_behalf_and_steps_taken_from_me():
     """The user's view of an event: BCM approving for them, or giving their step to someone
-    else, reads Approved on my behalf / Reassigned away from me, with who did it."""
+    else, reads Approved on my behalf / Reassigned away from me, with who did it. A return at a
+    step is Rejected; BCM's return of a final RA (no step waiting) is Reopened."""
     from types import SimpleNamespace
 
     from app.services.ra import monitoring
 
     me, bcm = SimpleNamespace(id=1), SimpleNamespace(id=2, display_name="Bea BCM")
 
-    def event(action, actor, for_user=None):
+    def event(action, actor, for_user=None, role="checked_by"):
         return SimpleNamespace(
-            action=action, user_id=actor.id, user=actor,
+            action=action, role=role, user_id=actor.id, user=actor,
             for_user_id=for_user.id if for_user else None,
         )  # fmt: skip
 
@@ -361,6 +362,7 @@ def test_history_names_approvals_on_my_behalf_and_steps_taken_from_me():
         (event("approved", bcm, for_user=me), "approved_on_behalf", "Bea BCM"),
         (event("approved", me, for_user=bcm), "approved", None),
         (event("returned", me), "rejected", None),
+        (event("returned", bcm, role=None), "reopened", "Bea BCM"),
         (event("reassigned", bcm, for_user=me), "reassigned", "Bea BCM"),
         (event("reassigned", me, for_user=bcm), "signer_changed", None),
         (event("submitted", me), "submitted", None),

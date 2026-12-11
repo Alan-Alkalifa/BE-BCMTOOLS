@@ -97,8 +97,8 @@ def reminder(
         subject = f"Reminder: {_title(assessment)} waits for you"
     body = mail.layout(
         _title(assessment),
-        f"{lines}<p>Your step: <b>{_step(assessment)}</b>. Please approve it or return it for"
-        f" changes.</p>{_details(assessment)}",
+        f"{lines}<p>Your step: <b>{_step(assessment)}</b>. Please approve or reject it.</p>"
+        f"{_details(assessment)}",
         _link(assessment, "approval"),
         "Open the sign-off",
     )
@@ -106,12 +106,19 @@ def reminder(
 
 
 def revision_requested(
-    assessment: RaAssessment, assessor: User | None, actor: User | None, comment: str | None
+    assessment: RaAssessment,
+    assessor: User | None,
+    actor: User | None,
+    comment: str | None,
+    reopened: bool = False,
 ) -> bool:
-    """To the assessor when an approver rejects their RA back to draft (Need revision)."""
+    """To the assessor when an approver or BCM rejects their RA back to draft (Need revision),
+    or BCM reopens their final RA."""
+    done = "reopened" if reopened else "rejected"
     body = mail.layout(
         _title(assessment),
-        f"<p>{_who(actor, 'An approver')} rejected this risk assessment back to draft.</p>"
+        f"<p>{_who(actor, 'BCM' if reopened else 'An approver')} {done} this risk assessment"
+        " back to draft.</p>"
         f"<p><b>Comment:</b> {escape(comment or '—')}</p>"
         "<p>Open it, make the changes and submit it again.</p>"
         f"{_details(assessment)}",
@@ -120,7 +127,7 @@ def revision_requested(
     )
     return _send(
         [assessor],
-        f"Rejected: {_title(assessment)}",
+        f"{done.capitalize()}: {_title(assessment)}",
         body,
         actor=actor,
         related=assessment,
@@ -184,7 +191,7 @@ def signer_changed(
         _title(assessment),
         f"<p>{_who(actor, 'BCM')} made you the signer of <b>{_step(assessment)}</b>, in place of"
         f" {_who(previous, 'nobody')}.</p><p><b>Reason:</b> {escape(reason)}</p>"
-        "<p>Please approve it or return it for changes.</p>" + _details(assessment),
+        "<p>Please approve or reject it.</p>" + _details(assessment),
         _link(assessment, "approval"),
         "Open the sign-off",
     )

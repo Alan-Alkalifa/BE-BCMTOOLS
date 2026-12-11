@@ -16,6 +16,7 @@ from ...schemas.ra import (
     AssessmentCreate,
     AssessmentUpdate,
     ChangeSignerIn,
+    CommentIn,
     NewBuildingAssessmentCreate,
     RatingsIn,
     ReturnIn,
@@ -23,6 +24,7 @@ from ...schemas.ra import (
 from ...services.admin import audit
 from ...services.ra import (
     assessments,
+    comments,
     monitoring,
     reminders,
     reports,
@@ -323,6 +325,18 @@ def ra_return_assessment(assessment_id: int):
     except signoff.NotAllowed:
         abort(403)
     return jsonify(detail(assessment))
+
+
+@api_bp.post("/ra/assessments/<int:assessment_id>/comments")
+@require_permission(*ANY_ACCESS)
+def ra_add_comment(assessment_id: int):
+    """A review comment on one tab while the RA is in approval, as SCCA's: the signers and BCM
+    comment on Sign-off, the current step's signer on every tab when that step has comments on
+    every tab; the assessor and the LICOM only read them."""
+    assessment = get_assessment(assessment_id)
+    data = body(CommentIn)
+    comments.add(assessment, current_user(), current_permissions(), data.tab, data.body)
+    return jsonify(detail(assessment)), 201
 
 
 @api_bp.post("/ra/assessments/<int:assessment_id>/accept-revision")

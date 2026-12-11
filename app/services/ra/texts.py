@@ -144,6 +144,9 @@ class Step:
     report_box: int | None = None
     # always, or building_pending: only on an RA whose building is new and waiting for approval.
     condition: str = "always"
+    # The signer of this step comments on every tab, not only Sign-off (as SCCA's). The live
+    # setting of RA configuration > Sign-off steps overrides it (signers.comments_all_tabs).
+    comments_all_tabs: bool = False
 
     def view(self) -> dict:
         return {
@@ -157,6 +160,7 @@ class Step:
             "signer_roles": list(self.signer_roles),
             "report_box": self.report_box,
             "condition": self.condition,
+            "comments_all_tabs": self.comments_all_tabs,
         }
 
 
@@ -201,6 +205,7 @@ def _step(row: dict) -> Step:
         signer_roles=tuple(row.get("signer_roles") or ()),
         report_box=int(box) if box else None,
         condition=row.get("condition") if row.get("condition") in STEP_CONDITIONS else "always",
+        comments_all_tabs=bool(row.get("comments_all_tabs")),
     )
 
 
@@ -241,6 +246,13 @@ def step_codes(kind: str) -> set[str]:
     return codes
 
 
+def is_reopen(event) -> bool:
+    """A sign-off event that is BCM's Reopen of a final RA: a return with no step waiting. A
+    return while the RA is in approval names the step it was at (Reject). The history, My
+    history, the emails, the activity log and the exports say Reopened / Rejected by this."""
+    return event.action == "returned" and not event.role
+
+
 def roles(version: RaFormulaVersion) -> list[dict]:
     """The version's sign-off steps as the API shows them."""
     return [row.view() for row in steps(version)]
@@ -276,4 +288,6 @@ def role_label(version: RaFormulaVersion, role: str) -> tuple[str, str]:
     found = step(version, role)
     if found is not None:
         return found.label, found.title
+    if role == "admin":  # a review comment BCM wrote without signing a step
+        return "BCM", "BCM"
     return _fallback(version.kind, role)

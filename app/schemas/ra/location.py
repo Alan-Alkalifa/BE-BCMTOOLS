@@ -48,6 +48,8 @@ class LocationCreate(Schema):
     district_code: DistrictCode | None = None
     # How many people the building can hold on site: 0 when left out (or sent as null).
     onsite_capacity: Count | None = 0
+    # How many evacuees from other buildings it can receive: null is not set (receives nobody).
+    evacuee_allowance: Count | None = None
     # A Hyspace in the building: its floor and capacity are required with it (checked when
     # saving) and cleared without it. The floor is stored as "Lantai 12": "12" is accepted too.
     hyspace_available: bool = False
@@ -87,6 +89,7 @@ class LocationUpdate(Schema):
     regency_code: RegencyCode | None = None
     district_code: DistrictCode | None = None
     onsite_capacity: Count | None = None
+    evacuee_allowance: Count | None = None
     hyspace_available: bool = None
     hyspace_floor: Short | None = None
     hyspace_capacity: Count | None = None
