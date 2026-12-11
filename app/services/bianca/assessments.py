@@ -26,7 +26,7 @@ from ...models import (
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import AssessmentIn, FunctionIn, ItDependencyIn
 from ...services.sanitize import clean_text
-from . import activity, completeness, config, lookups, period
+from . import activity, completeness, config, lookups, org_changes, period
 from . import calculator as calc
 
 VIEW_ALL = "bianca.view_all"
@@ -710,6 +710,11 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
     data["org_structure"] = attachments.attachment_dict(bia, attachments.org_structure(bia))
     data["org_structure_versions"] = attachments.versions_list(bia)
     data["signoffs"] = approval.signoff_rows(bia)
+    data.update(
+        org_changes.unit_timeline(
+            (bia.directorate or "", bia.sub_directorate or "", bia.org_group or "")
+        )
+    )
     data["can_decide"] = approval.can_decide(bia, user)
     data["main_location"] = _location(bia.main_location)
     for role in PEOPLE:
