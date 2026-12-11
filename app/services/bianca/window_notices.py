@@ -103,6 +103,8 @@ def _due_by_user(window) -> tuple[dict[int, list], dict[int, User]]:
 
 
 def _send_open_email(user: User, window, label: str, groups: list) -> bool:
+    if not user.email:
+        return False
     base = current_app.config.get("PUBLIC_BASE_URL", "http://localhost:3000").rstrip("/")
     items_html = "".join(
         f"<li><b>{escape(grp)}</b> ({escape(ref)}) — due {_day(due_dt)}</li>"
@@ -131,6 +133,8 @@ def _send_open_email(user: User, window, label: str, groups: list) -> bool:
 def _send_reminder_email(
     user: User, window, label: str, days_left: int, groups: list, drafts: list
 ) -> bool:
+    if not user.email:
+        return False
     base = current_app.config.get("PUBLIC_BASE_URL", "http://localhost:3000").rstrip("/")
     parts = [
         f"<p>The <b>{escape(label)}</b> window <b>{escape(window.name)}</b> closes on "

@@ -132,8 +132,8 @@ def last_mail_error(
     """Best human-readable reason why a notification email for `target` failed."""
     clean = [e.strip().lower() for e in (recipients or []) if e and "@" in e]
     target_id = getattr(target, "id", None)
-    if target is not None and target_id is not None:
-        related_type = type(target).__tablename__
+    related_type = getattr(type(target), "__tablename__", None)
+    if target is not None and target_id is not None and isinstance(related_type, str):
         outbox = db.session.scalar(
             db.select(EmailOutbox)
             .where(
