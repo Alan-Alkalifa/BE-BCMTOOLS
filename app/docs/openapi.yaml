@@ -10315,12 +10315,12 @@ paths:
     get:
       tags: [RA]
       summary: Window exceptions of a module
-      description: "Exceptions that open one building or branch for one reason outside the assessment windows (at most 500, latest end date first), and the reasons one can be granted for. Needs `ra.window.exception` (RA Branch: `ra_branch.window.exception`)."
+      description: "Exceptions that open one building or branch for one reason outside the assessment windows (at most 500, latest end date first; `expiring` soonest end first), and the reasons one can be granted for. As SCCA's: `expiring`: active and ending within 7 days; `used`: an RA was started under it; `unused`: ended (not revoked) with no RA started. Each item also has `state` (active, expiring, used, unused or revoked), `days_left` and the `assessments` started under it (id, ref_no, status). Needs `ra.window.exception` (RA Branch: `ra_branch.window.exception`)."
       security:
         - sessionCookie: []
       parameters:
         - { $ref: "#/components/parameters/RaKind" }
-        - { name: status, in: query, schema: { type: string, enum: [active, ended, revoked, all], default: active } }
+        - { name: status, in: query, schema: { type: string, enum: [active, ended, revoked, all, expiring, used, unused], default: active } }
         - { name: reason, in: query, schema: { type: string } }
         - { name: q, in: query, description: "Part of the building ID or name, or of the note.", schema: { type: string } }
       responses:
@@ -11605,6 +11605,50 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /api/ra/control-center/overview:
+    get:
+      tags: [RA]
+      summary: BCM Control Center overview (RA HO or RA Branch)
+      description: "Everything the Overview tab of RA HO (or RA Branch, `kind=branch`) > BCM Control Center shows, in one request, as SCCA's: `kpis`, the assessment `windows` and the Annual review campaign, the BCM `board` summary (needs `ra.manage` / `ra_branch.manage`, else null), the window `exceptions` summary (needs `ra.window.exception` / `ra_branch.window.exception`, else null), the `renewals` pipeline, the configuration status `config` (needs `ra.config.view`, else null), reminder and email `health`, and the `attention` list (most urgent first, at most 50). Counts match Monitoring, the BCM board and the window exceptions for the same filters; `config` and `health` cover the whole module. Needs `ra.control_center.view` (RA Branch: `ra_branch.control_center.view`)."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { $ref: "#/components/parameters/RaKind" }
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: org_group, in: query, schema: { type: string } }
+        - { name: division, in: query, schema: { type: string } }
+        - { name: department, in: query, schema: { type: string } }
+        - { name: region, in: query, description: "RA Branch: the branch's region.", schema: { type: string } }
+        - { name: level, in: query, description: "Highest residual of the current RA, or none.", schema: { type: string } }
+        - { name: reason, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The overview.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  kind: { type: string, enum: [head_office, branch] }
+                  generated_at: { type: string, format: date-time }
+                  today: { type: string, format: date }
+                  kpis: { type: object, description: "drafts, waiting_submission, need_revision, in_revision, in_approval, escalated, overdue, overdue_no_draft, due_30, due_90, final, and active_exceptions / expiring_exceptions (null without the module's window exception permission).", additionalProperties: { type: integer, nullable: true } }
+                  windows:
+                    type: object
+                    properties:
+                      off: { type: boolean, description: No reason is Windows only. }
+                      reasons: { type: array, items: { type: object } }
+                      campaign: { type: object, nullable: true, description: "The open or next Annual review window: in_scope, not_started, draft, in_approval, final, started_percent, cut_off, notices (sent, scheduled, skipped or none_due), open_drafts." }
+                  board: { type: object, nullable: true, description: "total, escalated, steps (step, step_title, step_short, waiting, oldest_working_days, escalated) and the 5 longest-waiting rows, in the board tab's shape." }
+                  exceptions: { type: object, nullable: true, description: "active, expiring, unused, granted_this_month and the expiring exceptions." }
+                  renewals: { type: object, description: "buckets: overdue, due_30, due_90 with total, with_draft and no_draft." }
+                  config: { type: object, nullable: true, description: "The module's active version, drafts waiting for publication approval (working days), and draft RAs on an older version." }
+                  health: { type: object, description: "state (running, late after 2 hours in the sending hours, failing or never) of `flask ra run-reminders` (one job for both modules), its last run and last completed run, the sending hours, the module's emails of the last 7 days (sent, retrying, failed) and outbox_link (admin.audit.view)." }
+                  attention: { type: object, description: "total and items: kind (escalated, exception_ending, draft_closing, overdue_renewal, location_waiting, config_waiting, scheduler, emails_failed), title, detail, age_days, age_unit and the record to open (assessment_id, exception_id, location_id or version_id)." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/ra/approvals/board:
     get:
       tags: [RA monitoring and approval]

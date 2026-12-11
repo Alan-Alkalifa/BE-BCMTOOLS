@@ -105,6 +105,7 @@ from .crisis import (
     RaWeatherWarning,
 )
 from .emergency_place import RaEmergencyPlace, RaEmergencyPlaceArea, RaGeoapifyUsage
+from .job_run import RaJobRun
 from .location import (
     RaCallTreeEntry,
     RaContact,
@@ -220,6 +221,7 @@ __all__ = [
     "RaAssessmentWindow",
     "RaWindowException",
     "RaWindowNotice",
+    "RaJobRun",
     "RaWeatherWarning",
     "SIGNOFF_ACTIONS",
     "REPORT_BOXES",

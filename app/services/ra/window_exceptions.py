@@ -11,24 +11,29 @@ assessment windows, until a date with no maximum.
 
 Every change is in the audit log: ra.window_exception_granted, ra.window_exception_changed,
 ra.window_exception_revoked (with the module).
+
+The BCM Control Center adds SCCA's statuses Expiring (active, ends within 7 days), Used (an RA
+was started under it) and Unused (ended, not revoked, no RA started), and lists the RAs started
+under each exception.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from werkzeug.exceptions import Conflict, NotFound
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaLocation, RaWindowException, User
+from ...models import RaAssessment, RaLocation, RaWindowException, User
 from ...models.ra import FIRST_REASON, REASONS
 from ...schemas.ra.window import RaExceptionCreate, RaExceptionUpdate
 from ..admin import audit
 from ..scca.workdays import local_today
 from . import windows
 
-STATUSES = ("active", "ended", "revoked", "all")
+STATUSES = ("active", "ended", "revoked", "all", "expiring", "used", "unused")
+EXPIRING_DAYS = 7
 # Open all year or not, an exception for it lifts the block on an overdue building.
 OVERDUE_REASON = "structural_change"
 
@@ -63,6 +68,20 @@ def listing(
         )
     elif status == "revoked":
         query = query.where(RaWindowException.revoked_at.is_not(None))
+    elif status == "expiring":
+        query = query.where(
+            RaWindowException.revoked_at.is_(None),
+            RaWindowException.ends_on >= today,
+            RaWindowException.ends_on <= today + timedelta(days=EXPIRING_DAYS),
+        )
+    elif status == "used":
+        query = query.where(_started.exists())
+    elif status == "unused":
+        query = query.where(
+            RaWindowException.revoked_at.is_(None),
+            RaWindowException.ends_on < today,
+            ~_started.exists(),
+        )
     if reason:
         query = query.where(RaWindowException.reason == reason)
     if q and q.strip():
@@ -75,8 +94,64 @@ def listing(
                 RaWindowException.note.ilike(like),
             )
         )
-    query = query.order_by(RaWindowException.ends_on.desc(), RaWindowException.id.desc())
-    return [windows.exception_view(row) for row in db.session.scalars(query.limit(500))]
+    if status == "expiring":
+        query = query.order_by(RaWindowException.ends_on, RaWindowException.id)
+    else:
+        query = query.order_by(RaWindowException.ends_on.desc(), RaWindowException.id.desc())
+    return views(list(db.session.scalars(query.limit(500))), today)
+
+
+# An RA was started under the exception (correlated with the exception row in the query).
+_started = (
+    db.select(RaAssessment.id)
+    .where(RaAssessment.window_exception_id == RaWindowException.id)
+    .correlate(RaWindowException)
+)
+
+
+def started_under(ids: list[int]) -> dict[int, list[dict]]:
+    """The RAs started under each exception (id, ref. no., status), oldest first."""
+    found: dict[int, list[dict]] = {}
+    if not ids:
+        return found
+    rows = db.session.execute(
+        db.select(
+            RaAssessment.window_exception_id,
+            RaAssessment.id,
+            RaAssessment.ref_no,
+            RaAssessment.status,
+        )
+        .where(RaAssessment.window_exception_id.in_(ids))
+        .order_by(RaAssessment.id)
+    ).all()
+    for exception_id, rid, ref_no, status in rows:
+        found.setdefault(exception_id, []).append({"id": rid, "ref_no": ref_no, "status": status})
+    return found
+
+
+def state(row: RaWindowException, used: bool, today: date) -> str:
+    """revoked, active, expiring (active, ends within 7 days), used (ended after an RA was
+    started under it) or unused (ended with none started)."""
+    if row.revoked_at is not None:
+        return "revoked"
+    if row.ends_on >= today:
+        return "expiring" if row.ends_on <= today + timedelta(days=EXPIRING_DAYS) else "active"
+    return "used" if used else "unused"
+
+
+def views(rows: list[RaWindowException], today: date | None = None) -> list[dict]:
+    """exception_view of each row, with the RAs started under it and its state."""
+    today = today or local_today()
+    started = started_under([row.id for row in rows])
+    items = []
+    for row in rows:
+        mine = started.get(row.id, [])
+        view = windows.exception_view(row) or {}
+        view["assessments"] = mine
+        view["state"] = state(row, bool(mine), today)
+        view["days_left"] = (row.ends_on - today).days
+        items.append(view)
+    return items
 
 
 def reasons(kind: str) -> list[dict]:

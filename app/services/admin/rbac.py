@@ -212,6 +212,15 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "ra",
         "Open one branch for one reason outside RA Branch's assessment windows (window exceptions)",
     ),
+    "ra.control_center.view": (
+        "ra",
+        "Open the RA BCM Control Center: one view of every RA in flight, for BCM Admin",
+    ),
+    "ra_branch.control_center.view": (
+        "ra",
+        "Open the RA Branch BCM Control Center: one view of every RA Branch in flight, for BCM "
+        "Admin",
+    ),
     "ra.migrate": (
         "ra",
         "Bring signed RA and RA Branch workbooks into BCM Tools (Administration > RA migration)",
@@ -268,6 +277,8 @@ RA_GRANTS: dict[str, tuple[str, ...]] = {
         "ra.config.publish",
         "ra.window.exception",
         "ra_branch.window.exception",
+        "ra.control_center.view",
+        "ra_branch.control_center.view",
         "ra.migrate",
     ),
     "bcm_management": (
@@ -552,14 +563,16 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     ),
     ("ra.manage", "Manage", "i-lucide-list-checks", "/ra/manage", "ra", 20, "ra.access"),
     ("ra.approval", "Approval", "i-lucide-badge-check", "/ra/approval", "ra", 30, "ra.access"),
+    # The BCM board and the window exceptions are tabs of the BCM Control Center, as SCCA's;
+    # RA HO > Window exceptions and RA Branch > Window exceptions are retired menus.
     (
-        "ra.window_exceptions",
-        "Window exceptions",
-        "i-lucide-calendar-clock",
-        "/ra/window-exceptions",
+        "ra.control_center",
+        "BCM Control Center",
+        "i-lucide-layout-dashboard",
+        "/ra/control-center",
         "ra",
         40,
-        "ra.window.exception",
+        "ra.control_center.view",
     ),
     ("ra_branch", "RA Branch", "i-lucide-landmark", None, None, 40, None),
     (
@@ -590,13 +603,13 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "ra_branch.access",
     ),
     (
-        "ra_branch.window_exceptions",
-        "Window exceptions",
-        "i-lucide-calendar-clock",
-        "/ra-branch/window-exceptions",
+        "ra_branch.control_center",
+        "BCM Control Center",
+        "i-lucide-layout-dashboard",
+        "/ra-branch/control-center",
         "ra_branch",
         40,
-        "ra_branch.window.exception",
+        "ra_branch.control_center.view",
     ),
     # Sites: the building map, shared by RA and RA Branch, and the events by their hazard's type
     # (Administration > Sites configuration > Disaster or incident): Disaster and Incident, each
@@ -988,7 +1001,8 @@ class MenuNode:
 # own menu under Administration). Master MTD (masterdata.mtd) is a master of its own, not one
 # of those shortcuts. Master data > Organization structure (masterdata.structure) is now
 # Administration > Organization structure (admin.organization, 2026-12-02). SCCA > Window
-# exceptions (scca.window_exceptions) is a tab of SCCA > BCM Control Center (2026-12-10).
+# exceptions (scca.window_exceptions) is a tab of SCCA > BCM Control Center (2026-12-10), and
+# RA HO and RA Branch > Window exceptions of their BCM Control Centers (2026-12-11).
 RETIRED_MENUS = (
     "locations.crises",
     "locations.register",
@@ -1006,6 +1020,8 @@ RETIRED_MENUS = (
     "masterdata.capacity",
     "masterdata.structure",
     "scca.window_exceptions",
+    "ra.window_exceptions",
+    "ra_branch.window_exceptions",
 )
 # Groups that sit under another group (code -> parent). `sync` moves them back there when they
 # are found at the top level (e.g. added by an older build); a move inside the group is kept.
