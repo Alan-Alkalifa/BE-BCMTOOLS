@@ -559,6 +559,7 @@ def set_steps(version: RaFormulaVersion, data: StepsIn, actor: User | None):
             "signer_roles": list(dict.fromkeys(step.signer_roles)),
             "report_box": step.report_box,
             "condition": step.condition,
+            "comments_all_tabs": step.comments_all_tabs,
         }
         for step in ordered
     ]
@@ -1059,3 +1060,38 @@ def set_signer(kind: str, step_code: str, user_id: int | None, actor: User | Non
     )
     db.session.commit()
     return {row["code"]: row for row in signer_steps(kind)}[step_code]
+
+
+# --- live comments on every tab, per step (RA configuration > Sign-off steps) ---------------
+
+
+def comment_steps(kind: str) -> list[dict]:
+    """Every step of the kind's active and draft versions with its live *Comments on every
+    tab* (as SCCA's)."""
+    rows: dict[str, dict] = {}
+    for version in filter(None, (active_version(kind), draft_version(kind))):
+        for step in texts.steps(version):
+            entry = rows.setdefault(
+                step.code,
+                {"code": step.code, "label": step.label, "title": step.title, "versions": []},
+            )
+            entry["versions"].append({"code": version.code, "status": version.status})
+            entry["comments_all_tabs"] = signers.comments_all_tabs(kind, step)
+    return list(rows.values())
+
+
+def set_comment_step(kind: str, step_code: str, value: bool, actor: User | None) -> dict:
+    """Turn the live *Comments on every tab* of a step on or off: saved at once, it applies to
+    every RA of the kind in approval, on any version."""
+    steps = {row["code"]: row for row in comment_steps(kind)}
+    if step_code not in steps:
+        raise ValidationFailed({"step": "Not a step of the active or draft version."})
+    before = steps[step_code]["comments_all_tabs"]
+    signers.set_comments_all_tabs(kind, step_code, value, actor)
+    audit.record(
+        "ra.step_settings_changed",
+        actor,
+        detail={"kind": kind, "step": step_code, "comments_all_tabs": [before, value]},
+    )
+    db.session.commit()
+    return {row["code"]: row for row in comment_steps(kind)}[step_code]

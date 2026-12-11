@@ -127,6 +127,10 @@ class RaAssessment(db.Model):
     signoff_events: Mapped[list[RaSignoffEvent]] = relationship(
         order_by="RaSignoffEvent.id", cascade="all, delete-orphan"
     )
+    # Review comments on its tabs, kept after a rejection (the assessor reads them while revising).
+    comments: Mapped[list[RaComment]] = relationship(
+        order_by="RaComment.id", cascade="all, delete-orphan"
+    )
 
 
 class RaRating(db.Model):
@@ -198,6 +202,26 @@ class RaSignoff(db.Model):
     signer = relationship("User", foreign_keys=[signer_id])
     approved_by = relationship("User", foreign_keys=[approved_by_id])
     evidence = relationship("RaAttachment", foreign_keys=[evidence_id])
+
+
+class RaComment(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic
+    """A review comment on one tab of an RA, written while it is in approval (as SCCA's
+    SccaComment). `author_role` is the step the author signs (or "admin" for BCM)."""
+
+    __tablename__ = "ra_comments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("ra_assessments.id", ondelete="CASCADE"), index=True
+    )
+    tab: Mapped[str] = mapped_column(String(20))
+    body: Mapped[str] = mapped_column(Text)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    author_role: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    author = relationship("User")
+    assessment: Mapped[RaAssessment] = relationship(viewonly=True)
 
 
 class RaSignoffEvent(db.Model):

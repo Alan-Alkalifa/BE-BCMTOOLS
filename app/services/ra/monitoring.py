@@ -22,7 +22,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from sqlalchemy.orm import selectinload
 
 from ...extensions import db
-from ...models import RaAssessment, RaLocation, RaSettings, RaSignoffEvent, User
+from ...models import RaAssessment, RaComment, RaLocation, RaSettings, RaSignoffEvent, User
 from ...models.ra import LEVELS, REASONS
 from ..common import add_months
 from ..sanitize import append_safe
@@ -638,22 +638,81 @@ HISTORY_KINDS = {
     "submitted": "Submitted",
     "signer_changed": "Signer changed",
     "accepted": "Accepted the revision",
+    "reopened": "Reopened",
+    "comment": "Comment",
 }
-DECISIONS = ("approved", "rejected", "approved_on_behalf", "reassigned", "submitted")
+# "comment" is the filter's My comments: the review comments the user wrote.
+DECISIONS = (
+    "approved",
+    "rejected",
+    "reopened",
+    "approved_on_behalf",
+    "reassigned",
+    "submitted",
+    "comment",
+)
 
 
 def history_kind(event: RaSignoffEvent, user: User | None) -> str:
     """The event as My history names it for `user`: an approval given for them is Approved on
-    my behalf, a step taken from them Reassigned away from me, a return Rejected."""
+    my behalf, a step taken from them Reassigned away from me, a return Rejected (Reopened for
+    a final RA BCM sent back), a review comment Comment."""
     mine = user is not None and event.user_id == user.id
     for_me = user is not None and event.for_user_id == user.id
     if event.action == "approved":
         return "approved_on_behalf" if for_me and not mine else "approved"
     if event.action == "returned":
-        return "rejected"
+        return "reopened" if texts.is_reopen(event) else "rejected"
     if event.action == "reassigned":
         return "reassigned" if for_me and not mine else "signer_changed"
     return event.action
+
+
+@dataclass
+class CommentEntry:
+    """A review comment the user wrote, as one My history row (the attributes of a sign-off
+    event the rows and the export read): Decision Comment, the step it was written as, the
+    comment as the note."""
+
+    comment_row: RaComment
+    action: str = "comment"
+    on_behalf: bool = False
+    for_user = None
+    for_user_id = None
+    to_user = None
+    attachment = None
+
+    @property
+    def id(self) -> int:
+        return self.comment_row.id
+
+    @property
+    def role(self) -> str | None:
+        return self.comment_row.author_role
+
+    @property
+    def tab(self) -> str:
+        return self.comment_row.tab
+
+    @property
+    def user(self):
+        return self.comment_row.author
+
+    @property
+    def user_id(self) -> int | None:
+        return self.comment_row.author_id
+
+    @property
+    def comment(self) -> str:
+        return self.comment_row.body
+
+    @property
+    def created_at(self) -> datetime:
+        return self.comment_row.created_at
+
+    @property
+    def assessment(self) -> RaAssessment:
+        return self.comment_row.assessment
 
 
 def history_by(event: RaSignoffEvent, user: User | None) -> str | None:
@@ -675,7 +734,7 @@ def history(
     reason: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
-) -> list[RaSignoffEvent]:
+) -> list:
     """The user's own sign-off actions and those taken for them by BCM (an approval on their
     behalf, their step given to someone else), newest first. Filters, as SCCA's: `decision` (one
     of DECISIONS, see history_kind), the step, the RA's highest residual (`level`, "none" when
@@ -711,12 +770,50 @@ def history(
         query = query.where(RaAssessment.highest_residual_level == level)
     if reason:
         query = query.where(RaAssessment.reason == reason)
-    events = list(db.session.scalars(query))
+    events: list = list(db.session.scalars(query))
+    # My comments: the review comments the user wrote, with the same filters (not with the
+    # older `action` filter, which names sign-off actions only).
+    if not action and decision in (None, "comment"):
+        events += _my_comments(kind, user, q=q, step=step, level=level, reason=reason)
+        events.sort(key=lambda event: (event.created_at, event.id), reverse=True)
     if decision:
         events = [event for event in events if history_kind(event, user) == decision]
     if date_from or date_to:
         events = [event for event in events if _on_day(event, date_from, date_to)]
     return events
+
+
+def _my_comments(
+    kind: str,
+    user: User,
+    *,
+    q: str | None,
+    step: str | None,
+    level: str | None,
+    reason: str | None,
+) -> list[CommentEntry]:
+    query = (
+        db.select(RaComment)
+        .join(RaAssessment, RaAssessment.id == RaComment.assessment_id)
+        .join(RaLocation, RaLocation.id == RaAssessment.location_id)
+        .where(RaLocation.kind == kind, RaComment.author_id == user.id)
+    )
+    if q:
+        term = f"%{q}%"
+        query = query.where(
+            RaLocation.name.ilike(term)
+            | RaLocation.code.ilike(term)
+            | RaAssessment.ref_no.ilike(term)
+        )
+    if step:
+        query = query.where(RaComment.author_role == step)
+    if level == "none":
+        query = query.where(RaAssessment.highest_residual_level.is_(None))
+    elif level:
+        query = query.where(RaAssessment.highest_residual_level == level)
+    if reason:
+        query = query.where(RaAssessment.reason == reason)
+    return [CommentEntry(row) for row in db.session.scalars(query)]
 
 
 def _on_day(event: RaSignoffEvent, date_from: date | None, date_to: date | None) -> bool:

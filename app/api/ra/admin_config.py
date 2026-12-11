@@ -24,6 +24,7 @@ from ...schemas.ra import (
     MitigationExamplesIn,
     SettingsIn,
     SignerIn,
+    StepCommentsIn,
     StepsIn,
     TextsIn,
     VersionUpdate,
@@ -278,6 +279,27 @@ def ra_config_signers():
 def ra_config_set_signer(step_code: str):
     data = body(SignerIn)
     return jsonify(admin_config.set_signer(_signer_kind(), step_code, data.user_id, current_user()))
+
+
+# --- live comments on every tab (Sign-off steps tab) ---------------------------------------
+
+
+@api_bp.get(f"{BASE}/step-comments")
+@require_permission(VIEW)
+def ra_config_step_comments():
+    """Every step of the active and draft versions with its live *Comments on every tab*."""
+    return jsonify(items=admin_config.comment_steps(_signer_kind()))
+
+
+@api_bp.put(f"{BASE}/step-comments/<step_code>")
+@require_permission(MANAGE)
+def ra_config_set_step_comments(step_code: str):
+    data = body(StepCommentsIn)
+    return jsonify(
+        admin_config.set_comment_step(
+            _signer_kind(), step_code, data.comments_all_tabs, current_user()
+        )
+    )
 
 
 # --- divisions before the versions held them (deprecated) -----------------------------------

@@ -2,8 +2,8 @@
 
 One sheet in the style of the module's other exports (services/ra/monitoring.py write_workbook:
 a bold title, a header block, a dark-red header row, frozen header, widths, wrapped text, text
-that starts like a formula kept as text): the RA and who exported it, then one row per event,
-oldest first. The labels are the ones the card shows."""
+that starts like a formula kept as text): the RA and who exported it, then one row per event
+and review comment, oldest first. The labels are the ones the card shows."""
 
 from __future__ import annotations
 
@@ -29,8 +29,16 @@ ACTION_LABELS = {
     "approved": "Approved",
     "on_behalf": "Approved on behalf",
     "returned": "Rejected",
+    "reopened": "Reopened",
     "accepted": "Accepted the revision",
     "reassigned": "Signer changed",
+}
+# The RA's tabs, as a review comment names the tab it is on.
+TAB_LABELS = {
+    "details": "Details",
+    "hazards": "Hazards",
+    "summary": "Risk summary",
+    "signoff": "Sign-off",
 }
 # header, column width
 COLUMNS = (
@@ -68,25 +76,54 @@ def on_behalf_of(event: RaSignoffEvent) -> str:
 
 
 def action_label(event: RaSignoffEvent) -> str:
-    key = "on_behalf" if event.on_behalf else event.action
+    key = "on_behalf" if event.on_behalf else "reopened" if texts.is_reopen(event) else event.action
     return ACTION_LABELS.get(key, event.action)
 
 
+def _step(labels: dict[str, str], role: str | None) -> str:
+    if role == "admin":
+        return "BCM"
+    return labels.get(role or "", role or "")
+
+
 def rows(assessment: RaAssessment) -> list[list]:
-    """One row per event, oldest first, as the columns above."""
+    """One row per event and review comment, oldest first, as the columns above."""
     labels = {step.code: step.label for step in texts.steps(assessment.formula_version)}
-    return [
-        [
-            local(event.created_at).replace(microsecond=0),
-            action_label(event),
-            labels.get(event.role or "", event.role or ""),
-            on_behalf_of(event),
-            _name(event.user),
-            event.comment or "",
-            event.attachment.filename if event.attachment else "",
-        ]
-        for event in sorted(assessment.signoff_events, key=lambda row: row.id)
+    events = [
+        (
+            event.created_at,
+            0,
+            event.id,
+            [
+                local(event.created_at).replace(microsecond=0),
+                action_label(event),
+                _step(labels, event.role),
+                on_behalf_of(event),
+                _name(event.user),
+                event.comment or "",
+                event.attachment.filename if event.attachment else "",
+            ],
+        )
+        for event in assessment.signoff_events
     ]
+    comments = [
+        (
+            comment.created_at,
+            1,
+            comment.id,
+            [
+                local(comment.created_at).replace(microsecond=0),
+                f"Review comment · {TAB_LABELS.get(comment.tab, comment.tab)}",
+                _step(labels, comment.author_role),
+                "",
+                _name(comment.author),
+                comment.body,
+                "",
+            ],
+        )
+        for comment in assessment.comments
+    ]
+    return [row for *_, row in sorted(events + comments, key=lambda item: item[:3])]
 
 
 def build(

@@ -58,6 +58,28 @@ def set_live_signer(kind: str, step_code: str, user: User | None, actor: User | 
     return row
 
 
+def comments_all_tabs(kind: str, step: Step | None) -> bool:
+    """Whether the signer of this step comments on every tab: the live setting (RA
+    configuration > Sign-off steps), else the step's flag in the RA's configuration version."""
+    if step is None:
+        return False
+    row = live_signers(kind).get(step.code)
+    if row is not None and row.comments_all_tabs is not None:
+        return bool(row.comments_all_tabs)
+    return step.comments_all_tabs
+
+
+def set_comments_all_tabs(kind: str, step_code: str, value: bool, actor: User | None):
+    row = live_signers(kind).get(step_code)
+    if row is None:
+        row = RaStepSigner(kind=kind, step_code=step_code)
+        db.session.add(row)
+    row.comments_all_tabs = value
+    row.updated_by = actor
+    row.updated_at = datetime.now(UTC).replace(tzinfo=None)
+    return row
+
+
 def fill(row: RaSignoff, user: User | None) -> None:
     """Put `user` on the step with their name and job title (kept for the reports)."""
     row.signer = user

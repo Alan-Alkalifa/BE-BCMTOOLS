@@ -98,10 +98,18 @@ class StepIn(Schema):
     # always, or building_pending: signs only an RA whose building is new and waiting for
     # approval (such an RA can be submitted only when its version has one).
     condition: Literal[STEP_CONDITIONS] = "always"
+    # The signer of this step comments on every tab, not only Sign-off (as SCCA's).
+    comments_all_tabs: bool = False
 
 
 class StepsIn(Schema):
     steps: list[StepIn] = Field(min_length=1, max_length=10)
+
+
+class StepCommentsIn(Schema):
+    """The live *Comments on every tab* of a sign-off step."""
+
+    comments_all_tabs: bool
 
 
 class SignerIn(Schema):

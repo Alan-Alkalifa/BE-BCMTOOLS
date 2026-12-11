@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
-from ...models.ra import REASONS
+from ...models.ra import COMMENT_TABS, REASONS
 from .location import CallTreeEntryIn, ContactIn, LocationCreate, OccupantIn, RecoveryTeamMemberIn
 from .types import HazardText, MobilePhone, Rating, Schema, text
 
@@ -57,6 +57,13 @@ class ApproveIn(Schema):
 
 class ReturnIn(Schema):
     comment: text(2_000, min_length=1)
+
+
+class CommentIn(Schema):
+    """A review comment on one tab of an RA in approval, as SCCA's (2,000 characters at most)."""
+
+    tab: Literal[COMMENT_TABS]  # type: ignore[valid-type]  # a tuple of literals, as SCCA's
+    body: text(2_000, min_length=1)  # type: ignore[valid-type]  # Annotated built at runtime
 
 
 class ChangeSignerIn(Schema):

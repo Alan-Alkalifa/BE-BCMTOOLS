@@ -16,9 +16,10 @@ draft --submit--> in_signoff --approve (each role, in order)--> approved
   the new signer is emailed and the reminder clock starts again), or approves the step on the
   signer's behalf when they approved outside BCM Tools (with a reason and the evidence, their
   email or memo, kept with the RA; the signer is emailed).
-- The current signer (or someone with ra.manage) can return it to draft with a comment;
-  ra.manage can also return an approved assessment. Approvals start over after the next
-  submission.
+- The current signer (or someone with ra.manage) can reject it back to draft with a comment
+  (Need revision); ra.manage can also reopen a final assessment, back to draft with a comment.
+  Both are a "returned" event: a reopen has no step (texts.is_reopen). Approvals start
+  over after the next submission.
 """
 
 import hashlib
@@ -509,9 +510,15 @@ def return_to_draft(assessment, comment: str, user: User | None, permissions) ->
     assessment.revision_accepted_at = assessment.revision_accepted_by = None
     assessment.revision_reminded_at = None
     _event(assessment, "returned", role, user, comment)
-    activity.record("assessment_returned", user, assessment, step=role, comment=comment)
+    # Rejected (in approval) or Reopened (a final RA, no step waiting), as the history says it.
+    decision = "reopened" if role is None else "rejected"
+    activity.record(
+        "assessment_returned", user, assessment, step=role, comment=comment, decision=decision
+    )
     db.session.commit()
-    notifications.revision_requested(assessment, assessor_of(assessment), user, comment)
+    notifications.revision_requested(
+        assessment, assessor_of(assessment), user, comment, reopened=role is None
+    )
 
 
 def awaiting(assessment: RaAssessment) -> RaSignoff | None:

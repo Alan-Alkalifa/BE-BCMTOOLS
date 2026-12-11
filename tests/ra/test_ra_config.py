@@ -93,6 +93,8 @@ def test_formula_carries_the_texts_and_role_titles(ra):
         "signer_roles": [],
         "report_box": 1,
         "condition": "always",
+        # The step's own *Comments on every tab* (off unless set in RA configuration).
+        "comments_all_tabs": False,
     }
     assert [row["signer_mode"] for row in data["signoff_steps"]] == [
         "default",
@@ -112,6 +114,7 @@ def test_formula_carries_the_texts_and_role_titles(ra):
         "signer_roles": [],
         "report_box": None,
         "condition": "building_pending",
+        "comments_all_tabs": False,
     }
     assert data["hazard_intro"].startswith("Identify all threats relevant to the location.")
     assert data["signoff_statement_en"].startswith("I declare that the Risk Assessment")
