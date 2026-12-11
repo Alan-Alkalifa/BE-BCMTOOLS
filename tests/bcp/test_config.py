@@ -12,7 +12,7 @@ from app.models import Menu, Permission, Role
 from app.schemas.bcp.config import STANDARD_TEXT_KEYS, BcpConfigPayload, validate_part
 from app.services.bcp import config
 from app.services.bcp.defaults import default_payload
-from tests.bcp.factories import sign_fixed_steps
+from tests.bcp.factories import make_final_bia, sign_fixed_steps
 from tests.conftest import ALAN, RINA, sign_in
 
 
@@ -512,3 +512,14 @@ def test_only_a_fixed_step_has_a_set_user(admin):
     steps = deepcopy(d["payload"]["approval_steps"])
     next(s for s in steps if s["code"] == "head_of")["user_id"] = user.id
     assert save_part(client, d, "approval_steps", steps).status_code == 422
+
+
+def test_versions_count_the_bcps_made_on_them(admin):
+    client, user = admin
+    assert client.get(BASE).json["items"][0]["used_by"] == 0
+    bia = make_final_bia(user)
+    created = client.post("/api/bcp/plans", json={"bia_id": bia.id})
+    assert created.status_code == 201, created.json
+    v1 = next(item for item in client.get(BASE).json["items"] if item["code"] == "V1")
+    assert v1["used_by"] == 1
+    assert client.get(f"{BASE}/V1").json["used_by"] == 1

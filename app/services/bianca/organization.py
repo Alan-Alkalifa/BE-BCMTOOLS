@@ -51,15 +51,35 @@ def unit_at(path) -> OrganizationUnit | None:
     )
 
 
+def parent_path(path) -> tuple | None:
+    """The path one level up; None for a Directorate."""
+    size = depth(path)
+    return None if size <= 1 else (*path[: size - 1], *("",) * (4 - size))
+
+
+def link_parent(row: OrganizationUnit) -> None:
+    """Point the row at the unit one level up (D98: units are known by ID and parent).
+
+    The three name columns stay the path other modules read; `parent_id` follows them, so this
+    runs wherever a row is made or takes a new path."""
+    above = parent_path(path_of(row))
+    parent = unit_at(above) if above else None
+    row.parent_id = parent.id if parent is not None else None
+
+
 def ensure_units(path, origin: str = "hr") -> list[OrganizationUnit]:
     """The rows of `path` and its parents, made (active, with `origin`) where missing."""
-    rows = []
+    rows: list[OrganizationUnit] = []
     with db.session.no_autoflush:
         parts = tuple((part or "").strip() for part in path)
         for prefix in prefixes(parts + ("",) * (3 - len(parts))):
             row = unit_at(prefix)
             if row is None:
-                row = OrganizationUnit(**dict(zip(FIELDS, prefix, strict=True)), origin=origin)
+                row = OrganizationUnit(
+                    **dict(zip(FIELDS, prefix, strict=True)),
+                    origin=origin,
+                    parent_id=rows[-1].id if rows else None,
+                )
                 db.session.add(row)
                 db.session.flush()
             rows.append(row)
@@ -89,13 +109,23 @@ def available_keys() -> set:
 
 
 def register():
-    """Return one row per unit of the structure, with its details and its people."""
-    people = db.select(User.directorate, User.sub_directorate, User.org_group).where(
-        User.is_active.is_(True), User.directorate != ""
-    )
-    employees = Counter(
-        unit for row in db.session.execute(people) for unit in prefixes(path_of(row))
-    )
+    """Return one row per unit of the structure, with its details and its people.
+
+    People are counted where the directory places them, or in their HR unit when a BCM Admin
+    chose it (org_sources.placements, 10 Dec 2026); before the first directory upload, from the
+    users' profiles."""
+    from . import org_sources  # imports this module
+
+    placed = org_sources.placements()
+    if placed is not None:
+        employees = Counter(unit for path in placed.values() for unit in prefixes(path))
+    else:
+        people = db.select(User.directorate, User.sub_directorate, User.org_group).where(
+            User.is_active.is_(True), User.directorate != ""
+        )
+        employees = Counter(
+            unit for row in db.session.execute(people) for unit in prefixes(path_of(row))
+        )
     query = db.select(OrganizationUnit, User).outerjoin(User, OrganizationUnit.owner_id == User.id)
     saved = {path_of(row): (row, owner) for row, owner in db.session.execute(query)}
     units = {path: row for path, (row, _) in saved.items()}
@@ -107,6 +137,7 @@ def register():
             **dict(zip(FIELDS, path, strict=True)),
             "level": FIELDS[depth(path) - 1],
             "id": row.id,
+            "parent_id": row.parent_id,
             "code": row.code,
             "description": row.description,
             "owner": (
@@ -128,7 +159,11 @@ def register():
 
 
 def assigned_owner(bia) -> User | None:
-    """Return the active Master Data Assigned User (`OrganizationUnit.owner`) for a BIA's Group."""
+    """Return the active Master Data Assigned User (`OrganizationUnit.owner`) for a BIA's Group.
+
+    Only an active unit counts. The BIA's full path is tried first; a Group of the same name
+    elsewhere is used only when exactly one active unit has that name, so an email never goes to
+    the owner of another unit that happens to share the name (audit F5, 10 Dec 2026)."""
     if not getattr(bia, "org_group", None):
         return None
     stmt = (
@@ -136,6 +171,7 @@ def assigned_owner(bia) -> User | None:
         .join(OrganizationUnit, OrganizationUnit.owner_id == User.id)
         .where(
             OrganizationUnit.org_group == bia.org_group,
+            OrganizationUnit.is_active.is_(True),
             User.is_active.is_(True),
         )
     )
@@ -148,7 +184,12 @@ def assigned_owner(bia) -> User | None:
         )
         if exact is not None:
             return exact
-    return db.session.scalar(stmt.order_by(OrganizationUnit.id).limit(1))
+    same_name = db.select(db.func.count()).where(
+        OrganizationUnit.org_group == bia.org_group, OrganizationUnit.is_active.is_(True)
+    )
+    if db.session.scalar(same_name) != 1:
+        return None
+    return db.session.scalar(stmt.limit(1))
 
 
 def assigned_owner_email(bia) -> str | None:

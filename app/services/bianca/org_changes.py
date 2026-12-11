@@ -4,14 +4,15 @@ Every change of the structure goes through `record()`: the manual form, the Edit
 or closing of a unit, a confirmed HR or LDAP import (org_imports.py) and an old detected change.
 It changes the structure (`OrganizationUnit`): a new unit gets its row, a closed unit and every
 unit under it become inactive, a renamed or moved unit takes its details and the units under it
-to the new path. Then it writes the history and tells the BIA and BCP modules.
+to the new path. Then it writes the history and sends one signal (org_signals.py) that the
+BIA and BCP modules act on.
 A BIA keeps the path it was made with (it is never rewritten here).
 
 Until 2026-12-02 the Users import also proposed changes (`detect()`, Detected changes); the
 structure is now its own data, so only the proposals made before then are left to handle.
 """
 
-from datetime import date, datetime
+from datetime import date
 
 from werkzeug.exceptions import Conflict
 
@@ -19,7 +20,8 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import OrganizationChange, OrganizationDetected, OrganizationUnit, User
 from ..admin import audit
-from . import org_impact, organization
+from ..scca.workdays import local_today, now_utc
+from . import org_impact, org_signals, organization
 from .organization import FIELDS, ensure_units
 
 LEVELS = FIELDS
@@ -89,7 +91,7 @@ def _move_details(prev, cur, size):
     with db.session.no_autoflush:
         moving = db.session.scalars(db.select(OrganizationUnit).where(*_under(prev, size))).all()
         ids = {row.id for row in moving}
-        targets, moved_to = [], {}
+        targets, moved_to, replaced_by = [], {}, {}
         for row in moving:
             target = (*cur[:size], *(getattr(row, f) for f in FIELDS[size:]))
             existing = db.session.scalar(
@@ -107,13 +109,24 @@ def _move_details(prev, cur, size):
                         " edit that unit instead."
                     )
                 targets.append(existing)
+                replaced_by[existing.id] = row
             moved_to[row.id] = target
+    # Units left under an empty row the move replaces now sit under the unit that moved in.
+    for old_id, row in replaced_by.items():
+        db.session.execute(
+            db.update(OrganizationUnit)
+            .where(OrganizationUnit.parent_id == old_id)
+            .values(parent_id=row.id)
+        )
     for row in targets:
         db.session.delete(row)
     db.session.flush()
     for row in moving:
         for field, value in zip(FIELDS, moved_to[row.id], strict=True):
             setattr(row, field, value)
+    db.session.flush()
+    for row in moving:
+        organization.link_parent(row)
     db.session.flush()
     return moving
 
@@ -172,7 +185,7 @@ def record(
         level=LEVELS[size - 1],
         **{f"prev_{field}": value for field, value in zip(FIELDS, prev, strict=False)},
         **dict(zip(FIELDS, cur, strict=False)),
-        effective_date=effective_date or date.today(),
+        effective_date=effective_date or local_today(),
         reference=(reference or "").strip() or None,
         note=(note or "").strip() or None,
         source=source,
@@ -181,18 +194,20 @@ def record(
     db.session.add(change)
     db.session.flush()
     affected = org_impact.affected(prev, lock=True) if kind in ENDING else []
+    # One signal to the modules that use the units (org_signals.py, D98 Q10): the BIA and BCP
+    # listeners make the running BIAs and BCPs at and below the unit Invalid (D19, D50).
+    signal = org_signals.build(change)
     audit.record(
         "admin.organization.change_recorded",
         actor,
         target=change,
-        detail={**serialize(change), "affected_bias": [bia.id for bia in affected]},
+        detail={
+            **serialize(change),
+            "affected_bias": [bia.id for bia in affected],
+            "signal": signal.as_detail(),
+        },
     )
-    if kind in ENDING:
-        org_impact.structure_changed(change, affected)
-        # The BCP module's own hook (D50): its running BCPs below the unit become Invalid.
-        from ..bcp import org_impact as bcp_org_impact
-
-        bcp_org_impact.structure_changed(change)
+    org_signals.send(signal, change)
     return change
 
 
@@ -258,7 +273,8 @@ def serialize(change: OrganizationChange) -> dict:
         "recorded_by": _person(db.session.get(User, change.recorded_by_id))
         if change.recorded_by_id
         else None,
-        "recorded_at": change.recorded_at.isoformat() if change.recorded_at else None,
+        # Stored as UTC (B5, 10 Dec 2026), sent with Z as the imports are.
+        "recorded_at": change.recorded_at.isoformat() + "Z" if change.recorded_at else None,
     }
 
 
@@ -351,9 +367,11 @@ def serialize_detected(row: OrganizationDetected) -> dict:
         # Running BIAs a confirmation would reach; a new unit reaches none.
         "bia_impact": len(org_impact.affected(prev_of(row))) if row.kind in ENDING else None,
         "import_file": row.import_file,
-        "detected_at": row.detected_at.isoformat() if row.detected_at else None,
+        "detected_at": row.detected_at.isoformat() + "Z" if row.detected_at else None,
         "status": row.status,
         "change_id": row.change_id,
+        # The directory upload that proposed it (10 Dec 2026); None for the Users import's.
+        "upload_id": row.source_upload_id,
     }
 
 
@@ -362,7 +380,7 @@ def resolve(row: OrganizationDetected, status: str, actor: User | None, change=N
         raise Conflict("This change was already handled.")
     row.status = status
     row.resolved_by_id = actor.id if actor else None
-    row.resolved_at = datetime.now()
+    row.resolved_at = now_utc()
     row.change_id = change.id if change else None
     audit.record(
         f"admin.organization.detected_{status}", actor, target=row, detail=serialize_detected(row)

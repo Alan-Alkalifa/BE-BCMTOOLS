@@ -12,7 +12,7 @@ from werkzeug.exceptions import Conflict, Forbidden, NotFound
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BcpConfigVersion, User
+from ...models import BcpConfigVersion, BcpPlan, User
 from ...schemas.bcp.config import validate_part
 from ..admin import audit, rbac
 from ..bianca import config as bianca_config
@@ -227,7 +227,21 @@ def _iso(value) -> str | None:
     return value.isoformat() + "Z" if value else None
 
 
-def meta(row: BcpConfigVersion) -> dict:
+def _usage() -> dict[int, int]:
+    """How many BCPs each configuration version holds (`config_version_id`), every status
+    included, as the BIA configuration counts its assessments."""
+    rows = db.session.execute(
+        db.select(BcpPlan.config_version_id, db.func.count(BcpPlan.id))
+        .where(BcpPlan.config_version_id.is_not(None))
+        .group_by(BcpPlan.config_version_id)
+    )
+    return {version_id: count for version_id, count in rows}
+
+
+def meta(row: BcpConfigVersion, used_by: int | None = None) -> dict:
+    """A version's list row; `used_by` is passed when the caller counted every version at once."""
+    if used_by is None:
+        used_by = _usage().get(row.id, 0)
     base = db.session.get(BcpConfigVersion, row.based_on_id) if row.based_on_id else None
     return {
         "id": row.id,
@@ -244,14 +258,15 @@ def meta(row: BcpConfigVersion) -> dict:
         "requested_at": _iso(row.requested_at),
         "published_by": _name(row.published_by_id),
         "published_at": _iso(row.published_at),
-        # BCPs that use this version: BCP Manage (plan 2) counts them.
-        "used_by": 0,
+        # BCPs made on this version or moved to it (K4: this was a fixed 0).
+        "used_by": used_by,
     }
 
 
 def versions_view(actor: User) -> dict:
     rows = db.session.scalars(db.select(BcpConfigVersion).order_by(BcpConfigVersion.id.desc()))
-    items = [meta(row) for row in rows]
+    usage = _usage()
+    items = [meta(row, usage.get(row.id, 0)) for row in rows]
     can_manage = "bcp.config.manage" in rbac.permission_codes(actor)
     return {
         "items": items,
