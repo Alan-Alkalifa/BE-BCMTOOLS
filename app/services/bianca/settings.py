@@ -7,15 +7,25 @@ change.
 
 from __future__ import annotations
 
-import re
-
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import AuditEvent, User
 from ..admin import audit
 
 EVENT_CODE = "bianca.settings_updated"
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _is_valid_email(value: str) -> bool:
+    if not value or any(ch.isspace() for ch in value):
+        return False
+    if value.count("@") != 1:
+        return False
+    local, domain = value.split("@", 1)
+    if not local or "." not in domain:
+        return False
+    host, tld = domain.rsplit(".", 1)
+    return bool(host and tld)
+
 
 DEFAULTS: dict = {
     "reminders_enabled": True,
@@ -97,7 +107,7 @@ def _validate(data: dict) -> dict:
         errors["extra_escalation_emails"] = "Give a list of email addresses."
     else:
         cleaned_emails = [e.strip().lower() for e in raw_emails if e.strip()]
-        bad = [e for e in cleaned_emails if not _EMAIL_RE.match(e)]
+        bad = [e for e in cleaned_emails if not _is_valid_email(e)]
         if bad:
             errors["extra_escalation_emails"] = f"Invalid email address: {bad[0]}."
         else:

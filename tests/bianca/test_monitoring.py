@@ -316,6 +316,12 @@ def test_bianca_reminder_settings_get_and_save(client, monitoring_setup):
     assert initial["reminder_after_days"] == 3
     assert initial["escalate_after_days"] == 7
 
+    bad_email = client.put(
+        "/api/bianca/settings",
+        json={"extra_escalation_emails": ["!@" + ("!." * 500)]},
+    )
+    assert bad_email.status_code == 422
+
     saved = client.put(
         "/api/bianca/settings",
         json={
