@@ -57,7 +57,7 @@ def snapshot(fn: BiancaFunction) -> dict:
 
 
 def _period(bia: BiancaAssessment) -> str:
-    return period.label(period.day_of(bia))
+    return period.label(bia)
 
 
 def _find(org_group: str, key: str) -> BiancaFunctionMaster | None:

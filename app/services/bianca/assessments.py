@@ -236,7 +236,8 @@ def create(
             (getattr(data, name) if name in sent else getattr(user, name)) or None
             for name in ORG_FIELDS
         )
-        if message := period.problem(org, period.today()):  # type: ignore[arg-type]
+        upcoming = period.upcoming(org, period.today())  # type: ignore[arg-type]
+        if message := period.problem(org, upcoming):  # type: ignore[arg-type]
             raise ValidationFailed({"org_group": message})
     bia = BiancaAssessment(
         config_version_id=configuration.version_id if configuration else config.seed().id,
@@ -276,7 +277,8 @@ def update(bia: BiancaAssessment, data: AssessmentIn, user: User) -> BiancaAsses
     )
     if wanted != tuple(value or None for value in before):
         # Moved to another Group: one BIA a Group a period, refused before anything changes.
-        if message := period.problem(wanted, period.day_of(bia), bia.id):  # type: ignore[arg-type]
+        upcoming = period.upcoming(wanted, period.today())  # type: ignore[arg-type]
+        if message := period.problem(wanted, upcoming, bia.id):  # type: ignore[arg-type]
             raise ValidationFailed({"org_group": message})
     apply(bia, data)
     new_org = tuple(getattr(bia, name) for name in ORG_FIELDS)

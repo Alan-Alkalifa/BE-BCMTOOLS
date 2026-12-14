@@ -2554,7 +2554,7 @@ def generate_renewals(
             continue
         # One BIA a Group a period (period.py): the final BIA may be this period's.
         org = (src.directorate, src.sub_directorate, src.org_group)
-        if taken := period.problem(org, today):
+        if taken := period.problem(org, period.upcoming(org, today, is_renewal=True)):
             skipped.append(
                 {"id": src.id, "ref_no": src.ref_no, "group": src.org_group or "—", "reason": taken}
             )

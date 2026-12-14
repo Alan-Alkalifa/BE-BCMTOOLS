@@ -73,7 +73,7 @@ class BiancaFunctionVersion(db.Model):  # type: ignore[name-defined]  # db.Model
     )
     name: Mapped[str] = mapped_column(String(255))
     name_key: Mapped[str] = mapped_column(String(255), index=True)
-    period: Mapped[str | None] = mapped_column(String(16))
+    period: Mapped[str | None] = mapped_column(String(160))  # period.py: a window run or a year
     content: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

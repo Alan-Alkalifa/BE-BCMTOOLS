@@ -154,7 +154,7 @@ def _date_versions(bia: BiancaAssessment, when: datetime) -> None:
 
 def _this_year_bia(unit: OrganizationUnit) -> BiancaAssessment | None:
     org = (unit.directorate, unit.sub_directorate, unit.org_group)
-    return period.other_bia(org, local_today())
+    return period.other_bia(org, period.year(local_today()))
 
 
 def seed(owner_email: str, groups: int = 4) -> dict:
