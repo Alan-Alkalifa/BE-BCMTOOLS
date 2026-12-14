@@ -13221,6 +13221,8 @@ paths:
                       id: { type: integer }
                       ref_no: { type: string, nullable: true }
                       status: { type: string, enum: [draft, in_approval, final] }
+                      created_by: { type: string, nullable: true, description: Who started it (whom to ask when the user can't delete it). }
+                      can_delete: { type: boolean, description: "The user may delete it (a draft of theirs, its window open): New BIA offers Delete and opens the form after it (MoM 14 Dec)." }
                   message: { type: string, nullable: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
