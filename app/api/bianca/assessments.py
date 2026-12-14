@@ -980,16 +980,19 @@ def bianca_org_unit():
 @api_bp.get("/bianca/org-period")
 @require_permission("bianca.access")
 def bianca_org_period():
-    """One BIA a Group a period (period.py): the BIA the Group already has this period, if any,
-    so the form says so before anything is typed. `assessment_id`: that BIA isn't counted."""
+    """One BIA a Group a period (period.py): the period a BIA started today would have (the
+    open assessment window's run, or the calendar year; null when its window is closed) and the
+    BIA the Group already has in it, so the form says so before anything is typed.
+    `assessment_id`: that BIA isn't counted."""
     org = tuple(request.args.get(k, "").strip() or None for k in assessments.ORG_FIELDS)
     exclude = request.args.get("assessment_id", type=int)
-    day = period.today()
-    other = period.other_bia(org, day, exclude)  # type: ignore[arg-type]
+    upcoming = period.upcoming(org, period.today())  # type: ignore[arg-type]
+    other = period.other_bia(org, upcoming, exclude) if upcoming else None  # type: ignore[arg-type]
     return jsonify(
-        period=period.label(day),
+        period=upcoming.label if upcoming else None,
+        period_detail=upcoming.as_dict() if upcoming else None,
         taken=({"id": other.id, "ref_no": other.ref_no, "status": other.status} if other else None),
-        message=period.problem(org, day, exclude) if other else None,  # type: ignore[arg-type]
+        message=period.problem(org, upcoming, exclude) if other else None,  # type: ignore[arg-type]
     )
 
 

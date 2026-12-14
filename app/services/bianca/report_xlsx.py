@@ -527,7 +527,6 @@ def _summary(sm, ls, bia: BiancaAssessment, functions, cfg, col, last) -> None:
     sm["B2"].font = _font(size=18, bold=True, color=DARK)
     sm["B3"] = f"Business Impact Analysis · {bia.org_group or '—'}"
     sm["B3"].font = _font(size=11, color=MUTED)
-    made = period.day_of(bia)
     finalised, due = renewal.final_date(bia), renewal.due_date(bia)
     picked = (
         f"{len(functions)} of {len(bia.functions)} functions"
@@ -540,7 +539,7 @@ def _summary(sm, ls, bia: BiancaAssessment, functions, cfg, col, last) -> None:
         ("Sub directorate", bia.sub_directorate),
         ("Group", bia.org_group),
         ("Status", STATUS.get(bia.status, bia.status)),
-        ("Period", period.label(made)),
+        ("Period", period.label(bia)),
         ("Final on", _day(finalised)),
         ("Renewal due", _day(due)),
         ("Exported", _moment(local(now_utc()))),

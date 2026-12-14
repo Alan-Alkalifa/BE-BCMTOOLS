@@ -79,7 +79,18 @@ def test_a_final_bia_of_this_year_isnt_renewed_until_next_year(client_a):
 
 def test_the_form_asks_before_anything_is_typed(client_a):
     url = "/api/bianca/org-period?directorate=Dir A&sub_directorate=Sub A&org_group=Group A"
-    assert client_a.get(url).json == {"period": str(YEAR), "taken": None, "message": None}
+    assert client_a.get(url).json == {
+        "period": str(YEAR),
+        "period_detail": {
+            "key": f"year:{YEAR}",
+            "label": str(YEAR),
+            "starts_on": f"{YEAR}-01-01",
+            "ends_on": f"{YEAR}-12-31",
+            "window": None,
+        },
+        "taken": None,
+        "message": None,
+    }
     first = client_a.post("/api/bianca/assessments", json={}).json
     body = client_a.get(url).json
     assert body["taken"] == {"id": first["id"], "ref_no": first["ref_no"], "status": "draft"}
