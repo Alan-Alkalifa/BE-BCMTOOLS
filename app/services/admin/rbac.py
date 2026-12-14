@@ -77,6 +77,10 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "bianca",
         "Open one Group for one reason outside the BIA assessment windows (window exceptions)",
     ),
+    "bianca.control_center.view": (
+        "bianca",
+        "Open the BCM Control Center: one view of every BIA in flight, for BCM Admin",
+    ),
     "bcp.access": ("bcp", "See the BCP menu and open the BCPs of the Groups you coordinate"),
     "bcp.create": (
         "bcp",
@@ -339,6 +343,7 @@ BIANCA_GRANTS: dict[str, tuple[str, ...]] = {
         "bianca.monitor",
         "bianca.approval.manage",
         "bianca.window.exception",
+        "bianca.control_center.view",
     ),
     "bcm_management": (
         "bianca.access",
@@ -556,14 +561,16 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         30,
         "bianca.access",
     ),
+    # The BCM board and the window exceptions are tabs of the BCM Control Center (MoM 14 Dec),
+    # as SCCA's and RA's; BIA > Window exceptions is a retired menu.
     (
-        "bianca.window_exceptions",
-        "Window exceptions",
-        "i-lucide-calendar-clock",
-        "/bianca/window-exceptions",
+        "bianca.control_center",
+        "BCM Control Center",
+        "i-lucide-layout-dashboard",
+        "/bianca/control-center",
         "bianca",
         40,
-        "bianca.window.exception",
+        "bianca.control_center.view",
     ),
     ("ra", "RA HO", "i-lucide-building-2", None, None, 30, None),
     (
@@ -794,6 +801,12 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
                     "Reminders and escalation",
                     "i-lucide-bell-ring",
                     "bcp.reminders.manage",
+                ),
+                (
+                    "email-templates",
+                    "Email templates",
+                    "i-lucide-mails",
+                    "bcp.config.view",
                 ),
                 ("changes", "Changes", "i-lucide-git-compare", "bcp.config.view"),
             ),

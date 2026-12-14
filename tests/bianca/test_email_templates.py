@@ -152,3 +152,100 @@ def test_bianca_custom_email_template_drives_sent_approval_email(client_a, outbo
     assert "Total Business Functions" not in html
     # One-click email approve button stays intact
     assert "/bianca/email-action?token=" in html
+
+
+def test_all_catalog_templates_preview_escaping_and_field_toggling(client_a):
+    sign_in(client_a, RINA, roles=("administrator",))
+    res = client_a.get("/api/bianca/email-templates")
+    assert res.status_code == 200
+    catalog = res.json["catalog"]
+    assert len(catalog) == 12
+
+    # Every catalog entry must render cleanly with its default variables and action flags
+    for item in catalog:
+        preview = client_a.post(
+            "/api/bianca/email-templates/preview",
+            json={"key": item["key"]},
+        )
+        assert preview.status_code == 200, item["key"]
+        data = preview.json
+        assert data["subject"]
+        assert data["heading"]
+        assert data["has_email_actions"] is item["has_email_actions"]
+        assert "Enterprise Risk" in data["html"] or item["key"] in data["html"] or data["html"]
+        if item["has_email_actions"]:
+            assert "Approve BIA" in data["html"]
+            assert "Return for Revision" in data["html"]
+            assert "Download Excel" in data["html"]
+        else:
+            assert "Approve BIA" not in data["html"]
+
+    # Mixed bracket/curly placeholders, case insensitivity, HTML escaping, and empty fields
+    xss_preview = client_a.post(
+        "/api/bianca/email-templates/preview",
+        json={
+            "key": "approval_turn",
+            "subject": "Review {ref_no} - [group]",
+            "heading": "[Group] ({directorate})",
+            "body": "Alert <script>alert(1)</script> for [sub-directorate] ({org_group})",
+            "fields": [],
+            "show_actions": False,
+        },
+    )
+    assert xss_preview.status_code == 200
+    body = xss_preview.json
+    assert body["subject"] == "Review BIA-2026-0022 - Enterprise Risk"
+    assert body["heading"] == "Enterprise Risk (Risk Management)"
+    assert "<script>" not in body["html"]
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body["html"]
+    assert "Enterprise Risk Management" in body["html"]
+    assert "Shortest MTD" not in body["html"]
+    assert "Approve BIA" not in body["html"]
+
+    # Invalid template key returns 422
+    bad = client_a.post("/api/bianca/email-templates/preview", json={"key": "unknown_key"})
+    assert bad.status_code == 422
+
+
+def test_custom_returned_template_drives_rejection_email(client_a, outbox):
+    bia = workbook.upload(client_a, workbook.fill(workbook.template(client_a))).json
+    signers = dict(zip(c.APPROVER_ROLES, (GH, HO, BH), strict=True))
+    ids = {role: make_user(person, **GROUP).id for role, person in signers.items()}
+    assert (
+        client_a.put(
+            f"/api/bianca/assessments/{bia['id']}", json={"signoff_users": ids}
+        ).status_code
+        == 200
+    )
+    workbook.attach_org_structure(client_a, bia["id"])
+
+    sign_in(client_a, RINA, roles=("administrator",))
+    current = client_a.get("/api/bianca/email-templates").json["templates"]
+    current["returned"] = {
+        "subject": "Returned [[BIA Reference No.]] — [Group]",
+        "heading": "Amendment Needed: [BIA Reference No.]",
+        "body": "Returned by [Initiator]: [Remarks / Justification]",
+        "fields": ["org_group", "ref_no"],
+    }
+    assert (
+        client_a.put("/api/bianca/email-templates", json={"templates": current}).status_code == 200
+    )
+
+    sign_in(client_a, ALAN)
+    assert client_a.post(f"/api/bianca/assessments/{bia['id']}/submit").status_code == 200
+
+    outbox.clear()
+    sign_in(client_a, GH, roles=("bcm_user", "bia_user"))
+    rej = client_a.post(
+        f"/api/bianca/assessments/{bia['id']}/reject",
+        json={"note": "Clarify RTO on Core Banking"},
+    )
+    assert rej.status_code == 200, rej.json
+    assert outbox
+    msg = outbox[-1]
+    assert f"Returned [{bia['ref_no']}]" in msg["Subject"]
+    html = msg.get_body(("html",)).get_content()
+    assert f"Amendment Needed: {bia['ref_no']}" in html
+    assert "Clarify RTO on Core Banking" in html
+    assert bia["org_group"] in html
+    assert "Directorate" not in html

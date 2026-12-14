@@ -230,19 +230,30 @@ def key_of(client, name):
 def test_one_areas_records_are_grouped_and_its_buildings_listed(records, buildings):
     data = records.get(AREA, query_string={"area_key": key_of(records, JAKARTA)}).json
     assert (data["area"], data["times"]) == (JAKARTA, 4)
+    # Two months of 2026 are two rows: the newest year, then the newest month, first.
     assert data["records"] == [
-        {
-            "event_type": "disaster",
-            "hazard_type": "Banjir",
-            "hazard": "Banjir",
-            "year": 2026,
-            "times": 2,
-        },
         {
             "event_type": "disaster",
             "hazard_type": "Cuaca ekstrem",
             "hazard": "Puting Beliung",
             "year": 2026,
+            "month": 5,
+            "times": 1,
+        },
+        {
+            "event_type": "disaster",
+            "hazard_type": "Banjir",
+            "hazard": "Banjir",
+            "year": 2026,
+            "month": 4,
+            "times": 1,
+        },
+        {
+            "event_type": "disaster",
+            "hazard_type": "Banjir",
+            "hazard": "Banjir",
+            "year": 2026,
+            "month": 3,
             "times": 1,
         },
         {
@@ -250,6 +261,7 @@ def test_one_areas_records_are_grouped_and_its_buildings_listed(records, buildin
             "hazard_type": "Banjir",
             "hazard": "Banjir",
             "year": 2025,
+            "month": 1,
             "times": 1,
         },
     ]
@@ -260,10 +272,26 @@ def test_one_areas_records_are_grouped_and_its_buildings_listed(records, buildin
         (buildings["leaving"], "KC Tebet", "branch"),
     ]
     assert all(row["code"] for row in data["buildings"])
+    # Each with its city as stored (what matched the area).
+    assert [row["city"] for row in data["buildings"]] == [
+        "Jakarta Selatan",
+        "Jakarta Selatan",
+        "Kota Jakarta Selatan",
+    ]
     filtered = records.get(
         AREA, query_string={"area_key": key_of(records, JAKARTA), "year": "2025"}
     ).json
     assert (filtered["times"], len(filtered["records"])) == (1, 1)
+    # The search and the other filters narrow the months too; the area's total is unchanged.
+    banjir = records.get(
+        AREA, query_string={"area_key": key_of(records, JAKARTA), "hazard": "Banjir"}
+    ).json
+    assert banjir["times"] == 3
+    assert [(row["year"], row["month"]) for row in banjir["records"]] == [
+        (2026, 4),
+        (2026, 3),
+        (2025, 1),
+    ]
 
 
 def test_an_area_keeps_values_as_stored(records):
@@ -274,13 +302,21 @@ def test_an_area_keeps_values_as_stored(records):
             "hazard_type": "Kekeringan",
             "hazard": "Kekeringan ",
             "year": 2024,
+            "month": 1,
             "times": 1,
         }
     ]
     empty = records.get(AREA, query_string={"area_key": key_of(records, "")}).json
     assert (empty["area"], empty["buildings"]) == ("", [])
     assert empty["records"] == [
-        {"event_type": "", "hazard_type": "", "hazard": "", "year": 2023, "times": 1}
+        {
+            "event_type": "",
+            "hazard_type": "",
+            "hazard": "",
+            "year": 2023,
+            "month": 5,
+            "times": 1,
+        }
     ]
 
 
@@ -345,22 +381,23 @@ def test_the_download_has_every_area_and_its_records(records, buildings):
         ["Cianjur, Jawa Barat", 1, None],
     ]
     assert values(book["Records"]) == [
-        ["Area", "Type of Event", "Type of Hazard", "Name of Hazard", "Year", "Times"],
-        [JAKARTA, "Disaster", "Banjir", "Banjir", 2026, 2],
-        [JAKARTA, "Disaster", "Cuaca ekstrem", "Puting Beliung", 2026, 1],
-        [JAKARTA, "Disaster", "Banjir", "Banjir", 2025, 1],
-        ["Bogor, Jawa Barat", "Disaster", "Cuaca ekstrem", "Angin Kencang", 2025, 1],
-        ["Bogor, Jawa Barat", "Disaster", "Cuaca ekstrem", "Puting Beliung", 2025, 1],
-        ["Bogor, Jawa Barat", "Disaster", "Banjir", "=1+1", 2022, 1],
-        [None, None, None, None, 2023, 1],
-        ["Cianjur, Jawa Barat", None, "Kekeringan", "Kekeringan ", 2024, 1],
+        ["Area", "Type of event", "Type of hazard", "Name of hazard", "Year", "Month", "Times"],
+        [JAKARTA, "Disaster", "Cuaca ekstrem", "Puting Beliung", 2026, "May", 1],
+        [JAKARTA, "Disaster", "Banjir", "Banjir", 2026, "April", 1],
+        [JAKARTA, "Disaster", "Banjir", "Banjir", 2026, "March", 1],
+        [JAKARTA, "Disaster", "Banjir", "Banjir", 2025, "January", 1],
+        ["Bogor, Jawa Barat", "Disaster", "Cuaca ekstrem", "Angin Kencang", 2025, "June", 1],
+        ["Bogor, Jawa Barat", "Disaster", "Cuaca ekstrem", "Puting Beliung", 2025, "June", 1],
+        ["Bogor, Jawa Barat", "Disaster", "Banjir", "=1+1", 2022, "January", 1],
+        [None, None, None, None, 2023, "May", 1],
+        ["Cianjur, Jawa Barat", None, "Kekeringan", "Kekeringan ", 2024, "January", 1],
     ]
     # Text that starts like a formula stays text.
-    assert book["Records"][6][3].data_type == "s"
+    assert book["Records"][7][3].data_type == "s"
 
     some = sheets(records.get(f"{RECORDS}/export", query_string={"q": "cuaca", "affected": "with"}))
     assert values(some["Areas"])[1:] == [["Bogor, Jawa Barat", 2, 1], [JAKARTA, 1, 3]]
-    assert len(some["Records"]) == 4
+    assert len(some["Records"]) == 4  # the heading, Bogor's two and Jakarta's May
     none = sheets(records.get(f"{RECORDS}/export", query_string={"q": "nothing"}))
     assert (len(none["Areas"]), len(none["Records"])) == (1, 1)
 
@@ -370,7 +407,7 @@ def test_a_download_too_large_says_so(records, monkeypatch):
     refused = records.get(f"{RECORDS}/export")
     assert refused.status_code == 422
     assert refused.json["details"]["export"].startswith(
-        "The Records sheet would have 7 rows, and one download holds at most 6."
+        "The Records sheet would have 8 rows, and one download holds at most 6."
     )
     assert records.get(f"{RECORDS}/export", query_string={"year": "2025"}).status_code == 200
 

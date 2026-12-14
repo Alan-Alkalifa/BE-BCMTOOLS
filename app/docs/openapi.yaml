@@ -1140,6 +1140,68 @@ paths:
               schema: { type: object, additionalProperties: true }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/bcp/email-templates:
+    get:
+      tags: [BCP]
+      summary: Get configurable BCP email templates and placeholder catalog
+      description: Requires `bcp.config.view`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Templates, defaults, and placeholders
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [BCP]
+      summary: Save BCP email template overrides
+      description: Requires `bcp.config.manage`, `bcp.reminders.manage`, or `bcp.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Updated templates
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/bcp/email-templates/preview:
+    post:
+      tags: [BCP]
+      summary: Render a live preview for a BCP email template
+      description: Requires `bcp.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Rendered HTML, subject, and resolved sample fields
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/bcp/monitoring/org-values:
     get:
       tags: [BCP]
@@ -5916,7 +5978,8 @@ paths:
       summary: What happened in one area, and its buildings
       description: |
         The area's records under the same search and filters, grouped by Type of Hazard, Name of
-        Hazard and Year, the newest year first, and the area's affected buildings (head office
+        Hazard, Year and Month (of when it happened), the newest year first, then the newest
+        month, then by type and name of hazard, and the area's affected buildings (head office
         buildings first). `event_type` is the type of the hazard the category is mapped to, empty
         when it is mapped to none. Needs `ra.config.view`.
       security:
@@ -5949,6 +6012,7 @@ paths:
                         hazard_type: { type: string, description: "DIBI's Jenis Bencana.", example: Cuaca ekstrem }
                         hazard: { type: string, description: "DIBI's Nama Kejadian.", example: Puting Beliung }
                         year: { type: integer }
+                        month: { type: integer, minimum: 1, maximum: 12, description: "The month of when it happened (1 is January)." }
                         times: { type: integer }
                   buildings:
                     type: array
@@ -5959,6 +6023,7 @@ paths:
                         code: { type: string, nullable: true }
                         name: { type: string }
                         kind: { type: string, enum: [head_office, branch] }
+                        city: { type: string, nullable: true, description: "The building's city as stored (what matched the area)." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -5992,8 +6057,9 @@ paths:
       description: |
         Every area the search and filters match (not only one page). Sheet "Areas": Area, Times
         happened, Affected buildings (a number, empty when none), in the table's order. Sheet
-        "Records": Area, Type of Event, Type of Hazard, Name of Hazard, Year, Times, area by area
-        in the same order. At most 100,000 rows in "Records": more answers 422 with
+        "Records": Area, Type of event, Type of hazard, Name of hazard, Year, Month (its name,
+        e.g. March), Times, area by area in the same order, the newest year and month first
+        within an area. At most 100,000 rows in "Records": more answers 422 with
         `details.export`. Needs `ra.config.view`.
       security:
         - sessionCookie: []
@@ -6880,6 +6946,55 @@ paths:
                     items:
                       type: object
                       description: "id, osm_ref, category, province, city, src_name, src_address, src_phone, src_website, latitude, longitude, first_seen_at, last_seen_at, missing_since, name, address, phone, notes, status, verified_by_name, verified_at, admin_updated_at, admin_source, updated_at."
+        "401": { description: No key or a wrong key. }
+        "404": { description: SITES_SYNC_KEY isn't set. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/integrations/sites/users:
+    get:
+      tags: [Integrations]
+      summary: Users for SPAPM's Sites app
+      description: "The HR fields of the user master that SPAPM's Sites app keeps (BCM Tools is the master; Sites keeps its own roles, passwords and sign-in): the users changed since `updated_since` (every user without it), by id, a page at a time (`cursor` is the `next_cursor` of the page before; `page_size` or `limit`). Users are never deleted here: a deactivated user is sent with `is_active` false. Never roles, permissions, passwords, the auth provider, tokens or sign-in data. The caller sends SITES_SYNC_KEY as `X-Sites-Sync-Key` (constant-time compare); `Cache-Control: no-store`. Emails and phone numbers: HTTPS only."
+      security:
+        - sitesSyncKey: []
+      parameters:
+        - { name: updated_since, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, required: false, schema: { type: integer, minimum: 0 } }
+        - { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 2000, default: 500 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 2000, default: 500 }, description: Same as page_size. }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  format: { type: integer, example: 1 }
+                  generated_at: { type: string, format: date-time }
+                  next_cursor: { type: integer, nullable: true }
+                  users:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        email: { type: string, nullable: true }
+                        name: { type: string, nullable: true }
+                        nip: { type: string, nullable: true }
+                        phone: { type: string, nullable: true }
+                        directorate: { type: string, nullable: true }
+                        sub_directorate: { type: string, nullable: true }
+                        org_group: { type: string, nullable: true }
+                        division: { type: string, nullable: true }
+                        department: { type: string, nullable: true }
+                        job_name: { type: string, nullable: true }
+                        org_level: { type: string, nullable: true }
+                        city: { type: string, nullable: true }
+                        province: { type: string, nullable: true }
+                        supervisor_email: { type: string, nullable: true }
+                        is_active: { type: boolean }
+                        updated_at: { type: string, format: date-time }
         "401": { description: No key or a wrong key. }
         "404": { description: SITES_SYNC_KEY isn't set. }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -13225,6 +13340,8 @@ paths:
                       id: { type: integer }
                       ref_no: { type: string, nullable: true }
                       status: { type: string, enum: [draft, in_approval, final] }
+                      created_by: { type: string, nullable: true, description: Who started it (whom to ask when the user can't delete it). }
+                      can_delete: { type: boolean, description: "The user may delete it (a draft of theirs, its window open): New BIA offers Delete and opens the form after it (MoM 14 Dec)." }
                   message: { type: string, nullable: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -13519,6 +13636,30 @@ paths:
       responses:
         "201":
           description: The new draft, as the BIA detail.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/start-update:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      tags: [BIANCA]
+      summary: Start an update draft (-R1) from a Final BIA flagged Need Update
+      description: Needs `bianca.access`. Creates a Need Update revision draft copied from the Final BIA while the Final BIA stays active.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "201":
+          description: Created Need Update draft.
           content:
             application/json:
               schema: { type: object, additionalProperties: true }
@@ -13915,6 +14056,165 @@ paths:
               schema: { type: object, additionalProperties: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/approvals/shared/{link_id}:
+    get:
+      tags: [BIANCA]
+      summary: Read a Shared BIA approval request
+      description: Needs `bianca.access`. Returns cancelled origin BIA, Target Final BIA, and step timeline.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Shared BIA link details.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/approvals/shared/{link_id}/approve:
+    post:
+      tags: [BIANCA]
+      summary: Approve current Shared BIA sign-off step
+      description: Needs `bianca.access` (or `bianca.approval.manage` on behalf).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string }
+      responses:
+        "200":
+          description: Updated Shared BIA approval state.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/bianca/approvals/shared/{link_id}/reject:
+    post:
+      tags: [BIANCA]
+      summary: Return Shared BIA request to Cancelled & Shared queue
+      description: Needs `bianca.access` (or `bianca.approval.manage` on behalf).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string }
+      responses:
+        "200":
+          description: Returned Shared BIA link.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/approvals/shared/{link_id}/nudge:
+    post:
+      tags: [BIANCA]
+      summary: Remind the current Shared BIA approver now
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Updated Shared BIA link detail with `email_sent`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/bianca/approvals/shared/{link_id}/reassign:
+    post:
+      tags: [BIANCA]
+      summary: Assign or reassign a pending Shared BIA sign-off step
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, reason]
+              properties:
+                user_id: { type: integer }
+                reason: { type: string }
+                role: { type: string }
+      responses:
+        "200":
+          description: Updated Shared BIA link detail with `email_sent`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/approvals/shared/{link_id}/approve-on-behalf:
+    post:
+      tags: [BIANCA]
+      summary: Approve the current Shared BIA step on behalf of its approver
+      description: Needs `bianca.approval.manage`. Accepts multipart form data with `reason` and `file`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [reason, file]
+              properties:
+                reason: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Updated Shared BIA link detail with `email_sent`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/bcp/approvals/inbox:
     get:
@@ -15025,6 +15325,227 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/monitoring/assessments/{bia_id}/need-update:
+    post:
+      tags: [BIANCA]
+      summary: Flag or clear Need Update on an active BIA
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [needs_update]
+              properties:
+                needs_update: { type: boolean }
+                reason: { type: string, nullable: true }
+      responses:
+        "200":
+          description: Updated Need Update flag state.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/monitoring/cancelled-shared:
+    get:
+      tags: [BIANCA]
+      summary: Cancelled BIAs and Shared BIA links queue
+      description: Needs `bianca.access`. Lists cancelled BIAs, status counts, and shared targets.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Cancelled & Shared BIA queue and counts.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/assessments/{bia_id}/shared-targets:
+    get:
+      tags: [BIANCA]
+      summary: Eligible Final BIAs in the same directorate for sharing
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: bia_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Source BIA summary and eligible same-directorate Final BIAs.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/assessments/{bia_id}/cancel:
+    post:
+      tags: [BIANCA]
+      summary: Cancel a BIA and optionally link a Shared BIA
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: bia_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+                target_assessment_id: { type: integer, nullable: true }
+                share_note: { type: string, nullable: true }
+                signers: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Created or updated Shared BIA link record.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/shared-links/preview:
+    post:
+      tags: [BIANCA]
+      summary: Preview Shared BIA approval chain from BIA Configuration
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_assessment_id]
+              properties:
+                source_assessment_id: { type: integer }
+                target_assessment_id: { type: integer, nullable: true }
+                signers: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Approval chain requirement and resolved/missing steps.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/shared-links/{link_id}/assign:
+    post:
+      tags: [BIANCA]
+      summary: Assign Target Shared BIA to a cancelled link
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_assessment_id]
+              properties:
+                target_assessment_id: { type: integer }
+                share_note: { type: string, nullable: true }
+                signers: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Updated Shared BIA link.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/shared-links/{link_id}/close-only:
+    post:
+      tags: [BIANCA]
+      summary: Close cancelled BIA without joining a Shared BIA
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string }
+      responses:
+        "200":
+          description: Updated Shared BIA link.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/bianca/shared-links/{link_id}/unlink:
+    post:
+      tags: [BIANCA]
+      summary: Unlink a Shared BIA assignment
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string }
+      responses:
+        "200":
+          description: Updated Shared BIA link.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/bianca/monitoring/export.xlsx:
     get:
       tags: [BIANCA]
@@ -15167,6 +15688,45 @@ paths:
           content:
             application/json:
               schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/bianca/control-center/overview:
+    get:
+      tags: [BIANCA]
+      summary: BCM Control Center overview
+      description: "Everything the Overview tab of BIA > BCM Control Center shows, in one request: `kpis`, the assessment `windows` and the Annual review campaign, the BCM `board` summary (needs `bianca.approval.manage`, else null), the window `exceptions` summary (needs `bianca.window.exception`, else null), the `renewals` pipeline, the configuration status `config` (needs `bianca.config.view`, else null), reminder and email `health`, and the `attention` list (most urgent first, at most 50). Counts match Monitoring, the BCM board and the window exceptions for the same filters; `config` and `health` cover the whole bank. Needs `bianca.control_center.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: org_group, in: query, schema: { type: string } }
+        - { name: category, in: query, description: "Business Critical, Important or Others.", schema: { type: string } }
+        - { name: reason, in: query, description: "new_group or annual_review.", schema: { type: string } }
+      responses:
+        "200":
+          description: The overview.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  generated_at: { type: string, format: date-time }
+                  today: { type: string, format: date }
+                  kpis: { type: object, additionalProperties: { type: integer, nullable: true } }
+                  windows:
+                    type: object
+                    properties:
+                      off: { type: boolean, description: No reason is Windows only. }
+                      reasons: { type: array, items: { type: object } }
+                      campaign: { type: object, nullable: true, description: "The open or next Annual review window: in_scope, not_started, draft, in_approval, final, started_percent, cut_off, notices, open_drafts." }
+                  board: { type: object, nullable: true, description: "total, escalated, steps (waiting, oldest_working_days, escalated per step) and the 5 longest-waiting rows of the BCM board." }
+                  exceptions: { type: object, nullable: true, description: "active, expiring, unused, granted_this_month and the expiring exceptions." }
+                  renewals: { type: object, description: "buckets: overdue, due_30, due_60, due_90 with total, with_draft and no_draft." }
+                  config: { type: object, nullable: true, description: "The active version, drafts waiting for publication approval, and draft BIAs on an older version." }
+                  health: { type: object, description: "state (running, late, failing or never), the last reminder run, BIA emails of the last 7 days (sent, retrying, failed) and outbox_link." }
+                  attention: { type: object, description: "total and items: kind, title, detail, age_days, age_unit and the record to open." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -17128,7 +17688,7 @@ components:
         regency_code: { type: string, nullable: true, example: "31.74" }
         district_code: { type: string, nullable: true, example: "31.74.07" }
         onsite_capacity: { type: integer, nullable: true, minimum: 0, maximum: 100000, default: 0, description: "How many people the building can hold on site (Buildings: On-site Capacity). 0 when left out or sent as null: it is never empty." }
-        evacuee_allowance: { type: integer, nullable: true, minimum: 0, maximum: 100000, description: "Evacuees it can receive: how many evacuees from other buildings it can receive during an event. Null is not set (it receives nobody). Not above onsite_capacity when that is above 0 (422 on evacuee_allowance, \"Can't be more than the on-site capacity (N).\"). Sent to the Sites app in the buildings snapshot." }
+        evacuee_allowance: { type: integer, nullable: true, minimum: 0, maximum: 100000, default: 0, description: "Evacuees it can receive: how many evacuees from other buildings it can receive during an event. 0 (it receives nobody) when left out or sent as null; never empty. Not above onsite_capacity when that is above 0 (422 on evacuee_allowance, \"Can't be more than the on-site capacity (N).\"). Sent to the Sites app in the buildings snapshot." }
         hyspace_available: { type: boolean, default: false, description: "Building details: Hyspace Available? With true, hyspace_floor and hyspace_capacity are required (422 on each, \"Enter the Hyspace floor.\", \"Enter the Hyspace capacity, 1 or more.\"). With false both are cleared." }
         hyspace_floor: { type: string, nullable: true, maxLength: 32, example: Lantai 12, description: "Stored as \"Lantai 12\" (at most 32 characters in all): \"12\", \"B1\" and \"lantai12\" are accepted and stored the same way; empty with a Hyspace is a 422." }
         hyspace_capacity: { type: integer, nullable: true, minimum: 1, maximum: 100000 }
@@ -17180,7 +17740,7 @@ components:
         regency_code: { type: string, nullable: true }
         district_code: { type: string, nullable: true }
         onsite_capacity: { type: integer, nullable: true, description: "How many people the building can hold on site (0 until someone says)." }
-        evacuee_allowance: { type: integer, nullable: true, description: "How many evacuees from other buildings it can receive during an event; null is not set (receives nobody)." }
+        evacuee_allowance: { type: integer, description: "How many evacuees from other buildings it can receive during an event; 0 receives nobody. Never null." }
         hyspace_available: { type: boolean, description: "The building has a Hyspace." }
         hyspace_floor: { type: string, nullable: true, description: "Its floor, with a Hyspace." }
         hyspace_capacity: { type: integer, nullable: true, description: "How many people it holds, with a Hyspace." }

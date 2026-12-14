@@ -10,7 +10,7 @@ from app.models.bianca import constants as c
 from tests.bianca import test_approval as flow
 from tests.bianca import test_import as workbook
 from tests.bianca.periods import made_last_year
-from tests.bianca.test_manage import _final
+from tests.bianca.test_manage import MATE, _final
 from tests.conftest import ALAN, RINA, make_user, sign_in
 
 client_a = workbook.client_a
@@ -79,10 +79,38 @@ def test_a_final_bia_of_this_year_isnt_renewed_until_next_year(client_a):
 
 def test_the_form_asks_before_anything_is_typed(client_a):
     url = "/api/bianca/org-period?directorate=Dir A&sub_directorate=Sub A&org_group=Group A"
-    assert client_a.get(url).json == {"period": str(YEAR), "taken": None, "message": None}
+    assert client_a.get(url).json == {
+        "period": str(YEAR),
+        "period_detail": {
+            "key": f"year:{YEAR}",
+            "label": str(YEAR),
+            "starts_on": f"{YEAR}-01-01",
+            "ends_on": f"{YEAR}-12-31",
+            "window": None,
+        },
+        "taken": None,
+        "message": None,
+    }
     first = client_a.post("/api/bianca/assessments", json={}).json
     body = client_a.get(url).json
-    assert body["taken"] == {"id": first["id"], "ref_no": first["ref_no"], "status": "draft"}
+    assert body["taken"] == {
+        "id": first["id"],
+        "ref_no": first["ref_no"],
+        "status": "draft",
+        "created_by": ALAN["name"],
+        "can_delete": True,  # their own draft: New BIA offers Delete (MoM 14 Dec)
+    }
     assert body["message"] == _taken(first["ref_no"])
     # The BIA itself doesn't count against itself.
     assert client_a.get(f"{url}&assessment_id={first['id']}").json["taken"] is None
+
+    # Someone else of the Group can't delete it: New BIA says whom to ask.
+    make_user(MATE, **workbook.GROUP)
+    sign_in(client_a, MATE)
+    theirs = client_a.get(url).json["taken"]
+    assert (theirs["can_delete"], theirs["created_by"]) == (False, ALAN["name"])
+
+    # Once the owner deletes it, the Group is free again.
+    sign_in(client_a, ALAN)
+    assert client_a.delete(f"/api/bianca/assessments/{first['id']}").status_code == 204
+    assert client_a.get(url).json["taken"] is None

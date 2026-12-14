@@ -113,11 +113,11 @@ ROLE_TITLES = {
     "bcm_head": "Received by BCM Head",
 }
 
-# Assessment status, as SCCA names them: draft -> in_approval (waiting on `pending_role`) -> final.
-# A running BIA (draft or in_approval) becomes `invalid` when its unit is renamed, moved or closed
-# in the organization structure (D19, services/bianca/org_impact.py): read-only from then on.
-STATUSES = ("draft", "in_approval", "final", "invalid")
-# `closed`: a step still waiting when the BIA became invalid.
+# Assessment status: draft -> in_approval (waiting on `pending_role`) -> final.
+# A running BIA (draft or in_approval) is marked Need Update on rename/move, or `cancelled` when
+# its unit closes in the organization structure.
+STATUSES = ("draft", "in_approval", "final", "cancelled")
+# `closed`: a step still waiting when the BIA was cancelled.
 SIGNOFF_STATUSES = ("pending", "approved", "rejected", "closed")
 INPUT_METHODS = ("web", "excel")
 

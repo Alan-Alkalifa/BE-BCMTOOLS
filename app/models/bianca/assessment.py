@@ -117,8 +117,20 @@ class BiancaAssessment(db.Model):
     status: Mapped[str] = mapped_column(
         String(20), default="draft", server_default="draft", index=True
     )
-    # Why the BIA is invalid: the organization change that ended its unit (org_impact.py).
+    # Why the BIA was cancelled (organization unit closure or manual BCM cancellation).
     invalid_reason: Mapped[str | None] = mapped_column(Text)
+    cancel_reason: Mapped[str | None] = mapped_column(Text)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime)
+    cancelled_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # Final BIAs flagged Need Update (after a unit rename/move or manually by BCM Admin).
+    needs_update: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", index=True
+    )
+    needs_update_reason: Mapped[str | None] = mapped_column(Text)
+    needs_update_at: Mapped[datetime | None] = mapped_column(DateTime)
+    needs_update_change_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bianca_organization_changes.id", ondelete="SET NULL")
+    )
     # The sign-off role the BIA waits on while in approval.
     pending_role: Mapped[str | None] = mapped_column(String(40))
     # 'web' or 'excel': how the content was last entered.
@@ -153,6 +165,7 @@ class BiancaAssessment(db.Model):
     alternate_user = relationship("User", foreign_keys=[bcm_alternate_id])
     created_by = relationship("User", foreign_keys=[created_by_id])
     updated_by = relationship("User", foreign_keys=[updated_by_id])
+    cancelled_by = relationship("User", foreign_keys=[cancelled_by_id])
     renewal_of = relationship("BiancaAssessment", remote_side=[id], foreign_keys=[renewal_of_id])
     window = relationship("BiancaAssessmentWindow", foreign_keys=[window_id])
     window_exception = relationship("BiancaWindowException", foreign_keys=[exception_id])

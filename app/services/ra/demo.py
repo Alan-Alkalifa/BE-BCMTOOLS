@@ -302,7 +302,7 @@ PEOPLE = {
     "D05": (1000, 300, [("Core Banking Application", "Lantai 2-4", 380, 2, 4, "2 jam"),
                         ("IT Application Support", "Lantai 5-6", 210, 1, 3, "4 jam")]),
     "D06": (500, 150, [("SME Back Office", "Lantai 3-6", 260, 1, 3, "1 hari")]),
-    "D07": (60, None, [("Kantor Cabang Pembantu", "Lantai 1-2", 28, 0, 1, "1 hari")]),
+    "D07": (60, 0, [("Kantor Cabang Pembantu", "Lantai 1-2", 28, 0, 1, "1 hari")]),
     "D08": (120, 40, [("Kantor Cabang", "Lantai 1-3", 54, 1, 2, "1 hari")]),
     "D09": (600, 200, [("Retail Back Office Cikini", "Lantai 2-8", 310, 1, 4, "1 hari")]),
     "D10": (50, 20, [("Kantor Cabang Pembantu", "Lantai 1", 22, 0, 1, "1 hari")]),

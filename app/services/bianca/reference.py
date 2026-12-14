@@ -17,6 +17,18 @@ def supplementary_payload(payload: dict) -> dict:
     result.setdefault("suggested_mtd_fallback", None)
     result.setdefault("review_period_months", 12)
     result.setdefault("window_reasons", {"new_group": "all_year", "annual_review": "all_year"})
+    step_codes = [s["code"] for s in result.get("signoff_steps", []) if isinstance(s, dict)]
+    default_targets = [code for code in ("group_head", "bcm_head") if code in step_codes]
+    if not default_targets and len(step_codes) > 1:
+        default_targets = [step_codes[-1]]
+    result.setdefault(
+        "shared_bia_approval",
+        {
+            "require_approval": True,
+            "origin_steps": [],
+            "target_steps": default_targets,
+        },
+    )
     defaults = {
         "Business Critical": ["Dedicated BCP Site", "Split Operations for BAU Activities"],
         "Important": ["Reciprocal BCP Site"],

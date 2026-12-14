@@ -10,6 +10,7 @@ Who can do what (every endpoint also needs `bianca.access`):
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 
@@ -109,7 +110,36 @@ def can_view(
         and bool((user.directorate or "").strip())
         and (bia.directorate or "").strip() == (user.directorate or "").strip()
     )
-    return VIEW_ALL in roles or is_owner(bia, user) or same_group(bia, user) or signer or same_dir
+    prev_group = False
+    from . import org_changes, shared
+
+    if (
+        bia.needs_update
+        and user is not None
+        and user.org_group
+        and bia.directorate
+        and bia.sub_directorate
+        and bia.org_group
+    ):
+        bia_org = (bia.directorate, bia.sub_directorate, bia.org_group)
+        prev_group = any(
+            tuple(p.casefold() for p in prev) == tuple(p.casefold() for p in bia_org)
+            for prev in org_changes.previous_paths(
+                (user.directorate or "", user.sub_directorate or "", user.org_group or "")
+            )
+        )
+    shared_access = (
+        user is not None and bia.status == "final" and shared.has_active_share_access(bia, user)
+    )
+    return (
+        VIEW_ALL in roles
+        or is_owner(bia, user)
+        or same_group(bia, user)
+        or signer
+        or same_dir
+        or prev_group
+        or shared_access
+    )
 
 
 def can_edit(bia: BiancaAssessment, user: User | None) -> bool:
@@ -139,6 +169,8 @@ def visible_to(
         )
         .exists()
     )
+    from . import shared
+
     user_dir = (user.directorate or "").strip()
     if include_directorate and user_dir:
         condition = condition | (BiancaAssessment.directorate == user_dir)
@@ -148,6 +180,25 @@ def visible_to(
             & (BiancaAssessment.sub_directorate == user.sub_directorate)
             & (BiancaAssessment.org_group == user.org_group)
         )
+        for prev_d, prev_s, prev_g in org_changes.previous_paths(
+            (user.directorate or "", user.sub_directorate or "", user.org_group or "")
+        ):
+            condition = condition | (
+                BiancaAssessment.needs_update.is_(True)
+                & (BiancaAssessment.directorate == prev_d)
+                & (BiancaAssessment.sub_directorate == prev_s)
+                & (BiancaAssessment.org_group == prev_g)
+            )
+    shared_ids = shared.shared_target_ids_for_org(
+        (user.directorate or "", user.sub_directorate or "", user.org_group or "")
+        if user.org_group
+        else None,
+        include_directorate=user_dir if include_directorate and user_dir else None,
+    )
+    if shared_ids:
+        condition = condition | (
+            BiancaAssessment.status.in_(("final",)) & BiancaAssessment.id.in_(shared_ids)
+        )
     return query.where(condition)
 
 
@@ -156,14 +207,30 @@ def visible_to(
 
 def next_ref_no(on: date) -> str:
     prefix = f"BIA-{on.year}-"
-    latest = db.session.scalar(
-        db.select(BiancaAssessment.ref_no)
-        .where(BiancaAssessment.ref_no.like(f"{prefix}%"))
-        .order_by(BiancaAssessment.ref_no.desc())
-        .limit(1)
+    refs = db.session.scalars(
+        db.select(BiancaAssessment.ref_no).where(BiancaAssessment.ref_no.like(f"{prefix}%"))
+    ).all()
+    numbers = [int(tail) for ref in refs if ref and (tail := ref.removeprefix(prefix)).isdigit()]
+    return f"{prefix}{(max(numbers, default=0) + 1):04d}"
+
+
+def next_revision_ref_no(parent_ref_no: str | None) -> str:
+    """Derive a revision ref keeping the base number (e.g. BIA-2026-0047 -> BIA-2026-0047-R1)."""
+    base = re.sub(r"-R\d+$", "", (parent_ref_no or "").strip())
+    if not base:
+        return next_ref_no(date.today())
+    prefix = f"{base}-R"
+    existing = db.session.scalars(
+        db.select(BiancaAssessment.ref_no).where(BiancaAssessment.ref_no.like(f"{prefix}%"))
+    ).all()
+    max_rev = max(
+        (int(tail) for ref in existing if ref and (tail := ref.removeprefix(prefix)).isdigit()),
+        default=0,
     )
-    number = int(latest.rsplit("-", 1)[-1]) + 1 if latest else 1
-    return f"{prefix}{number:04d}"
+    candidate = f"{prefix}{max_rev + 1}"
+    if len(candidate) > 20:
+        return next_ref_no(date.today())
+    return candidate
 
 
 ORG_FIELDS = ("directorate", "sub_directorate", "org_group")
@@ -236,7 +303,8 @@ def create(
             (getattr(data, name) if name in sent else getattr(user, name)) or None
             for name in ORG_FIELDS
         )
-        if message := period.problem(org, period.today()):  # type: ignore[arg-type]
+        upcoming = period.upcoming(org, period.today())  # type: ignore[arg-type]
+        if message := period.problem(org, upcoming):  # type: ignore[arg-type]
             raise ValidationFailed({"org_group": message})
     bia = BiancaAssessment(
         config_version_id=configuration.version_id if configuration else config.seed().id,
@@ -276,7 +344,8 @@ def update(bia: BiancaAssessment, data: AssessmentIn, user: User) -> BiancaAsses
     )
     if wanted != tuple(value or None for value in before):
         # Moved to another Group: one BIA a Group a period, refused before anything changes.
-        if message := period.problem(wanted, period.day_of(bia), bia.id):  # type: ignore[arg-type]
+        upcoming = period.upcoming(wanted, period.today())  # type: ignore[arg-type]
+        if message := period.problem(wanted, upcoming, bia.id):  # type: ignore[arg-type]
             raise ValidationFailed({"org_group": message})
     apply(bia, data)
     new_org = tuple(getattr(bia, name) for name in ORG_FIELDS)
@@ -642,6 +711,10 @@ def summary(bia: BiancaAssessment) -> dict:
         "window_phase": windows.window_phase(bia),
         "status": bia.status,
         "invalid_reason": bia.invalid_reason,
+        "cancel_reason": bia.cancel_reason or bia.invalid_reason,
+        "needs_update": bool(bia.needs_update),
+        "needs_update_reason": bia.needs_update_reason,
+        "needs_update_at": bia.needs_update_at.isoformat() + "Z" if bia.needs_update_at else None,
         "pending_role": bia.pending_role,
         "in_revision": bia.in_revision,
         "input_method": bia.input_method,
@@ -681,10 +754,18 @@ def next_step(bia: BiancaAssessment, due=None) -> tuple[str, str]:
         return "In approval", "neutral"
     if bia.status == "final":
         return "Final", "neutral"
-    if bia.status == "invalid":
-        return "Invalid: start a new BIA for the unit", "error"
+    if bia.status == "cancelled":
+        reason = bia.cancel_reason or bia.invalid_reason or ""
+        label = (
+            "Cancelled after organization change"
+            if reason.startswith("Organization change:") or not reason
+            else "Cancelled"
+        )
+        return label, "neutral"
     if bia.in_revision:
         return "Returned for changes", "error"
+    if bia.needs_update:
+        return "Need update after organization change", "warning"
     if due is not None:
         days = (due - renewal.today()).days
         if days < 0:
@@ -781,6 +862,25 @@ def detail(bia: BiancaAssessment, user: User | None, roles: list[str]) -> dict:
         {"id": renewed_by.id, "ref_no": renewed_by.ref_no, "status": renewed_by.status}
         if renewed_by
         else None
+    )
+    open_update = (
+        renewed_by
+        if renewed_by is not None and renewed_by.status in ("draft", "in_approval")
+        else None
+    )
+    data["update_draft"] = (
+        {"id": open_update.id, "ref_no": open_update.ref_no, "status": open_update.status}
+        if open_update
+        else None
+    )
+    data["can_start_update"] = bool(
+        bia.status == "final"
+        and bia.needs_update
+        and open_update is None
+        and renewal.can_start_update(bia, user, roles)
+    )
+    data["can_manage_need_update"] = bool(
+        bia.status in ("draft", "in_approval", "final") and "bianca.approval.manage" in roles
     )
     return data
 

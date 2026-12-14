@@ -79,16 +79,20 @@ def test_edit_manual_hierarchy_preserves_bia_snapshot_and_hides_inactive_childre
     assert edited.status_code == 200, edited.json
     assert lookups.org_exists("Renamed", "Area", "Team")
     assert not lookups.org_exists("New", "Area", "Team")
-    # The BIA keeps the path it was made with; the rename made the running BIA invalid (D19).
+    # The BIA keeps the path it was made with; the rename marks the running draft Need Update.
     kept = client.get(f"/api/bianca/assessments/{bia.json['id']}").json
-    assert kept["directorate"] == "New" and kept["status"] == "invalid"
-    updated = client.put(f"/api/bianca/assessments/{bia.json['id']}", json=original)
-    assert updated.status_code == 409, updated.json
+    assert kept["directorate"] == "New"
+    assert kept["status"] == "draft" and kept["needs_update"] is True
     assert client.post("/api/bianca/assessments", json=original).status_code == 422
     renamed = {"directorate": "Renamed"}
     inactive = client.put(API, json={"path": renamed, "unit": {**renamed, "is_active": False}})
     assert inactive.status_code == 200, inactive.json
     assert inactive.json["id"] == edited.json["id"]
+    # Closing the unit cancels the running BIA, making it read-only.
+    cancelled = client.get(f"/api/bianca/assessments/{bia.json['id']}").json
+    assert cancelled["status"] == "cancelled"
+    updated = client.put(f"/api/bianca/assessments/{bia.json['id']}", json=original)
+    assert updated.status_code == 409, updated.json
     assert not lookups.org_exists("Renamed", "Area", "Team")
     rows = client.get(API, query_string={"details": 1}).json["items"]
     assert next(row for row in rows if row["org_group"] == "Team")["available"] is False

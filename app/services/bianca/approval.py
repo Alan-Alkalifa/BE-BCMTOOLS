@@ -30,7 +30,7 @@ from werkzeug.exceptions import Conflict, Forbidden
 from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BiancaApprovalEvent, BiancaAssessment, BiancaSignoff, User
-from ..admin import mail, rbac
+from ..admin import audit, mail, rbac
 from ..scca.workdays import local, now_utc, working_days_between
 from . import activity, attachments, config, email_templates
 from . import calculator as calc
@@ -180,6 +180,29 @@ def _next_step(bia: BiancaAssessment, after: str, cfg) -> BiancaSignoff | None:
     return None
 
 
+def _complete_source_update(bia: BiancaAssessment, actor: User, role: str) -> None:
+    """Clear Need Update on the source Final BIA once its update draft becomes Final."""
+    if bia.renewal_of_id is None:
+        return
+    from . import shared
+
+    shared.repoint_on_final(bia.renewal_of_id, bia, actor)
+    src = db.session.get(BiancaAssessment, bia.renewal_of_id)
+    if src is None or not src.needs_update:
+        return
+    src.needs_update = False
+    note = f"Updated by {bia.ref_no or f'BIA #{bia.id}'}"
+    src.events.append(
+        BiancaApprovalEvent(action="update_completed", role=role, actor_id=actor.id, note=note)
+    )
+    audit.record(
+        "bianca.need_update_completed",
+        actor,
+        target=src,
+        detail={"updated_by_id": bia.id, "updated_by_ref": bia.ref_no},
+    )
+
+
 def approve(
     bia: BiancaAssessment, user: User, note: str | None = None, *, via: str | None = None
 ) -> tuple[BiancaAssessment, bool]:
@@ -221,6 +244,26 @@ def approve(
         status=prev_status,
     )
     if bia.status == "final":
+        _complete_source_update(bia, user, step.role)
+        if bia.needs_update:
+            from . import org_changes
+
+            if not org_changes.stale((bia.directorate, bia.sub_directorate, bia.org_group)):
+                bia.needs_update = False
+                bia.events.append(
+                    BiancaApprovalEvent(
+                        action="update_completed",
+                        role=step.role,
+                        actor_id=user.id,
+                        note="Approved after Need Update alignment",
+                    )
+                )
+                audit.record(
+                    "bianca.need_update_completed",
+                    user,
+                    target=bia,
+                    detail={"updated_by_id": bia.id, "updated_by_ref": bia.ref_no},
+                )
         activity.record(
             "finalised",
             bia,
@@ -546,6 +589,16 @@ def _waiting_row(bia: BiancaAssessment, step: BiancaSignoff | None, cfg=None) ->
     cfg = cfg or config.load(bia)
     now = now_utc()
     current = current_step(bia)
+    steps_before_mine: int | None = None
+    if step is not None and bia.pending_role:
+        order = {role: i for i, role in enumerate(cfg.SIGNOFF_ROLES)}
+        cur_idx = order.get(bia.pending_role, -1)
+        my_idx = order.get(step.role, -1)
+        if 0 <= cur_idx < my_idx:
+            pending_roles = {s.role for s in bia.signoffs if s.status == "pending"}
+            steps_before_mine = sum(
+                1 for role in cfg.SIGNOFF_ROLES[cur_idx:my_idx] if role in pending_roles
+            )
     return {
         "id": bia.id,
         "ref_no": bia.ref_no,
@@ -559,6 +612,7 @@ def _waiting_row(bia: BiancaAssessment, step: BiancaSignoff | None, cfg=None) ->
         "signer": current.name if current else None,
         "my_step": step.role if step else None,
         "my_step_title": _step_title(bia, step.role, cfg) if step else None,
+        "steps_before_mine": steps_before_mine,
         "submitted_by": (
             (bia.created_by.display_name or bia.created_by.username) if bia.created_by else None
         ),
@@ -587,7 +641,12 @@ def inbox(user: User) -> list[dict]:
         )
         .order_by(BiancaSignoff.pending_since.asc(), BiancaAssessment.id.asc())
     ).all()
-    return [_waiting_row(bia, step) for bia, step in rows if not _is_participant(bia, user)]
+    items = [_waiting_row(bia, step) for bia, step in rows if not _is_participant(bia, user)]
+    from . import shared
+
+    items.extend(shared.inbox(user))
+    items.sort(key=lambda row: (row.get("pending_since") or "", row["id"]))
+    return items
 
 
 def upcoming(user: User) -> list[dict]:
@@ -603,7 +662,14 @@ def upcoming(user: User) -> list[dict]:
         )
         .order_by(BiancaAssessment.submitted_at.asc(), BiancaAssessment.id.asc())
     ).all()
-    return [_waiting_row(bia, step) for bia, step in rows if not _is_participant(bia, user)]
+    items = [_waiting_row(bia, step) for bia, step in rows if not _is_participant(bia, user)]
+    from . import shared
+
+    items.extend(shared.upcoming(user))
+    return sorted(
+        items,
+        key=lambda row: row["steps_before_mine"] if row["steps_before_mine"] is not None else 999,
+    )
 
 
 def history(user: User, action: str | None = None, q: str | None = None) -> list[dict]:
@@ -659,6 +725,10 @@ def history(user: User, action: str | None = None, q: str | None = None) -> list
                 },
             }
         )
+    from . import shared
+
+    out.extend(shared.history(user, action=action, q=q))
+    out.sort(key=lambda item: (item.get("at") or "", item["id"]), reverse=True)
     return out
 
 
@@ -812,6 +882,19 @@ def board(
         if include_steps:
             item["steps"] = signoff_rows(bia)
         items.append(item)
+    from . import shared
+
+    items.extend(
+        shared.board(
+            actor,
+            step=step,
+            approver_id=approver_id,
+            level=level,
+            category=category,
+            q=q,
+            include_steps=include_steps,
+        )
+    )
     items.sort(key=lambda x: (-x["working_days_waiting"], x["id"]))
     return items
 
@@ -1113,6 +1196,7 @@ def approve_on_behalf(
         status=prev_status,
     )
     if bia.status == "final":
+        _complete_source_update(bia, actor, step.role)
         activity.record(
             "finalised",
             bia,

@@ -1245,10 +1245,13 @@ def bianca_group():
 def bianca_run_reminders(now_text: str | None, ignore_window: bool):
     from datetime import datetime
 
-    from .services.bianca import reminders
+    from .services.bianca import job_runs, reminders
 
     now = datetime.fromisoformat(now_text) if now_text else None
-    result = reminders.run(now, ignore_window=ignore_window)
+    # Recorded for the BCM Control Center's health panel (skipped runs count as runs).
+    result = job_runs.run(
+        job_runs.REMINDERS, lambda: reminders.run(now, ignore_window=ignore_window)
+    )
     if result.skipped:
         click.echo(f"Nothing sent: {result.skipped}")
         return
