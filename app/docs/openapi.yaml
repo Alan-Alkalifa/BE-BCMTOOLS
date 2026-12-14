@@ -15166,6 +15166,45 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/bianca/control-center/overview:
+    get:
+      tags: [BIANCA]
+      summary: BCM Control Center overview
+      description: "Everything the Overview tab of BIA > BCM Control Center shows, in one request: `kpis`, the assessment `windows` and the Annual review campaign, the BCM `board` summary (needs `bianca.approval.manage`, else null), the window `exceptions` summary (needs `bianca.window.exception`, else null), the `renewals` pipeline, the configuration status `config` (needs `bianca.config.view`, else null), reminder and email `health`, and the `attention` list (most urgent first, at most 50). Counts match Monitoring, the BCM board and the window exceptions for the same filters; `config` and `health` cover the whole bank. Needs `bianca.control_center.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: sub_directorate, in: query, schema: { type: string } }
+        - { name: org_group, in: query, schema: { type: string } }
+        - { name: category, in: query, description: "Business Critical, Important or Others.", schema: { type: string } }
+        - { name: reason, in: query, description: "new_group or annual_review.", schema: { type: string } }
+      responses:
+        "200":
+          description: The overview.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  generated_at: { type: string, format: date-time }
+                  today: { type: string, format: date }
+                  kpis: { type: object, additionalProperties: { type: integer, nullable: true } }
+                  windows:
+                    type: object
+                    properties:
+                      off: { type: boolean, description: No reason is Windows only. }
+                      reasons: { type: array, items: { type: object } }
+                      campaign: { type: object, nullable: true, description: "The open or next Annual review window: in_scope, not_started, draft, in_approval, final, started_percent, cut_off, notices, open_drafts." }
+                  board: { type: object, nullable: true, description: "total, escalated, steps (waiting, oldest_working_days, escalated per step) and the 5 longest-waiting rows of the BCM board." }
+                  exceptions: { type: object, nullable: true, description: "active, expiring, unused, granted_this_month and the expiring exceptions." }
+                  renewals: { type: object, description: "buckets: overdue, due_30, due_60, due_90 with total, with_draft and no_draft." }
+                  config: { type: object, nullable: true, description: "The active version, drafts waiting for publication approval, and draft BIAs on an older version." }
+                  health: { type: object, description: "state (running, late, failing or never), the last reminder run, BIA emails of the last 7 days (sent, retrying, failed) and outbox_link." }
+                  attention: { type: object, description: "total and items: kind, title, detail, age_days, age_unit and the record to open." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/bianca/window-exceptions:
     get:
       tags: [BIANCA]
