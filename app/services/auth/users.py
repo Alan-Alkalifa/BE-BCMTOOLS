@@ -19,7 +19,7 @@ from sqlalchemy import Select
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import PasswordHistory, PasswordResetToken, User
+from ...models import PasswordHistory, PasswordResetToken, RaLocation, User
 from ..admin import audit, mail, rbac
 from . import passwords, ratelimit
 
@@ -680,3 +680,26 @@ def bootstrap_admin(email: str, name: str | None = None) -> tuple[User, str | No
         audit.record("admin.bootstrap", None, target=user, username=user.username)
     db.session.commit()
     return user, password
+
+
+# Administration > Users: a user's Location is a building's name.
+OFFICE_BUILDINGS_LIMIT = 50
+
+
+def office_buildings(term: str = "", limit: int = OFFICE_BUILDINGS_LIMIT) -> list[dict]:
+    """The buildings and branches in service (RA HO and RA Branch) a user's Location can name,
+    searched by name or code (wildcards in `term` are taken literally): head office buildings
+    first, then branches, by name. The Sites app matches users to buildings by the name kept in
+    `office_location`."""
+    query = db.select(RaLocation.id, RaLocation.code, RaLocation.name, RaLocation.kind).where(
+        RaLocation.in_service, RaLocation.deleted_at.is_(None)
+    )
+    if term := term.strip()[:100]:
+        query = query.where(
+            RaLocation.name.icontains(term, autoescape=True)
+            | RaLocation.code.icontains(term, autoescape=True)
+        )
+    rows = db.session.execute(
+        query.order_by(RaLocation.kind.desc(), RaLocation.name, RaLocation.id).limit(limit)
+    )
+    return [{"id": row.id, "code": row.code, "name": row.name, "kind": row.kind} for row in rows]

@@ -3195,6 +3195,35 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/users/buildings:
+    get:
+      tags: [Administration]
+      summary: Buildings a user's Location can name
+      description: "The buildings and branches in service (RA HO and RA Branch) for the user form's Location lookup, searched by name or code (`q`, wildcards taken literally), head office buildings first, then branches, by name; at most 50. The form saves the building's name in `office_location` (the Sites app matches users to buildings by it). Needs `admin.users.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 100 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        code: { type: string, nullable: true, example: HO-0001 }
+                        name: { type: string }
+                        kind: { type: string, enum: [head_office, branch] }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/admin/users/org-values:
     get:
       tags: [Administration]
