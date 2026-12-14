@@ -983,15 +983,27 @@ def bianca_org_period():
     """One BIA a Group a period (period.py): the period a BIA started today would have (the
     open assessment window's run, or the calendar year; null when its window is closed) and the
     BIA the Group already has in it, so the form says so before anything is typed.
-    `assessment_id`: that BIA isn't counted."""
+    `assessment_id`: that BIA isn't counted. `taken.can_delete`: the user may delete it (a draft
+    of theirs whose window is still open), so New BIA offers Delete and opens the form after it
+    (MoM 14 Dec); `taken.created_by`: whom to ask otherwise."""
     org = tuple(request.args.get(k, "").strip() or None for k in assessments.ORG_FIELDS)
     exclude = request.args.get("assessment_id", type=int)
     upcoming = period.upcoming(org, period.today())  # type: ignore[arg-type]
     other = period.other_bia(org, upcoming, exclude) if upcoming else None  # type: ignore[arg-type]
+    taken = None
+    if other is not None:
+        taken = {
+            "id": other.id,
+            "ref_no": other.ref_no,
+            "status": other.status,
+            "created_by": other.created_by.display_name if other.created_by else None,
+            "can_delete": assessments.can_edit(other, current_user())
+            and not windows.is_closed(other),
+        }
     return jsonify(
         period=upcoming.label if upcoming else None,
         period_detail=upcoming.as_dict() if upcoming else None,
-        taken=({"id": other.id, "ref_no": other.ref_no, "status": other.status} if other else None),
+        taken=taken,
         message=period.problem(org, upcoming, exclude) if other else None,  # type: ignore[arg-type]
     )
 
