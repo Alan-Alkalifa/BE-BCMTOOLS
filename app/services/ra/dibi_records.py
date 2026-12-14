@@ -14,7 +14,8 @@ replaced, and an empty value stays empty.
   the past-disaster suggestion matches them (dibi.regency_of). The search and filters don't
   change which buildings an area has.
 - Inside an area, per Type of Hazard (DIBI's "Jenis Bencana", `category`), Name of Hazard
-  (DIBI's "Nama Kejadian", `kind`) and Year, how many records. Type of Event, which BNPB doesn't
+  (DIBI's "Nama Kejadian", `kind`), Year and Month (both of `occurred_at`, as `year` is), how
+  many records: the newest year and month first. Type of Event, which BNPB doesn't
   have, is the Disaster or incident setting of the hazard the category is mapped to
   (dibi.hazard_map), else empty.
 """
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import calendar
 import json
 import re
 import tempfile
@@ -44,8 +46,18 @@ from . import crisis, dibi
 
 AREA_HEADINGS = ("Area", "Times happened", "Affected buildings")
 AREA_WIDTHS = (48, 18, 20)
-RECORD_HEADINGS = ("Area", "Type of Event", "Type of Hazard", "Name of Hazard", "Year", "Times")
-RECORD_WIDTHS = (48, 16, 32, 34, 8, 8)
+RECORD_HEADINGS = (
+    "Area",
+    "Type of event",
+    "Type of hazard",
+    "Name of hazard",
+    "Year",
+    "Month",
+    "Times",
+)
+RECORD_WIDTHS = (48, 16, 32, 34, 8, 12, 8)
+# The month of a record, 1 to 12, from when it happened (the same moment as its year).
+MONTH = db.extract("month", RaPastDisaster.occurred_at)
 EVENT_LABELS = {"disaster": "Disaster", "incident": "Incident"}
 # Sort -> the direction it starts in: the most first, names A to Z.
 SORTS = {"area": "asc", "times": "desc", "affected_buildings": "desc"}
@@ -329,18 +341,28 @@ def _record(row, types: dict[str, str]) -> dict:
         "hazard_type": row.category or "",
         "hazard": row.kind or "",
         "year": row.year,
+        "month": int(row.month),
         "times": row.times,
     }
 
 
+def month_name(month: int) -> str:
+    """1 is "January": the month as people read it (English, as the rest of the page)."""
+    return calendar.month_name[month]
+
+
 def _grouped_records(columns, conditions):
-    """The records per hazard and year (and the area's `columns`), the newest year first."""
+    """The records per hazard, year and month (and the area's `columns`): the newest year
+    first, then the newest month, then by type and name of hazard."""
+    month = MONTH.label("month")
     groups = (RaPastDisaster.category, RaPastDisaster.kind, RaPastDisaster.year)
     return (
-        db.select(*columns, *groups, db.func.count().label("times"))
+        db.select(*columns, *groups, month, db.func.count().label("times"))
         .where(*conditions)
-        .group_by(*columns, *groups)
-        .order_by(RaPastDisaster.year.desc(), RaPastDisaster.category, RaPastDisaster.kind)
+        .group_by(*columns, *groups, MONTH)
+        .order_by(
+            RaPastDisaster.year.desc(), MONTH.desc(), RaPastDisaster.category, RaPastDisaster.kind
+        )
     )
 
 
@@ -392,7 +414,7 @@ def _text_cell(sheet, value: str) -> WriteOnlyCell:
 def _sheet(book: Workbook, title: str, headings, widths):
     sheet = book.create_sheet(title)
     sheet.freeze_panes = "A2"
-    for letter, width in zip("ABCDEF", widths, strict=False):
+    for letter, width in zip("ABCDEFG", widths, strict=False):
         sheet.column_dimensions[letter].width = width
     header = [WriteOnlyCell(sheet, value=heading) for heading in headings]
     for cell in header:
@@ -426,7 +448,8 @@ def export(query: Query) -> IO[bytes]:
         )
     areas = db.session.execute(_ordered(_areas(query, types, buildings), query, buildings)).all()
     records = list(db.session.execute(grouped).all())
-    # Each area's records together, in the areas' order; the newest year first within one.
+    # Each area's records together, in the areas' order; the newest year and month first within
+    # one (the sort is stable).
     place = {_same_area(row): index for index, row in enumerate(areas)}
     records.sort(key=lambda row: place.get(_same_area(row), len(place)))
 
@@ -447,6 +470,7 @@ def export(query: Query) -> IO[bytes]:
                 _text_cell(sheet, item["hazard_type"]),
                 _text_cell(sheet, item["hazard"]),
                 item["year"],
+                _text_cell(sheet, month_name(item["month"])),
                 item["times"],
             ]
         )

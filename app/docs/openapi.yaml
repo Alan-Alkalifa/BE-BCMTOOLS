@@ -5912,7 +5912,8 @@ paths:
       summary: What happened in one area, and its buildings
       description: |
         The area's records under the same search and filters, grouped by Type of Hazard, Name of
-        Hazard and Year, the newest year first, and the area's affected buildings (head office
+        Hazard, Year and Month (of when it happened), the newest year first, then the newest
+        month, then by type and name of hazard, and the area's affected buildings (head office
         buildings first). `event_type` is the type of the hazard the category is mapped to, empty
         when it is mapped to none. Needs `ra.config.view`.
       security:
@@ -5945,6 +5946,7 @@ paths:
                         hazard_type: { type: string, description: "DIBI's Jenis Bencana.", example: Cuaca ekstrem }
                         hazard: { type: string, description: "DIBI's Nama Kejadian.", example: Puting Beliung }
                         year: { type: integer }
+                        month: { type: integer, minimum: 1, maximum: 12, description: "The month of when it happened (1 is January)." }
                         times: { type: integer }
                   buildings:
                     type: array
@@ -5988,8 +5990,9 @@ paths:
       description: |
         Every area the search and filters match (not only one page). Sheet "Areas": Area, Times
         happened, Affected buildings (a number, empty when none), in the table's order. Sheet
-        "Records": Area, Type of Event, Type of Hazard, Name of Hazard, Year, Times, area by area
-        in the same order. At most 100,000 rows in "Records": more answers 422 with
+        "Records": Area, Type of event, Type of hazard, Name of hazard, Year, Month (its name,
+        e.g. March), Times, area by area in the same order, the newest year and month first
+        within an area. At most 100,000 rows in "Records": more answers 422 with
         `details.export`. Needs `ra.config.view`.
       security:
         - sessionCookie: []
