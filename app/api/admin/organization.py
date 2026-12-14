@@ -258,6 +258,7 @@ class ChangeIn(Schema):
     effective_date: date | None = None
     reference: Name | None = None
     note: text(2000) | None = None  # type: ignore[valid-type]  # pydantic constrained type
+    require_bia_update: bool = True
 
 
 def _path_arg(model):
@@ -320,6 +321,7 @@ def _record(data, source, origin="manual"):
         source=source,
         actor=current_user(),
         origin=origin,
+        require_bia_update=getattr(data, "require_bia_update", True),
     )
 
 
@@ -471,4 +473,10 @@ def organization_impact():
     org_impact.py), for the warning before a change is recorded or confirmed."""
     path = [request.args.get(field, "") for field in org.FIELDS]
     bias = org_impact.affected(path)
-    return jsonify(total=len(bias), items=[org_impact.summary(bia) for bia in bias[:50]])
+    final_bias = org_impact.affected_final(path)
+    return jsonify(
+        total=len(bias),
+        items=[org_impact.summary(bia) for bia in bias[:50]],
+        final_total=len(final_bias),
+        final_items=[org_impact.summary(bia) for bia in final_bias[:50]],
+    )

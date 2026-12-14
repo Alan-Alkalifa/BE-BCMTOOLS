@@ -1140,6 +1140,68 @@ paths:
               schema: { type: object, additionalProperties: true }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/bcp/email-templates:
+    get:
+      tags: [BCP]
+      summary: Get configurable BCP email templates and placeholder catalog
+      description: Requires `bcp.config.view`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Templates, defaults, and placeholders
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [BCP]
+      summary: Save BCP email template overrides
+      description: Requires `bcp.config.manage`, `bcp.reminders.manage`, or `bcp.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Updated templates
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/bcp/email-templates/preview:
+    post:
+      tags: [BCP]
+      summary: Render a live preview for a BCP email template
+      description: Requires `bcp.config.view`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Rendered HTML, subject, and resolved sample fields
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/bcp/monitoring/org-values:
     get:
       tags: [BCP]
@@ -13577,6 +13639,30 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/assessments/{bia_id}/start-update:
+    parameters:
+      - name: bia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      tags: [BIANCA]
+      summary: Start an update draft (-R1) from a Final BIA flagged Need Update
+      description: Needs `bianca.access`. Creates a Need Update revision draft copied from the Final BIA while the Final BIA stays active.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "201":
+          description: Created Need Update draft.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/bianca/assessments/{bia_id}/comments:
     parameters:
       - name: bia_id
@@ -13966,6 +14052,165 @@ paths:
               schema: { type: object, additionalProperties: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/approvals/shared/{link_id}:
+    get:
+      tags: [BIANCA]
+      summary: Read a Shared BIA approval request
+      description: Needs `bianca.access`. Returns cancelled origin BIA, Target Final BIA, and step timeline.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Shared BIA link details.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/approvals/shared/{link_id}/approve:
+    post:
+      tags: [BIANCA]
+      summary: Approve current Shared BIA sign-off step
+      description: Needs `bianca.access` (or `bianca.approval.manage` on behalf).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string }
+      responses:
+        "200":
+          description: Updated Shared BIA approval state.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/bianca/approvals/shared/{link_id}/reject:
+    post:
+      tags: [BIANCA]
+      summary: Return Shared BIA request to Cancelled & Shared queue
+      description: Needs `bianca.access` (or `bianca.approval.manage` on behalf).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string }
+      responses:
+        "200":
+          description: Returned Shared BIA link.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/approvals/shared/{link_id}/nudge:
+    post:
+      tags: [BIANCA]
+      summary: Remind the current Shared BIA approver now
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Updated Shared BIA link detail with `email_sent`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/bianca/approvals/shared/{link_id}/reassign:
+    post:
+      tags: [BIANCA]
+      summary: Assign or reassign a pending Shared BIA sign-off step
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, reason]
+              properties:
+                user_id: { type: integer }
+                reason: { type: string }
+                role: { type: string }
+      responses:
+        "200":
+          description: Updated Shared BIA link detail with `email_sent`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/approvals/shared/{link_id}/approve-on-behalf:
+    post:
+      tags: [BIANCA]
+      summary: Approve the current Shared BIA step on behalf of its approver
+      description: Needs `bianca.approval.manage`. Accepts multipart form data with `reason` and `file`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [reason, file]
+              properties:
+                reason: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Updated Shared BIA link detail with `email_sent`.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
   /api/bcp/approvals/inbox:
     get:
@@ -15076,6 +15321,227 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/monitoring/assessments/{bia_id}/need-update:
+    post:
+      tags: [BIANCA]
+      summary: Flag or clear Need Update on an active BIA
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - name: bia_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [needs_update]
+              properties:
+                needs_update: { type: boolean }
+                reason: { type: string, nullable: true }
+      responses:
+        "200":
+          description: Updated Need Update flag state.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/monitoring/cancelled-shared:
+    get:
+      tags: [BIANCA]
+      summary: Cancelled BIAs and Shared BIA links queue
+      description: Needs `bianca.access`. Lists cancelled BIAs, status counts, and shared targets.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: directorate, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Cancelled & Shared BIA queue and counts.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/bianca/assessments/{bia_id}/shared-targets:
+    get:
+      tags: [BIANCA]
+      summary: Eligible Final BIAs in the same directorate for sharing
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: bia_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Source BIA summary and eligible same-directorate Final BIAs.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/bianca/assessments/{bia_id}/cancel:
+    post:
+      tags: [BIANCA]
+      summary: Cancel a BIA and optionally link a Shared BIA
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: bia_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+                target_assessment_id: { type: integer, nullable: true }
+                share_note: { type: string, nullable: true }
+                signers: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Created or updated Shared BIA link record.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/shared-links/preview:
+    post:
+      tags: [BIANCA]
+      summary: Preview Shared BIA approval chain from BIA Configuration
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_assessment_id]
+              properties:
+                source_assessment_id: { type: integer }
+                target_assessment_id: { type: integer, nullable: true }
+                signers: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Approval chain requirement and resolved/missing steps.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/shared-links/{link_id}/assign:
+    post:
+      tags: [BIANCA]
+      summary: Assign Target Shared BIA to a cancelled link
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_assessment_id]
+              properties:
+                target_assessment_id: { type: integer }
+                share_note: { type: string, nullable: true }
+                signers: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Updated Shared BIA link.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/bianca/shared-links/{link_id}/close-only:
+    post:
+      tags: [BIANCA]
+      summary: Close cancelled BIA without joining a Shared BIA
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string }
+      responses:
+        "200":
+          description: Updated Shared BIA link.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/bianca/shared-links/{link_id}/unlink:
+    post:
+      tags: [BIANCA]
+      summary: Unlink a Shared BIA assignment
+      description: Needs `bianca.approval.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: link_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string }
+      responses:
+        "200":
+          description: Updated Shared BIA link.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/bianca/monitoring/export.xlsx:
     get:
       tags: [BIANCA]

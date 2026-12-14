@@ -87,6 +87,14 @@ class StepIn(Schema):
     user_id: int | None = Field(default=None, gt=0)
 
 
+class SharedBiaApprovalConfig(Schema):
+    require_approval: bool = True
+    origin_steps: list[text(40)] = Field(default_factory=list, max_length=20)
+    target_steps: list[text(40)] = Field(
+        default_factory=lambda: ["group_head", "bcm_head"], max_length=20
+    )
+
+
 class FinancialBand(Schema):
     code: Code
     label: Name
@@ -160,6 +168,7 @@ class ConfigPayload(Schema):
     )
     staff_grades: list[GradeIn] = Field(min_length=1, max_length=50)
     signoff_steps: list[StepIn] = Field(min_length=2, max_length=20)
+    shared_bia_approval: SharedBiaApprovalConfig = Field(default_factory=SharedBiaApprovalConfig)
     guides: dict[Code, text(20_000)] = Field(max_length=256)
 
     @model_validator(mode="after")
@@ -306,6 +315,26 @@ class ConfigPayload(Schema):
             not s.title or (s.signer_mode in {"default", "fixed"} and not s.user_id) for s in steps
         ):
             raise ValueError("Give each step a title and assign its default/fixed signer.")
+        step_codes = {s.code for s in steps}
+        shared_cfg = self.shared_bia_approval
+        raw_has_steps = bool(shared_cfg.origin_steps or shared_cfg.target_steps)
+        shared_cfg.origin_steps = [
+            code for code in dict.fromkeys(shared_cfg.origin_steps) if code in step_codes
+        ]
+        shared_cfg.target_steps = [
+            code for code in dict.fromkeys(shared_cfg.target_steps) if code in step_codes
+        ]
+        if (
+            shared_cfg.require_approval
+            and not shared_cfg.origin_steps
+            and not shared_cfg.target_steps
+        ):
+            if raw_has_steps:
+                shared_cfg.target_steps = [steps[-1].code]
+            else:
+                raise ValueError(
+                    "Select at least one Origin or Target step when Shared BIA approval is on."
+                )
         if not math.isfinite(self.loss_alert_idr):
             raise ValueError("The loss threshold must be finite.")
         return self

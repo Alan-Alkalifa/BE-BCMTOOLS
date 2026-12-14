@@ -87,7 +87,7 @@ def test_the_business_function_check_is_asked_for_renames_and_moves_only(admin):
     assert [signal.business_functions_same for signal in signals] == [True, None]
 
 
-def test_the_bia_listener_can_be_replaced_and_the_default_still_makes_bias_invalid(admin):
+def test_the_bia_listener_can_be_replaced_and_the_default_still_flags_need_update(admin):
     client, owner = admin
     bias = [
         BiancaAssessment(
@@ -103,12 +103,14 @@ def test_the_bia_listener_can_be_replaced_and_the_default_still_makes_bias_inval
     net_id, pay_id = (bia.id for bia in bias)
 
     change(client, path("Bank", "Ops", "Net"), path("Bank", "Ops", "Network"))
-    assert db.session.get(BiancaAssessment, net_id).status == "invalid"
+    net_row = db.session.get(BiancaAssessment, net_id)
+    assert net_row.status == "draft" and net_row.needs_update is True
 
     replaced: list = []
     org_signals.subscribe("bia", lambda signal, change: replaced.append(signal.unit_id))
     change(client, path("Bank", "Ops", "Pay"), path("Bank", "Ops", "Payments"))
-    assert db.session.get(BiancaAssessment, pay_id).status == "draft"
+    pay_row = db.session.get(BiancaAssessment, pay_id)
+    assert pay_row.status == "draft" and pay_row.needs_update is False
     assert replaced == [unit_id("Bank", "Ops", "Payments")]
 
 

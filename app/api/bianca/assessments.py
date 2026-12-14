@@ -9,7 +9,7 @@ from werkzeug.exceptions import Conflict, HTTPException
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BiancaAssessment, BiancaAttachment, BiancaSignoff
+from ...models import BiancaAssessment, BiancaAttachment, BiancaSharedLink, BiancaSignoff
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import (
     AssessmentIn,
@@ -32,6 +32,7 @@ from ...services.bianca import (
     renewal,
     report_pdf,
     report_xlsx,
+    shared,
     submit,
     windows,
 )
@@ -48,10 +49,8 @@ def _get(bia_id: int, edit: bool = False) -> BiancaAssessment:
     if bia is None or not assessments.can_view(bia, current_user(), current_permissions()):
         abort(404)
     if edit:
-        if assessments.is_owner(bia, current_user()) and bia.status == "invalid":
-            raise Conflict(
-                "This BIA is invalid after an organization change. Start a new BIA for the unit."
-            )
+        if assessments.is_owner(bia, current_user()) and bia.status == "cancelled":
+            raise Conflict("This BIA was cancelled after its unit closed in the organization.")
         if assessments.is_owner(bia, current_user()) and bia.status != "draft":
             raise Conflict("Only a draft can be changed.")
         if not assessments.can_edit(bia, current_user()):
@@ -78,10 +77,6 @@ def bianca_list_assessments():
     user = current_user()
     status = request.args.get("status")
     statuses = [status] if status in c.STATUSES else []
-    # Manage lists the drafts with the ones an organization change made invalid (D19); an older
-    # frontend leaves `include` out and keeps the drafts only.
-    if status == "draft" and request.args.get("include") == "invalid":
-        statuses.append("invalid")
     if statuses:
         query = query.where(BiancaAssessment.status.in_(statuses))
     if request.args.get("mine") in {"1", "true"}:
@@ -398,6 +393,15 @@ def bianca_start_renewal(bia_id: int):
     return jsonify(_detail(draft)), 201
 
 
+@api_bp.post("/bianca/assessments/<int:bia_id>/start-update")
+@require_permission("bianca.access")
+def bianca_start_update(bia_id: int):
+    """Start an org-change update draft (-R1) from a Final BIA flagged Need Update (201)."""
+    draft = renewal.start_update(_get(bia_id), current_user(), current_permissions())
+    db.session.commit()
+    return jsonify(_detail(draft)), 201
+
+
 # --- Review comments -------------------------------------------------------------------------
 
 
@@ -590,6 +594,128 @@ def bianca_approvals_board():
     return jsonify(body)
 
 
+def _shared_link_or_404(link_id: int) -> BiancaSharedLink:
+    link = db.session.get(BiancaSharedLink, link_id)
+    if link is None:
+        abort(404)
+    return link
+
+
+@api_bp.get("/bianca/approvals/shared/<int:link_id>")
+@require_permission("bianca.access")
+def bianca_shared_approval_detail(link_id: int):
+    link = _shared_link_or_404(link_id)
+    perms = current_permissions()
+    user = current_user()
+    is_signer = any(s.user_id == user.id for s in link.signoffs)
+    is_submitter = user.id in {link.submitted_by_id, link.cancelled_by_id}
+    if not (
+        "bianca.approval.manage" in perms
+        or "bianca.monitor.all" in perms
+        or is_signer
+        or is_submitter
+    ):
+        abort(403)
+    return jsonify(shared.detail(link, user, perms))
+
+
+@api_bp.post("/bianca/approvals/shared/<int:link_id>/approve")
+@require_permission("bianca.access")
+def bianca_shared_approval_approve(link_id: int):
+    link = _shared_link_or_404(link_id)
+    body = request.get_json(silent=True) or {}
+    shared.approve(link, current_user(), current_permissions(), note=body.get("note"))
+    db.session.commit()
+    return jsonify(shared.detail(link, current_user(), current_permissions()))
+
+
+@api_bp.post("/bianca/approvals/shared/<int:link_id>/reject")
+@require_permission("bianca.access")
+def bianca_shared_approval_reject(link_id: int):
+    link = _shared_link_or_404(link_id)
+    body = request.get_json(silent=True) or {}
+    shared.reject(link, current_user(), current_permissions(), reason=body.get("note"))
+    db.session.commit()
+    return jsonify(shared.detail(link, current_user(), current_permissions()))
+
+
+@api_bp.post("/bianca/approvals/shared/<int:link_id>/nudge")
+@require_permission("bianca.approval.manage")
+def bianca_shared_approval_nudge(link_id: int):
+    link = _shared_link_or_404(link_id)
+    link, email_sent = shared.nudge(link, current_user())
+    db.session.commit()
+    return jsonify(
+        {**shared.detail(link, current_user(), current_permissions()), "email_sent": email_sent}
+    )
+
+
+@api_bp.post("/bianca/approvals/shared/<int:link_id>/reassign")
+@require_permission("bianca.approval.manage")
+def bianca_shared_approval_reassign(link_id: int):
+    link = _shared_link_or_404(link_id)
+    data = ReassignIn.model_validate(request.get_json(silent=True) or {})
+    link, email_sent = shared.reassign(
+        link, current_user(), data.user_id, data.reason, role=data.role
+    )
+    db.session.commit()
+    return jsonify(
+        {**shared.detail(link, current_user(), current_permissions()), "email_sent": email_sent}
+    )
+
+
+@api_bp.post("/bianca/approvals/shared/<int:link_id>/approve-on-behalf")
+@require_permission("bianca.approval.manage")
+def bianca_shared_approval_approve_on_behalf(link_id: int):
+    link = _shared_link_or_404(link_id)
+    upload = request.files.get("file")
+    filename = upload.filename if upload else ""
+    data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
+    if len(data) > attachments.MAX_BYTES:
+        message = "Use a file of 10 MB or less."
+        current = next(
+            (s for s in link.signoffs if s.seq == link.pending_step_seq and s.status == "pending"),
+            None,
+        )
+        activity.record_failure(
+            "shared_approved_on_behalf",
+            link.source_assessment,
+            current_user(),
+            role=current.role if current else None,
+            attachment_name=filename or None,
+            error=message,
+            persist=True,
+        )
+        raise ValidationFailed({"file": message})
+    try:
+        link, email_sent = shared.approve_on_behalf(
+            link,
+            current_user(),
+            request.form.get("reason"),
+            filename,
+            data,
+        )
+    except ValidationFailed as err:
+        current = next(
+            (s for s in link.signoffs if s.seq == link.pending_step_seq and s.status == "pending"),
+            None,
+        )
+        activity.record_failure(
+            "shared_approved_on_behalf",
+            link.source_assessment,
+            current_user(),
+            role=current.role if current else None,
+            attachment_name=filename or None,
+            error=" ".join(err.details.values()),
+            persist=True,
+        )
+        raise
+    db.session.commit()
+    return jsonify(
+        {**shared.detail(link, current_user(), current_permissions()), "email_sent": email_sent}
+    )
+
+
 @api_bp.get("/bianca/approvals/<view>.xlsx")
 @require_permission("bianca.access")
 def bianca_approvals_export(view: str):
@@ -756,6 +882,21 @@ def bianca_bulk_nudge():
         item = {"id": bia.id, "ref_no": bia.ref_no}
         try:
             _, email_sent = approval.nudge(bia, actor)
+            db.session.commit()
+        except HTTPException as error:
+            db.session.rollback()
+            skipped.append({**item, "reason": error.description})
+            continue
+        (sent if email_sent else failed).append(item)
+    for link_id in dict.fromkeys(data.shared_link_ids):
+        link = db.session.get(BiancaSharedLink, link_id)
+        if link is None:
+            skipped.append({"id": link_id, "kind": "shared", "reason": "Not found."})
+            continue
+        src = link.source_assessment
+        item = {"id": link.id, "kind": "shared", "ref_no": src.ref_no if src else f"#{link.id}"}
+        try:
+            _, email_sent = shared.nudge(link, actor)
             db.session.commit()
         except HTTPException as error:
             db.session.rollback()

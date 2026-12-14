@@ -160,6 +160,7 @@ def record(
     move: bool = True,
     origin: str = "manual",
     import_id: int | None = None,
+    require_bia_update: bool = True,
 ) -> OrganizationChange:
     """Write one change and apply it to the structure. Does not commit.
 
@@ -193,9 +194,11 @@ def record(
     )
     db.session.add(change)
     db.session.flush()
-    affected = org_impact.affected(prev, lock=True) if kind in ENDING else []
-    # One signal to the modules that use the units (org_signals.py, D98 Q10): the BIA and BCP
-    # listeners make the running BIAs and BCPs at and below the unit Invalid (D19, D50).
+    affected = (
+        org_impact.affected(prev, lock=True, exclude_change_id=change.id) if kind in ENDING else []
+    )
+    # One signal to the modules that use the units (org_signals.py, D98 Q10): running BIAs are
+    # marked Need Update (rename/move) or Cancelled (closed); running BCPs follow BCP's D50 rule.
     signal = org_signals.build(change)
     audit.record(
         "admin.organization.change_recorded",
@@ -208,6 +211,8 @@ def record(
         },
     )
     org_signals.send(signal, change)
+    if require_bia_update and kind in ("rename", "move"):
+        org_impact.flag_final_for_change(change)
     return change
 
 
@@ -312,6 +317,39 @@ def _touches(row, names) -> bool:
         ):
             return True
     return False
+
+
+def previous_paths(path) -> list[tuple[str, str, str]]:
+    """Earlier (directorate, sub_directorate, org_group) paths that renamed/moved into `path`."""
+    current = clean(path)
+    if depth(current) != 3:
+        return []
+    rows = db.session.scalars(
+        db.select(OrganizationChange).where(OrganizationChange.kind.in_(("rename", "move")))
+    ).all()
+    if not rows:
+        return []
+    path_variants: dict[tuple[str, ...], tuple[str, str, str]] = {
+        tuple(p.casefold() for p in current): current
+    }
+    changed = True
+    while changed:
+        changed = False
+        for row in rows:
+            prev = clean(prev_of(row))
+            cur = clean(cur_of(row))
+            size = depth(cur)
+            if not size or size != depth(prev):
+                continue
+            for val in list(path_variants.values()):
+                if same(val[:size], cur[:size]):
+                    old = prev[:size] + val[size:]
+                    key = tuple(p.casefold() for p in old)
+                    if key not in path_variants:
+                        path_variants[key] = (old[0], old[1], old[2])
+                        changed = True
+    cur_key = tuple(p.casefold() for p in current)
+    return [val for key, val in path_variants.items() if key != cur_key]
 
 
 def unit_timeline(path, limit: int = 50) -> dict:
