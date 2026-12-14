@@ -78,11 +78,12 @@ def test_an_scca_approval_is_the_signers_task_and_bcm_sees_every_one(signed_in, 
 
 
 def test_tabs_follow_the_roles(signed_in):
-    """SCCA, RA HO, RA Branch and BIA for their access; Sites for whoever approves disasters."""
+    """SCCA, RA HO, RA Branch, BIA and BCP for their access; Sites for whoever approves
+    disasters."""
     seed_ra_formula()
     sign_in(signed_in, ALAN, roles=["bcm_admin"])
     tabs = [tab["module"] for tab in signed_in.get(TASKS).json["tabs"]]
-    assert tabs == ["scca", "ra", "ra_branch", "bia", "sites"]
+    assert tabs == ["scca", "ra", "ra_branch", "bia", "bcp", "sites"]
     # A module the user can't open falls back to the first tab.
     sign_in(signed_in, ALAN, roles=["bcm_user"])
     data = signed_in.get(TASKS, query_string={"module": "sites"}).json

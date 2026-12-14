@@ -1,23 +1,25 @@
 """Task Management: what waits for someone, one tab per module, by role.
 
 The modules a user sees (`tabs`): SCCA with `scca.access`, RA HO with `ra.access`, RA Branch with
-`ra_branch.access`, BIA with `bianca.access`, and Sites (disasters and incidents waiting for
-approval) for whoever approves them (`sites.approve` or a manage permission). A building
-waiting for approval is in RA HO or RA Branch, by its type (buildings are added with their
-RA), only for who opens Administration > Master building (`sites.master`), where it is
-reviewed.
+`ra_branch.access`, BIA with `bianca.access`, BCP with `bcp.access`, and Sites (disasters and
+incidents waiting for approval) for whoever approves them (`sites.approve` or a manage
+permission). A building waiting for approval is in RA HO or RA Branch, by its type (buildings are
+added with their RA), only for who opens Administration > Master building (`sites.master`), where
+it is reviewed.
 
 In each module the user sees, by role:
 - **BCM of the module** (`overseen`): every SCCA in approval and its renewals (`scca.monitor` or
   `scca.approval.manage`), every RA HO / RA Branch in sign-off and its renewals (`ra.manage` /
   `ra_branch.manage`), every BIA in approval and its renewals for Administrator and BCM
-  Administrator (`bianca.monitor` or `bianca.approval.manage`), and for whoever approves them every
-  building, disaster and incident waiting for approval.
-- **Everyone else**: what waits for them now (the SCCA and BIA approvals and RA sign-off steps
+  Administrator (`bianca.monitor` or `bianca.approval.manage`), every BCP in approval and its
+  renewals for Administrator and BCM Administrator (`bcp.view_all` or `bcp.approval.manage`), and
+  for whoever approves them every building, disaster and incident waiting for approval.
+- **Everyone else**: what waits for them now (the SCCA, BIA and BCP approvals and RA sign-off steps
   whose waiting step is theirs: `mine`), every other record in approval that they are part of
   (`involved`: they sign one of its steps, later or already approved, or they created or
-  submitted it; for an RA also its LIC and LICOM), and the renewals of what they created (for
-  RA, of what they are the LIC, LICOM or creator). A skipped step doesn't count.
+  submitted it; for an RA also its LIC and LICOM; for a BCP its coordinator and alternate), and
+  the renewals of what they created (for RA, of what they are the LIC, LICOM or creator; for
+  BCP, of what they coordinate, alternate or created). A skipped step doesn't count.
 
 A sign-off whose waiting step has no user can't move: it is stuck (level escalated).
 
@@ -27,8 +29,8 @@ everyone, and for the module's BCM the **Admin tasks**: stuck sign-offs (waiting
 escalation; in Sites the approvals escalated), overdue renewals and, in RA HO and RA Branch,
 the buildings waiting for approval (only for who opens Master building).
 
-Each task says its module (scca, ra, ra_branch, sites), its type (signoff, renewal, building,
-disaster, incident), how urgent it is (`level`: ok, reminder, escalated for waiting steps,
+Each task says its module (scca, ra, ra_branch, bia, bcp, sites), its type (signoff, renewal,
+building, disaster, incident), how urgent it is (`level`: ok, reminder, escalated for waiting steps,
 overdue, due_30 and due_90 for renewals), where it is acted on (`url`) and whether it waits for
 the user (`mine`).
 Task Management sends no reminders: the reminder rules and the Approval BCM board do. The Home
@@ -41,6 +43,8 @@ from datetime import date, datetime
 
 from ..extensions import db
 from ..models import (
+    BcpPlan,
+    BcpSignoff,
     BiancaApprovalEvent,
     BiancaAssessment,
     BiancaSignoff,
@@ -51,6 +55,8 @@ from ..models import (
     User,
 )
 from .admin import rbac
+from .bcp import approval as bcp_approval
+from .bcp import monitoring as bcp_monitoring
 from .bianca import approval as bia_approval
 from .bianca import monitoring as bia_monitoring
 from .menus import sites_shown
@@ -63,7 +69,7 @@ from .scca import approvals as scca_approvals
 from .scca import monitoring as scca_monitoring
 from .scca.workdays import local_today, now_utc
 
-MODULES = ("scca", "ra", "ra_branch", "bia", "sites")
+MODULES = ("scca", "ra", "ra_branch", "bia", "bcp", "sites")
 # The top-level Sites menu (Administration > Menus).
 TYPES = ("signoff", "renewal", "building", "disaster", "incident")
 # Waiting for approval: decided by whoever approves (sites.approve or a manage permission).
@@ -75,12 +81,16 @@ ACCESS = {"head_office": "ra.access", "branch": "ra_branch.access"}
 MANAGE = {"head_office": "ra.manage", "branch": "ra_branch.manage"}
 SCCA_ALL = ("scca.monitor", "scca.approval.manage")
 BIA_ALL = ("bianca.monitor", "bianca.approval.manage")
+BCP_ALL = ("bcp.view_all", "bcp.approval.manage")
+# BIA and BCP admin tasks are for these roles only (BCM Management reads every BIA and BCP, but
+# doesn't oversee their sign-offs and renewals).
 BIA_ADMIN_ROLES = (rbac.ADMINISTRATOR, "bcm_admin")
 TAB_ACCESS = (
     ("scca", "scca.access"),
     ("ra", "ra.access"),
     ("ra_branch", "ra_branch.access"),
     ("bia", "bianca.access"),
+    ("bcp", "bcp.access"),
 )
 # Waiting for someone to sign or decide: Waiting for me and In approval count these.
 WAITING_TYPES = ("signoff", "disaster", "incident")
@@ -118,7 +128,7 @@ def _approver(permissions) -> bool:
 
 
 def _is_bia_admin(user: User | None) -> bool:
-    """Only Administrator and BCM Administrator oversee BIA admin tasks."""
+    """Only Administrator and BCM Administrator oversee BIA and BCP admin tasks."""
     return user is not None and any(role.code in BIA_ADMIN_ROLES for role in user.roles)
 
 
@@ -133,6 +143,8 @@ def overseen(permissions, user: User | None = None) -> list[str]:
             found.append(module)
     if _is_bia_admin(user) and (permissions & set(BIA_ALL)):
         found.append("bia")
+    if _is_bia_admin(user) and (permissions & set(BCP_ALL)):
+        found.append("bcp")
     if _approver(permissions) and sites_shown():
         found.append("sites")
     return found
@@ -305,6 +317,77 @@ def _bia_renewal(row: dict, mine: bool) -> dict:
         url=f"/bianca/monitoring/{approved['id']}"
         if approved.get("id")
         else ("/bianca/monitoring?tab=renewals"),
+    )
+
+
+def _bcp_signoff(row: dict, mine: bool, involved: bool, unassigned: bool) -> dict:
+    """A BCP in approval (a BCP Monitoring row): its waiting step, signed on BCP Approval."""
+    signer = row.get("signer") or {}
+    # Escalated by the reminder run, or waiting past the escalation days.
+    level = "escalated" if row.get("status_detail") == "escalated" else row.get("level") or "ok"
+    task = _task(
+        key=f"bcp_signoff-{row['id']}",
+        module="bcp",
+        type="signoff",
+        id=row["id"],
+        title=row.get("org_group") or row.get("name") or row.get("ref_no") or f"BCP {row['id']}",
+        ref=row.get("ref_no"),
+        detail=row.get("step_title"),
+        assignee=signer.get("name"),
+        requested_by=row.get("submitted_by"),
+        since=row.get("waiting_since"),
+        working_days_waiting=row.get("working_days_waiting"),
+        reminders_sent=row.get("reminders_sent") or 0,
+        escalated=level == "escalated",
+        level=level,
+        mine=mine,
+        involved=involved,
+        url=f"/bcp/approval/{row['id']}" if mine else f"/bcp/monitoring/{row['id']}",
+    )
+    return _unassigned(task) if unassigned else task
+
+
+def _bcp_renewal(row: dict, mine: bool, renewing: bool) -> dict:
+    """A final BCP due for review (it follows its BIA's renewal date). `renewing`: its Group has
+    a newer BCP in draft or in approval."""
+    return _task(
+        key=f"bcp_renewal-{row['id']}",
+        module="bcp",
+        type="renewal",
+        id=row["id"],
+        title=row.get("org_group") or row.get("name"),
+        ref=row.get("ref_no"),
+        detail="Renewal in progress" if renewing else "Renewal not started",
+        assignee=row.get("coordinator"),
+        due_date=row.get("renewal_date"),
+        days_left=row.get("days_left"),
+        level=row.get("bucket"),
+        mine=mine,
+        url=f"/bcp/monitoring/{row['id']}",
+    )
+
+
+def _bcp_group(row: dict) -> tuple[str, str, str]:
+    """The Group a BCP is for: one BCP per Group runs at a time."""
+    return (row["directorate"] or "", row["sub_directorate"] or "", row["org_group"] or "")
+
+
+def _bcp_owner(row: dict, user: User) -> bool:
+    """The BCP's coordinator, alternate or maker: they submit it and renew it."""
+    return user.id in (row["coordinator_id"], row["alternate_id"], row["created_by_id"])
+
+
+def _bcp_unassigned() -> frozenset[int]:
+    """The BCPs in approval whose waiting step has no user."""
+    held = db.select(BcpSignoff.id).where(
+        BcpSignoff.plan_id == BcpPlan.id,
+        BcpSignoff.step_code == BcpPlan.pending_step,
+        BcpSignoff.user_id.is_not(None),
+    )
+    return frozenset(
+        db.session.scalars(
+            db.select(BcpPlan.id).where(BcpPlan.status == "in_approval", ~held.exists())
+        )
     )
 
 
@@ -521,6 +604,30 @@ def collect(user: User, permissions, today: date | None = None) -> list:
             )
         for row in bia_monitoring.renewals(filters, 1, 100_000)["items"]:
             add(_bia_renewal(row, mine=(row.get("approved") or {}).get("id") in created))
+
+    # BCP: every approval I sign, coordinate or made (every one for its BCM), and the renewals
+    # of what I coordinate (every one for its BCM). Monitoring's scope decides what is loaded.
+    if "bcp.access" in permissions:
+        bcp_filters = bcp_monitoring.Filters(user=user, permissions=sorted(permissions))
+        waiting_for_me = {row["id"] for row in bcp_approval.inbox(user, paginate=False)}
+        unassigned = _bcp_unassigned()
+        bcp_rows = [
+            row for row in bcp_monitoring.load_rows(bcp_filters, now) if row["kind"] == "plan"
+        ]
+        running = {_bcp_group(row) for row in bcp_rows if row["status"] in ("draft", "in_approval")}
+        for row in bcp_rows:
+            owner = _bcp_owner(row, user)
+            if row["status_group"] == "in_approval":
+                add(
+                    _bcp_signoff(
+                        row,
+                        mine=row["id"] in waiting_for_me,
+                        involved=owner or user.id in row["signer_ids"],
+                        unassigned=row["id"] in unassigned,
+                    )
+                )
+            elif row["status_group"] == "in_renewal":
+                add(_bcp_renewal(row, mine=owner, renewing=_bcp_group(row) in running))
 
     # Buildings, disasters and incidents waiting for approval.
     if approver:

@@ -9176,7 +9176,7 @@ paths:
       security:
         - sessionCookie: []
       parameters:
-        - { name: module, in: query, schema: { type: string, enum: [scca, ra, ra_branch, bia, sites] } }
+        - { name: module, in: query, schema: { type: string, enum: [scca, ra, ra_branch, bia, bcp, sites] } }
         - { name: view, in: query, description: "mine (Waiting for me, what the user signs or decides now) or approval (In approval, every sign-off, disaster and incident waiting).", schema: { type: string, enum: [mine, approval] } }
         - { name: type, in: query, schema: { type: string, enum: [signoff, renewal, building, disaster, incident] } }
         - { name: level, in: query, description: "stuck (sign-offs past the escalation, disasters and incidents escalated), overdue or due (renewals).", schema: { type: string, enum: [stuck, overdue, due] } }
@@ -9192,7 +9192,7 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Task" } }
-                  module: { type: string, nullable: true, enum: [scca, ra, ra_branch, bia, sites], description: "The tab shown (null: the user sees none)." }
+                  module: { type: string, nullable: true, enum: [scca, ra, ra_branch, bia, bcp, sites], description: "The tab shown (null: the user sees none)." }
                   tabs: { type: array, items: { type: object, properties: { module: { type: string }, total: { type: integer } } } }
                   oversees: { type: boolean, description: "The user sees every task of this module (and its Admin tasks)." }
                   counts: { type: object, additionalProperties: { type: integer } }
@@ -9222,7 +9222,7 @@ paths:
                     items:
                       type: object
                       properties:
-                        module: { type: string, enum: [scca, ra, ra_branch, bia, sites] }
+                        module: { type: string, enum: [scca, ra, ra_branch, bia, bcp, sites] }
                         oversees: { type: boolean }
                         mine: { type: integer }
                         in_approval: { type: integer }
@@ -16234,7 +16234,7 @@ components:
       type: object
       properties:
         key: { type: string, example: ra_signoff-12 }
-        module: { type: string, enum: [scca, ra, ra_branch, bia, sites] }
+        module: { type: string, enum: [scca, ra, ra_branch, bia, bcp, sites] }
         type: { type: string, enum: [signoff, renewal, building, disaster, incident] }
         id: { type: integer, nullable: true, description: "The SCCA, RA, building, disaster or incident." }
         title: { type: string }
