@@ -2291,7 +2291,7 @@ paths:
           schema: { type: string, example: scca.access }
         - name: levels
           in: query
-          description: "Only these organization levels, comma-separated or repeated."
+          description: "Only these organization levels, comma-separated or repeated; `none` also keeps the users with no level recorded."
           schema: { type: string, example: "D-1,D-2" }
         - name: directorate
           in: query
@@ -2337,6 +2337,10 @@ paths:
                         job_title: { type: string, nullable: true }
                         department: { type: string, nullable: true }
                         mobile_phone: { type: string, nullable: true }
+                        business_phones:
+                          type: array
+                          description: "Office numbers from the directory; empty when none."
+                          items: { type: string }
                         division: { type: string, nullable: true }
                         directorate: { type: string, nullable: true }
                         org_level: { type: string, nullable: true }
@@ -2372,7 +2376,7 @@ paths:
           schema: { type: string, example: scca.access }
         - name: levels
           in: query
-          description: "Only these organization levels, comma-separated or repeated."
+          description: "Only these organization levels, comma-separated or repeated; `none` also keeps the users with no level recorded."
           schema: { type: string, example: "D-1,D-2" }
         - name: directorate
           in: query
@@ -15586,6 +15590,21 @@ components:
         can_renew: { type: boolean, description: "May this user start the renewal of this final BCP now?" }
         renewal_refusal: { type: string, nullable: true, description: "On a final BCP: why this user can't renew it now." }
         can_discard: { type: boolean, description: "May this user discard this renewal draft?" }
+        missing:
+          type: object
+          description: "What Submit still refuses on, per tab (summary, each condition code, locations, recovery, teams, staff, contacts, readiness, document)."
+          additionalProperties: { type: array, items: { type: string } }
+        missing_items:
+          type: object
+          description: "The same items, each with the input it is about so the page can mark it (the first empty column of a row): `summary.name`, `signer.<step>`, `condition.<code>.procedures`, `condition.<code>.<function id>.<column>`, `locations.<main|alt>.<column>`, `image.<purpose>`, `recovery.<function id>.<column>`, `person.<id>.<column>`, `teams.<team>.<role>`, `escalation.<who>`, `staff.staff_alt`, `staff.<function id>.<column>`, `contacts.<kind>`, `readiness.<needs|checklist>`, `readiness.<need id>.note`, `document.<history|rational|changes>`; null when no single input is to blame."
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              required: [text, field]
+              properties:
+                text: { type: string }
+                field: { type: string, nullable: true }
     BcpScenario:
       type: object
       required: [code, name, condition_code, procedures]

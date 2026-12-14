@@ -325,6 +325,11 @@ def view(plan: BcpPlan, user: User) -> dict:
                 "functions": row.functions if row.functions is not None else "all",
             }
         )
+    missing = completeness.missing_items(plan, payload)
+    # The level of each picked person, so Crisis teams can compare it with a role's minimum (D101).
+    picked = {p.user_id for p in plan.people if p.user_id}
+    rows = db.session.execute(db.select(User.id, User.org_level).where(User.id.in_(picked)))
+    levels = {user_id: level for user_id, level in rows} if picked else {}
     return {
         "id": plan.id,
         "ref_no": plan.ref_no,
@@ -408,7 +413,9 @@ def view(plan: BcpPlan, user: User) -> dict:
         "pandemic_levels": payload["workaround"]["pandemic_levels"],
         "permissions": {"can_edit": can_edit(plan, user), "can_view": can_view(plan, user)},
         "steps": signers.steps(plan, payload),
-        "missing": completeness.missing(plan, payload),
+        "missing": completeness.texts(missing),
+        # The same, each with the input it is about, so the record marks it (14 Dec 2026).
+        "missing_items": missing,
         "can_submit": can_edit(plan, user),
         "can_decide": approval.can_decide(plan, user),
         "can_board_act": approval.can_board_act(plan, user),
@@ -449,6 +456,7 @@ def view(plan: BcpPlan, user: User) -> dict:
                 "position": p.position or "",
                 "phone_mobile": p.phone_mobile or "",
                 "phone_office": p.phone_office or "",
+                "org_level": levels.get(p.user_id) if p.user_id else None,
             }
             for p in plan.people
         ],

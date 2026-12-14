@@ -68,8 +68,8 @@ def test_typed_ketua_cannot_sign(plan):  # noqa: F811
     client, body = plan
     typed = {"name": "Budi", "position": "Head", "phone_mobile": "0811", "crisis_role": "lead"}
     body = _teams(client, body, [typed], [typed])
-    assert "The IMT lead must be a user to sign." in body["missing"]["teams"]
-    assert "The RTF lead must be a user to sign." in body["missing"]["teams"]
+    assert "IMT, Ketua: pick Budi from Users, as the Ketua signs." in body["missing"]["teams"]
+    assert "RTF, Ketua: pick Budi from Users, as the Ketua signs." in body["missing"]["teams"]
     steps = {s["code"]: s for s in body["steps"]}
     assert steps["rtf_lead"]["user"] is None and steps["rtf_lead"]["from_teams"] is True
 
@@ -81,7 +81,12 @@ def test_two_ketua_in_a_team_warns(plan):  # noqa: F811
     body = _teams(
         client, body, [], [{**lead, "crisis_role": "lead"}, {**lead, "crisis_role": "lead"}]
     )
-    assert "Only one lead per team (RTF)." in body["missing"]["teams"]
+    assert "RTF: only one Ketua per team; change the role of Alan." in body["missing"]["teams"]
+    second = [p for p in body["people"] if p["team"] == "rtf"][1]
+    assert {
+        "text": "RTF: only one Ketua per team; change the role of Alan.",
+        "field": f"person.{second['id']}.crisis_role",
+    } in body["missing_items"]["teams"]
 
 
 def test_signoff_takes_ketua_from_crisis_teams(plan):  # noqa: F811
@@ -183,9 +188,78 @@ def test_a_person_is_asked_only_for_what_is_empty(plan):  # noqa: F811
         ],
     )
     teams = body["missing"]["teams"]
-    assert "Alan: enter the mobile number." in teams
-    assert "Budi: enter the position." in teams
-    assert "Sari: enter the position and mobile number." in teams
+    assert "RTF, Ketua Alan: enter the mobile number." in teams
+    assert "RTF, Anggota Budi: enter the position." in teams
+    assert "RTF, Anggota Sari: enter the position and mobile number." in teams
+
+
+def test_each_missing_item_names_the_input_to_fix(plan):  # noqa: F811
+    client, body = plan
+    me = body["coordinator"]["id"]
+    body = _teams(
+        client,
+        body,
+        [],
+        [
+            {
+                "user_id": me,
+                "name": "Alan",
+                "position": "Head",
+                "phone_mobile": "",
+                "crisis_role": "lead",
+            },
+            {"name": "Sari", "position": "", "phone_mobile": "", "crisis_role": "member"},
+        ],
+    )
+    alan, sari = [p["id"] for p in body["people"] if p["team"] == "rtf"]
+    fields = {item["text"]: item["field"] for item in body["missing_items"]["teams"]}
+    # The first empty column of a person: the position before the mobile.
+    assert fields["RTF, Ketua Alan: enter the mobile number."] == f"person.{alan}.phone_mobile"
+    assert (
+        fields["RTF, Anggota Sari: enter the position and mobile number."]
+        == f"person.{sari}.position"
+    )
+    assert fields["IMT: at least 1 Ketua."] == "teams.imt.lead"
+    assert fields["Enter the director of the unit (Appendix 5)."] == "escalation.director"
+    assert body["missing_items"]["staff"][0]["field"] == "staff.staff_alt"
+    assert body["missing_items"]["document"] == [
+        {"text": "Enter the rationale of the Proposal for Approval.", "field": "document.rational"}
+    ]
+    # `missing` stays the plain texts the deployed frontend reads.
+    assert body["missing"]["teams"] == [item["text"] for item in body["missing_items"]["teams"]]
+
+
+def test_every_tab_points_each_missing_item_at_its_input(plan):  # noqa: F811
+    _, body = plan
+    items = body["missing_items"]
+    # Every tab, not only Crisis teams: the record links each item to the input to fix.
+    assert all(item["field"] for found in items.values() for item in found), items
+    kliring = next(fn for fn in body["functions"] if fn["name"] == "Kliring")
+    fields = {tab: {item["field"] for item in found} for tab, found in items.items()}
+    assert "image.alt_site_map" in fields["locations"]
+    assert f"staff.{kliring['id']}.skills" in fields["staff"]
+    assert "staff.staff_alt" in fields["staff"]
+    for code in ("k1_main_site", "k2_system_network"):
+        assert all(field.startswith(f"condition.{code}.") for field in fields.get(code, set()))
+    assert all(field.startswith("signer.") for field in fields["summary"])
+
+
+def test_recovery_points_at_the_first_empty_column(plan):  # noqa: F811
+    client, body = plan
+    kliring = next(fn for fn in body["functions"] if fn["name"] == "Kliring")
+    body = client.put(
+        f"{BASE}/{body['id']}/sections/recovery",
+        json={
+            "revision": body["revision"],
+            "rows": [{"function_id": kliring["id"], "recovery_priority": 1}],
+        },
+    ).json
+    assert body["missing_items"]["recovery"] == [
+        {
+            "text": "Set the priority, order and unit of Kliring.",
+            "field": f"recovery.{kliring['id']}.recovery_order",
+        }
+    ]
 
 
 def test_staff_asks_for_the_minimum_only_when_it_is_empty(plan):  # noqa: F811

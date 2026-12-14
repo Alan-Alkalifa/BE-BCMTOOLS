@@ -116,6 +116,10 @@ SEARCH_FILTERS = {
 }
 
 
+NO_LEVEL = "none"
+"""The `levels` value for "no level recorded"."""
+
+
 def _matching(
     query: Select,
     permission: str | None,
@@ -128,7 +132,14 @@ def _matching(
     if permission:
         query = query.where(User.id.in_(rbac.users_with(permission)))
     if levels:
-        query = query.where(User.org_level.in_(levels))
+        # NO_LEVEL keeps the users whose level is not recorded yet (BCP crisis team slots list
+        # them with a warning rather than hide them, D101).
+        named = [level for level in levels if level != NO_LEVEL]
+        unset = User.org_level.is_(None) | (User.org_level == "")
+        if NO_LEVEL in levels:
+            query = query.where(User.org_level.in_(named) | unset)
+        else:
+            query = query.where(User.org_level.in_(named))
     for name, value in (filters or {}).items():
         if name in SEARCH_FILTERS and value:
             query = query.where(getattr(User, name) == value)

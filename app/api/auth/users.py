@@ -289,6 +289,9 @@ def list_users():
                 "job_title": user.job_title,
                 "department": user.department,
                 "mobile_phone": user.mobile_phone,
+                # The directory's office numbers: BCP › Manage fills a picked person's office
+                # phone from the first one (D28).
+                "business_phones": user.business_phones or [],
                 "division": user.division,
                 "directorate": user.directorate,
                 "org_level": user.org_level,

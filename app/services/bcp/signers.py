@@ -204,6 +204,11 @@ def conflicts(
 
 
 def problems(plan: BcpPlan, payload: dict) -> list[str]:
+    return [text for text, _ in problem_items(plan, payload)]
+
+
+def problem_items(plan: BcpPlan, payload: dict) -> list[tuple[str, str]]:
+    """What stops each step's signer, with the step's code (Summary BIA marks that row)."""
     picked = plan.signoff_users or {}
     found = []
     for step in payload["approval_steps"]:
@@ -211,7 +216,7 @@ def problems(plan: BcpPlan, payload: dict) -> list[str]:
             user_id = picked.get(step["code"])
             if not user_id:
                 if step["required"]:
-                    found.append(f"Choose the signer for {step['title']}.")
+                    found.append((f"Choose the signer for {step['title']}.", step["code"]))
                 continue
         elif step["signer_mode"] == "plan_role":
             # Reported on the Crisis teams tab (completeness.template_missing).
@@ -223,5 +228,5 @@ def problems(plan: BcpPlan, payload: dict) -> list[str]:
                 continue
         if problem := user_problem(user_id, step, plan):
             hint = FIXED_HINT if step["signer_mode"] == "fixed" else ""
-            found.append(f"{step['title']}: {problem}.{hint}")
+            found.append((f"{step['title']}: {problem}.{hint}", step["code"]))
     return found

@@ -312,7 +312,18 @@ def test_a_crisis_team_lead_without_bcp_access_is_listed_as_missing(plan):
     sign_in(client, ALAN, roles=("bcm_user",))
     body = complete_template(client, body, rtf_lead=outsider.id)
     missing = [item for items in body["missing"].values() for item in items]
-    assert any("RTF lead" in item and "no access to BCP" in item for item in missing), missing
+    assert any("RTF, Ketua" in item and "no access to BCP" in item for item in missing), missing
+
+
+def test_each_picked_crisis_team_person_carries_their_organization_level(plan):
+    client, body = plan
+    lead = make_user({"email": "lead.d3@example.co.id", "name": "Lead D3"}, org_level="D-3")
+    sign_in(client, ALAN, roles=("bcm_user",))
+    body = complete_template(client, body, rtf_lead=lead.id)
+    rtf_lead = next(p for p in body["people"] if p["team"] == "rtf" and p["crisis_role"] == "lead")
+    assert rtf_lead["org_level"] == "D-3"
+    # A typed person has no user, so no level.
+    assert all(p["org_level"] is None for p in body["people"] if not p["user_id"])
 
 
 def test_a_bcm_admin_who_changed_the_bcp_cannot_also_sign_a_review_or_approval_step(plan):

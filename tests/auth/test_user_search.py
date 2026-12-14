@@ -96,6 +96,14 @@ def test_each_filter_alone_keeps_the_users_with_that_value(staff, name, value, e
     assert found(staff, **{name: value}) == expected
 
 
+def test_the_search_gives_each_users_office_numbers_for_the_bcp_people_fields(staff):
+    make_user(person("Citra"), roles=[], business_phones=["021-2997-2400", "021-2997-2401"])
+    rows = {row["display_name"]: row for row in staff.get(SEARCH).json["items"]}
+    assert rows["Citra"]["business_phones"] == ["021-2997-2400", "021-2997-2401"]
+    # No number in the directory: an empty list, never null, so the picker needs no check.
+    assert rows["Andi"]["business_phones"] == []
+
+
 def test_a_filter_matches_the_whole_value_only(staff):
     assert found(staff, directorate="Operation") == []
     assert found(staff, city="Jakarta") == []
@@ -122,6 +130,13 @@ def test_filters_combine_with_the_term_permission_and_levels(staff):
     assert found(
         staff, province="Jawa Barat", permission="scca.access", levels="D-2,D-3", q="ded"
     ) == ["Dedi"]
+
+
+def test_the_no_level_value_also_keeps_the_users_with_no_level_recorded(staff):
+    make_user(person("Fani"), roles=[], directorate="Operations", org_level=None)
+    make_user(person("Gita"), roles=[], directorate="Operations", org_level="")
+    assert found(staff, directorate="Operations", levels="D-2,none") == ["Andi", "Fani", "Gita"]
+    assert found(staff, directorate="Operations", levels="D-2") == ["Andi"]
 
 
 def test_empty_filters_are_ignored(staff):
