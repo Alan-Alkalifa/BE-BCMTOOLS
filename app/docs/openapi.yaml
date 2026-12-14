@@ -5957,6 +5957,7 @@ paths:
                         code: { type: string, nullable: true }
                         name: { type: string }
                         kind: { type: string, enum: [head_office, branch] }
+                        city: { type: string, nullable: true, description: "The building's city as stored (what matched the area)." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }

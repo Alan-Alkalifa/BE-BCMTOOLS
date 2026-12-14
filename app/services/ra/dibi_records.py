@@ -200,7 +200,13 @@ def buildings_by_regency() -> dict[str, list[dict]]:
         key = dibi.regency_of(row.city, held)
         if key:
             found.setdefault(key, []).append(
-                {"id": row.id, "code": row.code, "name": row.name, "kind": row.kind}
+                {
+                    "id": row.id,
+                    "code": row.code,
+                    "name": row.name,
+                    "kind": row.kind,
+                    "city": row.city,
+                }
             )
     return found
 

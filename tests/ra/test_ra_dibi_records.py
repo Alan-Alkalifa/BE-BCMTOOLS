@@ -272,6 +272,12 @@ def test_one_areas_records_are_grouped_and_its_buildings_listed(records, buildin
         (buildings["leaving"], "KC Tebet", "branch"),
     ]
     assert all(row["code"] for row in data["buildings"])
+    # Each with its city as stored (what matched the area).
+    assert [row["city"] for row in data["buildings"]] == [
+        "Jakarta Selatan",
+        "Jakarta Selatan",
+        "Kota Jakarta Selatan",
+    ]
     filtered = records.get(
         AREA, query_string={"area_key": key_of(records, JAKARTA), "year": "2025"}
     ).json
