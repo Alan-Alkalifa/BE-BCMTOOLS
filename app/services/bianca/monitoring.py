@@ -17,18 +17,17 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from sqlalchemy.orm import selectinload
 
+from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import (
+    BiancaApprovalEvent,
     BiancaAssessment,
-    BiancaDependency,
-    BiancaFunction,
-    BiancaItDependency,
     BiancaSignoff,
     OrganizationUnit,
     User,
 )
 from ...models.bianca import constants as c
-from ..admin import rbac
+from ..admin import audit, rbac
 from ..sanitize import append_safe
 from ..scca.workdays import local_today, now_utc, working_days_between
 from . import (
@@ -37,7 +36,6 @@ from . import (
     attachments,
     comments,
     config,
-    function_master,
     lookups,
     org_changes,
     period,
@@ -159,13 +157,13 @@ def _group_code(name: str, seq: int) -> str:
 
 
 def _status_ui(bia: BiancaAssessment) -> str:
-    """Map DB status ('draft' | 'in_approval' | 'final' | 'invalid') to the UI status scale."""
+    """Map DB status ('draft' | 'in_approval' | 'final' | 'cancelled') to the UI status scale."""
     if bia.status == "final":
         return "approved"
     if bia.status == "in_approval":
         return "in_signoff"
-    if bia.status == "invalid":
-        return "invalid"
+    if bia.status == "cancelled":
+        return "cancelled"
     return "draft"
 
 
@@ -374,11 +372,9 @@ def _std_status(
     if bia.status == "cancelled":
         return ("final", "Final", "cancelled", "Cancelled")
 
-    # Made invalid by an organization change (D19): not a running BIA of the Group any more.
-    if bia.status == "invalid":
-        return ("invalid", "Invalid", "invalid", "Invalid")
-
     # Final BIA
+    if getattr(bia, "needs_update", False):
+        return ("final", "Final", "need_update", "Need Update")
     if expired:
         return ("final", "Final", "expired", "Expired")
     if days_left is not None and days_left <= RENEWAL_HORIZON_DAYS:
@@ -409,6 +405,7 @@ def _ref_dict(
     now=None,
     expired: bool = False,
     days_left: int | None = None,
+    update_draft: BiancaAssessment | None = None,
 ) -> dict:
     cfg = config.load(bia)
     labels = _list_label_maps(cfg)
@@ -435,6 +432,19 @@ def _ref_dict(
         "reason": reason,
         "status": _status_ui(bia),
         "raw_status": bia.status,
+        "cancel_reason": bia.cancel_reason or bia.invalid_reason,
+        "needs_update": bool(bia.needs_update),
+        "needs_update_reason": bia.needs_update_reason,
+        "needs_update_at": bia.needs_update_at.isoformat() + "Z" if bia.needs_update_at else None,
+        "update_draft": (
+            {
+                "id": update_draft.id,
+                "ref_no": update_draft.ref_no or f"BIA-{update_draft.id}",
+                "status": update_draft.status,
+            }
+            if update_draft is not None
+            else None
+        ),
         "is_returned": in_rev,
         "revision_state": rev_state,
         "status_group": s_group,
@@ -575,6 +585,13 @@ def _load_group_rows(filters: Filters) -> list[dict]:
         query.order_by(BiancaAssessment.created_at.desc(), BiancaAssessment.id.desc())
     ).all()
 
+    open_updates_by_parent: dict[int, BiancaAssessment] = {}
+    for b in bias:
+        if b.renewal_of_id is not None and b.status in ("draft", "in_approval"):
+            prev = open_updates_by_parent.get(b.renewal_of_id)
+            if prev is None or b.id > prev.id:
+                open_updates_by_parent[b.renewal_of_id] = b
+
     by_group: dict[tuple[str, str, str], list[BiancaAssessment]] = defaultdict(list)
     for bia in bias:
         clean_d = (bia.directorate or "—").strip() or "—"
@@ -594,6 +611,10 @@ def _load_group_rows(filters: Filters) -> list[dict]:
             if clean_g and (clean_d, clean_s, clean_g) not in by_group:
                 by_group[(clean_d, clean_s, clean_g)] = []
 
+    from . import shared
+
+    covered_map = shared.covered_group_map()
+    shared_sources = shared.active_sources_by_target([b.id for b in bias if b.status == "final"])
     active_paths = _active_org_paths()
     users_by_org, dir_leaders, sub_leaders = _load_user_directory()
     org_codes = _load_org_codes()
@@ -611,7 +632,11 @@ def _load_group_rows(filters: Filters) -> list[dict]:
         chrono = list(reversed(group_bias))
         reasons: dict[int, str] = {}
         for idx, b in enumerate(chrono):
-            reasons[b.id] = "new_group" if idx == 0 else "annual_review"
+            reasons[b.id] = (
+                b.assessment_reason
+                if b.assessment_reason in ("new_group", "annual_review", "org_change")
+                else ("new_group" if idx == 0 else "annual_review")
+            )
 
         approved_bia = next((b for b in group_bias if b.status == "final"), None)
         open_bia = next((b for b in group_bias if b.status in ("draft", "in_approval")), None)
@@ -641,6 +666,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                 now=now,
                 expired=approved_expired,
                 days_left=days_left,
+                update_draft=open_updates_by_parent.get(approved_bia.id),
             )
             if approved_bia
             else None
@@ -664,6 +690,7 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                     now=now,
                     expired=b_expired,
                     days_left=b_days_left,
+                    update_draft=open_updates_by_parent.get(b.id),
                 )
             )
         g_status, g_status_label = _group_status(approved_ref, open_ref)
@@ -727,6 +754,16 @@ def _load_group_rows(filters: Filters) -> list[dict]:
                 "alt_coordinator": alt_coord,
                 "group_users": group_users,
                 "directorate_users": directorate_users,
+                "covered_by": covered_map.get(
+                    (
+                        (directorate or "").strip().lower(),
+                        (sub_directorate or "").strip().lower(),
+                        (g_name or "").strip().lower(),
+                    )
+                ),
+                "covered_groups": (
+                    shared_sources.get(approved_bia.id, []) if approved_bia is not None else []
+                ),
                 "can_generate": can_generate,
                 "renewal_problem": renewal_problem,
                 "history": history_refs,
@@ -843,9 +880,16 @@ def _matches(row: dict, filters: Filters, renewals_only: bool = False) -> bool:
             return False
         if st == "expired" and not (app_row and app_row.get("status_detail") == "expired"):
             return False
-        # Cancelled and invalid are terminal: a group matches when any BIA in its history
-        # ended that way, the same rule the register's status counts use.
-        if st in ("cancelled", "invalid") and not any(
+        if st == "need_update" and not (
+            (
+                app_row
+                and (app_row.get("status_detail") == "need_update" or app_row.get("needs_update"))
+            )
+            or (open_row and open_row.get("needs_update"))
+        ):
+            return False
+        # Cancelled is terminal: a group matches when any BIA in its history ended that way.
+        if st == "cancelled" and not any(
             h.get("status_detail") == st for h in (row.get("history") or ())
         ):
             return False
@@ -1099,9 +1143,9 @@ def _overview_by_assessments(
     waiting_bcm_head = 0
     escalated_open = 0
     full_approved = 0
+    need_update_count = 0
     expired_count = 0
     cancelled_count = 0
-    invalid_count = 0
     overdue = 0
     due_30 = 0
     due_60 = 0
@@ -1112,7 +1156,6 @@ def _overview_by_assessments(
         "in_approval": 0,
         "final": 0,
         "in_renewal": 0,
-        "invalid": 0,
     }
     by_category_map: dict[str, int] = {
         "Business Critical": 0,
@@ -1152,8 +1195,6 @@ def _overview_by_assessments(
             expired_count += 1
         elif sd == "cancelled":
             cancelled_count += 1
-        elif sd == "invalid":
-            invalid_count += 1
         elif sd == "overdue":
             overdue += 1
         elif sd == "due_30":
@@ -1162,6 +1203,11 @@ def _overview_by_assessments(
             due_60 += 1
         elif sd == "due_90":
             due_90 += 1
+
+        if sd == "need_update" or (
+            it.get("raw_status") in ("draft", "in_approval", "final") and it.get("needs_update")
+        ):
+            need_update_count += 1
 
         if it.get("raw_status") == "final":
             cat = it.get("highest_category") or "none"
@@ -1197,9 +1243,9 @@ def _overview_by_assessments(
             "waiting_head_of": waiting_head_of,
             "waiting_bcm_head": waiting_bcm_head,
             "full_approved": full_approved,
+            "need_update": need_update_count,
             "expired": expired_count,
             "cancelled": cancelled_count,
-            "invalid": invalid_count,
             "overdue_renewals": overdue,
             "due_30": due_30,
             "due_60": due_60,
@@ -1213,7 +1259,6 @@ def _overview_by_assessments(
             {"group": "in_approval", "label": "In Approval", "count": group_counts["in_approval"]},
             {"group": "final", "label": "Final", "count": group_counts["final"]},
             {"group": "in_renewal", "label": "In Renewal", "count": group_counts["in_renewal"]},
-            {"group": "invalid", "label": "Invalid", "count": group_counts["invalid"]},
         ],
         "by_category": [
             {"category": cat, "groups": by_category_map[cat]}
@@ -1252,9 +1297,9 @@ def overview(filters: Filters) -> dict:
     waiting_bcm_head = 0
     escalated_open = 0
     not_started_count = 0
+    need_update_count = 0
     expired_count = 0
     cancelled_count = 0
-    invalid_count = 0
 
     group_counts = {
         "draft": 0,
@@ -1268,12 +1313,12 @@ def overview(filters: Filters) -> dict:
             h_date = h.get("approved_at") or h.get("assessment_date")
             if not _in_date_range(h_date, filters.date_from, filters.date_to):
                 continue
-            if h.get("status_detail") == "expired":
+            if h.get("status_detail") == "need_update":
+                need_update_count += 1
+            elif h.get("status_detail") == "expired":
                 expired_count += 1
             elif h.get("status_detail") == "cancelled":
                 cancelled_count += 1
-            elif h.get("status_detail") == "invalid":
-                invalid_count += 1
 
         op = r["open"]
         app = r["approved"]
@@ -1422,9 +1467,9 @@ def overview(filters: Filters) -> dict:
             "waiting_head_of": waiting_head_of,
             "waiting_bcm_head": waiting_bcm_head,
             "full_approved": existing_counts["full_approved"],
+            "need_update": need_update_count,
             "expired": expired_count,
             "cancelled": cancelled_count,
-            "invalid": invalid_count,
             "overdue_renewals": existing_counts["overdue"],
             "due_30": existing_counts["due_30"],
             "due_60": existing_counts["due_60"],
@@ -1672,9 +1717,9 @@ def _assessment_matches(item: dict, group_row: dict, filters: Filters) -> bool:
             return False
         elif st == "expired" and sd != "expired":
             return False
-        elif st == "cancelled" and sd != "cancelled":
+        elif st == "need_update" and not (sd == "need_update" or item.get("needs_update")):
             return False
-        elif st == "invalid" and sd != "invalid":
+        elif st == "cancelled" and sd != "cancelled":
             return False
         elif st == "in_renewal" and sg != "in_renewal":
             return False
@@ -1735,6 +1780,13 @@ def _build_assessment_rows(filters: Filters) -> list[dict]:
                     "bucket": bucket,
                     "assessor": h.get("assessor") or r.get("assessor"),
                     "alt_coordinator": r.get("alt_coordinator"),
+                    "can_cancel": bool(
+                        h.get("raw_status") != "cancelled"
+                        and (
+                            h["id"] == is_latest_approved_id
+                            or h.get("raw_status") in ("draft", "in_approval")
+                        )
+                    ),
                 }
             )
     return items
@@ -2581,161 +2633,14 @@ def generate_renewals(
             )
             continue
 
-        draft = BiancaAssessment(
+        draft = renewal.clone_draft_from(
+            src,
+            actor,
             ref_no=assessments.next_ref_no(today),
-            directorate=src.directorate,
-            sub_directorate=src.sub_directorate,
-            org_group=src.org_group,
-            group_description=src.group_description,
-            main_location_id=src.main_location_id,
-            main_location_mode=src.main_location_mode,
-            main_floor=src.main_floor,
-            alt_location_id=src.alt_location_id,
-            alt_location_mode=src.alt_location_mode,
-            alt_floor=src.alt_floor,
-            recovery_strategy=src.recovery_strategy,
-            bcm_coordinator_id=src.bcm_coordinator_id,
-            bcm_alternate_id=src.bcm_alternate_id,
-            bcm_coordinator=src.bcm_coordinator,
-            bcm_coordinator_nik=src.bcm_coordinator_nik,
-            bcm_coordinator_phone=src.bcm_coordinator_phone,
-            bcm_coordinator_phone_2=src.bcm_coordinator_phone_2,
-            bcm_coordinator_email=src.bcm_coordinator_email,
-            bcm_alternate=src.bcm_alternate,
-            bcm_alternate_nik=src.bcm_alternate_nik,
-            bcm_alternate_phone=src.bcm_alternate_phone,
-            bcm_alternate_phone_2=src.bcm_alternate_phone_2,
-            bcm_alternate_email=src.bcm_alternate_email,
-            ra_considers_bc=src.ra_considers_bc,
-            ra_tools=src.ra_tools,
-            ra_controls_included=src.ra_controls_included,
-            ra_justification=src.ra_justification,
-            staff_senior=src.staff_senior,
-            staff_middle=src.staff_middle,
-            staff_manager=src.staff_manager,
-            staff_non_staff=src.staff_non_staff,
-            staff_others=src.staff_others,
-            staff_others_note=src.staff_others_note,
-            config_version_id=(
-                config.active_version().id if config.active_version() else src.config_version_id
-            ),
-            personnel_counts=assessments.staff_counts(src),
-            personnel_notes=(
-                dict(src.personnel_notes)
-                if src.personnel_notes is not None
-                else ({"staff_others": src.staff_others_note} if src.staff_others_note else {})
-            ),
-            signoff_users=dict(src.signoff_users) if src.signoff_users else None,
-            ra_completed=src.ra_completed,
-            loss_formula=src.loss_formula,
-            justification_regulatory=src.justification_regulatory,
-            justification_customer=src.justification_customer,
-            justification_rto=src.justification_rto,
-            justification_dependency=src.justification_dependency,
-            status="draft",
-            input_method="web",
-            created_by_id=renewal.owner_for(src, actor).id,
-            updated_by_id=actor.id,
+            reason_override="annual_review",
+            live_cfg=live_cfg,
+            day=today,
         )
-        if src.coordinator_user is not None and src.coordinator_user.is_active:
-            draft.bcm_coordinator_id = src.coordinator_user.id
-            assessments.copy_person(draft, "bcm_coordinator", src.coordinator_user)
-        elif not src.bcm_coordinator and actor is not None:
-            if actor.is_active:
-                draft.bcm_coordinator_id = actor.id
-            assessments.copy_person(draft, "bcm_coordinator", actor)
-        if src.alternate_user is not None and src.alternate_user.is_active:
-            draft.bcm_alternate_id = src.alternate_user.id
-            assessments.copy_person(draft, "bcm_alternate", src.alternate_user)
-        # Every Alternate of the BIA renewed, as the directory has them now (a user no longer
-        # active is left out).
-        draft.alternates = assessments.copied_alternates(src)
-        assessments.sync_alternate_columns(draft)
-        draft.renewal_of = src
-        windows.stamp(
-            draft,
-            windows.check_start(
-                live_cfg, draft, is_renewal=True, reason_override="annual_review", today=today
-            ),
-        )
-        db.session.add(draft)
-        db.session.flush()
-
-        for fn in src.functions:
-            new_fn = BiancaFunction(
-                assessment_id=draft.id,
-                seq=fn.seq,
-                name=fn.name,
-                lookup_master_id=fn.lookup_master_id,
-                loss=list(fn.loss) if fn.loss else None,
-                regulatory_scores=list(fn.regulatory_scores) if fn.regulatory_scores else None,
-                customer_scores=list(fn.customer_scores) if fn.customer_scores else None,
-                suggested_mtd=fn.suggested_mtd,
-                expected_mtd=fn.expected_mtd,
-                category=fn.category,
-                planned_capacity=fn.planned_capacity,
-                total_staff=fn.total_staff,
-                staff_required=fn.staff_required,
-                recovery_level=fn.recovery_level,
-                prioritization_strategy=fn.prioritization_strategy,
-                outstanding_strategy=fn.outstanding_strategy,
-                alt_site_strategy=fn.alt_site_strategy,
-                seats_current=fn.seats_current,
-                seats_required=fn.seats_required,
-                res_pc=fn.res_pc,
-                res_phone=fn.res_phone,
-                res_fax=fn.res_fax,
-                res_copier=fn.res_copier,
-                res_others=fn.res_others,
-                vital_record=fn.vital_record,
-                vital_record_location=fn.vital_record_location,
-                description=fn.description,
-                frequency=fn.frequency,
-                critical_timings=fn.critical_timings,
-                critical_activity=fn.critical_activity,
-            )
-            db.session.add(new_fn)
-            db.session.flush()
-            for it in fn.it_dependencies:
-                db.session.add(
-                    BiancaItDependency(
-                        function_id=new_fn.id,
-                        seq=it.seq,
-                        application_id=it.application_id,
-                        application_name=it.application_name,
-                        is_other=it.is_other,
-                        rto=it.rto,
-                        rpo=it.rpo,
-                        workaround=it.workaround,
-                        backlog_hours=it.backlog_hours,
-                        system_usage=it.system_usage,
-                        gaps=it.gaps,
-                        daat_hours=it.daat_hours,
-                    )
-                )
-            for dep in fn.dependencies:
-                db.session.add(
-                    BiancaDependency(
-                        function_id=new_fn.id,
-                        seq=dep.seq,
-                        up_name=dep.up_name,
-                        up_capacity=dep.up_capacity,
-                        up_mtd=dep.up_mtd,
-                        up_sla=dep.up_sla,
-                        up_outsourced=dep.up_outsourced,
-                        up_material=dep.up_material,
-                        down_name=dep.down_name,
-                        down_capacity=dep.down_capacity,
-                        down_mtd=dep.down_mtd,
-                        down_sla=dep.down_sla,
-                        down_outsourced=dep.down_outsourced,
-                        down_material=dep.down_material,
-                    )
-                )
-
-        db.session.flush()
-        db.session.refresh(draft)
-        function_master.sync(draft)  # the next version of each function in the master
         renewal.link(src, draft, actor)
         created.append(
             {
@@ -2749,6 +2654,60 @@ def generate_renewals(
     if commit:
         db.session.commit()
     return {"created": created, "skipped": skipped, "refused": refused}
+
+
+def set_need_update(
+    bia: BiancaAssessment,
+    actor: User,
+    *,
+    needs_update: bool,
+    reason: str | None = None,
+) -> dict:
+    """Allow BCM Admin to flag or clear Need Update on an active BIA manually."""
+    if bia.status not in ("draft", "in_approval", "final"):
+        raise ValidationFailed(
+            {"status": "Only a draft, in-approval, or final BIA can be flagged for update."}
+        )
+    clean_reason = (reason or "").strip()
+    if needs_update:
+        if not clean_reason:
+            raise ValidationFailed({"reason": "Please provide a reason for Need Update."})
+        bia.needs_update = True
+        bia.needs_update_reason = clean_reason
+        bia.needs_update_at = now_utc()
+        bia.needs_update_change_id = None
+        bia.events.append(
+            BiancaApprovalEvent(action="need_update", actor_id=actor.id, note=clean_reason)
+        )
+        audit.record(
+            "bianca.need_update_flagged",
+            actor,
+            target=bia,
+            detail={"ref_no": bia.ref_no, "reason": clean_reason, "manual": True},
+        )
+    else:
+        bia.needs_update = False
+        bia.events.append(
+            BiancaApprovalEvent(
+                action="need_update_cleared",
+                actor_id=actor.id,
+                note=clean_reason or "Need Update cleared by BCM Admin",
+            )
+        )
+        audit.record(
+            "bianca.need_update_cleared",
+            actor,
+            target=bia,
+            detail={"ref_no": bia.ref_no, "note": clean_reason or None},
+        )
+    db.session.commit()
+    return {
+        "id": bia.id,
+        "ref_no": bia.ref_no,
+        "needs_update": bool(bia.needs_update),
+        "needs_update_reason": bia.needs_update_reason,
+        "needs_update_at": bia.needs_update_at.isoformat() + "Z" if bia.needs_update_at else None,
+    }
 
 
 def _fmt_hours(val) -> str:
@@ -2787,7 +2746,11 @@ def assessment_detail(
         )
         .limit(1)
     )
-    reason = "annual_review" if older_exists else "new_group"
+    reason = (
+        bia.assessment_reason
+        if bia.assessment_reason in ("new_group", "annual_review", "org_change")
+        else ("annual_review" if older_exists else "new_group")
+    )
 
     fn_items = []
     for fn in bia.functions:
@@ -3081,14 +3044,41 @@ def assessment_detail(
         days_left=detail_days_left,
     )
     open_renewal_row = renewal.open_draft_of_group(bia) if bia.status == "final" else None
+    open_update_row = renewal.open_child_draft(bia.id) if bia.status == "final" else None
     can_renew = bool(
         bia.status == "final"
         and not is_expired
         and not is_superseded
+        and not bia.needs_update
         and open_renewal_row is None
         and user is not None
         and permissions is not None
         and renewal.can_start(bia, user, permissions)
+    )
+    can_start_update = bool(
+        bia.status == "final"
+        and bia.needs_update
+        and not is_superseded
+        and open_update_row is None
+        and user is not None
+        and permissions is not None
+        and renewal.can_start_update(bia, user, permissions)
+    )
+    from . import shared
+
+    can_cancel = bool(
+        bia.status != "cancelled"
+        and not is_superseded
+        and permissions is not None
+        and "bianca.approval.manage" in permissions
+    )
+    shared_link = shared.link_for_source(bia.id)
+    covered_groups = shared.active_sources_by_target([bia.id]).get(bia.id, [])
+    can_manage_need_update = bool(
+        bia.status in ("draft", "in_approval", "final")
+        and not is_superseded
+        and permissions is not None
+        and "bianca.approval.manage" in permissions
     )
     return {
         "id": bia.id,
@@ -3104,7 +3094,26 @@ def assessment_detail(
         "renewal_date": r_date.isoformat() if r_date else None,
         "reason": reason,
         "status": _status_ui(bia),
+        "raw_status": bia.status,
         "invalid_reason": bia.invalid_reason,
+        "cancel_reason": bia.cancel_reason or bia.invalid_reason,
+        "needs_update": bool(bia.needs_update),
+        "needs_update_reason": bia.needs_update_reason,
+        "needs_update_at": bia.needs_update_at.isoformat() + "Z" if bia.needs_update_at else None,
+        "update_draft": (
+            {
+                "id": open_update_row.id,
+                "ref_no": open_update_row.ref_no or f"BIA-{open_update_row.id}",
+                "status": open_update_row.status,
+            }
+            if open_update_row is not None
+            else None
+        ),
+        "can_start_update": can_start_update,
+        "can_manage_need_update": can_manage_need_update,
+        "can_cancel": can_cancel,
+        "shared_link": shared_link,
+        "covered_groups": covered_groups,
         "is_returned": bia.in_revision,
         "revision_state": _revision_state(bia),
         "status_group": s_group,

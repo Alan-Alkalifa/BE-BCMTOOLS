@@ -171,6 +171,7 @@ def test_bcp_config_permissions_and_menu(client):
             "steps",
             "rules",
             "reminders",
+            "email-templates",
             "changes",
         )
     ]

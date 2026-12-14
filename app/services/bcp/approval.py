@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
-from html import escape
 from io import BytesIO
 
 from flask import current_app
@@ -18,7 +17,7 @@ from ...models import BcpEvent, BcpPlan, BcpSignoff, User
 from ..admin import audit, mail, rbac
 from ..sanitize import append_safe
 from ..scca.workdays import local, local_today, now_utc, working_days_between
-from . import attachments, config, monitoring, reminders, settings, signers, sync
+from . import attachments, config, email_templates, monitoring, reminders, settings, signers, sync
 
 HISTORY_ACTIONS = (
     "submitted",
@@ -275,40 +274,27 @@ def _bcp_url(path: str) -> str:
 
 
 def _send_bcp_email(
+    key: str,
     to: str | list[str] | None,
-    subject: str,
-    lines: list[str],
     plan: BcpPlan,
     link: str,
-    label: str,
+    label: str | None = None,
+    *,
+    context: dict[str, object] | None = None,
 ) -> bool:
     raw = [to] if isinstance(to, str) else list(to or [])
     recipients = sorted({e.strip().lower() for e in raw if e and "@" in e})
     if not recipients:
         return False
-    paragraphs = "".join(f"<p>{line}</p>" for line in lines)
-    details = (
-        f"{paragraphs}"
-        f"<p><b>Group:</b> {escape(plan.org_group or '—')}<br>"
-        f"<b>Directorate:</b> {escape(plan.directorate or '—')}<br>"
-        f"<b>BCP ref. no.:</b> {escape(plan.ref_no)}<br>"
-        f"<b>BCP name:</b> {escape(plan.name or '—')}<br>"
-        f"<b>Source BIA:</b> {escape(plan.bia_ref_no or '—')}</p>"
-    )
     try:
-        return bool(
-            mail.send(
-                recipients,
-                subject,
-                mail.layout(
-                    f"{plan.ref_no} – {plan.org_group or 'Group'}",
-                    details,
-                    _bcp_url(link),
-                    label,
-                ),
-                related=plan,
-            )
+        subject, html = email_templates.render_email(
+            key,
+            plan,
+            context=context,
+            link=_bcp_url(link),
+            link_label=label,
         )
+        return bool(mail.send(recipients, subject, html, related=plan))
     except Exception:  # noqa: BLE001 - transactional email must never block an approval step
         return False
 
@@ -318,38 +304,39 @@ def _notify_bcp_turn(plan: BcpPlan, step: BcpSignoff) -> bool:
     if signer is None or not signer.is_active or not signer.email:
         return False
     return _send_bcp_email(
+        "approval_turn",
         signer.email,
-        f"BCP {plan.ref_no} waits for your sign-off",
-        [
-            f"The Business Continuity Plan for <b>{escape(plan.org_group or 'a Group')}</b> "
-            f"waits for your sign-off at step <b>{escape(step.title)}</b>."
-        ],
         plan,
         f"/bcp/approval/{plan.id}",
         "Review BCP in BCM Tools",
+        context={"step_title": step.title},
     )
 
 
-def _notify_bcp_owners(
-    plan: BcpPlan,
-    subject: str,
-    lines: list[str],
-    *,
-    link: str | None = None,
-    label: str = "Open BCP",
-) -> bool:
+def _owner_emails(plan: BcpPlan) -> list[str]:
     emails: list[str] = []
     for uid in (plan.coordinator_id, plan.alternate_id, plan.created_by_id):
         u = db.session.get(User, uid) if uid else None
         if u is not None and u.is_active and u.email:
             emails.append(u.email)
+    return emails
+
+
+def _notify_bcp_owners(
+    key: str,
+    plan: BcpPlan,
+    *,
+    link: str | None = None,
+    label: str | None = None,
+    context: dict[str, object] | None = None,
+) -> bool:
     return _send_bcp_email(
-        emails,
-        subject,
-        lines,
+        key,
+        _owner_emails(plan),
         plan,
         link or f"/bcp/approval/{plan.id}",
         label,
+        context=context,
     )
 
 
@@ -404,9 +391,8 @@ def approve(plan: BcpPlan, user: User, note: str | None = None) -> tuple[BcpPlan
         sent = _notify_bcp_turn(plan, following)
     else:
         sent = _notify_bcp_owners(
+            "approved_final",
             plan,
-            f"BCP {plan.ref_no} is approved",
-            [f"Every sign-off step approved <b>{escape(plan.ref_no)}</b>: it is final now."],
             label="Open final BCP",
         )
     return plan, sent
@@ -447,16 +433,15 @@ def reject(plan: BcpPlan, user: User, note: str | None) -> tuple[BcpPlan, bool]:
     )
     db.session.commit()
     sent = _notify_bcp_owners(
+        "returned",
         plan,
-        f"BCP {plan.ref_no} was returned for changes",
-        [
-            f"{escape(user.display_name or user.email or user.username)} "
-            f"({escape(step.title)}) returned this BCP:",
-            f"<i>{escape(reason)}</i>",
-            "Update it in BCP > Manage and submit it again.",
-        ],
         link=f"/bcp/manage/{plan.id}",
         label="Edit BCP in Manage",
+        context={
+            "actor_name": user.display_name or user.email or user.username,
+            "step_title": step.title,
+            "reason": reason,
+        },
     )
     return plan, sent
 
@@ -1094,36 +1079,36 @@ def reassign(
     db.session.commit()
     sent = False
     if target.email:
-        grp_name = escape(plan.org_group or "a Group")
-        msg = (
-            f"BCM reassigned <b>{escape(step.title)}</b> for {grp_name} to you."
+        grp_name = plan.org_group or "a Group"
+        assignment_summary = (
+            f"BCM reassigned {step.title} for {grp_name} to you."
             if is_current
-            else (
-                f"Administrator assigned you as signer for <b>{escape(step.title)}</b>"
-                f" on {grp_name}."
-            )
+            else f"Administrator assigned you as signer for {step.title} on {grp_name}."
         )
         sent = _send_bcp_email(
+            "reassigned_to",
             target.email,
-            f"BCP {plan.ref_no} step reassigned to you",
-            [msg, f"<i>Reason: {escape(clean_reason)}</i>"],
             plan,
             f"/bcp/approval/{plan.id}",
             "Review BCP in BCM Tools",
+            context={
+                "step_title": step.title,
+                "reason": clean_reason,
+                "assignment_summary": assignment_summary,
+            },
         )
     if previous and previous.email and previous.id != target.id:
         _send_bcp_email(
+            "reassigned_from",
             previous.email,
-            f"BCP {plan.ref_no} step reassigned",
-            [
-                f"BCM reassigned <b>{escape(step.title)}</b> for "
-                f"{escape(plan.org_group or 'a Group')} "
-                f"to {escape(target.display_name or target.email or target.username)}.",
-                f"<i>Reason: {escape(clean_reason)}</i>",
-            ],
             plan,
             f"/bcp/approval/{plan.id}",
             "Open BCP",
+            context={
+                "step_title": step.title,
+                "new_signer": target.display_name or target.email or target.username,
+                "reason": clean_reason,
+            },
         )
     return plan, sent
 
@@ -1194,23 +1179,19 @@ def approve_on_behalf(
     db.session.commit()
     if approver and approver.email:
         _send_bcp_email(
+            "approved_on_behalf",
             approver.email,
-            f"BCP {plan.ref_no} approved on your behalf",
-            [
-                f"BCM recorded approval for <b>{escape(step.title)}</b> on your behalf.",
-                f"<i>Note: {escape(clean_reason)}</i>",
-            ],
             plan,
             f"/bcp/approval/{plan.id}",
             "Open BCP",
+            context={"step_title": step.title, "reason": clean_reason},
         )
     if following is not None:
         sent = _notify_bcp_turn(plan, following)
     else:
         sent = _notify_bcp_owners(
+            "approved_final",
             plan,
-            f"BCP {plan.ref_no} is approved",
-            [f"Every sign-off step approved <b>{escape(plan.ref_no)}</b>: it is final now."],
             label="Open final BCP",
         )
     return plan, sent

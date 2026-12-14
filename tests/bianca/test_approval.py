@@ -38,7 +38,9 @@ def test_each_signer_approves_in_turn_until_final(client_a):
     sign_in(client_a, HO)
     assert client_a.get("/api/bianca/approvals/inbox").json["total"] == 0
     coming = client_a.get("/api/bianca/approvals/upcoming").json["items"]
-    assert [row["id"] for row in coming] == [bia["id"]] and coming[0]["step"] == "group_head"
+    assert [row["id"] for row in coming] == [bia["id"]]
+    assert coming[0]["step"] == "group_head"
+    assert coming[0]["steps_before_mine"] == 1
     assert client_a.post(f"/api/bianca/assessments/{bia['id']}/approve").status_code == 403
 
     for person, next_role in ((GH, "head_of"), (HO, "bcm_head"), (BH, None)):

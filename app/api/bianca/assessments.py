@@ -9,7 +9,7 @@ from werkzeug.exceptions import Conflict, HTTPException
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BiancaAssessment, BiancaAttachment, BiancaSignoff
+from ...models import BiancaAssessment, BiancaAttachment, BiancaSharedLink, BiancaSignoff, User
 from ...models.bianca import constants as c
 from ...schemas.bianca.assessment import (
     AssessmentIn,
@@ -32,6 +32,7 @@ from ...services.bianca import (
     renewal,
     report_pdf,
     report_xlsx,
+    shared,
     submit,
     windows,
 )
@@ -48,10 +49,8 @@ def _get(bia_id: int, edit: bool = False) -> BiancaAssessment:
     if bia is None or not assessments.can_view(bia, current_user(), current_permissions()):
         abort(404)
     if edit:
-        if assessments.is_owner(bia, current_user()) and bia.status == "invalid":
-            raise Conflict(
-                "This BIA is invalid after an organization change. Start a new BIA for the unit."
-            )
+        if assessments.is_owner(bia, current_user()) and bia.status == "cancelled":
+            raise Conflict("This BIA was cancelled after its unit closed in the organization.")
         if assessments.is_owner(bia, current_user()) and bia.status != "draft":
             raise Conflict("Only a draft can be changed.")
         if not assessments.can_edit(bia, current_user()):
@@ -78,10 +77,6 @@ def bianca_list_assessments():
     user = current_user()
     status = request.args.get("status")
     statuses = [status] if status in c.STATUSES else []
-    # Manage lists the drafts with the ones an organization change made invalid (D19); an older
-    # frontend leaves `include` out and keeps the drafts only.
-    if status == "draft" and request.args.get("include") == "invalid":
-        statuses.append("invalid")
     if statuses:
         query = query.where(BiancaAssessment.status.in_(statuses))
     if request.args.get("mine") in {"1", "true"}:
@@ -398,6 +393,15 @@ def bianca_start_renewal(bia_id: int):
     return jsonify(_detail(draft)), 201
 
 
+@api_bp.post("/bianca/assessments/<int:bia_id>/start-update")
+@require_permission("bianca.access")
+def bianca_start_update(bia_id: int):
+    """Start an org-change update draft (-R1) from a Final BIA flagged Need Update (201)."""
+    draft = renewal.start_update(_get(bia_id), _actor(), current_permissions())
+    db.session.commit()
+    return jsonify(_detail(draft)), 201
+
+
 # --- Review comments -------------------------------------------------------------------------
 
 
@@ -426,6 +430,17 @@ def bianca_add_comment(bia_id: int):
 # --- Approval -------------------------------------------------------------------------------
 
 
+def _actor() -> User:
+    user = current_user()
+    if user is None:
+        abort(401)
+    return user
+
+
+def _perms() -> set[str]:
+    return set(current_permissions())
+
+
 def _decision() -> DecisionIn:
     return DecisionIn.model_validate(request.get_json(silent=True) or {})
 
@@ -435,7 +450,7 @@ def _decision() -> DecisionIn:
 def bianca_approve_assessment(bia_id: int):
     """The signer of the current step approves it: on to the next signer, or final."""
     bia = _get(bia_id)
-    bia, email_sent = approval.approve(bia, current_user(), _decision().note)
+    bia, email_sent = approval.approve(bia, _actor(), _decision().note)
     db.session.commit()
     return jsonify({**_detail(bia), "email_sent": email_sent})
 
@@ -445,7 +460,7 @@ def bianca_approve_assessment(bia_id: int):
 def bianca_reject_assessment(bia_id: int):
     """The signer of the current step returns the BIA to its BCM Coordinator for changes."""
     bia = _get(bia_id)
-    bia, email_sent = approval.reject(bia, current_user(), _decision().note)
+    bia, email_sent = approval.reject(bia, _actor(), _decision().note)
     db.session.commit()
     return jsonify({**_detail(bia), "email_sent": email_sent})
 
@@ -588,6 +603,127 @@ def bianca_approvals_board():
     body = payload.get_json()
     body["steps"] = approval.board_step_options()
     return jsonify(body)
+
+
+def _shared_link_or_404(link_id: int) -> BiancaSharedLink:
+    link = db.session.get(BiancaSharedLink, link_id)
+    if link is None:
+        abort(404)
+    return link
+
+
+@api_bp.get("/bianca/approvals/shared/<int:link_id>")
+@require_permission("bianca.access")
+def bianca_shared_approval_detail(link_id: int):
+    link = _shared_link_or_404(link_id)
+    perms = _perms()
+    user = _actor()
+    is_signer = any(s.user_id == user.id for s in link.signoffs)
+    is_submitter = user.id in {link.submitted_by_id, link.cancelled_by_id}
+    if not (
+        "bianca.approval.manage" in perms
+        or "bianca.monitor.all" in perms
+        or is_signer
+        or is_submitter
+    ):
+        abort(403)
+    return jsonify(shared.detail(link, user, perms))
+
+
+@api_bp.post("/bianca/approvals/shared/<int:link_id>/approve")
+@require_permission("bianca.access")
+def bianca_shared_approval_approve(link_id: int):
+    link = _shared_link_or_404(link_id)
+    body = request.get_json(silent=True) or {}
+    user = _actor()
+    perms = _perms()
+    shared.approve(link, user, perms, note=body.get("note"))
+    db.session.commit()
+    return jsonify(shared.detail(link, user, perms))
+
+
+@api_bp.post("/bianca/approvals/shared/<int:link_id>/reject")
+@require_permission("bianca.access")
+def bianca_shared_approval_reject(link_id: int):
+    link = _shared_link_or_404(link_id)
+    body = request.get_json(silent=True) or {}
+    user = _actor()
+    perms = _perms()
+    shared.reject(link, user, perms, reason=body.get("note"))
+    db.session.commit()
+    return jsonify(shared.detail(link, user, perms))
+
+
+@api_bp.post("/bianca/approvals/shared/<int:link_id>/nudge")
+@require_permission("bianca.approval.manage")
+def bianca_shared_approval_nudge(link_id: int):
+    link = _shared_link_or_404(link_id)
+    user = _actor()
+    link, email_sent = shared.nudge(link, user)
+    db.session.commit()
+    return jsonify({**shared.detail(link, user, _perms()), "email_sent": email_sent})
+
+
+@api_bp.post("/bianca/approvals/shared/<int:link_id>/reassign")
+@require_permission("bianca.approval.manage")
+def bianca_shared_approval_reassign(link_id: int):
+    link = _shared_link_or_404(link_id)
+    data = ReassignIn.model_validate(request.get_json(silent=True) or {})
+    user = _actor()
+    link, email_sent = shared.reassign(link, user, data.user_id, data.reason, role=data.role)
+    db.session.commit()
+    return jsonify({**shared.detail(link, user, _perms()), "email_sent": email_sent})
+
+
+@api_bp.post("/bianca/approvals/shared/<int:link_id>/approve-on-behalf")
+@require_permission("bianca.approval.manage")
+def bianca_shared_approval_approve_on_behalf(link_id: int):
+    link = _shared_link_or_404(link_id)
+    user = _actor()
+    upload = request.files.get("file")
+    filename = upload.filename if upload else ""
+    data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
+    if len(data) > attachments.MAX_BYTES:
+        message = "Use a file of 10 MB or less."
+        current = next(
+            (s for s in link.signoffs if s.seq == link.pending_step_seq and s.status == "pending"),
+            None,
+        )
+        activity.record_failure(
+            "shared_approved_on_behalf",
+            link.source_assessment,
+            user,
+            role=current.role if current else None,
+            attachment_name=filename or None,
+            error=message,
+            persist=True,
+        )
+        raise ValidationFailed({"file": message})
+    try:
+        link, email_sent = shared.approve_on_behalf(
+            link,
+            user,
+            request.form.get("reason"),
+            filename,
+            data,
+        )
+    except ValidationFailed as err:
+        current = next(
+            (s for s in link.signoffs if s.seq == link.pending_step_seq and s.status == "pending"),
+            None,
+        )
+        activity.record_failure(
+            "shared_approved_on_behalf",
+            link.source_assessment,
+            user,
+            role=current.role if current else None,
+            attachment_name=filename or None,
+            error=" ".join(err.details.values()),
+            persist=True,
+        )
+        raise
+    db.session.commit()
+    return jsonify({**shared.detail(link, user, _perms()), "email_sent": email_sent})
 
 
 @api_bp.get("/bianca/approvals/<view>.xlsx")
@@ -736,7 +872,7 @@ def bianca_approvals_export(view: str):
 @require_permission("bianca.approval.manage")
 def bianca_nudge_assessment(bia_id: int):
     bia = db.get_or_404(BiancaAssessment, bia_id)
-    bia, email_sent = approval.nudge(bia, current_user())
+    bia, email_sent = approval.nudge(bia, _actor())
     db.session.commit()
     return jsonify({**_detail(bia), "email_sent": email_sent})
 
@@ -747,7 +883,7 @@ def bianca_bulk_nudge():
     """BCM board > Send reminder (n): same rules as one reminder."""
     data = BulkNudgeIn.model_validate(request.get_json(silent=True) or {})
     sent, skipped, failed = [], [], []
-    actor = current_user()
+    actor = _actor()
     for bia_id in dict.fromkeys(data.assessment_ids):
         bia = db.session.get(BiancaAssessment, bia_id)
         if bia is None:
@@ -762,6 +898,21 @@ def bianca_bulk_nudge():
             skipped.append({**item, "reason": error.description})
             continue
         (sent if email_sent else failed).append(item)
+    for link_id in dict.fromkeys(data.shared_link_ids):
+        link = db.session.get(BiancaSharedLink, link_id)
+        if link is None:
+            skipped.append({"id": link_id, "kind": "shared", "reason": "Not found."})
+            continue
+        src = link.source_assessment
+        item = {"id": link.id, "kind": "shared", "ref_no": src.ref_no if src else f"#{link.id}"}
+        try:
+            _, email_sent = shared.nudge(link, actor)
+            db.session.commit()
+        except HTTPException as error:
+            db.session.rollback()
+            skipped.append({**item, "reason": error.description})
+            continue
+        (sent if email_sent else failed).append(item)
     return jsonify(sent=sent, skipped=skipped, failed=failed)
 
 
@@ -770,9 +921,7 @@ def bianca_bulk_nudge():
 def bianca_reassign_assessment(bia_id: int):
     bia = db.get_or_404(BiancaAssessment, bia_id)
     data = ReassignIn.model_validate(request.get_json(silent=True) or {})
-    bia, email_sent = approval.reassign(
-        bia, current_user(), data.user_id, data.reason, role=data.role
-    )
+    bia, email_sent = approval.reassign(bia, _actor(), data.user_id, data.reason, role=data.role)
     db.session.commit()
     return jsonify({**_detail(bia), "email_sent": email_sent})
 
@@ -781,6 +930,7 @@ def bianca_reassign_assessment(bia_id: int):
 @require_permission("bianca.approval.manage")
 def bianca_approve_on_behalf(bia_id: int):
     bia = db.get_or_404(BiancaAssessment, bia_id)
+    actor = _actor()
     upload = request.files.get("file")
     filename = upload.filename if upload else ""
     data = upload.read(attachments.MAX_BYTES + 1) if upload else b""
@@ -789,7 +939,7 @@ def bianca_approve_on_behalf(bia_id: int):
         activity.record_failure(
             "approved_on_behalf",
             bia,
-            current_user(),
+            actor,
             role=bia.pending_role,
             attachment_name=filename or None,
             error=message,
@@ -799,7 +949,7 @@ def bianca_approve_on_behalf(bia_id: int):
     try:
         bia, email_sent = approval.approve_on_behalf(
             bia,
-            current_user(),
+            actor,
             request.form.get("reason"),
             filename,
             data,
@@ -808,7 +958,7 @@ def bianca_approve_on_behalf(bia_id: int):
         activity.record_failure(
             "approved_on_behalf",
             bia,
-            current_user(),
+            actor,
             role=bia.pending_role,
             attachment_name=filename or None,
             error=" ".join(err.details.values()),
