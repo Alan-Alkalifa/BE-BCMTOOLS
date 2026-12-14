@@ -4,7 +4,7 @@ import math
 import re
 from typing import Annotated, Literal, get_args
 
-from pydantic import Field, TypeAdapter, model_validator
+from pydantic import Field, StringConstraints, TypeAdapter, model_validator
 
 from ...models.bianca import constants as c
 from ...models.bianca.bcm_role import BcmRole
@@ -87,10 +87,13 @@ class StepIn(Schema):
     user_id: int | None = Field(default=None, gt=0)
 
 
+StepCode = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)]
+
+
 class SharedBiaApprovalConfig(Schema):
     require_approval: bool = True
-    origin_steps: list[text(40)] = Field(default_factory=list, max_length=20)
-    target_steps: list[text(40)] = Field(
+    origin_steps: list[StepCode] = Field(default_factory=list, max_length=20)
+    target_steps: list[StepCode] = Field(
         default_factory=lambda: ["group_head", "bcm_head"], max_length=20
     )
 

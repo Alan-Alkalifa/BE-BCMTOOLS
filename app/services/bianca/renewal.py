@@ -149,6 +149,7 @@ def clone_draft_from(
     from . import assessments
 
     live_cfg = live_cfg or config.load()
+    active_ver = config.active_version()
     day = day or today()
     directorate, sub_directorate, org_group = target_org or (
         src.directorate,
@@ -190,9 +191,7 @@ def clone_draft_from(
         staff_non_staff=src.staff_non_staff,
         staff_others=src.staff_others,
         staff_others_note=src.staff_others_note,
-        config_version_id=(
-            config.active_version().id if config.active_version() else src.config_version_id
-        ),
+        config_version_id=(active_ver.id if active_ver else src.config_version_id),
         personnel_counts=assessments.staff_counts(src),
         personnel_notes=(
             dict(src.personnel_notes)

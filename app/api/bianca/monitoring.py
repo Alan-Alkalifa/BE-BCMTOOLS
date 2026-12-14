@@ -11,7 +11,7 @@ from flask import abort, jsonify, request, send_file
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BiancaAssessment, BiancaSharedLink
+from ...models import BiancaAssessment, BiancaSharedLink, User
 from ...services.bianca import (
     activity,
     audit_report,
@@ -22,6 +22,13 @@ from ...services.bianca import (
 )
 from .. import api_bp
 from ..admin.common import _iso, _page
+
+
+def _actor() -> User:
+    user = current_user()
+    if user is None:
+        abort(401)
+    return user
 
 
 def _date(name: str) -> date | None:
@@ -264,7 +271,7 @@ def bianca_monitoring_set_need_update(bia_id: int):
     return jsonify(
         monitoring.set_need_update(
             bia,
-            current_user(),
+            _actor(),
             needs_update=body["needs_update"],
             reason=body.get("reason"),
         )
@@ -375,15 +382,19 @@ def bianca_shared_assign(link_id: int):
         abort(404)
     body = request.get_json(silent=True) or {}
     target_id = body.get("target_assessment_id")
+    if target_id is None or isinstance(target_id, bool):
+        raise ValidationFailed({"target_assessment_id": "Choose a Target Final BIA."})
     try:
         target_int = int(target_id)
     except (TypeError, ValueError) as exc:
         raise ValidationFailed({"target_assessment_id": "Choose a Target Final BIA."}) from exc
     target = db.session.get(BiancaAssessment, target_int)
+    if target is None:
+        raise ValidationFailed({"target_assessment_id": "Target Shared BIA not found."})
     shared.assign_target(
         link,
         target,
-        current_user(),
+        _actor(),
         share_note=body.get("share_note"),
         signer_overrides=body.get("signers") if isinstance(body.get("signers"), dict) else None,
     )
