@@ -50,7 +50,7 @@ def test_the_sites_app_pulls_buildings_and_hazards_with_the_key(signed_in, app, 
     # The Sites app shows the evacuees it can receive; FORMAT stays 1 (additive).
     assert (bekasi["onsite_capacity"], bekasi["evacuee_allowance"]) == (120, 30)
     assert data["format"] == 1
-    assert buildings[gone["id"]]["evacuee_allowance"] is None  # not set
+    assert buildings[gone["id"]]["evacuee_allowance"] == 0  # never empty: 0 receives nobody
     assert bekasi["contacts"] == [
         {
             "seq": 1,

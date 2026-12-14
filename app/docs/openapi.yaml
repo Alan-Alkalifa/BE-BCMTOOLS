@@ -6880,6 +6880,55 @@ paths:
         "404": { description: SITES_SYNC_KEY isn't set. }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/integrations/sites/users:
+    get:
+      tags: [Integrations]
+      summary: Users for SPAPM's Sites app
+      description: "The HR fields of the user master that SPAPM's Sites app keeps (BCM Tools is the master; Sites keeps its own roles, passwords and sign-in): the users changed since `updated_since` (every user without it), by id, a page at a time (`cursor` is the `next_cursor` of the page before; `page_size` or `limit`). Users are never deleted here: a deactivated user is sent with `is_active` false. Never roles, permissions, passwords, the auth provider, tokens or sign-in data. The caller sends SITES_SYNC_KEY as `X-Sites-Sync-Key` (constant-time compare); `Cache-Control: no-store`. Emails and phone numbers: HTTPS only."
+      security:
+        - sitesSyncKey: []
+      parameters:
+        - { name: updated_since, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, required: false, schema: { type: integer, minimum: 0 } }
+        - { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 2000, default: 500 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 2000, default: 500 }, description: Same as page_size. }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  format: { type: integer, example: 1 }
+                  generated_at: { type: string, format: date-time }
+                  next_cursor: { type: integer, nullable: true }
+                  users:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        email: { type: string, nullable: true }
+                        name: { type: string, nullable: true }
+                        nip: { type: string, nullable: true }
+                        phone: { type: string, nullable: true }
+                        directorate: { type: string, nullable: true }
+                        sub_directorate: { type: string, nullable: true }
+                        org_group: { type: string, nullable: true }
+                        division: { type: string, nullable: true }
+                        department: { type: string, nullable: true }
+                        job_name: { type: string, nullable: true }
+                        org_level: { type: string, nullable: true }
+                        city: { type: string, nullable: true }
+                        province: { type: string, nullable: true }
+                        supervisor_email: { type: string, nullable: true }
+                        is_active: { type: boolean }
+                        updated_at: { type: string, format: date-time }
+        "401": { description: No key or a wrong key. }
+        "404": { description: SITES_SYNC_KEY isn't set. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   # Deprecated aliases of the paths above, from before the move to RA configuration. Remove
   # them once no deployed frontend calls them.
   /api/admin/sites-config/dibi:
@@ -17075,7 +17124,7 @@ components:
         regency_code: { type: string, nullable: true, example: "31.74" }
         district_code: { type: string, nullable: true, example: "31.74.07" }
         onsite_capacity: { type: integer, nullable: true, minimum: 0, maximum: 100000, default: 0, description: "How many people the building can hold on site (Buildings: On-site Capacity). 0 when left out or sent as null: it is never empty." }
-        evacuee_allowance: { type: integer, nullable: true, minimum: 0, maximum: 100000, description: "Evacuees it can receive: how many evacuees from other buildings it can receive during an event. Null is not set (it receives nobody). Not above onsite_capacity when that is above 0 (422 on evacuee_allowance, \"Can't be more than the on-site capacity (N).\"). Sent to the Sites app in the buildings snapshot." }
+        evacuee_allowance: { type: integer, nullable: true, minimum: 0, maximum: 100000, default: 0, description: "Evacuees it can receive: how many evacuees from other buildings it can receive during an event. 0 (it receives nobody) when left out or sent as null; never empty. Not above onsite_capacity when that is above 0 (422 on evacuee_allowance, \"Can't be more than the on-site capacity (N).\"). Sent to the Sites app in the buildings snapshot." }
         hyspace_available: { type: boolean, default: false, description: "Building details: Hyspace Available? With true, hyspace_floor and hyspace_capacity are required (422 on each, \"Enter the Hyspace floor.\", \"Enter the Hyspace capacity, 1 or more.\"). With false both are cleared." }
         hyspace_floor: { type: string, nullable: true, maxLength: 32, example: Lantai 12, description: "Stored as \"Lantai 12\" (at most 32 characters in all): \"12\", \"B1\" and \"lantai12\" are accepted and stored the same way; empty with a Hyspace is a 422." }
         hyspace_capacity: { type: integer, nullable: true, minimum: 1, maximum: 100000 }
@@ -17127,7 +17176,7 @@ components:
         regency_code: { type: string, nullable: true }
         district_code: { type: string, nullable: true }
         onsite_capacity: { type: integer, nullable: true, description: "How many people the building can hold on site (0 until someone says)." }
-        evacuee_allowance: { type: integer, nullable: true, description: "How many evacuees from other buildings it can receive during an event; null is not set (receives nobody)." }
+        evacuee_allowance: { type: integer, description: "How many evacuees from other buildings it can receive during an event; 0 receives nobody. Never null." }
         hyspace_available: { type: boolean, description: "The building has a Hyspace." }
         hyspace_floor: { type: string, nullable: true, description: "Its floor, with a Hyspace." }
         hyspace_capacity: { type: integer, nullable: true, description: "How many people it holds, with a Hyspace." }

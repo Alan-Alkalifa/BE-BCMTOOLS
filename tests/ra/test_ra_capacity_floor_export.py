@@ -53,12 +53,12 @@ def test_a_building_saved_without_a_capacity_has_zero(ra):
 
 
 def test_the_evacuees_a_building_can_receive_are_never_above_its_capacity(ra):
-    # Empty is not set (it receives nobody), on a new building and when cleared.
+    # Never empty: 0 (it receives nobody) on a new building, and when cleared (sent as null).
     left_out = ra.post(LOCATIONS, json={**ADDRESS, "name": "Griya", "onsite_capacity": 150})
-    assert left_out.status_code == 201 and left_out.json["evacuee_allowance"] is None
+    assert left_out.status_code == 201 and left_out.json["evacuee_allowance"] == 0
     url = f"{LOCATIONS}/{left_out.json['id']}"
     assert ra.put(url, json={"evacuee_allowance": 40}).json["evacuee_allowance"] == 40
-    assert ra.put(url, json={"evacuee_allowance": None}).json["evacuee_allowance"] is None
+    assert ra.put(url, json={"evacuee_allowance": None}).json["evacuee_allowance"] == 0
     # 0 or more.
     assert ra.put(url, json={"evacuee_allowance": 0}).json["evacuee_allowance"] == 0
     negative = ra.put(url, json={"evacuee_allowance": -1})
@@ -394,3 +394,46 @@ def test_the_pdf_headings_say_risk_assessment_matrix(ra, monkeypatch):
     document = reports.build_pdf(db.session.get(RaAssessment, assessment["id"]))
     assert document.startswith(b"%PDF")
     assert titles == ["GROSS RISK ASSESSMENT MATRIX", "RESIDUAL RISK ASSESSMENT MATRIX"]
+
+
+def test_the_migration_turns_an_empty_allowance_into_0_and_makes_it_required():
+    """f6b8d0e2a4c7 on a table as it was before (nullable, no default), twice."""
+    import importlib.util
+    from pathlib import Path
+
+    import sqlalchemy as sa
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    path = next(Path("migrations/versions").glob("*f6b8d0e2a4c7*.py"))
+    spec = importlib.util.spec_from_file_location("evacuee_migration", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text("CREATE TABLE ra_locations (id INTEGER PRIMARY KEY, evacuee_allowance INTEGER)")
+        )
+        connection.execute(
+            sa.text("INSERT INTO ra_locations (id, evacuee_allowance) VALUES (1, NULL), (2, 25)")
+        )
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.upgrade()
+            migration.upgrade()  # idempotent
+        rows = connection.execute(
+            sa.text("SELECT id, evacuee_allowance FROM ra_locations ORDER BY id")
+        ).all()
+        assert [tuple(row) for row in rows] == [(1, 0), (2, 25)]
+        column = next(
+            c
+            for c in sa.inspect(connection).get_columns("ra_locations")
+            if c["name"] == "evacuee_allowance"
+        )
+        assert column["nullable"] is False and "0" in str(column["default"])
+        connection.execute(sa.text("INSERT INTO ra_locations (id) VALUES (3)"))
+        assert (
+            connection.execute(
+                sa.text("SELECT evacuee_allowance FROM ra_locations WHERE id = 3")
+            ).scalar()
+            == 0
+        )

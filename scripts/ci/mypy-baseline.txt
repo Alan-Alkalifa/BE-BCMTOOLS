@@ -387,8 +387,6 @@ app/services/bianca/monitoring.py: Unsupported operand types for + ("None" and "
 app/services/bianca/monitoring.py: Unsupported operand types for + ("None" and "int")  [operator]
 app/services/bianca/monitoring.py: Unsupported operand types for + ("None" and "int")  [operator]
 app/services/bianca/mtd_master.py: Invalid type comment or annotation  [valid-type]
-app/services/bianca/reminders.py: Argument 1 to "escape" has incompatible type "str | None"; expected "str"  [arg-type]
-app/services/bianca/reminders.py: Argument 1 to "escape" has incompatible type "str | None"; expected "str"  [arg-type]
 app/services/bianca/renewal.py: Incompatible return value type (got "BiancaAssessment | None", expected "BiancaAssessment")  [return-value]
 app/services/bianca/report_pdf.py: Argument 1 to "_pairs" has incompatible type "list[tuple[str, str | None]]"; expected "list[tuple[str, object]]"  [arg-type]
 app/services/bianca/report_pdf.py: Argument 1 to "_pairs" has incompatible type "list[tuple[str, str | None]]"; expected "list[tuple[str, object]]"  [arg-type]

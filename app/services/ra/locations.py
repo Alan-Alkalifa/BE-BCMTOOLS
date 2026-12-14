@@ -219,13 +219,15 @@ def normalise_floor(value: str | None) -> str | None:
 
 
 def _check_capacity(location: RaLocation) -> None:
-    """The on-site capacity is never empty: 0 until someone says (an older client sends null).
-    The evacuees it can receive are never more than the on-site capacity, once that is set
-    (above 0)."""
+    """The on-site capacity and the evacuees it can receive are never empty: 0 until someone
+    says (an older client sends null). The evacuees it can receive are never more than the
+    on-site capacity, once that is set (above 0)."""
     if location.onsite_capacity is None:
         location.onsite_capacity = 0
+    if location.evacuee_allowance is None:
+        location.evacuee_allowance = 0
     allowance, capacity = location.evacuee_allowance, location.onsite_capacity
-    if allowance is not None and capacity and allowance > capacity:
+    if capacity and allowance > capacity:
         raise ValidationFailed(
             {"evacuee_allowance": f"Can't be more than the on-site capacity ({capacity})."}
         )

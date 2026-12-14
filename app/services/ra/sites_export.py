@@ -197,6 +197,8 @@ def snapshot(at: datetime | None = None) -> dict:
         buildings.append(
             {
                 **_pick(row, BUILDING_FIELDS),
+                # Always a number: 0 receives nobody.
+                "evacuee_allowance": row.evacuee_allowance or 0,
                 "contacts": [_pick(item, CONTACT_FIELDS) for item in row.contacts],
                 "occupants": [_pick(item, OCCUPANT_FIELDS) for item in row.occupants],
                 "recovery_team": [_pick(item, TEAM_FIELDS) for item in row.recovery_team],

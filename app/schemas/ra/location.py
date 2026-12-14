@@ -48,8 +48,9 @@ class LocationCreate(Schema):
     district_code: DistrictCode | None = None
     # How many people the building can hold on site: 0 when left out (or sent as null).
     onsite_capacity: Count | None = 0
-    # How many evacuees from other buildings it can receive: null is not set (receives nobody).
-    evacuee_allowance: Count | None = None
+    # How many evacuees from other buildings it can receive: 0 (receives nobody) when left out
+    # (or sent as null).
+    evacuee_allowance: Count | None = 0
     # A Hyspace in the building: its floor and capacity are required with it (checked when
     # saving) and cleared without it. The floor is stored as "Lantai 12": "12" is accepted too.
     hyspace_available: bool = False
