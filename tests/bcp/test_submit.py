@@ -312,7 +312,7 @@ def test_a_crisis_team_lead_without_bcp_access_is_listed_as_missing(plan):
     sign_in(client, ALAN, roles=("bcm_user",))
     body = complete_template(client, body, rtf_lead=outsider.id)
     missing = [item for items in body["missing"].values() for item in items]
-    assert any("RTF, Ketua" in item and "no access to BCP" in item for item in missing), missing
+    assert any("RTF Lead" in item and "no access to BCP" in item for item in missing), missing
 
 
 def test_each_picked_crisis_team_person_carries_their_organization_level(plan):
@@ -439,5 +439,5 @@ def test_summary_save_checks_only_the_picks_that_changed(plan):
     refused = save_summary(client, renamed.json, signoff_users={"head_of": me, "rcu_head": me})
     assert refused.status_code == 422
     assert refused.json["details"]["signoff_users.rcu_head"].startswith(
-        "Kaji ulang: Risk Control Unit Head:"
+        "Reviewed by Risk Control Unit Head:"
     )

@@ -30,8 +30,8 @@ def test_new_plan_misses_what_the_template_needs(plan):  # noqa: F811
         "Upload the assembly area of the main location (Appendix 10).",
     ]
     assert missing["recovery"] == []
-    assert "IMT: at least 1 Ketua." in missing["teams"]
-    assert "IMT: at least 1 Ketua Alternatif." in missing["teams"]
+    assert "IMT: at least 1 Lead." in missing["teams"]
+    assert "IMT: at least 1 Alternate lead." in missing["teams"]
     assert "Enter the director of the unit (Appendix 5)." in missing["teams"]
     assert "Enter the CCT Head of the unit (Appendix 5)." in missing["teams"]
     assert missing["staff"][0] == "Add at least one staff member at the alternate location."
@@ -68,8 +68,8 @@ def test_typed_ketua_cannot_sign(plan):  # noqa: F811
     client, body = plan
     typed = {"name": "Budi", "position": "Head", "phone_mobile": "0811", "crisis_role": "lead"}
     body = _teams(client, body, [typed], [typed])
-    assert "IMT, Ketua: pick Budi from Users, as the Ketua signs." in body["missing"]["teams"]
-    assert "RTF, Ketua: pick Budi from Users, as the Ketua signs." in body["missing"]["teams"]
+    assert "IMT Lead: pick Budi from Users, as the Lead signs." in body["missing"]["teams"]
+    assert "RTF Lead: pick Budi from Users, as the Lead signs." in body["missing"]["teams"]
     steps = {s["code"]: s for s in body["steps"]}
     assert steps["rtf_lead"]["user"] is None and steps["rtf_lead"]["from_teams"] is True
 
@@ -81,10 +81,10 @@ def test_two_ketua_in_a_team_warns(plan):  # noqa: F811
     body = _teams(
         client, body, [], [{**lead, "crisis_role": "lead"}, {**lead, "crisis_role": "lead"}]
     )
-    assert "RTF: only one Ketua per team; change the role of Alan." in body["missing"]["teams"]
+    assert "RTF: only one Lead per team; change the role of Alan." in body["missing"]["teams"]
     second = [p for p in body["people"] if p["team"] == "rtf"][1]
     assert {
-        "text": "RTF: only one Ketua per team; change the role of Alan.",
+        "text": "RTF: only one Lead per team; change the role of Alan.",
         "field": f"person.{second['id']}.crisis_role",
     } in body["missing_items"]["teams"]
 
@@ -94,7 +94,7 @@ def test_signoff_takes_ketua_from_crisis_teams(plan):  # noqa: F811
     steps = {s["code"]: s for s in body["steps"]}
     assert steps["rtf_lead"]["user"]["id"] == body["coordinator"]["id"]
     assert steps["rtf_lead"]["pickable"] is False and steps["rtf_lead"]["from_teams"] is True
-    assert not any("Ketua RTF" in m for m in body["missing"]["summary"])
+    assert not any("RTF Lead" in m for m in body["missing"]["summary"])
 
 
 def test_summary_rejects_plan_role_picks(plan):  # noqa: F811
@@ -188,9 +188,9 @@ def test_a_person_is_asked_only_for_what_is_empty(plan):  # noqa: F811
         ],
     )
     teams = body["missing"]["teams"]
-    assert "RTF, Ketua Alan: enter the mobile number." in teams
-    assert "RTF, Anggota Budi: enter the position." in teams
-    assert "RTF, Anggota Sari: enter the position and mobile number." in teams
+    assert "RTF Lead Alan: enter the mobile number." in teams
+    assert "RTF Member Budi: enter the position." in teams
+    assert "RTF Member Sari: enter the position and mobile number." in teams
 
 
 def test_each_missing_item_names_the_input_to_fix(plan):  # noqa: F811
@@ -214,12 +214,12 @@ def test_each_missing_item_names_the_input_to_fix(plan):  # noqa: F811
     alan, sari = [p["id"] for p in body["people"] if p["team"] == "rtf"]
     fields = {item["text"]: item["field"] for item in body["missing_items"]["teams"]}
     # The first empty column of a person: the position before the mobile.
-    assert fields["RTF, Ketua Alan: enter the mobile number."] == f"person.{alan}.phone_mobile"
+    assert fields["RTF Lead Alan: enter the mobile number."] == f"person.{alan}.phone_mobile"
     assert (
-        fields["RTF, Anggota Sari: enter the position and mobile number."]
+        fields["RTF Member Sari: enter the position and mobile number."]
         == f"person.{sari}.position"
     )
-    assert fields["IMT: at least 1 Ketua."] == "teams.imt.lead"
+    assert fields["IMT: at least 1 Lead."] == "teams.imt.lead"
     assert fields["Enter the director of the unit (Appendix 5)."] == "escalation.director"
     assert body["missing_items"]["staff"][0]["field"] == "staff.staff_alt"
     assert body["missing_items"]["document"] == [

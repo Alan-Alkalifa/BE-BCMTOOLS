@@ -15575,7 +15575,6 @@ components:
         coordinator: { type: object, nullable: true, additionalProperties: true }
         alternate: { type: object, nullable: true, additionalProperties: true }
         functions: { type: array, items: { type: object, additionalProperties: true } }
-        conditions: { type: array, items: { type: object, additionalProperties: true } }
         pandemic_levels: { type: array, items: { type: object, additionalProperties: true } }
         permissions:
           type: object
@@ -15605,6 +15604,41 @@ components:
               properties:
                 text: { type: string }
                 field: { type: string, nullable: true }
+        conditions:
+          type: array
+          description: "The active workaround conditions. `title` is the configuration's (printed in the document); `ui_title` is the screens' name: English for the template's own wording, otherwise the title as written (D102)."
+          items:
+            type: object
+            additionalProperties: true
+            properties:
+              code: { type: string }
+              title: { type: string }
+              ui_title: { type: string }
+        steps:
+          type: array
+          description: "The sign-off steps; `ui_title` is the screens' name of `title` (D102)."
+          items:
+            type: object
+            additionalProperties: true
+            properties:
+              code: { type: string }
+              title: { type: string }
+              ui_title: { type: string }
+        crisis_roles:
+          type: object
+          description: "The crisis roles of `imt` and `rtf`; `ui_label` is the screens' name of `label` (Ketua → Lead, D102)."
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+              properties:
+                code: { type: string }
+                label: { type: string }
+                ui_label: { type: string }
+                min_level: { type: string, nullable: true }
+                required: { type: boolean }
+                min_count: { type: integer }
     BcpScenario:
       type: object
       required: [code, name, condition_code, procedures]

@@ -13,7 +13,7 @@ from ...extensions import db
 from ...models import BcpEvent, BcpPlan, BcpSignoff, User
 from ..admin import audit
 from ..scca.workdays import now_utc
-from . import completeness, config, plans, signers
+from . import completeness, config, plans, signers, ui_names
 
 # The BCP page's tabs that can miss something, in the order the page shows them; the workaround
 # conditions sit between Recovery priority and Crisis teams (FE BcpRecord.vue).
@@ -33,8 +33,7 @@ def incomplete_message(missing: dict[str, list[str]], payload: dict) -> str:
     out; the others are listed by name and count, since each tab lists its own items above its
     form and counts them on its badge."""
     conditions = {
-        row["code"]: row["title"].split(":")[0].strip() or row["title"]
-        for row in payload["workaround"]["conditions"]
+        row["code"]: ui_names.short(row["title"]) for row in payload["workaround"]["conditions"]
     }
     labels = {**TABS_BEFORE, **conditions, **TABS_AFTER}
     tabs = [(code, label, missing[code]) for code, label in labels.items() if missing.get(code)]

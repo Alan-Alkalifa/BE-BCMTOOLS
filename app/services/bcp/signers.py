@@ -18,6 +18,7 @@ from ...extensions import db
 from ...models import BcpPlan, User
 from ...models.bianca.bcm_role import BcmRoleAssignment
 from ..admin import rbac
+from . import ui_names
 
 # Ketua RTF/IMT come from the Crisis teams tab (D79); only chosen steps are picked here.
 PICKABLE = ("chosen",)
@@ -145,6 +146,8 @@ def steps(plan: BcpPlan, payload: dict) -> list[dict]:
                 "code": step["code"],
                 "group": step["group"],
                 "title": step["title"],
+                # The screens' name (D102); `title` stays the template's, as the document prints it.
+                "ui_title": ui_names.english(step["title"]),
                 "signer_mode": step["signer_mode"],
                 "required": step["required"],
                 "name": (step.get("name") or (user.display_name if user else None))
@@ -199,7 +202,7 @@ def conflicts(
             picked.get(step["code"]) if step["signer_mode"] in PICKABLE else step.get("user_id")
         )
         if user_id and user_problem(user_id, step, holder):
-            titles.append(step["title"])
+            titles.append(ui_names.english(step["title"]))
     return titles
 
 
@@ -216,7 +219,8 @@ def problem_items(plan: BcpPlan, payload: dict) -> list[tuple[str, str]]:
             user_id = picked.get(step["code"])
             if not user_id:
                 if step["required"]:
-                    found.append((f"Choose the signer for {step['title']}.", step["code"]))
+                    title = ui_names.english(step["title"])
+                    found.append((f"Choose the signer for {title}.", step["code"]))
                 continue
         elif step["signer_mode"] == "plan_role":
             # Reported on the Crisis teams tab (completeness.template_missing).
@@ -228,5 +232,5 @@ def problem_items(plan: BcpPlan, payload: dict) -> list[tuple[str, str]]:
                 continue
         if problem := user_problem(user_id, step, plan):
             hint = FIXED_HINT if step["signer_mode"] == "fixed" else ""
-            found.append((f"{step['title']}: {problem}.{hint}", step["code"]))
+            found.append((f"{ui_names.english(step['title'])}: {problem}.{hint}", step["code"]))
     return found

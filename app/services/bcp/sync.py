@@ -24,7 +24,7 @@ from ...models import (
 from ..admin import audit, rbac
 from ..bianca import config as bianca_config
 from ..scca.workdays import local_today
-from . import config, copy, plans, signers, template
+from . import config, copy, plans, signers, template, ui_names
 
 CHECKED = ("draft", "in_approval")
 
@@ -168,7 +168,10 @@ def preview(plan: BcpPlan, user: User) -> dict:
     found = _found(plan)
     change = _changes(plan, found)
     target = change["target"]
-    titles = {c["code"]: c["title"] for c in change["payload"]["workaround"]["conditions"]}
+    titles = {
+        c["code"]: ui_names.english(c["title"])
+        for c in change["payload"]["workaround"]["conditions"]
+    }
     coordinator = alternate = None
     if change["newer"]:
         if target.bcm_coordinator_id != plan.coordinator_id:

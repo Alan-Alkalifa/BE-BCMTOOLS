@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import TypedDict
 
 from ...models import BcpPlan
-from . import copy, signers
+from . import copy, signers, ui_names
 
 
 class Missing(TypedDict):
@@ -172,8 +172,8 @@ def template_items(plan: BcpPlan, payload: dict) -> dict[str, list[Missing]]:
     for team in ("imt", "rtf"):
         label = team.upper()
         team_roles = roles.get(team, [])
-        role_label = {role["code"]: role["label"] for role in team_roles}
-        lead_label = role_label.get("lead", "lead")
+        role_label = {role["code"]: ui_names.english(role["label"]) for role in team_roles}
+        lead_label = role_label.get("lead", "Lead")
         members = [p for p in plan.people if p.team == team]
         for role in team_roles:
             count = sum(1 for p in members if p.crisis_role == role["code"])
@@ -181,7 +181,8 @@ def template_items(plan: BcpPlan, payload: dict) -> dict[str, list[Missing]]:
             if role.get("required") and count < need:
                 items.append(
                     _item(
-                        f"{label}: at least {need} {role['label']}.", f"teams.{team}.{role['code']}"
+                        f"{label}: at least {need} {role_label[role['code']]}.",
+                        f"teams.{team}.{role['code']}",
                     )
                 )
         leads = [p for p in members if p.crisis_role == "lead"]
@@ -203,16 +204,16 @@ def template_items(plan: BcpPlan, payload: dict) -> dict[str, list[Missing]]:
             else:
                 problem = signers.access_problem(user) or ""
             if problem:
-                items.append(_item(f"{label}, {lead_label}: {problem}.", f"person.{lead.id}.user"))
+                items.append(_item(f"{label} {lead_label}: {problem}.", f"person.{lead.id}.user"))
         for p in members:
             # Name only what is empty: a user's position is often there from their profile.
             lacking = _lacking((p.position, "position"), (p.phone_mobile, "mobile number"))
             if lacking:
                 column = "position" if not _filled(p.position) else "phone_mobile"
-                who = role_label.get(p.crisis_role or "", "member")
+                who = role_label.get(p.crisis_role or "", "Member")
                 items.append(
                     _item(
-                        f"{label}, {who} {p.name}: enter the {lacking}.", f"person.{p.id}.{column}"
+                        f"{label} {who} {p.name}: enter the {lacking}.", f"person.{p.id}.{column}"
                     )
                 )
     escalation = plan.escalation or {}

@@ -13,7 +13,7 @@ from werkzeug.exceptions import Conflict, Forbidden
 from ...extensions import db
 from ...models import BcpConfigVersion, BcpEvent, BcpPlan, User
 from ..admin import audit
-from . import config, copy, plans, signers
+from . import config, copy, plans, signers, ui_names
 
 
 def _target(plan: BcpPlan) -> BcpConfigVersion:
@@ -54,7 +54,9 @@ def _new_columns(old: dict, new: dict) -> list[dict]:
         before = {col["code"] for col in old[code]["columns"] if col["active"]}
         for col in condition["columns"]:
             if col["active"] and col["code"] not in before:
-                rows.append({"condition": condition["title"], "label": col["label"]})
+                rows.append(
+                    {"condition": ui_names.english(condition["title"]), "label": col["label"]}
+                )
     return rows
 
 
@@ -65,24 +67,32 @@ def preview(plan: BcpPlan) -> dict:
     with_rows = {row.condition_code for row in plan.workarounds}
     old_procedures, new_procedures = _procedures(current.payload), _procedures(target.payload)
     pickable = signers.pickable_codes(target.payload)
-    titles = {s["code"]: s["title"] for s in current.payload["approval_steps"]}
+    titles = {s["code"]: ui_names.english(s["title"]) for s in current.payload["approval_steps"]}
     fresh_procedures = []
     for code, condition in new.items():
         if code in old:
             fresh = new_procedures.get(code, set()) - old_procedures.get(code, set())
             if fresh:
-                fresh_procedures.append({"condition": condition["title"], "count": len(fresh)})
+                fresh_procedures.append(
+                    {"condition": ui_names.english(condition["title"]), "count": len(fresh)}
+                )
     return {
         "from": current.code,
         "to": target.code,
         "to_id": target.id,
         "conditions_added": [
-            c["title"] for code, c in new.items() if code not in old and code not in with_rows
+            ui_names.english(c["title"])
+            for code, c in new.items()
+            if code not in old and code not in with_rows
         ],
-        "conditions_hidden": [c["title"] for code, c in old.items() if code not in new],
+        "conditions_hidden": [
+            ui_names.english(c["title"]) for code, c in old.items() if code not in new
+        ],
         # Active again: the rows the unit kept show again (D66).
         "conditions_returning": [
-            c["title"] for code, c in new.items() if code not in old and code in with_rows
+            ui_names.english(c["title"])
+            for code, c in new.items()
+            if code not in old and code in with_rows
         ],
         "columns_added": _new_columns(old, new),
         "new_standard_procedures": fresh_procedures,
@@ -100,8 +110,8 @@ def preview(plan: BcpPlan) -> dict:
         ),
         "rows_affected": [
             {
-                "condition": new.get(item["row"].condition_code, {}).get(
-                    "title", item["row"].condition_code
+                "condition": ui_names.english(
+                    new.get(item["row"].condition_code, {}).get("title", item["row"].condition_code)
                 ),
                 "scenario": item["row"].scenario_name,
                 "dropped": item["dropped"],

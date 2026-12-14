@@ -10,7 +10,7 @@ from ...errors import ValidationFailed
 from ...extensions import db
 from ...models import BcpEvent, BcpPlan, BcpWorkaround, User
 from ..admin import audit
-from . import config, copy, plans, signers
+from . import config, copy, plans, signers, ui_names
 
 
 def _editable(plan: BcpPlan, revision: int, actor: User) -> None:
@@ -50,7 +50,7 @@ def save_summary(plan: BcpPlan, body, actor: User) -> BcpPlan:
             if db.session.get(User, user_id) is None:
                 raise ValidationFailed({f"signoff_users.{code}": "Pick an existing user."})
             if problem := signers.user_problem(user_id, by_code[code], plan, editing=actor.id):
-                title = by_code[code]["title"]
+                title = ui_names.english(by_code[code]["title"])
                 raise ValidationFailed({f"signoff_users.{code}": f"{title}: {problem}."})
         plan.signoff_users = {
             code: user_id for code, user_id in body.signoff_users.items() if user_id

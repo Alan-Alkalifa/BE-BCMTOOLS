@@ -304,4 +304,4 @@ def test_preview_lists_signers_that_would_no_longer_qualify(plan, user):
     make_final_bia(
         user, ref_no="BIA-2026-0002", finalised_at=datetime(2026, 11, 25), alternate=rina
     )
-    assert sync.preview(plan, user)["signers_blocked"] == ["Approval by: Head of terkait"]
+    assert sync.preview(plan, user)["signers_blocked"] == ["Approved by the related Head"]

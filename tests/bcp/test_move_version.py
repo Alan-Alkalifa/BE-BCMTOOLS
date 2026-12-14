@@ -5,7 +5,7 @@ import pytest
 from app.extensions import db
 from app.models import BcpWorkaround
 from app.services.bcp import config as bcp_config
-from app.services.bcp import move_version, plans
+from app.services.bcp import move_version, plans, ui_names
 from tests.bcp.factories import make_active_config, make_final_bia
 from tests.conftest import ALAN, make_user
 
@@ -71,7 +71,7 @@ def test_hidden_condition_keeps_rows(plan, user):
         )
     )
     assert move_version.preview(plan)["conditions_hidden"] == [
-        _condition(version.payload, "k3_staff_shortage")["title"]
+        ui_names.english(_condition(version.payload, "k3_staff_shortage")["title"])
     ]
     moved = move_version.run(plan, plan.revision, version.id, user)
     kept = [w for w in moved.workarounds if w.condition_code == "k3_staff_shortage"]
@@ -88,9 +88,8 @@ def test_existing_condition_rows_untouched_and_counted(plan, user):
     version = make_active_config(more_procedures)
     rows = len([w for w in plan.workarounds if w.condition_code == "k1_main_site"])
     preview = move_version.preview(plan)
-    assert {"condition": _condition(version.payload, "k1_main_site")["title"], "count": 1} in (
-        preview["new_standard_procedures"]
-    )
+    title = ui_names.english(_condition(version.payload, "k1_main_site")["title"])
+    assert {"condition": title, "count": 1} in (preview["new_standard_procedures"])
     moved = move_version.run(plan, plan.revision, version.id, user)
     assert len([w for w in moved.workarounds if w.condition_code == "k1_main_site"]) == rows
 
@@ -103,7 +102,7 @@ def test_signers_of_removed_steps_are_dropped(plan, user):
             approval_steps=[s for s in p["approval_steps"] if s["code"] != "rcu_head"]
         )
     )
-    assert move_version.preview(plan)["signers_dropped"] == ["Kaji ulang: Risk Control Unit Head"]
+    assert move_version.preview(plan)["signers_dropped"] == ["Reviewed by Risk Control Unit Head"]
     moved = move_version.run(plan, plan.revision, version.id, user)
     assert moved.signoff_users == {"head_of": user.id}
 
@@ -138,7 +137,7 @@ def test_signers_dropped_lists_only_picked_steps(plan, user):
             ]
         )
     )
-    assert move_version.preview(plan)["signers_dropped"] == ["Approval by: Head of terkait"]
+    assert move_version.preview(plan)["signers_dropped"] == ["Approved by the related Head"]
 
 
 def test_preview_names_a_condition_that_comes_back(plan, user):
@@ -146,7 +145,7 @@ def test_preview_names_a_condition_that_comes_back(plan, user):
     moved = move_version.run(plan, plan.revision, v2.id, user)
     make_active_config(lambda p: _condition(p, "k3_staff_shortage").update(active=True))
     preview = move_version.preview(moved)
-    title = _condition(v2.payload, "k3_staff_shortage")["title"]
+    title = ui_names.english(_condition(v2.payload, "k3_staff_shortage")["title"])
     assert preview["conditions_returning"] == [title]
     assert title not in preview["conditions_added"]
 
@@ -157,4 +156,4 @@ def test_preview_lists_fixed_signers_that_are_the_coordinator(plan, user):
 
     make_active_config(coordinator_signs)
     blocked = move_version.preview(plan)["signers_blocked"]
-    assert blocked == ["Kaji ulang: Business Continuity Management Head"]
+    assert blocked == ["Reviewed by Business Continuity Management Head"]

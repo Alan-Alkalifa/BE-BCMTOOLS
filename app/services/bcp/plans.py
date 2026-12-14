@@ -21,7 +21,17 @@ from ...models import BcpEvent, BcpPlan, BiancaAssessment, OrganizationUnit, Use
 from ...models.bcp.plan import ENDED
 from ..admin import audit, rbac
 from ..scca.workdays import local_today
-from . import attachments, completeness, config, copy, images, signers, sync, template
+from . import (
+    attachments,
+    completeness,
+    config,
+    copy,
+    images,
+    signers,
+    sync,
+    template,
+    ui_names,
+)
 
 PATH = ("directorate", "sub_directorate", "org_group")
 
@@ -395,6 +405,8 @@ def view(plan: BcpPlan, user: User) -> dict:
             {
                 "code": c["code"],
                 "title": c["title"],
+                # The screens' name (D102); `title` stays the template's, as the document prints it.
+                "ui_title": ui_names.english(c["title"]),
                 "intro": c["intro"],
                 "columns": [
                     {**col, "required_for": col.get("required_for", "critical")}
@@ -499,7 +511,11 @@ def view(plan: BcpPlan, user: User) -> dict:
         ],
         "needs_fill": template.needs_fill(plan),
         "crisis_roles": {
-            team: (payload.get("crisis_teams") or {}).get(team, []) for team in ("imt", "rtf")
+            team: [
+                {**role, "ui_label": ui_names.english(role["label"])}
+                for role in (payload.get("crisis_teams") or {}).get(team, [])
+            ]
+            for team in ("imt", "rtf")
         },
         "cmt": {
             "members": (payload.get("crisis_teams") or {}).get("cmt_members", []),
