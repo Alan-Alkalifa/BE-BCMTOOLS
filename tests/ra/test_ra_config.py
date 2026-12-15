@@ -585,3 +585,63 @@ def test_a_draft_moves_to_the_active_version_like_sccas(admin):
     sign_in(admin, RINA, roles=("bcm_user",))
     assert admin.get(url).status_code == 403
     assert admin.post(f"{url}/move-version").status_code == 403
+
+
+# --- Hazards: one name per group, and disaster or incident live -------------------------------
+
+
+def test_a_group_has_one_name_shown_where_its_english_label_was(admin):
+    version = draft(admin)
+    first = version["categories"][0]
+    assert first["label"] == first["name"]  # the former English label is no longer shown
+    body = hazards_body(version)
+    for category in body["categories"]:
+        category.pop("label")  # the new screen sends no label
+    body["categories"][0]["name"] = "Bencana alam (renamed)"
+    saved = admin.put(f"{VERSIONS}/{version['code']}/hazards?kind=head_office", json=body)
+    assert saved.status_code == 200, saved.json
+    renamed = saved.json["categories"][0]
+    assert renamed["name"] == renamed["label"] == "Bencana alam (renamed)"
+    formula = admin.get(f"/api/ra/formula?version={version['code']}&kind=head_office").json
+    assert formula["categories"][0]["label"] == "Bencana alam (renamed)"
+
+
+def test_the_type_of_event_of_a_hazard_is_live_and_audited(admin):
+    active = admin.get(f"{VERSIONS}/2025-r4?kind=head_office").json
+    assert active["hazard_types"]["H01"] == "disaster"  # natural disasters by default
+    assert active["can"]["set_hazard_type"] is True and active["can"]["edit"] is False
+
+    # Saved at once, also on the active version.
+    changed = admin.put(f"{BASE}/hazard-types/H01", json={"type": "incident"})
+    assert changed.status_code == 200 and changed.json == {"code": "H01", "type": "incident"}
+    assert admin.get(f"{VERSIONS}/2025-r4?kind=head_office").json["hazard_types"]["H01"] == (
+        "incident"
+    )
+    types = {row["code"]: row["type"] for row in admin.get("/api/ra/hazard-types").json["items"]}
+    assert types["H01"] == "incident"
+    events = db.session.scalars(
+        db.select(AuditEvent).where(AuditEvent.event == "ra.hazard_types_updated")
+    ).all()
+    assert [event.detail for event in events] == [
+        {"changed": {"H01": {"from": "disaster", "to": "incident"}}}
+    ]
+    # The same type again changes nothing and isn't audited again.
+    admin.put(f"{BASE}/hazard-types/H01", json={"type": "incident"})
+    assert db.session.query(AuditEvent).filter_by(event="ra.hazard_types_updated").count() == 1
+
+    # A hazard new in a draft has its group's default type, and can be changed too.
+    version = draft(admin)
+    body = hazards_body(version)
+    body["categories"][0]["hazards"].append({"short_name": "Kekeringan", "name": "Kekeringan"})
+    saved = admin.put(f"{VERSIONS}/{version['code']}/hazards?kind=head_office", json=body).json
+    added = saved["categories"][0]["hazards"][-1]["code"]
+    assert saved["hazard_types"][added] == "disaster"
+    assert admin.put(f"{BASE}/hazard-types/{added}", json={"type": "incident"}).status_code == 200
+
+    assert admin.put(f"{BASE}/hazard-types/H99", json={"type": "incident"}).status_code == 422
+    assert admin.put(f"{BASE}/hazard-types/H01", json={"type": "outbreak"}).status_code == 422
+
+
+def test_changing_the_type_of_event_needs_the_manage_permission(ra):
+    as_user(ra, RINA, ("viewer",))
+    assert ra.put(f"{BASE}/hazard-types/H01", json={"type": "incident"}).status_code == 403

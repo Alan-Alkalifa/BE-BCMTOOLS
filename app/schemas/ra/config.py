@@ -56,7 +56,9 @@ class CategoryIn(Schema):
 
     code: HazardCode | None = None
     name: Label
-    label: Label
+    # The former English label: no longer edited (the group has one name). Accepted from older
+    # screens and ignored.
+    label: Label | None = None
     hazards: list[HazardIn] = Field(min_length=1, max_length=100)
 
 

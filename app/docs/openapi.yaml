@@ -5060,7 +5060,7 @@ paths:
     put:
       tags: [Administration]
       summary: Hazard groups and hazards
-      description: "In order. Existing codes are kept; a hazard or group without a code is new and gets the next free code; hazards left out are removed from the draft. Needs `ra.config.manage`."
+      description: "In order. Existing codes are kept; a hazard or group without a code is new and gets the next free code; hazards left out are removed from the draft. A group has one name: `label` (the former English label) is optional and ignored, and responses send the name as `label`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5071,7 +5071,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [categories], properties: { categories: { type: array, items: { type: object, properties: { code: { type: string, nullable: true }, name: { type: string }, label: { type: string }, hazards: { type: array, items: { type: object, properties: { code: { type: string, nullable: true }, short_name: { type: string }, name: { type: string } } } } } } } } }
+            schema: { type: object, required: [categories], properties: { categories: { type: array, items: { type: object, properties: { code: { type: string, nullable: true }, name: { type: string }, label: { type: string, nullable: true, deprecated: true, description: "Ignored: the group has one name." }, hazards: { type: array, items: { type: object, properties: { code: { type: string, nullable: true }, short_name: { type: string }, name: { type: string } } } } } } } } }
       responses:
         "200":
           description: OK.
@@ -5082,6 +5082,31 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/hazard-types/{code}:
+    put:
+      tags: [Administration]
+      summary: Disaster or incident, for one hazard
+      description: "Whether one hazard is a disaster or an incident. Live, not part of a version: it applies at once, also to the active version (its data sources and the Historical card follow it), and to a hazard new in a draft. The same setting as `PUT /api/admin/sites-config/hazard-types`; a change is audited as `ra.hazard_types_updated` with what changed. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: H01 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [type], properties: { type: { type: string, enum: [disaster, incident] } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { code: { type: string }, type: { type: string, enum: [disaster, incident] } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/admin/ra-config/versions/{code}/guides:
@@ -17649,6 +17674,7 @@ components:
             stored_texts: { type: object, additionalProperties: { type: string, nullable: true }, description: The texts as stored (null uses the default). }
             default_texts: { type: object, additionalProperties: { type: string } }
             default_steps: { type: array, items: { $ref: "#/components/schemas/RaSignoffStep" } }
+            hazard_types: { type: object, additionalProperties: { type: string, enum: [disaster, incident] }, description: "Disaster or incident per hazard code of this version (live: the setting, else the group's default)." }
             problems: { type: array, items: { type: string }, description: What blocks the publish of the draft. }
             can:
               type: object
@@ -17658,6 +17684,7 @@ components:
                 withdraw_request: { type: boolean }
                 publish: { type: boolean }
                 discard: { type: boolean }
+                set_hazard_type: { type: boolean, description: "May change a hazard's disaster or incident (live, any version)." }
 
     RaDiagram:
       type: object

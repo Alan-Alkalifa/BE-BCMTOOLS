@@ -432,7 +432,8 @@ def set_hazards(version: RaFormulaVersion, data: HazardsIn, actor: User | None):
             category = RaHazardCategory(code=f"G{next_group:02d}")
             next_group += 1
             version.categories.append(category)
-        category.name, category.label, category.sort_order = item.name, item.label, c_order
+        # One name per group; the label column keeps a value until a later migration drops it.
+        category.name, category.label, category.sort_order = item.name, item.name, c_order
         keep_categories.append(category)
         for hazard_item in item.hazards:
             number += 1
@@ -764,7 +765,6 @@ def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None
     for category in version.categories:
         item = category.code
         values[("Hazard groups", item, "Name")] = category.name
-        values[("Hazard groups", item, "English label")] = category.label
     for hazard in version.hazards:
         item = hazard.code
         values[("Hazards", item, "Hazard group")] = hazard.category.code

@@ -174,7 +174,8 @@ def _hazards() -> dict[str, dict | None]:
                 {
                     "code": category.code,
                     "name": category.name,
-                    "label": category.label,
+                    # The group's one name: the former English label is no longer shown.
+                    "label": category.name,
                     "sort_order": category.sort_order,
                     "hazards": [],
                 },

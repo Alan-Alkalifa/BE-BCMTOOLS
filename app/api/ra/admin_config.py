@@ -21,6 +21,7 @@ from ...schemas.ra import (
     DraftCreate,
     GuidesIn,
     HazardsIn,
+    HazardTypeIn,
     MitigationExamplesIn,
     SettingsIn,
     SignerIn,
@@ -33,6 +34,7 @@ from ...schemas.ra.window import RaWindowsIn
 from ...services.ra import (
     access_rules,
     admin_config,
+    crisis,
     diagrams,
     divisions,
     scope,
@@ -60,6 +62,8 @@ def _view(version) -> dict:
         "stored_texts": {field: getattr(version, field) for field in texts.TEXT_FIELDS},
         "default_texts": texts.DEFAULTS.get(version.kind, {}),
         "default_steps": [step.view() for step in texts.default_steps(version.kind)],
+        # Disaster or incident per hazard: live, not part of the version (see set_hazard_type).
+        "hazard_types": crisis.version_hazard_types(version),
         "problems": admin_config.problems(version) if draft else [],
         "can": {
             "edit": draft and MANAGE in permissions,
@@ -73,6 +77,8 @@ def _view(version) -> dict:
                 and user.id != version.requested_by_id
             ),
             "discard": draft and MANAGE in permissions,
+            # The type of event of a hazard is live: changed on any version, at once.
+            "set_hazard_type": MANAGE in permissions,
         },
     }
 
@@ -130,6 +136,15 @@ def ra_config_discard(code: str):
 def ra_config_set_hazards(code: str):
     version = admin_config.set_hazards(_version(code), body(HazardsIn), current_user())
     return jsonify(_view(version))
+
+
+@api_bp.put(f"{BASE}/hazard-types/<code>")
+@require_permission(MANAGE)
+def ra_config_set_hazard_type(code: str):
+    """Whether one hazard is a disaster or an incident, live: it applies at once, also to the
+    active version (its data sources and the Historical card follow it). Audited."""
+    data = body(HazardTypeIn)
+    return jsonify(code=code, type=crisis.set_hazard_type(code, data.type, current_user()))
 
 
 @api_bp.put(f"{BASE}/versions/<code>/guides")
