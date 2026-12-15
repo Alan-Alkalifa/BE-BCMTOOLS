@@ -217,8 +217,31 @@ class RaPastDisaster(db.Model):
     missing: Mapped[int | None] = mapped_column(Integer)
     injured: Mapped[int | None] = mapped_column(Integer)
     displaced: Mapped[int | None] = mapped_column(Integer)
+    # The total of the three house damage counts below (heavy, moderate, light): the Historical
+    # card and the hazard page read it.
     houses_damaged: Mapped[int | None] = mapped_column(Integer)
     synced_at: Mapped[datetime] = mapped_column(DateTime)
+    # Every other column of DIBI's table (Master data > Historical data shows them all), as BNPB
+    # gives them (dibi.FIELDS). Empty until the year is read again (flask ra sync-dibi
+    # --all-years) for rows read before 2026-12-15.
+    week: Mapped[int | None] = mapped_column(Integer)  # "Minggu", the week of the year
+    month: Mapped[int | None] = mapped_column(Integer)  # "Bulan"
+    province_code: Mapped[str | None] = mapped_column(String(16))  # "Kode Provinsi"
+    kind_code: Mapped[str | None] = mapped_column(String(16))  # "Kode Jenis Kejadian"
+    # "Jumlah Kejadian" as BNPB gives it: a disaster over several regencies is split (0.5).
+    event_share: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    houses_heavy: Mapped[int | None] = mapped_column(Integer)  # "Rumah Rusak Berat"
+    houses_moderate: Mapped[int | None] = mapped_column(Integer)  # "Rumah Rusak Sedang"
+    houses_light: Mapped[int | None] = mapped_column(Integer)  # "Rumah Rusak Ringan"
+    houses_flooded: Mapped[int | None] = mapped_column(Integer)  # "Rumah Terendam"
+    schools_damaged: Mapped[int | None] = mapped_column(Integer)  # "Satuan Pendidikan Rusak"
+    worship_damaged: Mapped[int | None] = mapped_column(Integer)  # "Rumah Ibadat Rusak"
+    # "Fasilitas Pelayanan Kesehatan Rusak"
+    health_damaged: Mapped[int | None] = mapped_column(Integer)
+    offices_damaged: Mapped[int | None] = mapped_column(Integer)  # "Kantor Rusak"
+    bridges_damaged: Mapped[int | None] = mapped_column(Integer)  # "Jembatan Rusak"
+    # The record as BNPB sent it, every column, so a column BNPB adds later isn't lost.
+    source_row: Mapped[dict | None] = mapped_column(JSON)
 
 
 class RaOutbreakNews(db.Model):

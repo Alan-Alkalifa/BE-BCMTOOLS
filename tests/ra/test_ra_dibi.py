@@ -317,8 +317,11 @@ def test_the_charts_labelled_columns_are_asked_for_and_renamed_back():
     row = dibi.rename(answer, names)
     kept = dibi.to_row(row, AT)
     assert (kept.regency_key, kept.category, kept.year) == ("kota jakarta selatan", "Banjir", 2026)
-    # Without the chart's list, the plain names.
-    assert dibi.chart_columns(None)[0][:3] == ["id", "dt", "provinsi"]
+    # Without the chart's list, every column of the chart by its plain name.
+    plain = dibi.chart_columns(None)[0]
+    assert plain[:3] == ["id", "dt", "minggu"]
+    assert {"rumah_terendam", "jembatan_rusak", "id_kab_sdi"} <= set(plain)
+    assert "id_kab_bps" not in plain
 
 
 def test_a_year_dibi_is_slow_on_is_read_month_by_month():

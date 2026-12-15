@@ -12689,6 +12689,93 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /api/ra/historical-data/filters:
+    get:
+      tags: [RA location map]
+      summary: Historical data, what the filters offer
+      description: "Master data > Historical data: the tabs, provinces and regencies or cities (BNPB's names and the buildings'), the buildings, the years kept, the hazards of each tab (those mapped to it whose type of event is Disaster) and BNPB's hazard types. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { tabs: { type: array, items: { type: object } }, provinces: { type: array, items: { type: string } }, cities: { type: array, items: { type: string } }, buildings: { type: array, items: { type: object, properties: { value: { type: integer }, label: { type: string }, city: { type: string, nullable: true } } } }, years: { type: array, items: { type: integer } }, hazards: { type: object, additionalProperties: { type: array, items: { type: object, properties: { value: { type: string }, label: { type: string } } } } }, hazard_types: { type: array, items: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/ra/historical-data/{tab}:
+    get:
+      tags: [RA location map]
+      summary: Historical data, one page of a source's records
+      description: "Every record a source keeps (bnpb, earthquakes, weather, gdacs, fires, sites), newest first, with the tab's `columns` (key, label, kind, group, sortable). Each item has `year`, `month`, `month_name`, `values` by column key, `nearby` (buildings nearby; null for fires, whose row is one building) and `source_url`. A place filter on a point source keeps the records with a building of that place nearby. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: tab, in: path, required: true, schema: { type: string, enum: [bnpb, earthquakes, weather, gdacs, fires, sites] } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: hazard, in: query, description: An RA hazard, matched through the tab's mapping., schema: { type: string } }
+        - { name: province, in: query, schema: { type: string } }
+        - { name: city, in: query, description: A regency or city., schema: { type: string } }
+        - { name: building, in: query, schema: { type: integer } }
+        - { name: year_from, in: query, schema: { type: integer } }
+        - { name: year_to, in: query, schema: { type: integer } }
+        - { name: event_type, in: query, description: BNPB only., schema: { type: string, enum: [disaster, incident] } }
+        - { name: hazard_type, in: query, description: BNPB only (its Jenis Bencana)., schema: { type: string } }
+        - { name: nearby, in: query, description: BNPB only., schema: { type: string, enum: [with, without] } }
+        - { name: sort, in: query, description: A sortable column's key., schema: { type: string } }
+        - { name: order, in: query, schema: { type: string, enum: [asc, desc] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { tab: { type: string }, name: { type: string }, columns: { type: array, items: { type: object } }, items: { type: array, items: { type: object } }, total: { type: integer }, page: { type: integer }, page_size: { type: integer }, pages: { type: integer } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/historical-data/{tab}/export:
+    get:
+      tags: [RA location map]
+      summary: Historical data, the filtered records as Excel
+      description: "Every row the same filters match, every column ungrouped (BNPB also its record number and codes), as \"<Tab name> - <date>.xlsx\". 422 past 100,000 rows. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: tab, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The Excel file.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/historical-data/{tab}/{record_id}/buildings:
+    get:
+      tags: [RA location map]
+      summary: Historical data, the buildings near one record
+      description: "Nearest first: id, code, name, city and distance_km (null for BNPB, whose buildings are those of its regency or city, and for weather warnings, whose buildings are inside the area). Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: tab, in: path, required: true, schema: { type: string } }
+        - { name: record_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { type: object, properties: { id: { type: integer }, code: { type: string, nullable: true }, name: { type: string }, city: { type: string, nullable: true }, distance_km: { type: number, nullable: true } } } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/ra/hazard-types:
     get:
       tags: [RA location map]
