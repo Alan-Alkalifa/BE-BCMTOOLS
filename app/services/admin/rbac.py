@@ -802,6 +802,12 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
                     "i-lucide-bell-ring",
                     "bcp.reminders.manage",
                 ),
+                (
+                    "email-templates",
+                    "Email templates",
+                    "i-lucide-mails",
+                    "bcp.config.view",
+                ),
                 ("changes", "Changes", "i-lucide-git-compare", "bcp.config.view"),
             ),
             start=1,
