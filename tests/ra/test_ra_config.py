@@ -295,7 +295,8 @@ def test_divisions(ra):
         "Setiabudi",
         "12920",
     )  # fmt: skip
-    cash = {"name": "Cash Operations", "mtd": "0-4 hours", "critical_rating": "Critical"}
+    cash = {"name": "Cash Operations", "directorate": "Operations", "mtd": "0-4 hours",
+            "critical_rating": "Critical"}  # fmt: skip
     # Divisions are added in a draft version: the former routes only read.
     old = ra.post("/api/ra/divisions", json=cash)
     assert old.status_code == 409

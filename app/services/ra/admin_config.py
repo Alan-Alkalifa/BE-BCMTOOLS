@@ -304,6 +304,7 @@ def copy_version(source: RaFormulaVersion, code: str, name: str) -> RaFormulaVer
             mtd=d.mtd,
             critical_rating=d.critical_rating,
             is_active=d.is_active,
+            directorate=d.directorate,
         )
         for d in source.divisions
     ]
@@ -600,6 +601,9 @@ def create_division(version: RaFormulaVersion, data: DivisionIn, actor: User | N
 def update_division(version: RaFormulaVersion, ref: int, data: DivisionUpdate, actor: User | None):
     _editable(version)
     changes = divisions.change(version, ref, data)
+    if not divisions.get(version, ref).directorate:
+        # A division from before directorates gets one the first time it is edited.
+        raise ValidationFailed({"directorate": "Choose the directorate."})
     if changes:
         _changed(
             version, actor, "divisions", changed=divisions.get(version, ref).name, changes=changes
@@ -737,6 +741,12 @@ def problems(version: RaFormulaVersion) -> list[str]:
                 )
     for message in window_errors(list(version.windows), REASONS, RENEWAL_REASON).values():
         found.append(f"Assessment windows: {message}")
+    without = sorted(
+        (row.name for row in version.divisions if not (row.directorate or "").strip()),
+        key=str.casefold,
+    )
+    if without:
+        found.append(f"Choose the directorate of these divisions: {', '.join(without)}.")
     return found
 
 
@@ -781,6 +791,7 @@ def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None
     for division in version.divisions:
         item = f"#{division.ref}"
         values[("Divisions", item, "Name")] = division.name
+        values[("Divisions", item, "Directorate")] = division.directorate
         values[("Divisions", item, "MTD")] = division.mtd
         values[("Divisions", item, "Critical rating")] = division.critical_rating
         values[("Divisions", item, "In use")] = "Yes" if division.is_active else "No"

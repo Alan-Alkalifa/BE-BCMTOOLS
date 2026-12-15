@@ -1129,6 +1129,18 @@ Like SCCA's (`app/services/ra/reminders.py`, `notifications.py`). `flask ra run-
 
 The rules are one row in `ra_settings`, edited in RA configuration > Reminders and escalation (`GET`/`PUT /api/admin/ra-config/settings`); they are live, not part of a version.
 
+### BCM's review of RA HO (Dec 2026)
+
+The rules below apply to RA HO and RA Branch alike; the API checks each one.
+
+- **Assessment date**: from 1 January of the current year (WIB) to today, for every reason (`signoff.assessment_date_problem`: "Pick a date from 1 January <year> to today."). Create, import and a changed date on update are refused outside it; a draft already outside it gets `assessment_date_problem` in its detail and can't be submitted (`assessment_date`). The period stays the year of the date.
+- **LICOM**: never the assessor (the LIC, `signoff.assessor_ids`), on Details (`licom_user_id`) and on the LICOM sign-off step (signer mode `licom`, or the `reviewed_by` step when its signer is chosen: `signoffs.<step>.signer_id`). A default from RA configuration that is the assessor is not filled in. Only the assessor changes the LICOM (403 "Only the assessor can change the LICOM."); the LICOM still edits their own mobile number. The detail has `is_assessor` and `licom_problem`; a draft with the assessor as LICOM can't be submitted.
+- **Emergency contacts**: a contact keeps its nearby place (`osm_ref`) only while its name and address are the place's own (trimmed, case and repeated spaces ignored; `locations._still_the_place`). Changed, the link is dropped on save, so the place no longer counts as used (emergency places, BCM Sites). A phone number added keeps it.
+- **Occupants**: employees with a disability, pregnant employees and due dates are no longer read or written (the API accepts and ignores them; the columns stay in the database, expand-only). The unit's directorate is its division's, from RA configuration; a unit saved before keeps its stored directorate until its division is chosen again.
+- **Divisions**: each has a `directorate` (`ra_version_divisions.directorate`, per version), picked from the user directory's directorates (`divisions.directorate_options`, the list SCCA's access rules use, sent as `directorates` with the division list). Editing a division without one needs one, and a version with such divisions isn't published (the problem names them).
+- **Existing mitigation measures**: required only when both the probability and the impact of the gross risk (a branch: its one risk) are 2 or more (`calculator.py`). Its help line is the version's *Existing mitigation note* (`mitigation_note_en`, Statements and notes).
+- **Manage**: a rejected draft's status is Need revision (no change saved since) or In revision; its next step says where it was rejected ("Rejected at <step>: fix and resubmit"). `?state=draft|need_revision|in_revision` is the Status filter (and the export's); `status=draft` still lists every draft.
+
 ### RA configuration
 
 Administration > RA configuration (`/admin/ra-config`, `app/services/ra/admin_config.py`) works like the SCCA configuration. Each kind (RA and RA Branch) has **versions** of its configuration: one `active`, at most one `draft`, the rest `retired` (`ra_formula_versions.status`). A draft starts as a full copy of the active version of its kind; only the draft can be edited, and any edit withdraws a pending publish request. Publishing takes two people: one with `ra.config.manage` requests it, another with `ra.config.publish` approves it, and the previous active version retires. **Assessments keep the version they were created on** (`GET /api/ra/formula?version=<code>`); new ones use the active version.

@@ -323,6 +323,10 @@ def test_a_hazard_without_its_existing_mitigation_is_not_rated_yet(ra):
     url = f"{ASSESSMENTS}/{assessment['id']}/ratings"
     body = sample_ratings_body()
     flood = next(row for row in body if row["code"] == "H01")
+    # Rated 3 throughout: probability and impact of 2 or more need existing mitigation.
+    for name in flood:
+        if name not in ("code", "mitigation", "action_plan") and flood[name] is not None:
+            flood[name] = 3
     flood["mitigation"] = "  "
     saved = ra.put(url, json={"ratings": body}).json
     row = next(r for r in saved["ratings"] if r["code"] == "H01")
@@ -632,47 +636,59 @@ def test_location_pin(ra):
     assert (cleared["latitude"], cleared["longitude"]) == (None, None)
 
 
-def test_a_new_building_can_be_back_dated_but_not_to_an_earlier_year(ra, monkeypatch):
-    """As SCCA's New application: a New building's assessment date may be earlier than today,
-    in this year; not in an earlier year. Other reasons keep their dates."""
-    from app.services.ra import assessments as ra_assessments
+@pytest.mark.date_rule
+def test_the_assessment_date_is_from_1_january_to_today_for_every_reason(ra, monkeypatch):
+    """BCM's rule (Dec 2026), RA and RA Branch: no future date and nothing before 1 January of
+    this year (WIB), whatever the reason; the period stays the year of the date."""
+    from app.services.ra import signoff as ra_signoff
 
-    monkeypatch.setattr(ra_assessments, "local_today", lambda: date(2026, 11, 6))
+    monkeypatch.setattr(ra_signoff, "local_today", lambda: date(2026, 11, 6))
+    message = "Pick a date from 1 January 2026 to today."
     location = create_location(ra, name="Menara Baru")
-    message = (
-        "A new building's assessment date can be earlier this year, but not before 1 Jan 2026."
-    )
-    body = {"location_id": location["id"], **team()}
-    old = ra.post(ASSESSMENTS, json={**body, "period_year": 2025, "assessment_date": "2025-12-31"})
-    assert old.status_code == 422 and old.json["details"] == {"assessment_date": message}
-    made = ra.post(
-        ASSESSMENTS,
-        json={
-            **body,
-            "period_year": 2026,
-            "assessment_date": "2026-01-02",
-            "reason": "new_building",
-        },
-    )
+    body = {"location_id": location["id"], **team(), "period_year": 2026}
+    for refused in ("2025-12-31", "2026-11-07"):
+        answer = ra.post(ASSESSMENTS, json={**body, "assessment_date": refused})
+        assert answer.status_code == 422 and answer.json["details"] == {"assessment_date": message}
+    made = ra.post(ASSESSMENTS, json={**body, "assessment_date": "2026-11-06"})
     assert made.status_code == 201, made.json
-    assert made.json["reason"] == "new_building"
+    assert made.json["assessment_date_problem"] is None
     url = f"{ASSESSMENTS}/{made.json['id']}"
-    moved = ra.put(url, json={"assessment_date": "2025-06-01"})
+    assert ra.put(url, json={"assessment_date": "2026-01-01"}).status_code == 200
+    moved = ra.put(url, json={"assessment_date": "2027-01-02"})
     assert moved.json["details"] == {"assessment_date": message}
-    # Saving the Details tab with the same date is fine.
-    assert ra.put(url, json={"assessment_date": "2026-01-02"}).status_code == 200
 
-    # An Annual review keeps any earlier date (it renews a final RA).
+    # An Annual review too.
     renewed = create_location(ra, name="Wisma Lama")
-    final_ra(ra, renewed["id"], period_year=2024)
-    annual = ra.post(
-        ASSESSMENTS,
-        json={
-            "location_id": renewed["id"],
-            **team(),
-            "period_year": 2025,
-            "assessment_date": "2025-05-01",
-            "reason": "annual_review",
-        },
+    with monkeypatch.context() as earlier:  # its final RA, made in 2024
+        earlier.setattr(ra_signoff, "assessment_date_problem", lambda value, today=None: None)
+        final_ra(ra, renewed["id"], period_year=2024)
+    annual = {
+        "location_id": renewed["id"],
+        **team(),
+        "period_year": 2025,
+        "reason": "annual_review",
+    }
+    early = ra.post(ASSESSMENTS, json={**annual, "assessment_date": "2025-05-01"})
+    assert early.json["details"] == {"assessment_date": message}
+
+
+@pytest.mark.date_rule
+def test_a_draft_dated_outside_the_range_shows_why_and_cannot_be_submitted(ra, monkeypatch):
+    """A draft kept from before the rule can still be saved as it is; the date shows the error
+    and submitting asks for it to be fixed."""
+    from app.services.ra import signoff as ra_signoff
+
+    monkeypatch.setattr(ra_signoff, "local_today", lambda: date(2026, 11, 6))
+    assessment = create(ra, period_year=2026, assessment_date="2026-03-10")
+    row = db.session.get(RaAssessment, assessment["id"])
+    row.assessment_date = date(2025, 12, 31)
+    db.session.commit()
+    url = f"{ASSESSMENTS}/{assessment['id']}"
+    opened = ra.get(url).json
+    assert opened["assessment_date_problem"] == "Pick a date from 1 January 2026 to today."
+    assert ra.put(url, json={"lic_phone": "0812-9999-0000"}).status_code == 200
+    submitted = ra.post(f"{url}/submit")
+    assert submitted.status_code == 422
+    assert submitted.json["details"]["assessment_date"] == (
+        "Pick a date from 1 January 2026 to today."
     )
-    assert annual.status_code == 201, annual.json

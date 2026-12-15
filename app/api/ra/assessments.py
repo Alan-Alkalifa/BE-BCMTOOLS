@@ -72,13 +72,20 @@ MANAGE_SORT = {
 }
 
 
+REVISION_STATES = ("need_revision", "in_revision")
+
+
 def _list_filters() -> dict:
     """Manage's filters (the list and its Excel export)."""
     level = request.args.get("level") or None
     status = request.args.get("status") or None
+    state = request.args.get("state") or None
     awaiting_me = request.args.get("awaiting", "").lower() == "me"
     return dict(
-        status=status if status in STATUSES else None,
+        # Need revision and In revision are rejected drafts (as SCCA's status filter).
+        status=status if status in (*STATUSES, *REVISION_STATES) else None,
+        # Manage's Status filter: Draft (never rejected), Need revision or In revision.
+        state=state if state in ("draft", *REVISION_STATES) else None,
         awaiting_user=current_user() if awaiting_me else None,
         viewer=current_user(),
         permissions=current_permissions(),
@@ -129,7 +136,7 @@ def ra_export_assessments():
     described = [
         f"{label} {value}"
         for label, value in (
-            ("Status", filters["status"]),
+            ("Status", filters["state"] or filters["status"]),
             ("Level", filters["level"]),
             ("Reason", REASONS.get(filters["reason"]) if filters["reason"] else None),
             ("Year", filters["year"]),
@@ -171,12 +178,10 @@ def ra_create_assessment():
         has_final = any(row.status == "approved" for row in location.assessments)
         reason = data.reason or ("annual_review" if has_final else None)
         scope.check_pick(location, reason, current_user(), current_permissions())
-        # As SCCA's New application: a New building can be back-dated, not to an earlier year.
-        problem = assessments.new_building_date_problem(
-            reason or "new_building", data.assessment_date
-        )
-        if problem:
-            raise ValidationFailed({"assessment_date": problem})
+    # The assessment date: from 1 January of this year to today, whatever the reason.
+    problem = assessments.assessment_date_problem(data.assessment_date)
+    if problem:
+        raise ValidationFailed({"assessment_date": problem})
     assessment = assessments.create(data, version, current_user())
     return jsonify(detail(assessment)), 201
 
@@ -189,7 +194,7 @@ def ra_create_new_building_assessment():
     or nothing is."""
     data = body(NewBuildingAssessmentCreate)
     version = require_version(require_kind(data.location.kind, "edit"))
-    problem = assessments.new_building_date_problem("new_building", data.assessment_date)
+    problem = assessments.assessment_date_problem(data.assessment_date)
     if problem:
         raise ValidationFailed({"assessment_date": problem})
     assessment = assessments.create_with_building(data, version, current_user())
@@ -269,18 +274,11 @@ def ra_update_assessment(assessment_id: int):
             current_permissions(),
             own_id=assessment.id,
         )
-    # A New building's date, when it or the reason changes: back-dated this year, not earlier
-    # (a draft kept from an earlier year can still be saved as it is).
+    # A changed date: from 1 January of this year to today. A draft kept with a date outside
+    # it can still be saved as it is; submitting it asks for the date to be fixed.
     fields = data.model_fields_set
-    date_changed = (
-        "assessment_date" in fields and data.assessment_date != assessment.assessment_date
-    )
-    reason_changed = "reason" in fields and data.reason != assessment.reason
-    if date_changed or reason_changed:
-        problem = assessments.new_building_date_problem(
-            data.reason if "reason" in fields else assessment.reason,
-            data.assessment_date if "assessment_date" in fields else assessment.assessment_date,
-        )
+    if "assessment_date" in fields and data.assessment_date != assessment.assessment_date:
+        problem = assessments.assessment_date_problem(data.assessment_date)
         if problem:
             raise ValidationFailed({"assessment_date": problem})
     return jsonify(detail(assessments.update(assessment, data, current_user())))

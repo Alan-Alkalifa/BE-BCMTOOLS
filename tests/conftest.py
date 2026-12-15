@@ -174,14 +174,18 @@ def outbox(monkeypatch):
     return sent
 
 
-# The sample RAs are dated 2024 and 2025, so "today" for the New building date rule (a new
-# building's assessment date can be back-dated, not to an earlier year) is the end of 2025. A test
-# of the rule itself sets its own today.
+# The sample RAs are dated 2024 to 2027, so "today" of the RA services is the end of 2025.
 RA_TEST_TODAY = date(2025, 12, 31)
 
 
 @pytest.fixture(autouse=True)
-def _ra_today(monkeypatch):
+def _ra_today(monkeypatch, request):
+    """The RA assessment date range (1 January of this year to today) is checked only by the
+    tests marked `date_rule`, each with its own fixed today: the others make RAs with sample
+    dates of several years, which no single today puts in range."""
     from app.services.ra import assessments as ra_assessments
+    from app.services.ra import signoff as ra_signoff
 
     monkeypatch.setattr(ra_assessments, "local_today", lambda: RA_TEST_TODAY)
+    if "date_rule" not in request.keywords:
+        monkeypatch.setattr(ra_signoff, "assessment_date_problem", lambda value, today=None: None)

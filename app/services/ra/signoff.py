@@ -23,7 +23,7 @@ draft --submit--> in_signoff --approve (each role, in order)--> approved
 """
 
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from werkzeug.exceptions import Forbidden
 
@@ -34,6 +34,7 @@ from ...models.ra import TEAM_SIGNER_MODES
 from ...models.scca import ATTACHMENT_MAX_BYTES, ATTACHMENT_TYPES
 from ..common import reject_duplicates
 from ..scca.approval import sniff
+from ..scca.workdays import local_today
 from . import activity, notifications, signers, texts, windows
 from .access import is_manager
 
@@ -79,6 +80,14 @@ def roles_of(assessment: RaAssessment) -> tuple[str, ...]:
 
 
 TEAM_NAMES = {"lic": "lic", "licom": "licom"}
+# The workbook's LICOM (NRSOH) step: its signer is never the assessor, also when RA
+# configuration lets the assessor pick it on Sign-off (chosen or default) instead of following
+# the Details tab.
+LICOM_STEP = "reviewed_by"
+
+
+def is_licom_step(step: texts.Step) -> bool:
+    return step.signer_mode == "licom" or step.code == LICOM_STEP
 
 
 def ensure_draft(assessment: RaAssessment) -> None:
@@ -149,9 +158,10 @@ def signoff(assessment: RaAssessment, role: str) -> RaSignoff | None:
     return next((row for row in assessment.signoffs if row.role == role), None)
 
 
-def assign(assessment: RaAssessment, items) -> None:
+def assign(assessment: RaAssessment, items, user: User | None = None) -> None:
     """Set who signs each step sent; the designation is the signer's job title. Draft only.
-    The LIC, LICOM and fixed steps are not picked here."""
+    The LIC, LICOM and fixed steps are not picked here. A LICOM step's signer, when picked here,
+    is changed only by the assessor (`user`; None: the RA being made, by its assessor)."""
     ensure_draft(assessment)
     reject_duplicates("signoffs", [item.role for item in items])
     kind = assessment.formula_version.kind
@@ -160,6 +170,18 @@ def assign(assessment: RaAssessment, items) -> None:
     picked = {}
     for item in items:
         step = steps.get(item.role)
+        current = signoff(assessment, item.role)
+        if (
+            user is not None
+            and step is not None
+            and step.signer_mode not in TEAM_NAMES
+            and is_licom_step(step)
+            and "signer_id" in item.model_fields_set
+            and item.signer_id != _signer_id(current)
+            and not is_assessor(assessment, user)
+        ):
+            licom = texts.team_name(kind, "licom")
+            raise Forbidden(f"Only the assessor can change the {licom}.")
         if step is None:
             errors[f"signoffs.{item.role}"] = "Not a sign-off step of this assessment."
         elif step.signer_mode in TEAM_NAMES:
@@ -172,6 +194,12 @@ def assign(assessment: RaAssessment, items) -> None:
         elif item.signer_id is not None:
             picked[item.role] = db.session.get(User, item.signer_id)
             problem = signers.step_problem(step, picked[item.role], kind)
+            if (
+                problem is None
+                and is_licom_step(step)
+                and item.signer_id in assessor_ids(assessment)
+            ):
+                problem = licom_assessor_problem(kind)
             if problem:
                 errors[f"signoffs.{item.role}.signer_id"] = problem
     if errors:
@@ -184,6 +212,13 @@ def assign(assessment: RaAssessment, items) -> None:
             assessment.signoffs.append(row)
         if "signer_id" in item.model_fields_set:
             _set_signer(row, picked.get(item.role))
+
+
+def _signer_id(row: RaSignoff | None) -> int | None:
+    """Who signs a step now (also before a flush)."""
+    if row is None:
+        return None
+    return row.signer.id if row.signer is not None else row.signer_id
 
 
 def _set_signer(row: RaSignoff, signer: User | None) -> None:
@@ -221,8 +256,21 @@ def copy_signers(assessment: RaAssessment, source: RaAssessment) -> None:
 
 
 def prefill(assessment: RaAssessment) -> None:
-    """A new RA: the live default and fixed signers of its version."""
-    signers.prefill(assessment, steps_of(assessment), assessment.formula_version.kind)
+    """A new RA: the live default and fixed signers of its version. A default LICOM step whose
+    default signer is the assessor is left for them to pick."""
+    steps = steps_of(assessment)
+    signers.prefill(assessment, steps, assessment.formula_version.kind)
+    mine = assessor_ids(assessment)
+    for step in steps:
+        row = signoff(assessment, step.code)
+        if (
+            is_licom_step(step)
+            and step.signer_mode == "default"
+            and row is not None
+            and row.signer is not None
+            and row.signer.id in mine
+        ):
+            _set_signer(row, None)
 
 
 def _signed(assessment: RaAssessment, code: str) -> bool:
@@ -242,7 +290,22 @@ def submit(assessment: RaAssessment, complete: bool, user: User | None) -> None:
         errors["status"] = "Rate every hazard without open issues before submitting."
     if problem := location_problem(assessment):
         errors["location_id"] = problem
+    if problem := assessment_date_problem(assessment.assessment_date):
+        errors["assessment_date"] = problem
     steps = steps_of(assessment)
+    if problem := licom_problem(assessment):
+        errors["licom_user_id"] = problem
+    mine = assessor_ids(assessment)
+    for step in steps:
+        row = signoff(assessment, step.code)
+        if step.signer_mode == "licom":  # signed by the LICOM of the Details tab
+            signer = assessment.licom_user_id
+        else:
+            signer = row and (row.signer.id if row.signer is not None else row.signer_id)
+        if is_licom_step(step) and signer in mine:
+            errors[f"signoffs.{step.code}"] = licom_assessor_problem(
+                assessment.formula_version.kind
+            )
     errors.update(signers.apply_fixed(assessment, steps, assessment.formula_version.kind))
     for step in steps:
         if step.mandatory and f"signoffs.{step.code}" not in errors:
@@ -268,6 +331,44 @@ def submit(assessment: RaAssessment, complete: bool, user: User | None) -> None:
     _event(assessment, "submitted", None, user, None)
     activity.record("assessment_submitted", user, assessment, next_step=order[0])
     db.session.commit()
+
+
+def assessment_date_problem(value: date | None, today: date | None = None) -> str | None:
+    """BCM's rule (Dec 2026), RA and RA Branch, every reason: the assessment date is this year
+    (WIB) up to today, no future date and nothing before 1 January. Checked where a person sets
+    the date (New assessment, Details, Import from Excel) and on submit, so a draft kept with a
+    date outside the range is fixed before it is sent."""
+    if value is None:
+        return None
+    today = today or local_today()
+    if value > today or value.year < today.year:
+        return f"Pick a date from 1 January {today.year} to today."
+    return None
+
+
+def assessor_ids(assessment: RaAssessment) -> set[int]:
+    """The assessor: the person who made the RA, who is its LIC (also before a flush)."""
+    people = (assessment.created_by, assessment.lic_user)
+    found = {person.id for person in people if person is not None and person.id is not None}
+    return found | {
+        person_id
+        for person_id in (assessment.created_by_id, assessment.lic_user_id)
+        if person_id is not None
+    }
+
+
+def licom_assessor_problem(kind: str) -> str:
+    licom = texts.team_name(kind, "licom")
+    return f"The {licom} must be someone other than the assessor."
+
+
+def licom_problem(assessment: RaAssessment) -> str | None:
+    """Why the RA's LICOM (NRSOH) stops it being submitted: they are its assessor, as on a
+    draft from before the rule. None when they are someone else (or not picked yet)."""
+    licom = assessment.licom_user_id or (assessment.licom_user and assessment.licom_user.id)
+    if licom and licom in assessor_ids(assessment):
+        return licom_assessor_problem(assessment.formula_version.kind)
+    return None
 
 
 def location_problem(assessment: RaAssessment) -> str | None:

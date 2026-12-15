@@ -141,15 +141,22 @@ def hazard_issues(
                 Issue(name, "Rate both probability and impact, or set every rating to N/A.")
             )
 
-    # HO workbook note: a gross risk of 1 for both probability and impact needs no mitigation.
-    # The branch workbook asks for the existing mitigation of every applicable hazard.
+    # BCM's rule (Dec 2026), for RA and RA Branch: a risk with a probability or an impact of 1
+    # needs no existing mitigation measures, so they are required only when both are 2 or more.
+    # The risk is the gross one; a branch has only one (its residual). Not applicable: none.
     if result.single_risk:
-        needs_mitigation = result.residual_level is not None
+        level, probability, impact = (
+            result.residual_level,
+            result.residual_probability,
+            result.residual_impact,
+        )
     else:
-        needs_mitigation = result.gross_level is not None and (
+        level, probability, impact = (
+            result.gross_level,
             result.gross_probability,
             result.gross_impact,
-        ) != (1, 1)
+        )
+    needs_mitigation = level is not None and (probability or 0) >= 2 and (impact or 0) >= 2
     if needs_mitigation and _blank(texts.get("mitigation")):
         issues.append(Issue("mitigation", "Describe the existing mitigation measures."))
     # The action plan is optional. A High residual risk is still followed up through CIM (the

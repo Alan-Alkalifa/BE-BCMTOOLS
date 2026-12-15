@@ -14,7 +14,7 @@ import pytest
 from app.extensions import db
 from app.models import AuditEvent, RaAssessment, RaLocation
 from app.services.ra import reports
-from app.services.ra.imports import read_workbook
+from app.services.ra.imports import LAYOUTS, read_workbook
 from app.services.ra.reports.excel import MIME_TYPE as MIME
 from tests.conftest import ALAN, RINA, make_user, sign_in
 from tests.ra.ra_seed import SAMPLE, sample_ratings_body, seed_ra_formula
@@ -528,6 +528,9 @@ def test_preview_counts_a_hazard_without_its_mitigation_as_not_rated(ra):
     book = openpyxl.load_workbook(GRIYA)
     rating = book["LRP(rating)"]
     row = next(r for r in range(12, 90) if str(rating[f"C{r}"].value).strip() == "1")
+    # Rated 3 throughout: probability and impact of 2 or more need existing mitigation.
+    for column in LAYOUTS["head_office"]["inputs"].values():
+        rating[f"{column}{row}"] = 3
     rating[f"O{row}"] = None
     buffer = io.BytesIO()
     book.save(buffer)
@@ -707,21 +710,22 @@ def test_the_template_needs_edit_rights_on_its_kind(ra):
     assert ra.get("/api/ra/imports/template?kind=head_office").status_code == 403
 
 
-def test_an_imported_new_building_can_be_back_dated_not_to_an_earlier_year(ra, monkeypatch):
-    """As New assessment (and SCCA's New application): this year, yes; last year, no."""
+@pytest.mark.date_rule
+def test_an_imported_assessment_is_dated_from_1_january_to_today(ra, monkeypatch):
+    """As New assessment: this year up to today, yes; last year, no."""
     from datetime import date
 
     from app.services.ra import assessments as ra_assessments
+    from app.services.ra import signoff as ra_signoff
 
     monkeypatch.setattr(ra_assessments, "local_today", lambda: date(2026, 11, 6))
+    monkeypatch.setattr(ra_signoff, "local_today", lambda: date(2026, 11, 6))
     options = {"location": NEW_BUILDING}
     old = upload(ra, GRIYA.read_bytes(), IMPORT, options={**options, "assessment": plan(
         period_year=2025, assessment_date="2025-12-31",
     )})  # fmt: skip
     assert old.json["details"] == {
-        "assessment.assessment_date": (
-            "A new building's assessment date can be earlier this year, but not before 1 Jan 2026."
-        )
+        "assessment.assessment_date": "Pick a date from 1 January 2026 to today."
     }
     made = upload(ra, GRIYA.read_bytes(), IMPORT, options={**options, "assessment": plan(
         period_year=2026, assessment_date="2026-01-05",

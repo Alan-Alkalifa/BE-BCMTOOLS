@@ -738,9 +738,6 @@ def _continuity(data: ReportData) -> list:
         "Nama Direktorat",
         "Nama Unit",
         "Jumlah Karyawan",
-        "Jumlah Karyawan Disabilitas",
-        "Wanita Hamil (Jumlah)",
-        "Due Dates",
         "Bekerja dalam Shift (Yes/No)",
         "Jika Ya, Sebutkan Waktu Shift",
         "Nama Perusahaan",
@@ -751,9 +748,6 @@ def _continuity(data: ReportData) -> list:
             _p(unit.directorate, SMALL),
             _p(unit.unit_name, SMALL),
             _p(unit.employee_count, CENTER),
-            _p(unit.disabled_count, CENTER),
-            _p(unit.pregnant_count, CENTER),
-            _p(unit.pregnant_due_dates, SMALL),
             _p(_yes_no(unit.shift_work), CENTER),
             _p(unit.shift_times, SMALL),
             _p(unit.company, SMALL),
@@ -761,8 +755,8 @@ def _continuity(data: ReportData) -> list:
         for unit in data.occupants
     ]
     total = sum(unit.employee_count or 0 for unit in data.occupants)
-    rows.append([_p("TOTAL", SMALL_BOLD), "", "", _p(total, CENTER_BOLD)] + [""] * 6)
-    story.append(_table(head, rows, [40, 120, 170, 50, 55, 50, 70, 55, 70], total_row=True))
+    rows.append([_p("TOTAL", SMALL_BOLD), "", "", _p(total, CENTER_BOLD)] + [""] * 3)
+    story.append(_table(head, rows, [45, 150, 220, 60, 70, 110], total_row=True))
     story += [
         Spacer(0, 8),
         CondPageBreak(120),

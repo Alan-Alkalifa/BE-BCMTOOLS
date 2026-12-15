@@ -26,7 +26,7 @@ from ...schemas.ra import (
     RecoveryTeamMemberIn,
 )
 from ..common import blank
-from . import activity, approvals, divisions, organization, regions
+from . import activity, approvals, divisions, emergency_places, organization, regions
 from .access import APPROVE, is_manager
 from .formula import active_version
 
@@ -452,14 +452,55 @@ def set_contacts(
                 errors[f"contacts.{index}.{field}"] = "Required."
     if errors:
         raise ValidationFailed(errors)
+    places = _linked_texts(location, items)
     seq = Counter()
     rows = []
     for item in items:
         seq[item.kind] += 1
-        rows.append(RaContact(seq=seq[item.kind], **item.model_dump()))
+        values = item.model_dump()
+        if not _still_the_place(values, places.get(values.get("osm_ref") or "")):
+            values["osm_ref"] = None
+        rows.append(RaContact(seq=seq[item.kind], **values))
     _profile(location, "contacts", rows, user)
     location.contacts = rows
     return _save(location, user, commit)
+
+
+def _same_text(left: str | None, right: str | None) -> bool:
+    """Equal once trimmed, ignoring case and repeated spaces."""
+    return " ".join((left or "").split()).casefold() == " ".join((right or "").split()).casefold()
+
+
+def _linked_texts(location: RaLocation, items: list[ContactIn]) -> dict[str, list[tuple[str, str]]]:
+    """The names and addresses each linked place goes by: the place as the pickers show it, and
+    the contact as it was saved with the link (so a place BCM corrects later doesn't unlink a
+    contact nobody changed)."""
+    refs = sorted({item.osm_ref for item in items if item.osm_ref})
+    if not refs:
+        return {}
+    found: dict[str, list[tuple[str, str]]] = {ref: [] for ref in refs}
+    for place in emergency_places.by_refs(refs):
+        shown = emergency_places.shown(place)
+        found[place.osm_ref].append((shown["name"], shown["address"]))
+    for row in location.contacts:
+        if row.osm_ref in found:
+            found[row.osm_ref].append((row.name, row.address or ""))
+    return found
+
+
+def _still_the_place(values: dict, texts: list[tuple[str, str]] | None) -> bool:
+    """A contact stays linked to its nearby place only while its name and address are the
+    place's own (BCM, Dec 2026): changed by the user, it is their own contact and the place
+    no longer counts as used. A phone number added to it keeps the link. A place that can't be
+    looked up (not kept, never saved) keeps the link as sent."""
+    if not values.get("osm_ref"):
+        return False
+    if not texts:
+        return True
+    return any(
+        _same_text(values.get("name"), name) and _same_text(values.get("address"), address)
+        for name, address in texts
+    )
 
 
 def set_occupants(
@@ -467,12 +508,19 @@ def set_occupants(
 ):
     errors = {}
     used = {row.division_id for row in location.occupants if row.division_id}
+    # A unit saved before divisions had a directorate keeps its own until its division is
+    # chosen again (the screen then sends the division's).
+    kept = {
+        (row.division_id, row.directorate)
+        for row in location.occupants
+        if row.division_id and row.directorate
+    }
     live = active_version(location.kind)
     rows = []
     for index, item in enumerate(items):
         values = item.model_dump()
         if item.division_id is not None:
-            # The unit is a division from the list: its name and MTD follow the division.
+            # The unit is a division from the list: its name, directorate and MTD follow it.
             field = f"occupants.{index}.division_id"
             division = divisions.find(live, item.division_id)
             if division is None:
@@ -482,19 +530,11 @@ def set_occupants(
                     errors[field] = "This division is no longer used. Pick another one."
                 values["unit_name"], values["mtd"] = division.name, division.mtd
                 values["legacy_division_id"] = divisions.legacy_id(division.ref)
+                if division.directorate and (division.ref, item.directorate) not in kept:
+                    values["directorate"] = division.directorate
         elif blank(item.unit_name):
             errors[f"occupants.{index}.unit_name"] = "Pick the division."
         rows.append(RaOccupantUnit(seq=index + 1, **values))
-        for field in ("disabled_count", "pregnant_count"):
-            value = getattr(item, field)
-            if (
-                value is not None
-                and item.employee_count is not None
-                and value > item.employee_count
-            ):
-                errors[f"occupants.{index}.{field}"] = (
-                    "Cannot be more than the number of employees."
-                )
     if errors:
         raise ValidationFailed(errors)
     _profile(location, "occupants", rows, user)
@@ -556,8 +596,7 @@ PROFILE_FIELDS = {
     "contacts": ("kind", "name", "phone", "group_name", "floor", "address", "osm_ref"),
     "occupants": (
         "division_id", "floor", "directorate", "unit_name", "company", "employee_count",
-        "disabled_count", "pregnant_count", "pregnant_due_dates", "shift_work", "shift_times",
-        "mtd", "has_bcp", "alternate_site", "remarks",
+        "shift_work", "shift_times", "mtd", "has_bcp", "alternate_site", "remarks",
     ),
     "recovery_team": ("team", "role", "name", "mobile", "home_phone", "user_id"),
     "call_tree": (
@@ -614,8 +653,6 @@ def occupant_summary(location: RaLocation) -> dict:
     return {
         "units": len(rows),
         "employees": total("employee_count"),
-        "disabled": total("disabled_count"),
-        "pregnant": total("pregnant_count"),
         "with_bcp": sum(row.has_bcp is True for row in rows),
         "with_alternate_site": sum(row.alternate_site is True for row in rows),
     }

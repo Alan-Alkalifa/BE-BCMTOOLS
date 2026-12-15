@@ -55,6 +55,8 @@ class RaFormulaVersion(db.Model):
     risk_summary_note_en: Mapped[str | None] = mapped_column(Text)
     # The card on an RA the building approver signs first (its building waits for approval).
     building_pending_note_en: Mapped[str | None] = mapped_column(Text)
+    # The help line under Existing mitigation measures on the Hazards tab.
+    mitigation_note_en: Mapped[str | None] = mapped_column(Text)
     hazard_intro: Mapped[str | None] = mapped_column(Text)
     type_description: Mapped[str | None] = mapped_column(Text)
     # The sign-off steps in approval order (services/ra/texts.py): [{"code", "label", "title",
@@ -183,6 +185,10 @@ class RaVersionDivision(db.Model):  # type: ignore[name-defined]  # db.Model is 
     mtd: Mapped[str] = mapped_column(String(32))
     critical_rating: Mapped[str] = mapped_column(String(32))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # The division's directorate, from the user directory's list (BCM, Dec 2026). The units of a
+    # building that pick the division take it. Empty on divisions from before: required when the
+    # division is edited, and a version with one is not published.
+    directorate: Mapped[str | None] = mapped_column(String(255))
 
 
 class RaVersionDiagram(db.Model):  # type: ignore[name-defined]  # db.Model is dynamic

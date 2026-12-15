@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import StringConstraints
+from pydantic import Field, StringConstraints
 
 from ...models.ra import CALL_TREE_LEVELS, CONTACT_KINDS, KINDS, RECOVERY_TEAMS
 from .types import Count, Latitude, Long, Longitude, Medium, Name, Required, Schema, Short, text
@@ -137,9 +137,10 @@ class OccupantIn(Schema):
     unit_name: text(500) | None = None
     company: Name | None = None
     employee_count: Count | None = None
-    disabled_count: Count | None = None
-    pregnant_count: Count | None = None
-    pregnant_due_dates: Long | None = None
+    # Removed (BCM, Dec 2026): accepted from a frontend deployed before, never stored.
+    disabled_count: Count | None = Field(default=None, exclude=True)
+    pregnant_count: Count | None = Field(default=None, exclude=True)
+    pregnant_due_dates: Long | None = Field(default=None, exclude=True)
     shift_work: bool | None = None
     shift_times: Name | None = None
     mtd: Medium | None = None

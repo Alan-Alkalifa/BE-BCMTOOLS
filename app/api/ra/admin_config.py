@@ -215,7 +215,9 @@ def ra_config_set_windows(code: str):
 @api_bp.get(f"{BASE}/versions/<code>/divisions")
 @require_permission(VIEW)
 def ra_config_version_divisions(code: str):
-    return jsonify(items=divisions.views(_version(code)))
+    return jsonify(
+        items=divisions.views(_version(code)), directorates=divisions.directorate_options()
+    )
 
 
 @api_bp.post(f"{BASE}/versions/<code>/divisions")

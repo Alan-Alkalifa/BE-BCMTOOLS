@@ -13,7 +13,14 @@ from werkzeug.exceptions import Conflict, NotFound
 
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaDivision, RaFormulaVersion, RaLocation, RaOccupantUnit, RaVersionDivision
+from ...models import (
+    RaDivision,
+    RaFormulaVersion,
+    RaLocation,
+    RaOccupantUnit,
+    RaVersionDivision,
+    User,
+)
 from ...schemas.ra import DivisionIn, DivisionUpdate
 from .formula import active_version
 
@@ -55,11 +62,21 @@ def view(division: RaVersionDivision, used_by: int | None = None) -> dict:
     return {
         "id": division.ref,
         "name": division.name,
+        "directorate": division.directorate,
         "mtd": division.mtd,
         "critical_rating": division.critical_rating,
         "is_active": division.is_active,
         **({"used_by": used_by} if used_by is not None else {}),
     }
+
+
+def directorate_options() -> list[str]:
+    """The directorates a division picks from: the user directory's, the list SCCA's access
+    rules offer too."""
+    names = db.session.scalars(
+        db.select(User.directorate).where(User.directorate.is_not(None)).distinct()
+    )
+    return sorted({name.strip() for name in names if name and name.strip()}, key=str.casefold)
 
 
 def views(version: RaFormulaVersion) -> list[dict]:

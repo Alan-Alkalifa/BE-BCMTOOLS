@@ -5435,7 +5435,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDivision" } } } }
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDivision" } }, directorates: { type: array, items: { type: string }, description: "The directorates a division picks from (the user directory's, as SCCA's access rules)." } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -10564,7 +10564,12 @@ paths:
           schema: { $ref: "#/components/schemas/RaLevel" }
         - name: status
           in: query
-          schema: { $ref: "#/components/schemas/RaStatus" }
+          description: "`draft` is every draft. Also `need_revision` (rejected, no change saved since) and `in_revision` (a change saved since)."
+          schema: { type: string, enum: [draft, in_signoff, approved, need_revision, in_revision] }
+        - name: state
+          in: query
+          description: "Manage's Status filter: `draft` (never rejected), `need_revision` or `in_revision`."
+          schema: { type: string, enum: [draft, need_revision, in_revision] }
         - name: reason
           in: query
           description: "Reason for assessment. `structural_change` (like SCCA's System change) takes its own `due_date`, at most a year after the assessment date; the others renew a year after it."
@@ -11874,7 +11879,8 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RaKind"
         - { name: q, in: query, schema: { type: string } }
-        - { name: status, in: query, schema: { type: string } }
+        - { name: status, in: query, description: "draft (every draft), in_signoff, approved; need_revision (rejected, no change saved since) or in_revision (a change saved since).", schema: { type: string } }
+        - { name: state, in: query, description: "Manage's Status filter: draft (never rejected), need_revision or in_revision. The export takes it too.", schema: { type: string, enum: [draft, need_revision, in_revision] } }
         - { name: level, in: query, schema: { type: string } }
         - { name: reason, in: query, schema: { type: string } }
         - { name: year, in: query, schema: { type: integer } }
@@ -17727,6 +17733,7 @@ components:
       required: [name, mtd, critical_rating]
       properties:
         name: { type: string, example: Cash & Payment Operations }
+        directorate: { type: string, nullable: true, description: "Required on the screen; a version with a division without one is not published, and editing such a division needs one.", example: Operations }
         mtd: { type: string, enum: ["0-4 hours", "4-12 hours", "12-24 hours", "24-48 hours", "> 48 hours"] }
         critical_rating: { type: string, enum: [Critical, Very Important, Important, Necessary, Other] }
 

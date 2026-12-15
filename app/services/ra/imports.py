@@ -536,37 +536,20 @@ def _read_occupants(book, result: Workbook) -> None:
             "directorate": _value(row["C"]),
             "unit_name": row["D"],
             "employee_count": _int(row["E"]),
-            "disabled_count": _int(row["F"]),
-            "pregnant_count": _int(row["G"]),
-            "pregnant_due_dates": _value(row["H"]),
             "shift_work": _flag(row["I"]),
             "shift_times": _value(row["J"]),
             "company": _value(row["K"]),
             "_row": number,
         }
-        for column, key in (
-            ("E", "employee_count"),
-            ("F", "disabled_count"),
-            ("G", "pregnant_count"),
-        ):
+        # Employees with a disability, pregnant employees and due dates (F, G, H) are no longer
+        # read (BCM, Dec 2026).
+        for column, key in (("E", "employee_count"),):
             if _value(row[column]) and unit[key] is None:
                 result.error(
                     OCCUPANTS,
                     f"{column}{number}",
                     f'{row["D"]}: "{_short(row[column])}" is not a number.',
                 )
-        for key in ("disabled_count", "pregnant_count"):
-            if (
-                unit[key] is not None
-                and unit["employee_count"] is not None
-                and unit[key] > unit["employee_count"]
-            ):
-                result.error(
-                    OCCUPANTS,
-                    f"D{number}",
-                    f"{row['D']}: more {key.split('_')[0]} employees than employees.",
-                )
-                unit[key] = None
         units.append(unit)
     if STRATEGY in book.sheetnames:
         strategy = _Sheet(book[STRATEGY])
@@ -1285,12 +1268,8 @@ def run_import(
             location,
             name=(options.location.name if options.location else None) or result.name,
         )
-        # A new building's first RA (or one picked as New building) can be back-dated this
-        # year, not to an earlier year (as New assessment).
-        problem = assessments.new_building_date_problem(
-            plan.reason or ("annual_review" if has_final else "new_building"),
-            plan.assessment_date,
-        )
+        # The assessment date: from 1 January of this year to today (as New assessment).
+        problem = assessments.assessment_date_problem(plan.assessment_date)
         if problem:
             raise ValidationFailed({"assessment.assessment_date": problem})
         if location is not None:
