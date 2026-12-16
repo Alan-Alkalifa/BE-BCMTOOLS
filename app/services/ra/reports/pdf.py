@@ -339,6 +339,8 @@ def _signoff_table(data: ReportData) -> Table:
         lines.append("_____________________________")
         lines.append(f"Name: {escape(signoff.name or '')}")
         lines.append(f"Designation: {escape(signoff.designation or signoff.role_title)}")
+        if signoff.sub_directorate:
+            lines.append(f"Sub-directorate: {escape(signoff.sub_directorate)}")
         lines.append(f"Date: {escape(day_text(signoff.signed_on))}")
         boxes.append(Paragraph("<br/>".join(lines), TEXT))
     width = (WIDTH - 120) / len(boxes)

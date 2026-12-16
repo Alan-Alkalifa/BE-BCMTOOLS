@@ -229,9 +229,7 @@ def _signer_id(row: RaSignoff | None) -> int | None:
 
 
 def _set_signer(row: RaSignoff, signer: User | None) -> None:
-    row.signer = signer
-    row.name = signer.display_name if signer else None
-    row.designation = signer.job_title if signer else None
+    signers.fill(row, signer)
 
 
 def team_step(assessment: RaAssessment, role: str | None) -> dict | None:

@@ -37,6 +37,24 @@ MITIGATION_NOTE = (
     "Every gross risk with a probability or impact of 1 doesn't need existing mitigation measures."
 )
 
+
+def how_ra_works(place: str, licom: str) -> str:
+    """The Details tab's side card, one step per line (shown as a numbered list), as SCCA's
+    "How SCCA works". `place`: "head office" or "branch"; `licom`: LICOM or NRSOH."""
+    return "\n".join(
+        (
+            f"Details: pick the reason first, then the {place}, the assessment date and the"
+            f" {licom}.",
+            f"Building location: check the pin and the emergency contacts near the {place}.",
+            f"Occupants: add the divisions that work in the {place} and how each continues work.",
+            "Recovery: the recovery team and the call tree.",
+            "Hazards: rate every hazard. Those with a historical of occurrence must be rated.",
+            "Result and sign-off: check the risk summary, pick the signers and submit.",
+            "The assessor reviews the RA every year.",
+        )
+    )
+
+
 HAZARD_INTRO = (
     "Identify all threats relevant to the location. Threats that are not relevant to the"
     " workplace do not need to be filled in and may be marked as Not Applicable (NA). Threats"
@@ -48,6 +66,7 @@ DEFAULTS: dict[str, dict[str, str]] = {
         "type_description": "The building or work location that is assessed each RA cycle.",
         "hazard_intro": HAZARD_INTRO,
         "mitigation_note_en": MITIGATION_NOTE,
+        "how_ra_works_en": how_ra_works("head office", "LICOM"),
         "signoff_statement_en": (
             "I declare that the Risk Assessment carried out on the business functions is ACCURATE"
             " and CORRECT, as is the implementation of the mitigation efforts, both existing ones"
@@ -73,6 +92,7 @@ DEFAULTS: dict[str, dict[str, str]] = {
         "type_description": "The branch that is assessed each RA cycle.",
         "hazard_intro": HAZARD_INTRO,
         "mitigation_note_en": MITIGATION_NOTE,
+        "how_ra_works_en": how_ra_works("branch", "NRSOH"),
         "signoff_statement_en": (
             "I declare that the Risk Assessment carried out on the business functions is ACCURATE"
             " and CORRECT, as is the implementation of the mitigation efforts, both existing ones"
@@ -106,6 +126,7 @@ TEXT_FIELDS = (
     "risk_summary_note_en",
     "building_pending_note_en",
     "mitigation_note_en",
+    "how_ra_works_en",
 )
 
 TEAM_NAMES = {

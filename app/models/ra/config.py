@@ -57,6 +57,8 @@ class RaFormulaVersion(db.Model):
     building_pending_note_en: Mapped[str | None] = mapped_column(Text)
     # The help line under Existing mitigation measures on the Hazards tab.
     mitigation_note_en: Mapped[str | None] = mapped_column(Text)
+    # The Details tab's side card, "How RA works": one step per line (Statements and notes).
+    how_ra_works_en: Mapped[str | None] = mapped_column(Text)
     hazard_intro: Mapped[str | None] = mapped_column(Text)
     type_description: Mapped[str | None] = mapped_column(Text)
     # The sign-off steps in approval order (services/ra/texts.py): [{"code", "label", "title",

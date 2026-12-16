@@ -407,6 +407,7 @@ def _box(template: str | None, signoff) -> str:
             rule,
             f"Name: {signoff.name or ''}",
             f"Designation: {signoff.designation or signoff.role_title}",
+            *([f"Sub-directorate: {signoff.sub_directorate}"] if signoff.sub_directorate else []),
             f"Date: {day_text(signoff.signed_on)}",
         ]
     )

@@ -129,6 +129,7 @@ class TextsIn(Schema):
     risk_summary_note_en: Long | None = None
     building_pending_note_en: Long | None = None
     mitigation_note_en: Long | None = None
+    how_ra_works_en: Long | None = None
 
 
 class DivisionIn(Schema):
