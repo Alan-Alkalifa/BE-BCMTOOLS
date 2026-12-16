@@ -1142,6 +1142,18 @@ The rules below apply to RA HO and RA Branch alike; the API checks each one.
 - **Existing mitigation measures**: required only when both the probability and the impact of the gross risk (a branch: its one risk) are 2 or more (`calculator.py`). Its help line is the version's *Existing mitigation note* (`mitigation_note_en`, Statements and notes).
 - **Manage**: a rejected draft's status is Need revision (no change saved since) or In revision; its next step says where it was rejected ("Rejected at <step>: fix and resubmit"). `?state=draft|need_revision|in_revision` is the Status filter (and the export's); `status=draft` still lists every draft.
 
+### One LICOM, one place (BCM's review, Dec 2026)
+
+The LICOM step of the sign-off signs as the assessment's LICOM on Details, for RA HO and RA Branch; there is one person, never two.
+
+- **How it is stored**: Details keeps `licom_user_id`, `licom_name` and `licom_phone`; the step keeps its own `signoffs` row (signer, name, designation, sub directorate). `signoff.set_licom` is the one place the LICOM changes after the first save: it sets both in the same transaction. `signoff.follow_team` makes the step follow Details on save, on Return for changes and on Submit.
+- **Reassign (BCM, during approval)**: `POST …/change-signer` on the LICOM step makes the new signer the LICOM on Details too. Their mobile number comes from their profile; with none, `licom_phone` is empty and Submit asks for it (422 `licom_phone`: "Add the LICOM's mobile number."). The assessor is refused (422). The history and audit event name the old and new LICOM.
+- **LIC step**: it always signs as the assessor, so `change-signer` on it is refused (422) and the screens don't offer it (`step_team.kind` / `awaiting_step_team.kind` = `lic`).
+- **Sign-off picks**: a LICOM step picked on Sign-off (RA configuration "chosen") sets the Details LICOM as well.
+- **Reject and Return for changes** keep the LICOM as Details has it; In revision the assessor changes it on Details and the step follows.
+- **`flask ra repair-licom [--dry-run]`**: lists RAs that aren't final whose LICOM step signer differs from Details, or whose LICOM is the assessor (ref. no., status, Details LICOM, step signer). Fixes a draft, Need revision, In revision, and an RA in approval whose LICOM step isn't signed yet (the step follows Details; audit `ra.licom_repaired` per RA). A LICOM who is the assessor, or a step already signed, is left for BCM to fix by hand.
+- **API**: the BCM board rows carry `step_team`, `assessor_id` and `licom_id`; the detail carries `awaiting_step_team` (`{kind: lic|licom, number}`). The frontend's dialog is "Reassign the LICOM?" (NRSOH on RA Branch), and its picker leaves out the assessor and the current LICOM.
+
 ### RA configuration
 
 Administration > RA configuration (`/admin/ra-config`, `app/services/ra/admin_config.py`) works like the SCCA configuration. Each kind (RA and RA Branch) has **versions** of its configuration: one `active`, at most one `draft`, the rest `retired` (`ra_formula_versions.status`). A draft starts as a full copy of the active version of its kind; only the draft can be edited, and any edit withdraws a pending publish request. Publishing takes two people: one with `ra.config.manage` requests it, another with `ra.config.publish` approves it, and the previous active version retires. **Assessments keep the version they were created on** (`GET /api/ra/formula?version=<code>`); new ones use the active version.

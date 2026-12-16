@@ -590,6 +590,26 @@ def ra_sync_emergency_places(everything: bool, key: str | None, limit: int | Non
 
 
 @ra_group.command(
+    "repair-licom",
+    help="Find RAs that aren't final whose LICOM step signer differs from the LICOM on Details "
+    "(or whose LICOM is the assessor) and fix the safe ones: a draft, Need revision, In "
+    "revision, or an RA in approval whose LICOM step isn't signed yet, has the step follow "
+    "Details. A LICOM who is the assessor, or a step already signed, is only listed for BCM to "
+    "fix by hand. Audited per RA. --dry-run only lists.",
+)
+@click.option("--dry-run", is_flag=True, help="List what would change; change nothing.")
+def ra_repair_licom(dry_run: bool):
+    from .services.ra import licom_repair
+
+    findings = licom_repair.repair(dry_run=dry_run)
+    for finding in findings:
+        click.echo(licom_repair.line(finding))
+    fixable = sum(1 for item in findings if item.action == licom_repair.FIXED)
+    verb = "would be fixed" if dry_run else "fixed"
+    click.echo(f"{len(findings)} found: {fixable} {verb}, {len(findings) - fixable} left for BCM.")
+
+
+@ra_group.command(
     "sync-sites-events",
     help="Read the disasters and incidents declared in the Sites app now (SITES_URL and the "
     "shared key): what changed since the last good read, or everything with --full.",

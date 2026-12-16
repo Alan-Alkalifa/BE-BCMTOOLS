@@ -261,6 +261,10 @@ def _signoff(row: monitoring.SignoffRow) -> dict:
         "step": row.role,
         "step_title": role_title(assessment.formula_version, row.role),
         "step_short": role_short(assessment.formula_version, row.role),
+        # LIC or LICOM step: the board's Reassign says who the new signer becomes (the LICOM).
+        "step_team": signoff.team_step(assessment, row.role),
+        "assessor_id": monitoring.assessor_id(assessment),
+        "licom_id": assessment.licom_user_id,
         "signer": user_ref(row.signer),
         "waiting_since": json_value(row.waiting_since),
         "working_days_waiting": row.working_days_waiting,

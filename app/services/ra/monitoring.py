@@ -964,6 +964,11 @@ def assessor(assessment: RaAssessment | None) -> str | None:
     return assessment.created_by.display_name
 
 
+def assessor_id(assessment: RaAssessment | None) -> int | None:
+    """The assessor's user id, for pickers that leave them out (the LICOM is never the assessor)."""
+    return assessment.created_by_id if assessment is not None else None
+
+
 def _register_rows(rows: list[LocationRow]) -> list[dict]:
     """The List export: one row per RA of each building, newest first (every RA of a building
     with several), and one row for a building without any."""
