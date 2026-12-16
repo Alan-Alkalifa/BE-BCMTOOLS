@@ -13738,6 +13738,9 @@ paths:
         first assigned approver in its version's template. Required signers must be assigned;
         fixed/default signers come from that template. The first approver gets an email; they decide
         in BIANCA > Approval (`/approve`, `/reject`). Needs `bianca.access`.
+        The answer is the BIA, plus `bcp_required`: its functions in a category BCP > Manage's scope
+        requires (Business Critical by default), so the form says a BCP follows once the BIA is final
+        (MoM 14 Dec); null when there are none.
       security:
         - sessionCookie: []
       parameters:
@@ -13750,7 +13753,17 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { type: object, additionalProperties: true }
+              schema:
+                type: object
+                additionalProperties: true
+                properties:
+                  bcp_required:
+                    type: object
+                    nullable: true
+                    properties:
+                      categories: { type: array, items: { type: string } }
+                      functions: { type: integer }
+                      names: { type: array, items: { type: string } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
