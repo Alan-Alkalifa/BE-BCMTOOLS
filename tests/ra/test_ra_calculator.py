@@ -133,11 +133,27 @@ def test_gross_one_one_needs_no_mitigation():
     assert hazard_issues(inputs, {}, result) == []
 
 
-def test_other_gross_risks_need_mitigation():
-    inputs = full(1, monetary=3)
+@pytest.mark.parametrize(
+    ("probability", "impact", "needed"),
+    [(1, 4, False), (4, 1, False), (2, 2, True), (5, 3, True)],
+)
+def test_existing_mitigation_is_needed_only_when_probability_and_impact_are_two_or_more(
+    probability, impact, needed
+):
+    """BCM's rule (Dec 2026): a gross risk with a probability or an impact of 1 needs no
+    existing mitigation measures."""
+    inputs = full(impact, historical=probability, probability=probability)
     result = rate_hazard(inputs, CONFIG.matrix)
-    assert [i.field for i in hazard_issues(inputs, {"mitigation": "  "}, result)] == ["mitigation"]
+    assert (result.gross_probability, result.gross_impact) == (probability, impact)
+    fields = [i.field for i in hazard_issues(inputs, {"mitigation": "  "}, result)]
+    assert fields == (["mitigation"] if needed else [])
     assert hazard_issues(inputs, {"mitigation": "Genset"}, result) == []
+
+
+def test_a_hazard_not_applicable_needs_no_existing_mitigation():
+    inputs = full(NA)
+    result = rate_hazard(inputs, CONFIG.matrix)
+    assert hazard_issues(inputs, {"mitigation": None}, result) == []
 
 
 def test_action_plan_is_optional():

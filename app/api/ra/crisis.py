@@ -66,7 +66,8 @@ def _hazard(code: str, known: dict[str, RaHazard]) -> dict:
         "no": hazard.no,
         "short_name": hazard.short_name,
         "name": hazard.name,
-        "category": {"code": hazard.category.code, "label": hazard.category.label},
+        # The group's one name (the former English label is no longer shown).
+        "category": {"code": hazard.category.code, "label": hazard.category.name},
     }
 
 

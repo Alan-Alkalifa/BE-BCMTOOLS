@@ -56,7 +56,9 @@ class CategoryIn(Schema):
 
     code: HazardCode | None = None
     name: Label
-    label: Label
+    # The former English label: no longer edited (the group has one name). Accepted from older
+    # screens and ignored.
+    label: Label | None = None
     hazards: list[HazardIn] = Field(min_length=1, max_length=100)
 
 
@@ -126,16 +128,22 @@ class TextsIn(Schema):
     signoff_statement_en: Long | None = None
     risk_summary_note_en: Long | None = None
     building_pending_note_en: Long | None = None
+    mitigation_note_en: Long | None = None
 
 
 class DivisionIn(Schema):
+    """A division. `directorate` is required by the screen and by publishing; a frontend
+    deployed before it doesn't send it, so leaving it out is not refused here."""
+
     name: text(255, min_length=1)
+    directorate: Name | None = None
     mtd: Literal[MTD_BANDS]
     critical_rating: Literal[CRITICAL_RATINGS]
 
 
 class DivisionUpdate(Schema):
     name: text(255, min_length=1) = None
+    directorate: Name = None
     mtd: Literal[MTD_BANDS] = None
     critical_rating: Literal[CRITICAL_RATINGS] = None
     is_active: bool = None

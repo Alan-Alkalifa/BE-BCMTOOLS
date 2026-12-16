@@ -106,8 +106,12 @@ def test_branch_not_applicable_and_blank():
 def test_branch_issues():
     inputs = branch_inputs(1, 1, 1, 1, 1, 1)
     result = rate_hazard(inputs, CONFIG.matrix, "branch")
-    # The branch workbook asks for the mitigation of every applicable hazard, even 1 x 1.
-    assert [i.field for i in hazard_issues(inputs, {}, result, "branch")] == ["mitigation"]
+    # BCM's rule (Dec 2026): a risk with a probability or impact of 1 needs no existing
+    # mitigation; 2 x 2 does.
+    assert hazard_issues(inputs, {}, result, "branch") == []
+    both_two = branch_inputs(2, 2, 2, 2, 2, 2)
+    result = rate_hazard(both_two, CONFIG.matrix, "branch")
+    assert [i.field for i in hazard_issues(both_two, {}, result, "branch")] == ["mitigation"]
 
     high = branch_inputs(3, 1, 5, 1, 1, 1)
     result = rate_hazard(high, CONFIG.matrix, "branch")
@@ -306,7 +310,8 @@ def test_branch_assessment(ra):
     assert (h28["residual_probability"], h28["residual_impact"]) == (5, 2)
     assert (h28["residual_level"], h28["gross_level"], h28["is_rated"]) == ("High", None, True)
     assert rows["H28"]["issues"] == []
-    assert [i["field"] for i in rows["H06"]["issues"]] == ["mitigation"]
+    # H06 has an impact of 1: no existing mitigation needed (BCM's rule, Dec 2026).
+    assert rows["H06"]["issues"] == []
 
     summary = saved.json["summary"]
     assert heat_map_cells(summary["heat_maps"]["residual"]) == {

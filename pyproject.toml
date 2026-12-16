@@ -18,6 +18,9 @@ ignore = ["S101"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "date_rule: checks the RA assessment date range (other tests make RAs with sample dates)",
+]
 
 [tool.mypy]
 # CI runs this through scripts/ci/typecheck.py, which fails only on errors that are not in

@@ -27,6 +27,7 @@ from ...models import (
     RaCrisisEvent,
     RaCrisisUpdate,
     RaEarthquake,
+    RaFormulaVersion,
     RaHazard,
     RaHazardType,
     RaLocation,
@@ -130,6 +131,40 @@ def set_hazard_types(data: HazardTypesIn, actor: User | None) -> dict[str, str]:
         audit.record("ra.hazard_types_updated", actor, detail={"changed": changed})
     db.session.commit()
     return hazard_types(known)
+
+
+def version_hazard_types(version: RaFormulaVersion) -> dict[str, str]:
+    """The type of each hazard of a configuration version (a draft's new hazards too): the
+    setting, else its group's default."""
+    stored = dict(db.session.execute(db.select(RaHazardType.hazard_code, RaHazardType.type)).all())
+    return {
+        hazard.code: stored.get(hazard.code) or default_type(hazard) for hazard in version.hazards
+    }
+
+
+def set_hazard_type(code: str, type_: str, actor: User | None) -> str:
+    """RA configuration > Hazards: one hazard's type, disaster or incident, live (not part of a
+    version, so it applies to the active version at once). The hazard may be new in a draft.
+    Audited as the Sites configuration setting is (`ra.hazard_types_updated`)."""
+    hazard = db.session.scalars(
+        db.select(RaHazard).filter_by(code=code).order_by(RaHazard.id.desc())
+    ).first()
+    if hazard is None:
+        raise ValidationFailed({"code": "This hazard isn't in any RA configuration version."})
+    row = db.session.scalars(db.select(RaHazardType).filter_by(hazard_code=code)).first()
+    before = (row.type if row else None) or default_type(hazard)
+    if row is None:
+        db.session.add(RaHazardType(hazard_code=code, type=type_, updated_by=actor))
+    elif row.type != type_:
+        row.type, row.updated_by = type_, actor
+    if before != type_:
+        audit.record(
+            "ra.hazard_types_updated",
+            actor,
+            detail={"changed": {code: {"from": before, "to": type_}}},
+        )
+    db.session.commit()
+    return type_
 
 
 def hazard_types_updated() -> tuple[datetime | None, User | None]:

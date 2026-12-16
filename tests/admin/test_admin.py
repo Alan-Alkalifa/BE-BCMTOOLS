@@ -27,6 +27,7 @@ def test_admin_endpoints_need_their_permission(app, client):
         "/api/admin/menus",
         "/api/admin/settings/mail/providers",
         "/api/admin/audit/events",
+        "/api/admin/users/buildings",
     ):
         assert client.get(path).status_code == 403, path
 
@@ -538,6 +539,7 @@ def test_master_data_holds_only_its_own_masters(admin):
     assert [child["code"] for child in master_data["children"]] == [
         "masterdata.bcm_roles",
         "masterdata.building",
+        "masterdata.historical_data",
         "masterdata.mtd",
         "masterdata.business_function",
         "masterdata.bcp_scenario",
@@ -545,3 +547,47 @@ def test_master_data_holds_only_its_own_masters(admin):
     # The BIA configuration and Applications keep their own Administration menus.
     codes = {child["code"] for child in administration["children"]}
     assert {"admin.bianca-config", "admin.applications", "admin.organization"} <= codes
+
+
+def test_a_users_location_lookup_lists_buildings_in_service_by_name_or_code(admin):
+    from app.models import RaLocation
+    from tests.ra.ra_seed import ADDRESS
+
+    def building(name, code, kind="head_office", **fields):
+        row = RaLocation(
+            kind=kind,
+            name=name,
+            code=code,
+            **{**ADDRESS, "is_active": True, "approval_status": "approved", **fields},
+        )
+        db.session.add(row)
+        return row
+
+    building("Griya CIMB Niaga 2", "HO-0001")
+    building("KC Fatmawati", "BR-0002", kind="branch")
+    building("Menara 100%", "HO-0003")
+    building("Old office", "HO-0004", is_active=False)
+    building("New office", "HO-0005", approval_status="pending", approval_action="register")
+    db.session.commit()
+
+    def names(**query):
+        answer = admin.get("/api/admin/users/buildings", query_string=query)
+        assert answer.status_code == 200
+        return [(row["code"], row["name"], row["kind"]) for row in answer.json["items"]]
+
+    # In service only: head office buildings first, then branches, by name.
+    assert names() == [
+        ("HO-0001", "Griya CIMB Niaga 2", "head_office"),
+        ("HO-0003", "Menara 100%", "head_office"),
+        ("BR-0002", "KC Fatmawati", "branch"),
+    ]
+    assert names(q="fatma") == [("BR-0002", "KC Fatmawati", "branch")]
+    assert names(q="ho-0001") == [("HO-0001", "Griya CIMB Niaga 2", "head_office")]
+    # A wildcard is a plain character.
+    assert names(q="%") == [("HO-0003", "Menara 100%", "head_office")]
+    assert set(admin.get("/api/admin/users/buildings").json["items"][0]) == {
+        "id",
+        "code",
+        "name",
+        "kind",
+    }

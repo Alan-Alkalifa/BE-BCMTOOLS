@@ -77,9 +77,6 @@ OCCUPANT_FIELDS = (
     "unit_name",
     "company",
     "employee_count",
-    "disabled_count",
-    "pregnant_count",
-    "pregnant_due_dates",
     "shift_work",
     "shift_times",
     "mtd",
@@ -174,7 +171,8 @@ def _hazards() -> dict[str, dict | None]:
                 {
                     "code": category.code,
                     "name": category.name,
-                    "label": category.label,
+                    # The group's one name: the former English label is no longer shown.
+                    "label": category.name,
                     "sort_order": category.sort_order,
                     "hazards": [],
                 },

@@ -95,8 +95,6 @@ def test_occupants_match_the_workbook_totals(ra, location_url):
     assert saved["occupant_summary"] == {
         "units": 39,
         "employees": 1725,
-        "disabled": 0,
-        "pregnant": 0,
         "with_bcp": 10,
         "with_alternate_site": 11,
     }
@@ -108,13 +106,12 @@ def test_occupants_validation(ra, location_url):
     assert missing.status_code == 422
     assert "occupants.0.unit_name" in missing.json["details"]
 
-    too_many = ra.put(
+    # Pregnant employees are no longer kept (BCM, Dec 2026): not checked either.
+    ignored = ra.put(
         url,
         json={"occupants": [{"unit_name": "BCM", "employee_count": 5, "pregnant_count": 6}]},
     )
-    assert too_many.json["details"] == {
-        "occupants.0.pregnant_count": "Cannot be more than the number of employees."
-    }
+    assert ignored.status_code == 200, ignored.json
     negative = ra.put(url, json={"occupants": [{"unit_name": "BCM", "employee_count": -1}]})
     assert negative.status_code == 422
 

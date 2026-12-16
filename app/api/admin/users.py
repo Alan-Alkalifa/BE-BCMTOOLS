@@ -98,6 +98,14 @@ def admin_list_users():
     return jsonify(items=[_user(user) for user in page.items], **meta)
 
 
+@api_bp.get("/admin/users/buildings")
+@require_permission("admin.users.manage")
+def admin_user_buildings():
+    """The buildings and branches in service a user's Location can name (`q`: name or code),
+    at most 50: id, code, name and kind only."""
+    return jsonify(items=users.office_buildings(request.args.get("q", "")))
+
+
 @api_bp.get("/admin/users/org-values")
 @require_permission("admin.users.manage", "scca.access")
 def admin_user_org_values():

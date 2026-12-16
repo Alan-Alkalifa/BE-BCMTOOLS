@@ -3257,6 +3257,35 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/users/buildings:
+    get:
+      tags: [Administration]
+      summary: Buildings a user's Location can name
+      description: "The buildings and branches in service (RA HO and RA Branch) for the user form's Location lookup, searched by name or code (`q`, wildcards taken literally), head office buildings first, then branches, by name; at most 50. The form saves the building's name in `office_location` (the Sites app matches users to buildings by it). Needs `admin.users.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 100 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        code: { type: string, nullable: true, example: HO-0001 }
+                        name: { type: string }
+                        kind: { type: string, enum: [head_office, branch] }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/admin/users/org-values:
     get:
       tags: [Administration]
@@ -5093,7 +5122,7 @@ paths:
     put:
       tags: [Administration]
       summary: Hazard groups and hazards
-      description: "In order. Existing codes are kept; a hazard or group without a code is new and gets the next free code; hazards left out are removed from the draft. Needs `ra.config.manage`."
+      description: "In order. Existing codes are kept; a hazard or group without a code is new and gets the next free code; hazards left out are removed from the draft. A group has one name: `label` (the former English label) is optional and ignored, and responses send the name as `label`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5104,7 +5133,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [categories], properties: { categories: { type: array, items: { type: object, properties: { code: { type: string, nullable: true }, name: { type: string }, label: { type: string }, hazards: { type: array, items: { type: object, properties: { code: { type: string, nullable: true }, short_name: { type: string }, name: { type: string } } } } } } } } }
+            schema: { type: object, required: [categories], properties: { categories: { type: array, items: { type: object, properties: { code: { type: string, nullable: true }, name: { type: string }, label: { type: string, nullable: true, deprecated: true, description: "Ignored: the group has one name." }, hazards: { type: array, items: { type: object, properties: { code: { type: string, nullable: true }, short_name: { type: string }, name: { type: string } } } } } } } } }
       responses:
         "200":
           description: OK.
@@ -5115,6 +5144,31 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "The version is not the draft, or the request/publish state does not allow it." }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/admin/ra-config/hazard-types/{code}:
+    put:
+      tags: [Administration]
+      summary: Disaster or incident, for one hazard
+      description: "Whether one hazard is a disaster or an incident. Live, not part of a version: it applies at once, also to the active version (its data sources and the Historical card follow it), and to a hazard new in a draft. The same setting as `PUT /api/admin/sites-config/hazard-types`; a change is audited as `ra.hazard_types_updated` with what changed. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - { name: code, in: path, required: true, schema: { type: string, example: H01 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [type], properties: { type: { type: string, enum: [disaster, incident] } } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { code: { type: string }, type: { type: string, enum: [disaster, incident] } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/admin/ra-config/versions/{code}/guides:
@@ -5443,7 +5497,7 @@ paths:
           description: OK.
           content:
             application/json:
-              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDivision" } } } }
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RaDivision" } }, directorates: { type: array, items: { type: string }, description: "The directorates a division picks from (the user directory's, as SCCA's access rules)." } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -10572,7 +10626,12 @@ paths:
           schema: { $ref: "#/components/schemas/RaLevel" }
         - name: status
           in: query
-          schema: { $ref: "#/components/schemas/RaStatus" }
+          description: "`draft` is every draft. Also `need_revision` (rejected, no change saved since) and `in_revision` (a change saved since)."
+          schema: { type: string, enum: [draft, in_signoff, approved, need_revision, in_revision] }
+        - name: state
+          in: query
+          description: "Manage's Status filter: `draft` (never rejected), `need_revision` or `in_revision`."
+          schema: { type: string, enum: [draft, need_revision, in_revision] }
         - name: reason
           in: query
           description: "Reason for assessment. `structural_change` (like SCCA's System change) takes its own `due_date`, at most a year after the assessment date; the others renew a year after it."
@@ -11882,7 +11941,8 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RaKind"
         - { name: q, in: query, schema: { type: string } }
-        - { name: status, in: query, schema: { type: string } }
+        - { name: status, in: query, description: "draft (every draft), in_signoff, approved; need_revision (rejected, no change saved since) or in_revision (a change saved since).", schema: { type: string } }
+        - { name: state, in: query, description: "Manage's Status filter: draft (never rejected), need_revision or in_revision. The export takes it too.", schema: { type: string, enum: [draft, need_revision, in_revision] } }
         - { name: level, in: query, schema: { type: string } }
         - { name: reason, in: query, schema: { type: string } }
         - { name: year, in: query, schema: { type: integer } }
@@ -12696,6 +12756,93 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /api/ra/historical-data/filters:
+    get:
+      tags: [RA location map]
+      summary: Historical data, what the filters offer
+      description: "Master data > Historical data: the tabs, provinces and regencies or cities (BNPB's names and the buildings'), the buildings, the years kept, the hazards of each tab (those mapped to it whose type of event is Disaster) and BNPB's hazard types. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { tabs: { type: array, items: { type: object } }, provinces: { type: array, items: { type: string } }, cities: { type: array, items: { type: string } }, buildings: { type: array, items: { type: object, properties: { value: { type: integer }, label: { type: string }, city: { type: string, nullable: true } } } }, years: { type: array, items: { type: integer } }, hazards: { type: object, additionalProperties: { type: array, items: { type: object, properties: { value: { type: string }, label: { type: string } } } } }, hazard_types: { type: array, items: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/ra/historical-data/{tab}:
+    get:
+      tags: [RA location map]
+      summary: Historical data, one page of a source's records
+      description: "Every record a source keeps (bnpb, earthquakes, weather, gdacs, fires, sites), newest first, with the tab's `columns` (key, label, kind, group, sortable). Each item has `year`, `month`, `month_name`, `values` by column key, `nearby` (buildings nearby; null for fires, whose row is one building) and `source_url`. A place filter on a point source keeps the records with a building of that place nearby. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: tab, in: path, required: true, schema: { type: string, enum: [bnpb, earthquakes, weather, gdacs, fires, sites] } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: hazard, in: query, description: An RA hazard, matched through the tab's mapping., schema: { type: string } }
+        - { name: province, in: query, schema: { type: string } }
+        - { name: city, in: query, description: A regency or city., schema: { type: string } }
+        - { name: building, in: query, schema: { type: integer } }
+        - { name: year_from, in: query, schema: { type: integer } }
+        - { name: year_to, in: query, schema: { type: integer } }
+        - { name: event_type, in: query, description: BNPB only., schema: { type: string, enum: [disaster, incident] } }
+        - { name: hazard_type, in: query, description: BNPB only (its Jenis Bencana)., schema: { type: string } }
+        - { name: nearby, in: query, description: BNPB only., schema: { type: string, enum: [with, without] } }
+        - { name: sort, in: query, description: A sortable column's key., schema: { type: string } }
+        - { name: order, in: query, schema: { type: string, enum: [asc, desc] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { tab: { type: string }, name: { type: string }, columns: { type: array, items: { type: object } }, items: { type: array, items: { type: object } }, total: { type: integer }, page: { type: integer }, page_size: { type: integer }, pages: { type: integer } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/historical-data/{tab}/export:
+    get:
+      tags: [RA location map]
+      summary: Historical data, the filtered records as Excel
+      description: "Every row the same filters match, every column ungrouped (BNPB also its record number and codes), as \"<Tab name> - <date>.xlsx\". 422 past 100,000 rows. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: tab, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The Excel file.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /api/ra/historical-data/{tab}/{record_id}/buildings:
+    get:
+      tags: [RA location map]
+      summary: Historical data, the buildings near one record
+      description: "Nearest first: id, code, name, city and distance_km (null for BNPB, whose buildings are those of its regency or city, and for weather warnings, whose buildings are inside the area). Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: tab, in: path, required: true, schema: { type: string } }
+        - { name: record_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { type: object, properties: { id: { type: integer }, code: { type: string, nullable: true }, name: { type: string }, city: { type: string, nullable: true }, distance_km: { type: number, nullable: true } } } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/ra/hazard-types:
     get:
@@ -18052,6 +18199,7 @@ components:
       required: [name, mtd, critical_rating]
       properties:
         name: { type: string, example: Cash & Payment Operations }
+        directorate: { type: string, nullable: true, description: "Required on the screen; a version with a division without one is not published, and editing such a division needs one.", example: Operations }
         mtd: { type: string, enum: ["0-4 hours", "4-12 hours", "12-24 hours", "24-48 hours", "> 48 hours"] }
         critical_rating: { type: string, enum: [Critical, Very Important, Important, Necessary, Other] }
 
@@ -18086,6 +18234,7 @@ components:
             stored_texts: { type: object, additionalProperties: { type: string, nullable: true }, description: The texts as stored (null uses the default). }
             default_texts: { type: object, additionalProperties: { type: string } }
             default_steps: { type: array, items: { $ref: "#/components/schemas/RaSignoffStep" } }
+            hazard_types: { type: object, additionalProperties: { type: string, enum: [disaster, incident] }, description: "Disaster or incident per hazard code of this version (live: the setting, else the group's default)." }
             problems: { type: array, items: { type: string }, description: What blocks the publish of the draft. }
             can:
               type: object
@@ -18095,6 +18244,7 @@ components:
                 withdraw_request: { type: boolean }
                 publish: { type: boolean }
                 discard: { type: boolean }
+                set_hazard_type: { type: boolean, description: "May change a hazard's disaster or incident (live, any version)." }
 
     RaDiagram:
       type: object
