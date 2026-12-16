@@ -31,6 +31,12 @@ DEFAULT_ROLES: dict[str, dict[str, tuple[str, str]]] = {
     },
 }
 
+# The help line under Existing mitigation measures. The rule itself is in code
+# (calculator.hazard_issues): only a risk of 2 or more for both probability and impact needs it.
+MITIGATION_NOTE = (
+    "Every gross risk with a probability or impact of 1 doesn't need existing mitigation measures."
+)
+
 HAZARD_INTRO = (
     "Identify all threats relevant to the location. Threats that are not relevant to the"
     " workplace do not need to be filled in and may be marked as Not Applicable (NA). Threats"
@@ -41,6 +47,7 @@ DEFAULTS: dict[str, dict[str, str]] = {
     "head_office": {
         "type_description": "The building or work location that is assessed each RA cycle.",
         "hazard_intro": HAZARD_INTRO,
+        "mitigation_note_en": MITIGATION_NOTE,
         "signoff_statement_en": (
             "I declare that the Risk Assessment carried out on the business functions is ACCURATE"
             " and CORRECT, as is the implementation of the mitigation efforts, both existing ones"
@@ -65,6 +72,7 @@ DEFAULTS: dict[str, dict[str, str]] = {
     "branch": {
         "type_description": "The branch that is assessed each RA cycle.",
         "hazard_intro": HAZARD_INTRO,
+        "mitigation_note_en": MITIGATION_NOTE,
         "signoff_statement_en": (
             "I declare that the Risk Assessment carried out on the business functions is ACCURATE"
             " and CORRECT, as is the implementation of the mitigation efforts, both existing ones"
@@ -97,6 +105,7 @@ TEXT_FIELDS = (
     "signoff_statement_en",
     "risk_summary_note_en",
     "building_pending_note_en",
+    "mitigation_note_en",
 )
 
 TEAM_NAMES = {

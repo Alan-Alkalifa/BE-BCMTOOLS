@@ -448,13 +448,26 @@ def next_step(assessment: RaAssessment) -> str | None:
             return f"Renewal due in {days} days"
         return None
     state = signoff.revision_state(assessment)
-    if state == "need_revision":
-        return "Rejected. Fix and resubmit"
-    if state == "in_revision":
-        return "Rejected. Revision in progress"
+    if state is not None:
+        # As SCCA's: the step that rejected it.
+        rejected = max(
+            (event for event in assessment.signoff_events if event.action == "returned"),
+            key=lambda event: (event.created_at, event.id),
+            default=None,
+        )
+        where = (
+            f" at {role_title(assessment.formula_version, rejected.role)}"
+            if rejected is not None and rejected.role
+            else ""
+        )
+        if state == "need_revision":
+            return f"Rejected{where}: fix and resubmit"
+        return f"Rejected{where}: revision in progress"
     if signoff.location_problem(assessment):
         noun = "branch" if assessment.formula_version.kind == "branch" else "building"
         return f"The {noun} isn't ready for sign-off"
+    if signoff.licom_problem(assessment):
+        return f"Pick another {team_name(assessment.formula_version.kind, 'licom')}"
     hazards = len(assessment.formula_version.hazards)
     if assessment.calculated_at is None or assessment.rated_count < hazards:
         return f"Rate all {hazards} hazards"
@@ -504,6 +517,15 @@ def detail(assessment: RaAssessment) -> dict:
         **pick(assessment, HEADER_FIELDS),
         "lic_user": user_ref(assessment.lic_user),
         "licom_user": user_ref(assessment.licom_user),
+        # Only the assessor picks the LICOM; why the picked one can't stay, if so.
+        "is_assessor": signoff.is_assessor(assessment, current_user()),
+        "licom_problem": signoff.licom_problem(assessment),
+        # A draft's date outside this year up to today: shown on the field, stops submitting.
+        "assessment_date_problem": (
+            signoff.assessment_date_problem(assessment.assessment_date)
+            if assessment.status == "draft"
+            else None
+        ),
         "renewal_of": renewal_ref(assessment.renewal_of),
         "location": pick(assessment.location, LOCATION_FIELDS),
         "ratings": [

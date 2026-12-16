@@ -802,6 +802,12 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
                     "i-lucide-bell-ring",
                     "bcp.reminders.manage",
                 ),
+                (
+                    "email-templates",
+                    "Email templates",
+                    "i-lucide-mails",
+                    "bcp.config.view",
+                ),
                 ("changes", "Changes", "i-lucide-git-compare", "bcp.config.view"),
             ),
             start=1,
@@ -873,6 +879,16 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "admin.masterdata",
         30,
         "sites.master",
+    ),
+    # Every disaster record BCM Tools keeps, one source per tab (2026-12-15).
+    (
+        "masterdata.historical_data",
+        "Historical data",
+        "i-lucide-history",
+        "/masterdata/historical-data",
+        "admin.masterdata",
+        31,
+        "ra.config.view",
     ),
     (
         "masterdata.mtd",

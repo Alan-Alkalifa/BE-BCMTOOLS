@@ -285,8 +285,9 @@ def test_monitoring_detail_exposes_organization_unit_status_and_change_timeline(
     res = client.get(f"/api/bianca/monitoring/assessments/{bia_id}")
     assert res.status_code == 200, res.json
     data = res.json
-    assert data["status"] == "invalid"
-    assert data["invalid_reason"]
+    assert data["status"] == "draft"
+    assert data["needs_update"] is True
+    assert data["needs_update_reason"]
     unit = data["organization_unit"]
     assert unit == {
         "directorate": "Bank Group",
@@ -320,6 +321,7 @@ def test_monitoring_detail_exposes_organization_unit_status_and_change_timeline(
     sign_in(client, viewer, roles=("bcm_user",))
     closed_res = client.get(f"/api/bianca/monitoring/assessments/{bia_id}")
     assert closed_res.status_code == 200
+    assert closed_res.json["status"] == "cancelled"
     assert closed_res.json["organization_unit"]["is_active"] is False
     assert closed_res.json["org_changes"][0]["reference"] == "SK-CLOSE-3"
     assert closed_res.json["org_changes"][0]["kind"] == "closed"

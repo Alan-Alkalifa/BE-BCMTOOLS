@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
-from werkzeug.exceptions import Conflict
+from werkzeug.exceptions import Conflict, Forbidden
 
 from ...errors import ValidationFailed
 from ...extensions import db
@@ -90,18 +90,31 @@ def assessments_query(
     viewer: User | None = None,
     permissions=(),
     mine: bool = False,
+    state: str | None = None,
 ):
-    """Only the RAs `viewer` may open (scope.visible_to, as SCCA's). `awaiting_user`: only
-    assessments whose current sign-off step is theirs. `mine` (Manage): the RAs the viewer is
-    the assessor or LICOM of, and the generated annual reviews their access scope opens."""
+    """Only the RAs `viewer` may open (scope.visible_to, as SCCA's). `status` need_revision /
+    in_revision, or `state` (Manage's Status filter: a draft never rejected, need_revision,
+    in_revision), narrow the drafts; `status` draft keeps every draft, as before.
+    `awaiting_user`: only assessments whose current sign-off step is theirs. `mine` (Manage):
+    the RAs the viewer is the assessor or LICOM of, and the generated annual reviews their
+    access scope opens."""
     from . import scope
 
     query = db.select(RaAssessment).join(RaAssessment.location).where(RaLocation.kind == kind)
     query = scope.visible_to(query, viewer, permissions, kind)
     if mine:
         query = scope.mine(query, viewer, kind)
-    if status:
-        query = query.where(RaAssessment.status == status)
+    returned = (RaAssessment.status == "draft") & RaAssessment.returned_at.is_not(None)
+    for value in (status, state):
+        if value == "need_revision":
+            query = query.where(returned, RaAssessment.revision_accepted_at.is_(None))
+        elif value == "in_revision":
+            query = query.where(returned, RaAssessment.revision_accepted_at.is_not(None))
+        elif value == "draft" and value is state:
+            # A draft that was never rejected (a rejected one is Need revision or In revision).
+            query = query.where(RaAssessment.status == "draft", RaAssessment.returned_at.is_(None))
+        elif value:
+            query = query.where(RaAssessment.status == value)
     if awaiting_user is not None:
         query = query.join(
             RaSignoff,
@@ -269,6 +282,14 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
     signers_before = _signers(assessment)
     if "lic_user_id" in fields and data.lic_user_id != assessment.created_by_id:
         raise ValidationFailed({"lic_user_id": _lic_assessor_problem(assessment)})
+    # The assessor picks the LICOM; the LICOM can still edit their own mobile number.
+    if (
+        "licom_user_id" in fields
+        and data.licom_user_id != assessment.licom_user_id
+        and (user is None or user.id != assessment.created_by_id)
+    ):
+        licom = texts.team_name(assessment.formula_version.kind, "licom")
+        raise Forbidden(f"Only the assessor can change the {licom}.")
     with db.session.no_autoflush:
         _apply_header(assessment, data, fields - {"signoffs"})
         _apply_team(assessment, data, fields)
@@ -280,7 +301,7 @@ def update(assessment: RaAssessment, data: AssessmentUpdate, user: User | None) 
         if fields & {"assessment_date", "due_date", "reason"}:
             _apply_due_date(assessment)
         if data.signoffs is not None:
-            signoff.assign(assessment, data.signoffs)
+            signoff.assign(assessment, data.signoffs, user)
         signoff.follow_team(assessment)
         if restarted:
             windows.stamp(assessment, start)
@@ -414,6 +435,13 @@ def _apply_team(assessment: RaAssessment, data, fields: set[str]) -> None:
             continue
         user = db.session.get(User, getattr(data, field))
         problem = signer_problem(user, assessment.formula_version.kind)
+        if (
+            problem is None
+            and member == "licom"
+            and user is not None
+            and user.id in signoff.assessor_ids(assessment)
+        ):
+            problem = signoff.licom_assessor_problem(assessment.formula_version.kind)
         if problem:
             errors[field] = problem
             continue
@@ -495,21 +523,10 @@ def _link_renewal(
     assessment.renewal_of = max(finals, key=lambda row: (row.period_year, row.id), default=None)
 
 
-def new_building_date_problem(
-    reason: str | None, assessment_date: date | None, today: date | None = None
-) -> str | None:
-    """As SCCA's New application: a New building's assessment date can be earlier than today
-    (back date), but not in an earlier year (no back year). Checked where a person picks the
-    date (New assessment, the Details tab, Import from Excel), not for seeded or copied RAs."""
-    if reason != FIRST_REASON or assessment_date is None:
-        return None
-    year = (today or local_today()).year
-    if assessment_date.year < year:
-        return (
-            f"A new building's assessment date can be earlier this year, "
-            f"but not before 1 Jan {year}."
-        )
-    return None
+def assessment_date_problem(assessment_date: date | None, today: date | None = None) -> str | None:
+    """The assessment date is from 1 January of this year (WIB) to today, for every reason
+    (signoff.assessment_date_problem). Not checked for seeded, copied or renewed RAs."""
+    return signoff.assessment_date_problem(assessment_date, today)
 
 
 def _check_period(assessment: RaAssessment, location_id: int) -> None:

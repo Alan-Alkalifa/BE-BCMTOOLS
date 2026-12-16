@@ -11,16 +11,24 @@ from flask import abort, jsonify, request, send_file
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import BiancaAssessment
+from ...models import BiancaAssessment, BiancaSharedLink, User
 from ...services.bianca import (
     activity,
     audit_report,
     monitoring,
     reminders,
     section_export,
+    shared,
 )
 from .. import api_bp
 from ..admin.common import _iso, _page
+
+
+def _actor() -> User:
+    user = current_user()
+    if user is None:
+        abort(401)
+    return user
 
 
 def _date(name: str) -> date | None:
@@ -251,6 +259,171 @@ def _activity_filters(bia_id: int) -> audit_report.BiancaAuditFilters:
 def bianca_monitoring_assessment_detail(bia_id: int):
     bia = _visible_bia_or_404(bia_id)
     return jsonify(monitoring.assessment_detail(bia, current_user(), current_permissions()))
+
+
+@api_bp.post("/bianca/monitoring/assessments/<int:bia_id>/need-update")
+@require_permission("bianca.approval.manage")
+def bianca_monitoring_set_need_update(bia_id: int):
+    bia = _visible_bia_or_404(bia_id)
+    body = request.get_json(silent=True) or {}
+    if "needs_update" not in body or not isinstance(body.get("needs_update"), bool):
+        raise ValidationFailed({"needs_update": "Specify needs_update as true or false."})
+    return jsonify(
+        monitoring.set_need_update(
+            bia,
+            _actor(),
+            needs_update=body["needs_update"],
+            reason=body.get("reason"),
+        )
+    )
+
+
+@api_bp.get("/bianca/monitoring/cancelled-shared")
+@require_permission("bianca.access")
+def bianca_monitoring_cancelled_shared():
+    status = _text("status")
+    directorate = _text("directorate")
+    q = _text("q")
+    return jsonify(
+        shared.queue(
+            current_user(),
+            current_permissions(),
+            status=status,
+            directorate=directorate,
+            q=q,
+        )
+    )
+
+
+@api_bp.get("/bianca/assessments/<int:bia_id>/shared-targets")
+@require_permission("bianca.approval.manage")
+def bianca_shared_targets(bia_id: int):
+    bia = db.session.get(BiancaAssessment, bia_id)
+    if bia is None:
+        abort(404)
+    targets = shared.eligible_targets(bia)
+    return jsonify(
+        source={
+            "id": bia.id,
+            "ref_no": bia.ref_no,
+            "status": bia.status,
+            "directorate": bia.directorate,
+            "sub_directorate": bia.sub_directorate,
+            "org_group": bia.org_group,
+        },
+        items=[
+            {
+                "id": t.id,
+                "ref_no": t.ref_no,
+                "directorate": t.directorate,
+                "sub_directorate": t.sub_directorate,
+                "org_group": t.org_group,
+                "finalised_at": _iso(t.finalised_at),
+                "function_count": len(t.functions),
+            }
+            for t in targets
+        ],
+    )
+
+
+@api_bp.post("/bianca/assessments/<int:bia_id>/cancel")
+@require_permission("bianca.approval.manage")
+def bianca_assessment_cancel(bia_id: int):
+    bia = db.session.get(BiancaAssessment, bia_id)
+    if bia is None:
+        abort(404)
+    body = request.get_json(silent=True) or {}
+    target_id = body.get("target_assessment_id")
+    if target_id is not None and target_id != "":
+        try:
+            target_id = int(target_id)
+        except (TypeError, ValueError) as exc:
+            raise ValidationFailed({"target_assessment_id": "Choose a valid Final BIA."}) from exc
+    else:
+        target_id = None
+    _, link = shared.cancel_assessment(
+        bia,
+        current_user(),
+        reason=body.get("reason"),
+        target_assessment_id=target_id,
+        share_note=body.get("share_note"),
+        signer_overrides=body.get("signers") if isinstance(body.get("signers"), dict) else None,
+    )
+    db.session.commit()
+    return jsonify(shared.serialize_link(link))
+
+
+@api_bp.post("/bianca/shared-links/preview")
+@require_permission("bianca.approval.manage")
+def bianca_shared_preview():
+    body = request.get_json(silent=True) or {}
+    source_id = body.get("source_assessment_id")
+    target_id = body.get("target_assessment_id")
+    if not source_id:
+        raise ValidationFailed({"source_assessment_id": "Choose a cancelled BIA."})
+    source = db.session.get(BiancaAssessment, int(source_id))
+    if source is None:
+        abort(404)
+    target = db.session.get(BiancaAssessment, int(target_id)) if target_id else None
+    return jsonify(
+        shared.preview_chain(
+            source,
+            target,
+            body.get("signers") if isinstance(body.get("signers"), dict) else None,
+        )
+    )
+
+
+@api_bp.post("/bianca/shared-links/<int:link_id>/assign")
+@require_permission("bianca.approval.manage")
+def bianca_shared_assign(link_id: int):
+    link = db.session.get(BiancaSharedLink, link_id)
+    if link is None:
+        abort(404)
+    body = request.get_json(silent=True) or {}
+    target_id = body.get("target_assessment_id")
+    if target_id is None or isinstance(target_id, bool):
+        raise ValidationFailed({"target_assessment_id": "Choose a Target Final BIA."})
+    try:
+        target_int = int(target_id)
+    except (TypeError, ValueError) as exc:
+        raise ValidationFailed({"target_assessment_id": "Choose a Target Final BIA."}) from exc
+    target = db.session.get(BiancaAssessment, target_int)
+    if target is None:
+        raise ValidationFailed({"target_assessment_id": "Target Shared BIA not found."})
+    shared.assign_target(
+        link,
+        target,
+        _actor(),
+        share_note=body.get("share_note"),
+        signer_overrides=body.get("signers") if isinstance(body.get("signers"), dict) else None,
+    )
+    db.session.commit()
+    return jsonify(shared.serialize_link(link))
+
+
+@api_bp.post("/bianca/shared-links/<int:link_id>/close-only")
+@require_permission("bianca.approval.manage")
+def bianca_shared_close_only(link_id: int):
+    link = db.session.get(BiancaSharedLink, link_id)
+    if link is None:
+        abort(404)
+    body = request.get_json(silent=True) or {}
+    shared.mark_closed_only(link, current_user(), note=body.get("note"))
+    db.session.commit()
+    return jsonify(shared.serialize_link(link))
+
+
+@api_bp.post("/bianca/shared-links/<int:link_id>/unlink")
+@require_permission("bianca.approval.manage")
+def bianca_shared_unlink(link_id: int):
+    link = db.session.get(BiancaSharedLink, link_id)
+    if link is None:
+        abort(404)
+    body = request.get_json(silent=True) or {}
+    shared.unlink(link, current_user(), note=body.get("note"))
+    db.session.commit()
+    return jsonify(shared.serialize_link(link))
 
 
 @api_bp.get("/bianca/monitoring/assessments/<int:bia_id>/activity")

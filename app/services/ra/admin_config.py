@@ -304,6 +304,7 @@ def copy_version(source: RaFormulaVersion, code: str, name: str) -> RaFormulaVer
             mtd=d.mtd,
             critical_rating=d.critical_rating,
             is_active=d.is_active,
+            directorate=d.directorate,
         )
         for d in source.divisions
     ]
@@ -432,7 +433,8 @@ def set_hazards(version: RaFormulaVersion, data: HazardsIn, actor: User | None):
             category = RaHazardCategory(code=f"G{next_group:02d}")
             next_group += 1
             version.categories.append(category)
-        category.name, category.label, category.sort_order = item.name, item.label, c_order
+        # One name per group; the label column keeps a value until a later migration drops it.
+        category.name, category.label, category.sort_order = item.name, item.name, c_order
         keep_categories.append(category)
         for hazard_item in item.hazards:
             number += 1
@@ -599,6 +601,9 @@ def create_division(version: RaFormulaVersion, data: DivisionIn, actor: User | N
 def update_division(version: RaFormulaVersion, ref: int, data: DivisionUpdate, actor: User | None):
     _editable(version)
     changes = divisions.change(version, ref, data)
+    if not divisions.get(version, ref).directorate:
+        # A division from before directorates gets one the first time it is edited.
+        raise ValidationFailed({"directorate": "Choose the directorate."})
     if changes:
         _changed(
             version, actor, "divisions", changed=divisions.get(version, ref).name, changes=changes
@@ -736,6 +741,12 @@ def problems(version: RaFormulaVersion) -> list[str]:
                 )
     for message in window_errors(list(version.windows), REASONS, RENEWAL_REASON).values():
         found.append(f"Assessment windows: {message}")
+    without = sorted(
+        (row.name for row in version.divisions if not (row.directorate or "").strip()),
+        key=str.casefold,
+    )
+    if without:
+        found.append(f"Choose the directorate of these divisions: {', '.join(without)}.")
     return found
 
 
@@ -764,7 +775,6 @@ def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None
     for category in version.categories:
         item = category.code
         values[("Hazard groups", item, "Name")] = category.name
-        values[("Hazard groups", item, "English label")] = category.label
     for hazard in version.hazards:
         item = hazard.code
         values[("Hazards", item, "Hazard group")] = hazard.category.code
@@ -781,6 +791,7 @@ def _flatten(version: RaFormulaVersion) -> dict[tuple[str, str, str], str | None
     for division in version.divisions:
         item = f"#{division.ref}"
         values[("Divisions", item, "Name")] = division.name
+        values[("Divisions", item, "Directorate")] = division.directorate
         values[("Divisions", item, "MTD")] = division.mtd
         values[("Divisions", item, "Critical rating")] = division.critical_rating
         values[("Divisions", item, "In use")] = "Yes" if division.is_active else "No"

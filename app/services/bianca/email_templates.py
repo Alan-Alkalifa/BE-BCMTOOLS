@@ -7,34 +7,25 @@ immediately without extra tables or migrations while keeping a full audit log.
 
 from __future__ import annotations
 
-import base64
-import re
-from dataclasses import dataclass
-from functools import lru_cache
-from html import escape
 from typing import Any
 
-from ...errors import ValidationFailed
-from ...extensions import db
-from ...models import AuditEvent, BiancaAssessment, User
+from ...models import BiancaAssessment, User
 from ...models.bianca import constants as c
-from ..admin import audit, mail
-from ..admin.mail_layout import LOGO_CID, LOGO_PATH
+from ..admin import mail
+from ..admin.email_templates_common import (
+    FieldMeta,
+    TemplateSpec,
+    VariableMeta,
+    default_entry,
+    get_config,
+    render_parts,
+    render_preview,
+    save_templates,
+    saved_map,
+)
 from . import calculator as calc
 
 EVENT_CODE = "bianca.email_templates_updated"
-_CURLY_RE = re.compile(r"\{([a-z0-9_]+)\}")
-_BRACKET_RE = re.compile(r"\[([^\[\]\r\n]{1,60})\]")
-_MAX_SUBJECT_LEN = 200
-_MAX_HEADING_LEN = 200
-_MAX_BODY_LEN = 4000
-
-
-@dataclass(frozen=True, slots=True)
-class FieldMeta:
-    key: str
-    label: str
-    sample: str
 
 
 FIELD_CATALOG: tuple[FieldMeta, ...] = (
@@ -53,15 +44,6 @@ FIELD_CATALOG: tuple[FieldMeta, ...] = (
 )
 VALID_FIELD_KEYS = {item.key for item in FIELD_CATALOG}
 FIELD_META_BY_KEY = {item.key: item for item in FIELD_CATALOG}
-
-
-@dataclass(frozen=True, slots=True)
-class VariableMeta:
-    key: str
-    tag: str
-    label: str
-    sample: str
-    bold_in_body: bool = False
 
 
 VARIABLES: tuple[VariableMeta, ...] = (
@@ -141,21 +123,6 @@ VAR_KEY_BY_TAG_INNER.update(
 )
 
 SAMPLE_VARS: dict[str, str] = {v.key: v.sample for v in VARIABLES}
-
-
-@dataclass(frozen=True, slots=True)
-class TemplateSpec:
-    key: str
-    category: str
-    label: str
-    description: str
-    default_subject: str
-    default_heading: str
-    default_body: str
-    default_fields: tuple[str, ...]
-    variables: tuple[str, ...]
-    has_email_actions: bool = False
-    default_link_label: str = "Open BIA Assessment"
 
 
 DEFAULT_SUMMARY_FIELDS = (
@@ -556,197 +523,23 @@ STATUS_LABELS = {
 }
 
 
-@lru_cache(maxsize=1)
-def _logo_data_uri() -> str | None:
-    if not LOGO_PATH.exists():
-        return None
-    encoded = base64.b64encode(LOGO_PATH.read_bytes()).decode("ascii")
-    return f"data:image/png;base64,{encoded}"
-
-
-def _default_entry(spec: TemplateSpec) -> dict[str, Any]:
-    return {
-        "subject": spec.default_subject,
-        "heading": spec.default_heading,
-        "body": spec.default_body,
-        "fields": list(spec.default_fields),
-    }
-
-
-def _saved_map() -> tuple[dict[str, dict[str, Any]], AuditEvent | None]:
-    latest = db.session.scalars(
-        db.select(AuditEvent)
-        .where(AuditEvent.event == EVENT_CODE)
-        .order_by(AuditEvent.id.desc())
-        .limit(1)
-    ).first()
-    raw_templates = (
-        latest.detail.get("templates") if latest and isinstance(latest.detail, dict) else None
-    )
-    out: dict[str, dict[str, Any]] = {}
-    for spec in TEMPLATE_SPECS:
-        entry = _default_entry(spec)
-        if isinstance(raw_templates, dict) and isinstance(raw_templates.get(spec.key), dict):
-            saved = raw_templates[spec.key]
-            if isinstance(saved.get("subject"), str) and saved["subject"].strip():
-                entry["subject"] = saved["subject"].strip()
-            if isinstance(saved.get("heading"), str) and saved["heading"].strip():
-                entry["heading"] = saved["heading"].strip()
-            if isinstance(saved.get("body"), str) and saved["body"].strip():
-                entry["body"] = saved["body"].strip()
-            if isinstance(saved.get("fields"), list):
-                entry["fields"] = [
-                    str(k)
-                    for k in dict.fromkeys(saved["fields"])
-                    if isinstance(k, str) and k in VALID_FIELD_KEYS
-                ]
-        out[spec.key] = entry
-    return out, latest
-
-
 def get() -> dict[str, Any]:
     """Return active email templates, metadata catalog, and last-updated info."""
-    values, latest = _saved_map()
-    return {
-        "templates": values,
-        "catalog": [
-            {
-                "key": spec.key,
-                "category": spec.category,
-                "label": spec.label,
-                "description": spec.description,
-                "default_subject": spec.default_subject,
-                "default_heading": spec.default_heading,
-                "default_body": spec.default_body,
-                "default_fields": list(spec.default_fields),
-                "has_email_actions": spec.has_email_actions,
-                "variables": [
-                    {
-                        "key": var,
-                        "token": VAR_BY_KEY[var].tag,
-                        "label": VAR_BY_KEY[var].label,
-                        "sample": VAR_BY_KEY[var].sample,
-                    }
-                    for var in spec.variables
-                    if var in VAR_BY_KEY
-                ],
-            }
-            for spec in TEMPLATE_SPECS
-        ],
-        "fields": [{"key": f.key, "label": f.label, "sample": f.sample} for f in FIELD_CATALOG],
-        "updated_at": latest.created_at.isoformat() + "Z" if latest and latest.created_at else None,
-        "updated_by": (
-            (latest.actor.display_name if latest.actor else latest.username) if latest else None
-        ),
-    }
-
-
-def _validate(data: dict) -> dict[str, dict[str, Any]]:
-    raw_templates = data.get("templates")
-    if not isinstance(raw_templates, dict):
-        raise ValidationFailed({"templates": "Provide the email templates object."})
-    errors: dict[str, str] = {}
-    current, _ = _saved_map()
-    cleaned: dict[str, dict[str, Any]] = {}
-
-    for spec in TEMPLATE_SPECS:
-        item = raw_templates.get(spec.key)
-        if item is None:
-            cleaned[spec.key] = current[spec.key]
-            continue
-        if not isinstance(item, dict):
-            errors[spec.key] = f"Invalid configuration for {spec.label}."
-            continue
-        subject = str(item.get("subject", "")).strip()
-        heading_raw = item.get("heading")
-        heading = (
-            str(heading_raw).strip()
-            if isinstance(heading_raw, str) and heading_raw.strip()
-            else spec.default_heading
-        )
-        body = str(item.get("body", "")).strip()
-        if not subject:
-            errors[f"{spec.key}.subject"] = "Enter an email subject."
-        elif len(subject) > _MAX_SUBJECT_LEN:
-            errors[f"{spec.key}.subject"] = f"Keep subject under {_MAX_SUBJECT_LEN} characters."
-        if len(heading) > _MAX_HEADING_LEN:
-            errors[f"{spec.key}.heading"] = f"Keep heading under {_MAX_HEADING_LEN} characters."
-        if not body:
-            errors[f"{spec.key}.body"] = "Enter an email message body."
-        elif len(body) > _MAX_BODY_LEN:
-            errors[f"{spec.key}.body"] = f"Keep body under {_MAX_BODY_LEN} characters."
-        raw_fields = item.get("fields", spec.default_fields)
-        if not isinstance(raw_fields, list) or any(not isinstance(k, str) for k in raw_fields):
-            errors[f"{spec.key}.fields"] = "Choose valid BIA summary fields."
-            fields: list[str] = []
-        else:
-            unknown = [k for k in raw_fields if k not in VALID_FIELD_KEYS]
-            if unknown:
-                errors[f"{spec.key}.fields"] = f"Unknown summary field: {unknown[0]}."
-                fields = []
-            else:
-                fields = list(dict.fromkeys(raw_fields))
-        if not any(k.startswith(spec.key) for k in errors):
-            cleaned[spec.key] = {
-                "subject": subject,
-                "heading": heading,
-                "body": body,
-                "fields": fields,
-            }
-
-    if errors:
-        raise ValidationFailed(errors)
-    return cleaned
+    return get_config(EVENT_CODE, TEMPLATE_SPECS, FIELD_CATALOG, VAR_BY_KEY, VALID_FIELD_KEYS)
 
 
 def save(data: dict, actor: User | None) -> dict[str, Any]:
     """Validate and persist updated BIA email templates to `audit_events`."""
-    before, _ = _saved_map()
-    cleaned = _validate(data)
-    changed = [key for key in SPECS_BY_KEY if before[key] != cleaned[key]]
-    audit.record(
+    return save_templates(
         EVENT_CODE,
+        data,
         actor,
-        detail={"templates": cleaned, "changed": changed},
+        TEMPLATE_SPECS,
+        FIELD_CATALOG,
+        VAR_BY_KEY,
+        VALID_FIELD_KEYS,
+        "Choose valid BIA summary fields.",
     )
-    db.session.commit()
-    return get()
-
-
-def _substitute(
-    template: str,
-    variables: dict[str, str],
-    *,
-    html_mode: bool,
-) -> str:
-    """Replace both friendly `[Group]` tags and `{group}` tokens safely."""
-
-    def render_var(var_key: str) -> str:
-        val = variables.get(var_key, "")
-        if not html_mode:
-            return val
-        escaped = escape(val)
-        meta = VAR_BY_KEY.get(var_key)
-        if meta and meta.bold_in_body:
-            return f"<b>{escaped}</b>"
-        return escaped
-
-    def replace_bracket(match: re.Match[str]) -> str:
-        inner = match.group(1).strip().lower()
-        var_key = VAR_KEY_BY_TAG_INNER.get(inner)
-        if var_key is None:
-            return match.group(0)
-        return render_var(var_key)
-
-    def replace_curly(match: re.Match[str]) -> str:
-        key = match.group(1)
-        var_key = "group" if key == "org_group" else key
-        if var_key not in variables:
-            return match.group(0)
-        return render_var(var_key)
-
-    out = _BRACKET_RE.sub(replace_bracket, template)
-    return _CURLY_RE.sub(replace_curly, out)
 
 
 def _step_label(bia: BiancaAssessment, role: str | None, cfg) -> str:
@@ -795,37 +588,6 @@ def _assessment_field_values(
     }
 
 
-def _render_parts(
-    template_entry: dict[str, Any],
-    variables: dict[str, str],
-    field_values: dict[str, str],
-) -> tuple[str, str, str]:
-    subject = " ".join(_substitute(template_entry["subject"], variables, html_mode=False).split())[
-        :255
-    ]
-    raw_heading = template_entry.get("heading") or template_entry["subject"]
-    heading = " ".join(_substitute(raw_heading, variables, html_mode=False).split())[:255]
-
-    body_paragraphs: list[str] = []
-    for raw_line in template_entry["body"].splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        rendered = _substitute(escape(line), variables, html_mode=True)
-        body_paragraphs.append(f"<p>{rendered}</p>")
-
-    summary_lines = []
-    for key in template_entry.get("fields", []):
-        meta = FIELD_META_BY_KEY.get(key)
-        if meta is None:
-            continue
-        val = escape(field_values.get(key) or "—")
-        summary_lines.append(f"<b>{escape(meta.label)}:</b> {val}")
-    if summary_lines:
-        body_paragraphs.append("<p>" + "<br>".join(summary_lines) + "</p>")
-    return subject, heading, "".join(body_paragraphs)
-
-
 def render_email(
     key: str,
     bia: BiancaAssessment,
@@ -838,8 +600,8 @@ def render_email(
 ) -> tuple[str, str]:
     """Render `(subject, html_layout_body)` for `key` using saved template & `bia` data."""
     spec = SPECS_BY_KEY[key]
-    templates, _ = _saved_map()
-    entry = templates.get(key) or _default_entry(spec)
+    templates, _ = saved_map(EVENT_CODE, TEMPLATE_SPECS, VALID_FIELD_KEYS)
+    entry = templates.get(key) or default_entry(spec)
     ctx = context or {}
     renewal_date_str = str(ctx["renewal_date"]) if ctx.get("renewal_date") else None
     field_values = _assessment_field_values(bia, cfg, renewal_date_str=renewal_date_str)
@@ -867,58 +629,28 @@ def render_email(
         "functions_count": field_values["functions_count"],
         "submitted_by": field_values["submitted_by"],
     }
-    subject, heading, body_html = _render_parts(entry, variables, field_values)
+    subject, heading, body_html = render_parts(
+        entry,
+        variables,
+        field_values,
+        FIELD_META_BY_KEY,
+        VAR_BY_KEY,
+        VAR_KEY_BY_TAG_INNER,
+    )
     html = mail.layout(heading, body_html, link, link_label, actions=actions)
     return subject, html
 
 
 def preview(data: dict) -> dict[str, Any]:
     """Render a live HTML preview for one template using realistic BIA sample data."""
-    key = str(data.get("key", "")).strip()
-    spec = SPECS_BY_KEY.get(key)
-    if spec is None:
-        raise ValidationFailed({"key": "Choose a valid email template."})
-    subject = str(data.get("subject", spec.default_subject)).strip() or spec.default_subject
-    raw_heading = data.get("heading")
-    heading = (
-        str(raw_heading).strip()
-        if isinstance(raw_heading, str) and raw_heading.strip()
-        else spec.default_heading
-    )
-    body = str(data.get("body", spec.default_body)).strip() or spec.default_body
-    raw_fields = data.get("fields", list(spec.default_fields))
-    fields = (
-        [k for k in dict.fromkeys(raw_fields) if isinstance(k, str) and k in VALID_FIELD_KEYS]
-        if isinstance(raw_fields, list)
-        else list(spec.default_fields)
-    )
-    rendered_subject, rendered_heading, body_html = _render_parts(
-        {"subject": subject, "heading": heading, "body": body, "fields": fields},
+    return render_preview(
+        data,
+        SPECS_BY_KEY,
+        FIELD_CATALOG,
+        FIELD_META_BY_KEY,
         SAMPLE_VARS,
-        {item.key: item.sample for item in FIELD_CATALOG},
-    )
-    show_actions = bool(data.get("show_actions", spec.has_email_actions)) and spec.has_email_actions
-    sample_actions = (
-        [
-            ("#preview-approve", "Approve BIA", "approve"),
-            ("#preview-return", "Return for Revision", "reject"),
-            ("#preview-export", "Download Excel", "neutral"),
-        ]
-        if show_actions
-        else None
-    )
-    html = mail.layout(
-        rendered_heading,
-        body_html,
+        VAR_BY_KEY,
+        VAR_KEY_BY_TAG_INNER,
         "https://bcm.cimbniaga.co.id/bianca/approval/22",
-        spec.default_link_label,
-        actions=sample_actions,
+        action_labels=("Approve BIA", "Return for Revision", "Download Excel"),
     )
-    if logo_uri := _logo_data_uri():
-        html = html.replace(f"cid:{LOGO_CID}", logo_uri)
-    return {
-        "subject": rendered_subject,
-        "heading": rendered_heading,
-        "has_email_actions": spec.has_email_actions,
-        "html": html,
-    }

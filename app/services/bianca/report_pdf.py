@@ -460,7 +460,7 @@ def _approval(bia: BiancaAssessment) -> list:
         "draft": "Draft",
         "in_approval": "In approval",
         "final": "Final",
-        "invalid": "Invalid",
+        "cancelled": "Cancelled",
     }.get(bia.status, bia.status)
     rows = [
         [
@@ -560,7 +560,7 @@ def build_pdf(bia: BiancaAssessment) -> bytes:
                         "draft": "Draft",
                         "in_approval": "In approval",
                         "final": "Final",
-                        "invalid": "Invalid",
+                        "cancelled": "Cancelled",
                     }.get(bia.status, bia.status),
                     f"Final {_when(bia.finalised_at)}" if bia.finalised_at else None,
                     f"Configuration {cfg.code}",

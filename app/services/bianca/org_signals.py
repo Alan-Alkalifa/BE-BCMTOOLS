@@ -65,12 +65,15 @@ FunctionCheck = Callable[[UnitChangeSignal], bool | None]
 
 
 def _bia(signal: UnitChangeSignal, change: OrganizationChange) -> None:
-    """Today's BIA rule (D19): running BIAs at and below the unit become Invalid."""
+    """Running BIAs at/under the unit become Need Update on rename/move, or Cancelled on close."""
     if signal.kind not in ENDING:
         return
     from . import org_impact
 
-    org_impact.structure_changed(change, org_impact.affected(signal.previous, lock=True))
+    org_impact.structure_changed(
+        change,
+        org_impact.affected(signal.previous, lock=True, exclude_change_id=change.id),
+    )
 
 
 def _bcp(signal: UnitChangeSignal, change: OrganizationChange) -> None:

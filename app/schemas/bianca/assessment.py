@@ -8,9 +8,9 @@ check (services/bianca/completeness.py), made when it is submitted or uploaded.
 
 import math
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from ...models.bianca import constants as c
 from ..common import Medium, Name, Schema, text
@@ -227,9 +227,18 @@ class ReassignIn(Schema):
 
 
 class BulkNudgeIn(Schema):
-    """Send a reminder to the current approver of each selected BIA."""
+    """Send a reminder to the current approver of each selected BIA or Shared BIA."""
 
-    assessment_ids: list[int] = Field(min_length=1, max_length=100)
+    assessment_ids: list[int] = Field(default_factory=list, max_length=100)
+    shared_link_ids: list[int] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def _non_empty(self) -> Self:
+        if not self.assessment_ids and not self.shared_link_ids:
+            raise ValueError("Choose at least one BIA to remind.")
+        if len(self.assessment_ids) + len(self.shared_link_ids) > 100:
+            raise ValueError("Select at most 100 BIAs at once.")
+        return self
 
 
 class EmailActionIn(Schema):

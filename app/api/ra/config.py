@@ -44,13 +44,17 @@ def formula_payload(version) -> dict:
         "signoff_statement_en": words["signoff_statement_en"],
         "risk_summary_note_en": words["risk_summary_note_en"],
         "building_pending_note_en": words["building_pending_note_en"],
+        "mitigation_note_en": words["mitigation_note_en"],
         "hazard_intro": words["hazard_intro"],
         "type_description": words["type_description"],
         "categories": [
             {
                 "code": category.code,
                 "name": category.name,
-                "label": category.label,
+                # A group has one name, shown everywhere: `label` (the former English label,
+                # still read by older screens) is the name too. The column stays until a later
+                # contract migration drops it.
+                "label": category.name,
                 "hazards": [
                     {"code": h.code, "no": h.no, "short_name": h.short_name, "name": h.name}
                     for h in category.hazards

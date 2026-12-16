@@ -149,7 +149,8 @@ def other_bia(
                 org,
                 strict=True,
             )
-        )
+        ),
+        BiancaAssessment.status != "cancelled",
     )
     if exclude_id is not None:
         query = query.where(BiancaAssessment.id != exclude_id)
@@ -185,6 +186,8 @@ def problem(
 
 def check(bia: BiancaAssessment) -> None:
     """Refuse `bia` when its Group has another BIA in its period."""
+    if bia.renewal_of_id is not None and bia.assessment_reason == "org_change":
+        return
     org = (bia.directorate, bia.sub_directorate, bia.org_group)
     if message := problem(org, of(bia), bia.id):
         raise ValidationFailed({"org_group": message})

@@ -26,7 +26,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from html import escape
 
 from flask import current_app
 from sqlalchemy import text
@@ -35,7 +34,7 @@ from ...extensions import db
 from ...models import BcpEvent, BcpPlan, User
 from ..admin import audit, mail, rbac
 from ..scca.workdays import in_window, local, local_today, now_utc, working_days_between
-from . import monitoring
+from . import email_templates, monitoring
 from . import settings as bcp_settings
 
 logger = logging.getLogger(__name__)
@@ -57,27 +56,13 @@ def _email(user_id: int | None) -> str | None:
     return user.email if user is not None and user.is_active and user.email else None
 
 
-def _title(plan: BcpPlan) -> str:
-    return f"{plan.ref_no} – {plan.org_group or 'Group'}"
-
-
-def _body(
-    plan: BcpPlan, lines: list[str], url: str | None = None, label: str = "Open BCP in BCM Tools"
-) -> str:
+def _portal_url(plan: BcpPlan, suffix: str | None = None) -> str:
     base = current_app.config.get("PUBLIC_BASE_URL", "http://localhost:3000").rstrip("/")
-    paragraphs = "".join(f"<p>{line}</p>" for line in lines)
-    details = (
-        f"{paragraphs}"
-        f"<p><b>Group:</b> {escape(plan.org_group or '—')}<br>"
-        f"<b>Directorate:</b> {escape(plan.directorate or '—')}<br>"
-        f"<b>BCP ref. no.:</b> {escape(plan.ref_no)}<br>"
-        f"<b>Source BIA:</b> {escape(plan.bia_ref_no or '—')}</p>"
-    )
-    return mail.layout(_title(plan), details, url or f"{base}/bcp/monitoring/{plan.id}", label)
+    return f"{base}{suffix or f'/bcp/monitoring/{plan.id}'}"
 
 
-def _sender(actor: User | None) -> str:
-    return escape(
+def _sender_name(actor: User | None) -> str:
+    return (
         (actor.display_name or actor.email or "BCM Administration")
         if actor
         else "BCM Administration"
@@ -119,19 +104,19 @@ def remind_approvals(ids: list[int], actor: User | None) -> dict:
             skipped.append(_skip(plan, plan_id, "The signer and coordinator have no email."))
             continue
         days = working_days_between(step.pending_since or plan.submitted_at, now)
-        sent = _deliver(
-            [to] if to else [],
-            f"Reminder: BCP waiting for your approval – {_title(plan)}",
-            _body(
-                plan,
-                [
-                    f"{_sender(actor)} sent a reminder: this BCP has been waiting "
-                    f"<b>{days} working days</b> at step <b>{escape(step.title)}</b>.",
-                    "Please review it in BCM Tools.",
-                ],
-            ),
-            related=plan,
+        subject, html = email_templates.render_email(
+            "reminder_manual",
+            plan,
+            context={
+                "actor_name": _sender_name(actor),
+                "step_title": step.title,
+                "days_waiting": days,
+                "approver_name": step.name or step.title,
+            },
+            link=_portal_url(plan),
+            link_label="Open BCP in BCM Tools",
         )
+        sent = _deliver([to] if to else [], subject, html, related=plan)
         plan.events.append(
             BcpEvent(
                 action="reminded",
@@ -185,32 +170,20 @@ def remind_renewals(ids: list[int], actor: User | None) -> dict:
             skipped.append(_skip(plan, plan_id, "The coordinator and alternate have no email."))
             continue
         days_left = (due - today).days
-        group = escape(plan.org_group or "this Group")
-        if days_left < 0:
-            subject = f"Overdue BCP review ({-days_left} days overdue): {_title(plan)}"
-            line = (
-                f"{_sender(actor)} sent a reminder: the BCP of <b>{group}</b> passed its review "
-                f"date on <b>{due:%d %b %Y}</b> (<b>{-days_left} days overdue</b>)."
-            )
-        else:
-            subject = f"BCP review due in {days_left} days: {_title(plan)}"
-            line = (
-                f"{_sender(actor)} sent a reminder: the review of the BCP of <b>{group}</b> is "
-                f"due on <b>{due:%d %b %Y}</b> ({days_left} days left)."
-            )
-        sent = _deliver(
-            to,
-            subject,
-            _body(
-                plan,
-                [
-                    line,
-                    "The BCP follows its BIA: renew the Group's BIA, then bring the BCP "
-                    "up to the new BIA in BCP > Manage.",
-                ],
-            ),
-            related=plan,
+        tpl_key = "renewal_overdue" if days_left < 0 else "renewal_due"
+        subject, html = email_templates.render_email(
+            tpl_key,
+            plan,
+            context={
+                "actor_name": _sender_name(actor),
+                "renewal_date": f"{due:%d %b %Y}",
+                "days_left": days_left,
+                "days_overdue": -days_left,
+            },
+            link=_portal_url(plan),
+            link_label="Open BCP in BCM Tools",
         )
+        sent = _deliver(to, subject, html, related=plan)
         plan.events.append(
             BcpEvent(
                 action="renewal_notice",
@@ -353,25 +326,23 @@ def _approvals(now: datetime, rules: dict, bcm: list[str], result: RunResult) ->
             continue
         since = step.pending_since or plan.submitted_at or plan.created_at or now
         days = max(0, working_days_between(since, now))
-        title = escape(step.title)
 
         if days >= escalate and monitoring.escalated_at(plan, step.step_code, since) is None:
             recipients = [*bcm, *extra, _email(plan.coordinator_id)]
             if rules.get("escalate_to_supervisor", True):
                 recipients.append(_supervisor_email(step.user_id))
-            delivered = _deliver(
-                [r for r in recipients if r],
-                f"Escalated BCP approval ({days} working days): {_title(plan)}",
-                _body(
-                    plan,
-                    [
-                        f"This BCP has been waiting <b>{days} working days</b> at step "
-                        f"<b>{title}</b> ({escape(step.name or 'Unassigned')}).",
-                        "It has passed the escalation threshold set in BCP reminders.",
-                    ],
-                ),
-                related=plan,
+            subject, html = email_templates.render_email(
+                "escalation",
+                plan,
+                context={
+                    "step_title": step.title,
+                    "days_waiting": days,
+                    "approver_name": step.name or "Unassigned",
+                },
+                link=_portal_url(plan),
+                link_label="Open BCP in BCM Tools",
             )
+            delivered = _deliver([r for r in recipients if r], subject, html, related=plan)
             # Not delivered (SMTP refused, nobody to send to): the next run tries again.
             if delivered:
                 plan.events.append(
@@ -412,19 +383,18 @@ def _approvals(now: datetime, rules: dict, bcm: list[str], result: RunResult) ->
         if not to:
             continue
         url, label = _approval_link(plan)
-        body = _body(
+        subject, body = email_templates.render_email(
+            "reminder_auto",
             plan,
-            [
-                f"This BCP has been waiting <b>{days} working days</b> for your sign-off at "
-                f"step <b>{title}</b>.",
-                "Please review it in BCM Tools.",
-            ],
-            url=url,
-            label=label,
+            context={
+                "step_title": step.title,
+                "days_waiting": days,
+                "approver_name": step.name or step.title,
+            },
+            link=url,
+            link_label=label,
         )
-        if not _deliver(
-            [to], f"Reminder: BCP waiting for your approval – {_title(plan)}", body, related=plan
-        ):
+        if not _deliver([to], subject, body, related=plan):
             continue  # not delivered: the next run tries again
         plan.events.append(
             BcpEvent(
@@ -464,7 +434,6 @@ def _renewals(now: datetime, rules: dict, bcm: list[str], result: RunResult) -> 
         notices = [e for e in plan.events if e.action == "renewal_notice"]
         kinds = {(e.detail or {}).get("kind") for e in notices}
         owners = [e for e in (_email(plan.coordinator_id), _email(plan.alternate_id)) if e]
-        group = escape(plan.org_group or "this Group")
         if days_left >= 0:
             reached = [d for d in thresholds if days_left <= d]
             if not reached:
@@ -472,21 +441,14 @@ def _renewals(now: datetime, rules: dict, bcm: list[str], result: RunResult) -> 
             kind = f"renewal_{min(reached)}"
             if kind in kinds:
                 continue
-            delivered = _deliver(
-                owners,
-                f"BCP review due in {days_left} days: {_title(plan)}",
-                _body(
-                    plan,
-                    [
-                        f"The review of the BCP of <b>{group}</b> is due on "
-                        f"<b>{due:%d %b %Y}</b> ({days_left} days left), when its BIA is due "
-                        "for renewal.",
-                        "The BCP follows its BIA: renew the Group's BIA, then bring "
-                        "the BCP up to the new BIA in BCP > Manage.",
-                    ],
-                ),
-                related=plan,
+            subject, html = email_templates.render_email(
+                "renewal_due",
+                plan,
+                context={"renewal_date": f"{due:%d %b %Y}", "days_left": days_left},
+                link=_portal_url(plan),
+                link_label="Open BCP in BCM Tools",
             )
+            delivered = _deliver(owners, subject, html, related=plan)
             if delivered:
                 result.renewal_notices += 1
         else:
@@ -501,19 +463,14 @@ def _renewals(now: datetime, rules: dict, bcm: list[str], result: RunResult) -> 
             if last is not None and (today - local(last).date()).days < repeat:
                 continue
             kind = "overdue"
-            delivered = _deliver(
-                [*owners, *bcm, *extra],
-                f"Overdue BCP review ({-days_left} days overdue): {_title(plan)}",
-                _body(
-                    plan,
-                    [
-                        f"The BCP of <b>{group}</b> passed its review date on "
-                        f"<b>{due:%d %b %Y}</b> (<b>{-days_left} days overdue</b>).",
-                        "Renew the Group's BIA, then bring the BCP up to it as soon as possible.",
-                    ],
-                ),
-                related=plan,
+            subject, html = email_templates.render_email(
+                "renewal_overdue",
+                plan,
+                context={"renewal_date": f"{due:%d %b %Y}", "days_overdue": -days_left},
+                link=_portal_url(plan),
+                link_label="Open BCP in BCM Tools",
             )
+            delivered = _deliver([*owners, *bcm, *extra], subject, html, related=plan)
             if delivered:
                 result.overdue_notices += 1
         if not delivered:

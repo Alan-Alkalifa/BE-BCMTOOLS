@@ -30,6 +30,7 @@ import urllib.request
 from collections.abc import Callable, Container
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from http.cookiejar import CookieJar
 from pathlib import Path
 
@@ -50,34 +51,90 @@ TIMEOUT = 180
 USER_AGENT = "BCM Tools (RA past disasters)"
 
 logger = logging.getLogger(__name__)
-# The chart's columns this keeps (DIBI name -> RaPastDisaster field).
+# Every column of DIBI's table chart (dashboard 2, chart 51, as its form lists them on
+# 2026-12-15), by DIBI's column name -> the RaPastDisaster field it fills. The chart answers with
+# the display names of LABELS, renamed back by chart_columns; its Excel and CSV downloads use the
+# same display names. `id_kab_bps` is the name an older chart used for the regency code.
 FIELDS = {
     "id": "id",
     "dt": "occurred_at",
+    "minggu": "week",
+    "bulan": "month",
+    "tahun": "year",
+    "id_provinsi_sdi": "province_code",
     "provinsi": "province",
-    "kabupaten": "regency",
+    "id_kab_sdi": "regency_code",
     "id_kab_bps": "regency_code",
+    "kabupaten": "regency",
+    "id_tipe_bencana": "kind_code",
     "jenis_bencana": "kind",
     "kategori_bencana": "category",
     "is_bencana": "is_disaster",
-    "jumlah_kejadian": "events",
+    "jumlah_kejadian": "event_share",
     "meninggal": "deaths",
     "hilang": "missing",
     "luka_sakit": "injured",
     "menderita_mengungsi": "displaced",
+    "rumah_rusak_berat": "houses_heavy",
+    "rumah_rusak_sedang": "houses_moderate",
+    "rumah_rusak_ringan": "houses_light",
+    "rumah_terendam": "houses_flooded",
+    "pendidikan_rusak": "schools_damaged",
+    "rumah_ibadat_rusak": "worship_damaged",
+    "fasyankes_rusak": "health_damaged",
+    "kantor_rusak": "offices_damaged",
+    "jembatan_rusak": "bridges_damaged",
+}
+# The counts kept as whole numbers (DIBI name -> field).
+COUNTS = {
+    name: field
+    for name, field in FIELDS.items()
+    if field
+    in (
+        "deaths",
+        "missing",
+        "injured",
+        "displaced",
+        "houses_heavy",
+        "houses_moderate",
+        "houses_light",
+        "houses_flooded",
+        "schools_damaged",
+        "worship_damaged",
+        "health_damaged",
+        "offices_damaged",
+        "bridges_damaged",
+    )
 }
 HOUSE_COLUMNS = ("rumah_rusak_berat", "rumah_rusak_sedang", "rumah_rusak_ringan")
-# DIBI's display names, as its downloads (and possibly its API) label the columns.
+# DIBI's display names (lower case), as the chart's answer and its downloads label the columns,
+# -> DIBI's column name.
 LABELS = {
     "tanggal / waktu kejadian": "dt",
-    "kode kabupaten": "id_kab_bps",
+    "minggu": "minggu",
+    "bulan": "bulan",
+    "tahun": "tahun",
+    "kode provinsi": "id_provinsi_sdi",
+    "provinsi": "provinsi",
+    "kode kabupaten": "id_kab_sdi",
+    "kabupaten": "kabupaten",
+    "kode jenis kejadian": "id_tipe_bencana",
     "nama kejadian": "jenis_bencana",
     "jenis bencana": "kategori_bencana",
     "jumlah kejadian": "jumlah_kejadian",
+    "meninggal": "meninggal",
+    "hilang": "hilang",
     "luka / sakit": "luka_sakit",
+    "menderita / mengungsi": "menderita_mengungsi",
     "rumah rusak berat": "rumah_rusak_berat",
     "rumah rusak sedang": "rumah_rusak_sedang",
     "rumah rusak ringan": "rumah_rusak_ringan",
+    "rumah terendam": "rumah_terendam",
+    "satuan pendidikan rusak": "pendidikan_rusak",
+    "rumah ibadat rusak": "rumah_ibadat_rusak",
+    "fasilitas pelayanan kesehatan rusak": "fasyankes_rusak",
+    "kantor rusak": "kantor_rusak",
+    "jembatan rusak": "jembatan_rusak",
 }
 IMPORT_CHUNK = 1000
 # Which DIBI category counts for which RA hazard, until BCM sets it (by category_key). The
@@ -261,7 +318,7 @@ def chart_columns(offered) -> tuple[list, dict[str, str]]:
     only for plain names gets those few (id, is_bencana, menderita_mengungsi), so every column
     is asked for as the chart has it, and the answer's labels are renamed back."""
     if not offered:
-        return [*FIELDS, *HOUSE_COLUMNS], {}
+        return [name for name in FIELDS if name != "id_kab_bps"], {}
     columns, names = [], {}
     for item in offered:
         columns.append(item)
@@ -344,34 +401,68 @@ def normalise(record: dict) -> dict:
     return named
 
 
+def _code(value) -> str | None:
+    """A code as text ("21.04", 1040): a whole number without its ".0"."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value).strip()[:16] or None
+
+
+def _share(value) -> Decimal | None:
+    try:
+        return Decimal(str(value)).quantize(Decimal("0.0001")) if value not in (None, "") else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _plain(value):
+    """A value of the record as JSON keeps it (a date from a download as ISO text)."""
+    if isinstance(value, datetime | date):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return float(value)
+    if value is None or isinstance(value, str | int | float | bool):
+        return value
+    return str(value)
+
+
 def to_row(record: dict, at: datetime) -> RaPastDisaster | None:
-    """A DIBI record as a row, or None without an id or a date."""
+    """A DIBI record as a row, every column of the chart typed (FIELDS) and the record itself as
+    BNPB sent it (source_row), or None without an id or a date."""
+    original = {str(key): _plain(value) for key, value in record.items()}
     record = normalise(record)
     occurred = _moment(record.get("dt"))
     if not record.get("id") or occurred is None:
         return None
-    houses = [_number(record.get(name)) for name in HOUSE_COLUMNS]
+    counts = {field: _number(record.get(name)) for name, field in COUNTS.items()}
+    houses = [counts[FIELDS[name]] for name in HOUSE_COLUMNS]
     regency = record.get("kabupaten")
-    code = record.get("id_kab_bps")
+    month = _number(record.get("bulan"))
     return RaPastDisaster(
         id=str(record["id"])[:64],
         occurred_at=occurred,
         year=occurred.year,
         province=record.get("provinsi"),
         regency=regency,
-        regency_code=str(code)[:16] if code not in (None, "") else None,
+        regency_code=_code(record.get("id_kab_sdi") or record.get("id_kab_bps")),
         regency_key=regency_key(regency) or None,
+        province_code=_code(record.get("id_provinsi_sdi")),
+        kind_code=_code(record.get("id_tipe_bencana")),
         kind=record.get("jenis_bencana"),
         category=record.get("kategori_bencana"),
         is_disaster=_flag(record.get("is_bencana")),
         # One row is one occurrence in the regency: BNPB splits a disaster over several
-        # regencies into fractions (0.5, 0.25) for its national totals.
+        # regencies into fractions (0.5, 0.25) for its national totals, kept as event_share.
         events=max(1, _number(record.get("jumlah_kejadian")) or 0),
-        deaths=_number(record.get("meninggal")),
-        missing=_number(record.get("hilang")),
-        injured=_number(record.get("luka_sakit")),
-        displaced=_number(record.get("menderita_mengungsi")),
+        event_share=_share(record.get("jumlah_kejadian")),
+        week=_number(record.get("minggu")),
+        month=month if month and 1 <= month <= 12 else occurred.month,
+        # The three house damage counts' total, as the Historical card reads it.
         houses_damaged=sum(value for value in houses if value) if any(houses) else None,
+        **counts,
+        source_row=original,
         synced_at=at,
     )
 
@@ -391,6 +482,14 @@ def _years_to_read(window: int, today: date) -> list[int]:
         year for year in range(first, today.year) if year not in held
     }
     return sorted(year for year in years if year >= first)
+
+
+def window_years(today: date | None = None) -> list[int]:
+    """Every year of the window (RaSettings.dibi_years, up to this year), oldest first: what
+    `flask ra sync-dibi --all-years` reads again."""
+    today = today or now().date()
+    window = admin_config.settings().dibi_years
+    return list(range(today.year - window + 1, today.year + 1))
 
 
 def _replace_year(year: int, records: list[dict], at: datetime) -> int:

@@ -210,3 +210,10 @@ class WeatherSettingsIn(Schema):
 
     enabled: bool = True
     hazard_code: text(8, min_length=1) = "H06"
+
+
+class HazardTypeIn(Schema):
+    """RA configuration > Hazards: one hazard's type, disaster or incident (live). The values
+    are CRISIS_TYPES', spelled out so mypy reads them."""
+
+    type: Literal["disaster", "incident"]

@@ -951,13 +951,20 @@ def ra_poll_weather(folder: str | None):
 )
 @click.option("--year", "years", type=int, multiple=True, help="Read only this year (repeatable).")
 @click.option(
+    "--all-years",
+    "all_years",
+    is_flag=True,
+    help="Read every year of the window again (each year replaces its rows). Run it once after "
+    "the migration that keeps every DIBI column (30f7dfc5a8fc), so older rows get them too.",
+)
+@click.option(
     "--file",
     "file",
     type=click.Path(exists=True, dir_okay=False),
     default=None,
     help="Keep the records of a DIBI download (Excel or CSV) instead of reading DIBI.",
 )
-def ra_sync_dibi(folder: str | None, years: tuple[int, ...], file: str | None):
+def ra_sync_dibi(folder: str | None, years: tuple[int, ...], all_years: bool, file: str | None):
     from pathlib import Path
 
     from .services.ra import dibi
@@ -970,7 +977,8 @@ def ra_sync_dibi(folder: str | None, years: tuple[int, ...], file: str | None):
             f"({kept['skipped']} skipped), years {', '.join(map(str, kept['years']))}."
         )
         return
-    result = dibi.sync(dibi.folder_feeder(folder) if folder else None, years=list(years) or None)
+    chosen = dibi.window_years() if all_years else list(years) or None
+    result = dibi.sync(dibi.folder_feeder(folder) if folder else None, years=chosen)
     click.echo(f"Read {result.rows} DIBI records for {', '.join(map(str, result.years))}.")
     for error in result.errors:
         click.echo(f"Not read: {error}", err=True)
