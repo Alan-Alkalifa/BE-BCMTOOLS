@@ -19,6 +19,7 @@ from ...schemas.bianca.assessment import (
     ReassignIn,
 )
 from ...services.auth import ratelimit
+from ...services.bcp import plans as bcp_plans
 from ...services.bianca import (
     activity,
     approval,
@@ -186,7 +187,10 @@ def bianca_delete_assessment(bia_id: int):
 @api_bp.post("/bianca/assessments/<int:bia_id>/submit")
 @require_permission("bianca.access")
 def bianca_submit_assessment(bia_id: int):
-    """Sends a complete draft to approval (422 while anything required is empty)."""
+    """Sends a complete draft to approval (422 while anything required is empty). `bcp_required`:
+    the business functions in a category the BCP configuration's scope requires (Business
+    Critical by default), so the form tells the coordinator a BCP follows once the BIA is final
+    (MoM 14 Dec); null when there are none."""
     bia = _get(bia_id)
     try:
         submit.submit(bia, current_user())
@@ -200,7 +204,17 @@ def bianca_submit_assessment(bia_id: int):
         )
         raise
     db.session.commit()
-    return jsonify(_detail(bia))
+    return jsonify({**_detail(bia), "bcp_required": _bcp_required(bia)})
+
+
+def _bcp_required(bia: BiancaAssessment) -> dict | None:
+    """The functions that make the Group need a BCP: those in BCP > Manage's required categories
+    (`bcp.plans.critical_count`). The BCP itself is made from the final BIA only."""
+    categories = bcp_plans.required_categories()
+    names = [fn.name for fn in bia.functions if fn.category in categories]
+    if not names:
+        return None
+    return {"categories": categories, "functions": len(names), "names": names}
 
 
 # --- RA Questionnaire: the Group's organisation structure ---------------------------------

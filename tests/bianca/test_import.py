@@ -342,6 +342,7 @@ def test_submit_sends_a_complete_bia_to_approval(client_a):
     response = client_a.post(f"/api/bianca/assessments/{bia['id']}/submit")
     assert response.status_code == 200, response.json
     assert (response.json["status"], response.json["pending_role"]) == ("in_approval", "group_head")
+    assert response.json["bcp_required"] is None  # Payments is Important: no BCP follows
     row = db.session.get(BiancaAssessment, bia["id"])
     assert [(s.role, s.status) for s in row.signoffs] == [
         ("bcm_coordinator", "approved"),
@@ -351,6 +352,28 @@ def test_submit_sends_a_complete_bia_to_approval(client_a):
     ]
     assert client_a.post(f"/api/bianca/assessments/{bia['id']}/submit").status_code == 409
     assert client_a.put(f"/api/bianca/assessments/{bia['id']}", json={}).status_code == 409
+
+
+def test_submit_says_a_bcp_follows_when_a_function_is_business_critical(client_a):
+    """MoM 14 Dec: the form thanks the coordinator and says the Group must fill in a BCP once the
+    BIA is final, when a function is in BCP > Manage's required categories."""
+    bia = upload(client_a, fill(template(client_a))).json
+    signer = make_user(RINA, **GROUP)
+    client_a.put(
+        f"/api/bianca/assessments/{bia['id']}",
+        json={"signoff_users": {role: signer.id for role in c.APPROVER_ROLES}},
+    )
+    attach_org_structure(client_a, bia["id"])
+    row = db.session.get(BiancaAssessment, bia["id"])
+    row.functions[0].category = "Business Critical"
+    db.session.commit()
+    response = client_a.post(f"/api/bianca/assessments/{bia['id']}/submit")
+    assert response.status_code == 200, response.json
+    assert response.json["bcp_required"] == {
+        "categories": ["Business Critical"],
+        "functions": 1,
+        "names": ["Payments"],
+    }
 
 
 def test_a_copy_of_the_workbook_without_the_bianca_sheet_takes_the_sign_off_group(client_a):
