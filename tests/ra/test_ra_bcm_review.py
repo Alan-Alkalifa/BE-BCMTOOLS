@@ -83,9 +83,12 @@ def test_a_licom_step_picked_on_sign_off_never_takes_the_assessor(ra, monkeypatc
     refused = ra.put(url, json={"signoffs": mine})
     assert refused.json["details"] == {"signoffs.reviewed_by.signer_id": LICOM_MESSAGE}
     other = [{"role": "reviewed_by", "signer_id": user_id(RINA)}]
-    assert ra.put(url, json={"signoffs": other}).status_code == 200
+    picked = ra.put(url, json={"signoffs": other})
+    assert picked.status_code == 200
+    # The step and Details are one person: the LICOM on Details is now Rina.
+    assert picked.json["licom_user"]["id"] == user_id(RINA)
     # Only the assessor picks it: the LICOM can't change it through the sign-off steps either.
-    licom = as_user(ra, LICOM)
+    licom = as_user(ra, RINA)
     back = [{"role": "reviewed_by", "signer_id": user_id(LICOM)}]
     refused_licom = licom.put(url, json={"signoffs": back})
     assert refused_licom.status_code == 403

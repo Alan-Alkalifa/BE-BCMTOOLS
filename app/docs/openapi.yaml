@@ -11061,7 +11061,7 @@ paths:
     post:
       tags: [RA monitoring and approval]
       summary: Change the signer of the waiting step (BCM board)
-      description: "Needs `ra.manage`, and not on an RA the caller made (its assessor; 403 with a message). The new signer is an active user with `ra.access`, not the current one; a reason is required. The new signer is emailed (copy to the old one) and the reminder clock starts again. Recorded in the sign-off history as `reassigned`."
+      description: "Needs `ra.manage`, and not on an RA the caller made (its assessor; 403 with a message). The new signer is an active user with `ra.access`, not the current one; a reason is required. The new signer is emailed (copy to the old one) and the reminder clock starts again. Recorded in the sign-off history as `reassigned`. The LICOM step signs as the LICOM of Details: reassigning it makes the new signer the LICOM on Details too (their mobile number from their profile, empty when it has none and then asked for before the next Submit); the assessor is refused (422). The LIC step is the assessor's and is refused (422)."
       security:
         - sessionCookie: []
       parameters:
@@ -18419,6 +18419,7 @@ components:
             status: { $ref: "#/components/schemas/RaStatus" }
             current_signoff_role: { allOf: [{ $ref: "#/components/schemas/RaSignoffRole" }], nullable: true }
             awaiting_signer: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
+            awaiting_step_team: { type: object, nullable: true, description: "The waiting step when it is the LIC or LICOM step: `kind` (lic or licom) and `number` in the sign-off list." }
             can_edit: { type: boolean, description: Only drafts can be changed. }
             can_submit: { type: boolean }
             location_approved: { type: boolean, description: "False while the building stops the RA being submitted: inactive, rejected, or new and waiting for approval without a building approver step in the RA's version." }
@@ -18504,6 +18505,9 @@ components:
             steps_before_mine: { type: integer, description: "Coming up only: steps that sign before mine, the waiting one included." }
             step_title: { type: string, description: "The step's title, from the assessment's configuration version." }
             step_short: { type: string, nullable: true, description: "The step's short name (e.g. LIC), as the tables show it, like SCCA's." }
+            step_team: { type: object, nullable: true, description: "The LIC or LICOM step: `kind` (lic: signed by the assessor, never reassigned; licom: signs as the LICOM of Details, so reassigning it changes the LICOM) and `number`, its place in the sign-off list." }
+            assessor_id: { type: integer, nullable: true, description: "The assessor's user id: never offered as LICOM." }
+            licom_id: { type: integer, nullable: true, description: "The LICOM's user id, left out when the LICOM step is reassigned." }
             signer: { $ref: "#/components/schemas/RaUserRef" }
             waiting_since: { type: string, format: date-time, nullable: true }
             working_days_waiting: { type: integer }

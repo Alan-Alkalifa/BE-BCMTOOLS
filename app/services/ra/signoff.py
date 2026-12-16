@@ -32,6 +32,7 @@ from ...extensions import db
 from ...models import RaAssessment, RaAttachment, RaSignoff, RaSignoffEvent, User
 from ...models.ra import TEAM_SIGNER_MODES
 from ...models.scca import ATTACHMENT_MAX_BYTES, ATTACHMENT_TYPES
+from ...schemas.ra.types import phone_problem
 from ..common import reject_duplicates
 from ..scca.approval import sniff
 from ..scca.workdays import local_today
@@ -211,7 +212,13 @@ def assign(assessment: RaAssessment, items, user: User | None = None) -> None:
             row = RaSignoff(role=item.role)
             assessment.signoffs.append(row)
         if "signer_id" in item.model_fields_set:
-            _set_signer(row, picked.get(item.role))
+            step = steps[item.role]
+            chosen = picked.get(item.role)
+            if is_licom_step(step) and chosen is not None:
+                # A LICOM step picked here is the LICOM of the Details tab too.
+                set_licom(assessment, chosen)
+            else:
+                _set_signer(row, picked.get(item.role))
 
 
 def _signer_id(row: RaSignoff | None) -> int | None:
@@ -227,10 +234,45 @@ def _set_signer(row: RaSignoff, signer: User | None) -> None:
     row.designation = signer.job_title if signer else None
 
 
+def team_step(assessment: RaAssessment, role: str | None) -> dict | None:
+    """What a step is for the reassign dialog: `kind` is "lic" (signed by the assessor, never
+    reassigned) or "licom" (signs as the LICOM of Details: reassigning it changes the LICOM),
+    `number` its place in the sign-off list. None for any other step."""
+    for index, step in enumerate(steps_of(assessment), start=1):
+        if step.code != role:
+            continue
+        if step.signer_mode == "lic":
+            return {"kind": "lic", "number": index}
+        if is_licom_step(step):
+            return {"kind": "licom", "number": index}
+    return None
+
+
+def set_licom(assessment: RaAssessment, user: User) -> None:
+    """The one place the LICOM changes after the first save: the LICOM on Details and the
+    LICOM step's signer are one person, so both change together. Their mobile number is the one
+    in their profile, empty when it has none (it is then asked for before the next Submit)."""
+    assessment.licom_user = user
+    assessment.licom_name = user.display_name or user.email
+    mobile = user.mobile_phone
+    assessment.licom_phone = mobile if mobile and not phone_problem(mobile) else None
+    for step in steps_of(assessment):
+        if is_licom_step(step):
+            row = signoff(assessment, step.code)
+            if row is None:
+                row = RaSignoff(role=step.code)
+                assessment.signoffs.append(row)
+            _set_signer(row, user)
+
+
 def follow_team(assessment: RaAssessment) -> None:
-    """The LIC and LICOM steps are signed by the LIC and LICOM of the Details tab (draft only)."""
+    """The LIC and LICOM steps are signed by the LIC and LICOM of the Details tab: whenever the
+    RA is a draft, and again when it is returned. The LICOM step is the workbook's Reviewed by
+    even when RA configuration lets it be picked on Sign-off: it signs as the LICOM."""
     for step in steps_of(assessment):
         member = TEAM_SIGNER_MODES.get(step.signer_mode)
+        if member is None and is_licom_step(step):
+            member = "licom_user"
         user = getattr(assessment, member) if member else None
         if user is None:
             continue  # an older assessment without a picked user keeps its signer
@@ -292,9 +334,13 @@ def submit(assessment: RaAssessment, complete: bool, user: User | None) -> None:
         errors["location_id"] = problem
     if problem := assessment_date_problem(assessment.assessment_date):
         errors["assessment_date"] = problem
+    follow_team(assessment)  # the step and Details never differ
     steps = steps_of(assessment)
     if problem := licom_problem(assessment):
         errors["licom_user_id"] = problem
+    if assessment.licom_user_id and not (assessment.licom_phone or "").strip():
+        licom = texts.team_name(assessment.formula_version.kind, "licom")
+        errors["licom_phone"] = f"Add the {licom}'s mobile number."
     mine = assessor_ids(assessment)
     for step in steps:
         row = signoff(assessment, step.code)
@@ -455,22 +501,35 @@ def change_signer(
     the email to the new signer was sent."""
     row = _waiting_step(assessment, actor, permissions)
     errors = {}
+    kind = assessment.formula_version.kind
+    step = texts.step(assessment.formula_version, row.role)
+    licom_step = step is not None and is_licom_step(step)
     target = db.session.get(User, user_id) if user_id else None
-    if target is None:
+    if step is not None and step.signer_mode == "lic":
+        # The assessor is the LIC and signs this step: nobody else takes it.
+        errors["user_id"] = (
+            f"The assessor signs this step as the {texts.team_name(kind, 'lic')}. "
+            "It can't be reassigned."
+        )
+    elif target is None:
         errors["user_id"] = "Pick the new signer."
     elif target.id == row.signer_id:
         errors["user_id"] = "This user already signs the step."
-    elif problem := signers.step_problem(
-        texts.step(assessment.formula_version, row.role), target, assessment.formula_version.kind
-    ):
+    elif licom_step and target.id in assessor_ids(assessment):
+        errors["user_id"] = licom_assessor_problem(kind)
+    elif problem := signers.step_problem(step, target, kind):
         errors["user_id"] = problem.replace("Choose", "Pick")
     reason = _clean(reason)
     if not reason:
         errors["reason"] = "Say why the step moves to someone else."
-    if errors:
+    if errors or target is None:
         raise ValidationFailed(errors)
     previous = row.signer
-    _set_signer(row, target)
+    if licom_step:
+        # The LICOM on Details changes with the step, in this same transaction.
+        set_licom(assessment, target)
+    else:
+        _set_signer(row, target)
     # The reminder clock starts again for the new signer.
     row.reminders_sent, row.last_reminded_at, row.escalated_at = 0, None, None
     _event(assessment, "reassigned", row.role, actor, reason, for_user=previous, to_user=target)
@@ -610,6 +669,7 @@ def return_to_draft(assessment, comment: str, user: User | None, permissions) ->
     # Need revision: the assessor accepts it first (reminded each working day until then).
     assessment.revision_accepted_at = assessment.revision_accepted_by = None
     assessment.revision_reminded_at = None
+    follow_team(assessment)  # the LIC and LICOM steps sign as the Details tab says
     _event(assessment, "returned", role, user, comment)
     # Rejected (in approval) or Reopened (a final RA, no step waiting), as the history says it.
     decision = "reopened" if role is None else "rejected"
