@@ -232,6 +232,8 @@ def workflow(assessment: RaAssessment) -> dict:
         "status": assessment.status,
         "current_signoff_role": assessment.current_signoff_role,
         "awaiting_signer": user_ref(awaiting.signer) if awaiting else None,
+        # The waiting step as the reassign dialog needs it: LIC or LICOM step and its number.
+        "awaiting_step_team": signoff.team_step(assessment, assessment.current_signoff_role),
         "can_edit": editable,
         "can_submit": editable,
         # The window or exception the RA was started under: its last day to change and submit,

@@ -214,21 +214,25 @@ def test_monitoring_outside_bcm_shows_my_ras_and_my_scope(ra):
     ]  # noqa: E501
     assert names == ["Graha", "Griya", "Sentraya"]
 
-    # Nina takes part in no RA: nothing in the List; Renewals shows what her scope opens.
+    # Nina takes part in no RA and no scope opens one to her: nothing on any tab.
     sign_in(ra, NINA, roles=("bcm_user",))
     assert ra.get(f"{MONITORING}/register").json["total"] == 0
     assert ra.get(f"{MONITORING}/renewals").json["total"] == 0
+    # Her access scope opens Griya and Sentraya (no RA yet): every tab shows them, so the
+    # Overview, the List and Renewals agree (one scope for Monitoring, BCM's review of Dec 2026).
     open_ra_scope(NINA)
     rows = ra.get(f"{MONITORING}/renewals").json["items"]
     assert [row["location"]["name"] for row in rows] == ["Griya"]
-    assert ra.get(f"{MONITORING}/register").json["total"] == 0
+    names = [row["location"]["name"] for row in ra.get(f"{MONITORING}/register").json["items"]]
+    assert names == ["Griya", "Sentraya"]
+    assert ra.get(f"{MONITORING}/overview").json["cards"]["assessed"] == 1
 
-    # She signs Graha's RA: it is hers to see in the List and in Approval.
+    # She signs Graha's RA: it is hers to see in the List and in Approval too.
     signoff = db.session.scalars(db.select(RaAssessment).filter_by(location_id=other["id"])).first()
     signoff.signoffs[0].signer_id = nina.id
     db.session.commit()
     names = [row["location"]["name"] for row in ra.get(f"{MONITORING}/register").json["items"]]
-    assert names == ["Graha"]
+    assert names == ["Graha", "Griya", "Sentraya"]
 
 
 def test_organization_on_buildings_and_in_the_filters(ra):
