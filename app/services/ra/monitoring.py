@@ -5,15 +5,26 @@ due for renewal, and the RA being worked on now (a draft or one in sign-off). Ap
 per assessment in sign-off: whose step it is and how long it has waited (working days, WIB).
 
 As SCCA's: BCM and management (`ra.monitor`, `ra.manage`, or the RA Branch ones) see every RA
-of the side; everyone else sees the RAs they make, are the LIC or LICOM of or sign, and Renewals
-also shows the locations their access scope opens (`Filters.locations` / `Filters.assessments`,
-set by the API from services/ra/scope.py). The lists are read-only.
+of the side; everyone else sees the locations of the RAs they make, are the LIC or LICOM of or
+sign, and those their access scope opens for an Annual review (`Filters.locations`, set by the
+API from services/ra/scope.py). Every tab uses that one scope, so the same filters give the
+same numbers everywhere. The lists are read-only.
+
+One source of truth for the counts:
+- `final_rows` gives the locations with a final RA and each one's renewal window (`band`):
+  the Overview's Final and In renewal cards, the Renewals tab's cards, its list and its Excel
+  export all come from it (`renewals`).
+- Each other Overview card is the number of rows the list it opens shows: the List tab with the
+  card's status (`location_rows`), and the Approval tab lists the RAs in approval of those same
+  locations (`bottlenecks`).
+Windows, in days from today (WIB): overdue before today, due_30 0-30, due_31_60 31-60,
+due_61_90 61-90, later after that (`renewal_band`).
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from io import BytesIO
 
@@ -79,6 +90,9 @@ class Filters:
     date_to: date | None = None  # assessment date on or before
     reason: str | None = None  # of the current RA or the one being worked on
     ids: tuple[int, ...] | None = None  # only these buildings (the List tab's ticked rows)
+    # The Renewals list and export narrowed to one window (a renewal card picked): overdue,
+    # due_30, due_31_60, due_61_90, or due_90 (31-90, older links).
+    window: str | None = None
     # The location's organization (the HR fields of the user master), as SCCA's org filters.
     directorate: str | None = None
     sub_directorate: str | None = None
@@ -111,6 +125,8 @@ class Filters:
             parts.append(f'Search "{self.q}"')
         if self.ids:
             parts.append(f"{len(self.ids)} selected")
+        if self.window in WINDOW_LABELS:
+            parts.append(WINDOW_LABELS[self.window])
         return "; ".join(parts) or "No filters"
 
 
@@ -182,6 +198,14 @@ def _bucket(days_left: int) -> str:
 # The renewal cards, as BIA's: 0–30, 31–60 and 61–90 days.
 BAND_60_DAYS = 60
 BANDS = ("overdue", "due_30", "due_31_60", "due_61_90")
+# The cards' words, the same on the Overview and the Renewals tab.
+WINDOW_LABELS = {
+    "overdue": "Past the renewal date",
+    "due_30": "Renewal date within 30 days",
+    "due_31_60": "Renewal date in 31 to 60 days",
+    "due_61_90": "Renewal date in 61 to 90 days",
+    "due_90": "Renewal date in 31 to 90 days",
+}
 
 
 def renewal_band(days_left: int) -> str:
@@ -271,7 +295,14 @@ def _escalated(assessment: RaAssessment | None) -> bool:
 
 
 def location_rows(filters: Filters, today: date | None = None) -> list[LocationRow]:
-    """Every active location of the kind with its current RA and the RA being worked on."""
+    """Every active location of the kind in the user's scope with its current RA and the RA
+    being worked on, that matches every filter (the List tab)."""
+    return [row for row in _scoped_rows(filters, today) if _matches(row, filters)]
+
+
+def _scoped_rows(filters: Filters, today: date | None = None) -> list[LocationRow]:
+    """The locations of the kind in the user's scope that match the location filters (search,
+    region, organization, ticked rows), before the status, level, reason and date filters."""
     today = today or local_today()
     # Batch-load every location's RAs in one query instead of one lazy load per location.
     query = (
@@ -291,6 +322,8 @@ def location_rows(filters: Filters, today: date | None = None) -> list[LocationR
             | RaLocation.region.ilike(term)
             | RaLocation.area.ilike(term)
             | RaLocation.address.ilike(term)
+            # An RA's ref. no., as the Approval tab searched it.
+            | RaLocation.assessments.any(RaAssessment.ref_no.ilike(term))
         )
     if filters.region:
         query = query.where(RaLocation.region == filters.region)
@@ -312,67 +345,72 @@ def location_rows(filters: Filters, today: date | None = None) -> list[LocationR
                 row.days_left = (row.renewal_date - today).days
                 row.bucket = _bucket(row.days_left)
         rows.append(row)
-    return [row for row in rows if _matches(row, filters)]
+    return rows
+
+
+def final_rows(filters: Filters, today: date | None = None) -> list[LocationRow]:
+    """The one source of the renewal numbers: the locations with a final RA for these filters
+    and scope, each with its renewal date and window (`band`). A location counts once, for its
+    latest final RA, however many it has."""
+    return [row for row in location_rows(filters, today) if row.approved is not None]
 
 
 def overview(filters: Filters, today: date | None = None) -> dict:
+    """The Overview's cards and charts. Each card is the number of rows the list it opens
+    shows for the same filters: a Draft, In approval or Final card the List tab with the card's
+    status, an In renewal card the Renewals tab's window (`renewals`)."""
     today = today or local_today()
-    rows = location_rows(filters, today)
+    scoped = _scoped_rows(filters, today)
+    rows = [row for row in scoped if _matches(row, filters)]
     ids = [row.location.id for row in rows]
-    statuses = dict.fromkeys((*OPEN_STATUSES, *REVISION_LABELS), 0)
-    if ids:
-        returned = RaAssessment.returned_at.is_not(None) & (RaAssessment.status == "draft")
-        state = db.case(
-            (returned & RaAssessment.revision_accepted_at.is_(None), "need_revision"),
-            (returned, "in_revision"),
-            else_=RaAssessment.status,
-        )
-        counts = db.session.execute(
-            db.select(state, db.func.count())
-            .where(RaAssessment.location_id.in_(ids), RaAssessment.status.in_(OPEN_STATUSES))
-            .group_by(state)
-        )
-        statuses.update(dict(counts.all()))
+
+    def listed(state: str) -> int:
+        """The rows of the List tab with this status, the other filters kept."""
+        with_state = replace(filters, state=state)
+        return sum(1 for row in scoped if _matches(row, with_state))
+
+    statuses = {state: listed(state) for state in (*STATE_CARDS, "approved")}
+    _, windows = renewals(filters, today)
     by_level = {level: 0 for level in (*reversed(LEVELS), "none")}
     for row in rows:
         if row.approved is not None:
             by_level[row.approved.highest_residual_level or "none"] += 1
-    stuck = bottlenecks(
-        filters.kind,
-        filters.q,
-        date_from=filters.date_from,
-        date_to=filters.date_to,
-        filters=filters,
-    )
     return {
         "cards": {
             "locations": len(rows),
-            "assessed": sum(1 for row in rows if row.approved is not None),
+            "assessed": statuses["approved"],
             "not_assessed": sum(1 for row in rows if row.approved is None),
             # Drafts being worked on; those a signer returned are Need revision until their
-            # assessor accepts the return, then In revision. "returned" is both.
-            "drafts": statuses["draft"],
+            # assessor accepts the return, then In revision. "returned" is both. "drafts" (an
+            # older name) is the drafts never returned, as Waiting for submission.
+            "drafts": statuses["waiting_submission"],
             "need_revision": statuses["need_revision"],
             "in_revision": statuses["in_revision"],
             "returned": statuses["need_revision"] + statuses["in_revision"],
             "in_signoff": statuses["in_signoff"],
-            "overdue_renewals": sum(1 for row in rows if row.bucket == "overdue"),
-            "due_in_90_days": sum(1 for row in rows if row.bucket in ("due_30", "due_90")),
+            "overdue_renewals": windows["overdue"],
+            "due_in_90_days": windows["due_30"] + windows["due_90"],
             "high_residual": by_level["High"],
-            "stuck_approvals": sum(1 for row in stuck if row.level == "escalated"),
+            "stuck_approvals": statuses["escalated"],
             # The overview's groups, as SCCA's: Draft (Need revision, In revision, Waiting for
             # submission: the drafts never returned), In approval (Escalated), In renewal.
-            "waiting_submission": statuses["draft"],
-            "escalated": sum(1 for row in stuck if row.level == "escalated"),
-            "overdue": sum(1 for row in rows if row.bucket == "overdue"),
-            "due_30": sum(1 for row in rows if row.bucket == "due_30"),
-            "due_90": sum(1 for row in rows if row.bucket == "due_90"),
-            "due_31_60": sum(1 for row in rows if row.band == "due_31_60"),
-            "due_61_90": sum(1 for row in rows if row.band == "due_61_90"),
+            "waiting_submission": statuses["waiting_submission"],
+            "escalated": statuses["escalated"],
+            **{key: windows[key] for key in (*BANDS, "due_90")},
         },
         "by_level": [{"level": level, "locations": count} for level, count in by_level.items()],
         "approved_per_month": _approved_per_month(ids, today),
     }
+
+
+# The Overview's status cards (each opens the List tab with that status).
+STATE_CARDS = (
+    "waiting_submission",
+    "need_revision",
+    "in_revision",
+    "in_signoff",
+    "escalated",
+)
 
 
 def _approved_per_month(location_ids: list[int], today: date) -> list[dict]:
@@ -400,18 +438,19 @@ def _approved_per_month(location_ids: list[int], today: date) -> list[dict]:
 
 
 def renewals(filters: Filters, today: date | None = None) -> tuple[list[LocationRow], dict]:
-    """Locations whose current RA is overdue or due within 90 days, soonest first."""
-    today = today or local_today()
-    rows = [
-        row
-        for row in location_rows(filters, today)
-        if row.bucket in ("overdue", "due_30", "due_90")
-    ]
+    """The Renewals tab (and the Overview's In renewal cards): the locations with a final RA
+    that is overdue or due within 90 days, soonest first, from `final_rows`. The counts are each
+    window's rows; the rows are those of `filters.window` when one is picked (its card's count).
+    """
+    rows = [row for row in final_rows(filters, today) if row.band in BANDS]
     rows.sort(key=lambda row: (row.renewal_date, row.location.name))
-    counts = {bucket: sum(1 for row in rows if row.bucket == bucket) for bucket in
-              ("overdue", "due_30", "due_90")}  # fmt: skip
-    # The finer split of due_90 for BIA's cards: 31–60 and 61–90 days.
-    counts.update({band: sum(1 for row in rows if row.band == band) for band in BANDS[2:]})
+    counts = {band: sum(1 for row in rows if row.band == band) for band in BANDS}
+    # Older clients: due_90 is 31-90 days (the two bands together).
+    counts["due_90"] = counts["due_31_60"] + counts["due_61_90"]
+    if filters.window in BANDS:
+        rows = [row for row in rows if row.band == filters.window]
+    elif filters.window == "due_90":
+        rows = [row for row in rows if row.band in ("due_31_60", "due_61_90")]
     return rows, counts
 
 
@@ -474,12 +513,24 @@ def _in_signoff(
     date_from: date | None = None,
     date_to: date | None = None,
     filters: Filters | None = None,
+    listed: bool = False,
 ):
+    """The RAs in approval. `listed` (Monitoring's Approval tab and its export): those of the
+    List tab's In approval rows (or Escalated ones, with that status) for the same `filters`
+    and scope, so the Approval tab and the Overview's In approval cards count the same RAs."""
     query = (
         db.select(RaAssessment)
         .join(RaAssessment.location)
         .where(RaLocation.kind == kind, RaAssessment.status == "in_signoff")
     )
+    if listed and filters is not None:
+        state = filters.state if filters.state in ("in_signoff", "escalated") else "in_signoff"
+        ids = [
+            row.open.id
+            for row in location_rows(replace(filters, state=state))
+            if row.open is not None
+        ]
+        return list(db.session.scalars(query.where(RaAssessment.id.in_(ids or [0]))))
     if filters is not None:
         for name, value in filters.org().items():
             query = query.where(getattr(RaLocation, name) == value)
@@ -513,6 +564,7 @@ def bottlenecks(
     level: str | None = None,
     approver_id: int | None = None,
     reason: str | None = None,
+    listed: bool = False,
 ) -> list[SignoffRow]:
     """Every RA in sign-off (with an assessment date in the period, if one is given), the
     longest-waiting step first. `filters` adds the org filters and the user's scope. The BCM
@@ -520,7 +572,7 @@ def bottlenecks(
     residual), `approver_id` (who signs the waiting step) and `reason` (the RA's reason for
     assessment), as SCCA's."""
     now = now or now_utc()
-    in_signoff = _in_signoff(kind, q, date_from, date_to, filters)
+    in_signoff = _in_signoff(kind, q, date_from, date_to, filters, listed)
     rows = [_signoff_row(assessment, now) for assessment in in_signoff]
     if role:
         rows = [row for row in rows if row.role == role]
@@ -981,7 +1033,8 @@ def _renewal_columns(kind: str) -> list[tuple[str, object, bool]]:
         ("Assessment date", lambda r: r.approved.assessment_date, True),
         ("Renewal date", lambda r: r.renewal_date, True),
         ("Days left", lambda r: r.days_left, False),
-        ("Due", lambda r: BUCKET_LABELS.get(r.bucket, r.bucket), False),
+        # The renewal window, in the cards' words.
+        ("Due", lambda r: WINDOW_LABELS.get(r.band or "", r.band), False),
         ("Highest residual", lambda r: r.approved.highest_residual_level, False),
         ("Open RA", lambda r: r.open.ref_no if r.open else None, False),
         ("Open status", lambda r: status_label(r.open), False),
@@ -1043,13 +1096,7 @@ def export(view: str, filters: Filters, location_id: int | None = None) -> tuple
         rows, _ = renewals(filters)
         columns = _renewal_columns(filters.kind)
     elif view == "bottlenecks":
-        rows = bottlenecks(
-            filters.kind,
-            filters.q,
-            date_from=filters.date_from,
-            date_to=filters.date_to,
-            filters=filters,
-        )
+        rows = bottlenecks(filters.kind, filters=filters, listed=True)
         columns = _approval_columns(filters.kind)
     else:
         raise ValueError(f"Unknown export view: {view}")

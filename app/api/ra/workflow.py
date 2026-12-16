@@ -76,10 +76,12 @@ def _page(rows: list, serialise, default: int = PAGE_SIZE, keys: dict | None = N
     }
 
 
-def _scope(kind: str, renewals_view: bool = False):
-    """As SCCA's: BCM and management see every RA of the side; everyone else sees the RAs they
-    make, are the LIC or LICOM of or sign, and Renewals also the locations their access scope
-    opens for an Annual review. Returns (location ids, assessment ids), None for everything."""
+def _scope(kind: str):
+    """As SCCA's: BCM and management see every RA of the side; everyone else sees the
+    locations of the RAs they make, are the LIC or LICOM of or sign, and those their access
+    scope opens for an Annual review. One scope for every Monitoring tab (Overview, Renewals,
+    List, Approval and their exports), so the same filters give the same numbers on each.
+    Returns (location ids, assessment ids), None for everything."""
     permissions, user = current_permissions(), current_user()
     if scope.is_bcm(permissions, kind):
         return None, None
@@ -89,19 +91,22 @@ def _scope(kind: str, renewals_view: bool = False):
             db.select(RaAssessment.location_id).where(RaAssessment.id.in_(assessments or [0]))
         )
     )
-    if renewals_view:
-        locations |= scope.scoped_location_ids(user, permissions, kind) or set()
+    locations |= scope.scoped_location_ids(user, permissions, kind) or set()
     return frozenset(locations), frozenset(assessments)
 
 
-def _filters(renewals_view: bool = False) -> monitoring.Filters:
+# The Renewals list's windows (`bucket`): one per card, and due_90 (31-90 days) of older links.
+WINDOWS = (*monitoring.BANDS, "due_90")
+
+
+def _filters() -> monitoring.Filters:
     level = request.args.get("level") or None
     state = request.args.get("state") or None
     # Accept both 'from'/'to' (frontend) and 'date_from'/'date_to' (SCCA convention)
     date_from = request.args.get("date_from") or request.args.get("from")
     date_to = request.args.get("date_to") or request.args.get("to")
     kind = require_kind(kind_arg())
-    locations, assessments = _scope(kind, renewals_view)
+    locations, assessments = _scope(kind)
     return monitoring.Filters(
         kind=kind,
         locations=locations,
@@ -115,6 +120,7 @@ def _filters(renewals_view: bool = False) -> monitoring.Filters:
         date_from=_parse_date(date_from),
         date_to=_parse_date(date_to),
         ids=_ids(request.args.get("ids")),
+        window=request.args.get("bucket") if request.args.get("bucket") in WINDOWS else None,
     )
 
 
@@ -302,12 +308,9 @@ def ra_monitoring_overview():
 @api_bp.get("/ra/monitoring/renewals")
 @require_permission(*ANY_ACCESS)
 def ra_monitoring_renewals():
-    rows, counts = monitoring.renewals(_filters(renewals_view=True))
-    # The KPI cards filter the list to one bucket; the counts stay those of every bucket (as SCCA).
-    bucket = request.args.get("bucket")
-    if bucket in counts:
-        # due_90 is 31–90 days; due_31_60 and due_61_90 its halves (BIA's cards).
-        rows = [row for row in rows if bucket in (row.bucket, row.band)]
+    # A card picked (`bucket`) narrows the list to its window; the counts stay those of every
+    # window (as SCCA's).
+    rows, counts = monitoring.renewals(_filters())
     rules = scope.active_rules()
     permissions, user = current_permissions(), current_user()
 
@@ -433,12 +436,7 @@ def ra_monitoring_bottlenecks():
     role = request.args.get("step") or None
     filters = _filters()
     rows = monitoring.bottlenecks(
-        kind,
-        q=filters.q,
-        role=role if role in step_codes(kind) else None,
-        date_from=filters.date_from,
-        date_to=filters.date_to,
-        filters=filters,
+        kind, role=role if role in step_codes(kind) else None, filters=filters, listed=True
     )
     return jsonify(_page(rows, _signoff, keys=SIGNOFF_SORT))
 
@@ -682,7 +680,7 @@ def ra_monitoring_export(view: str):
     (one location's RA history)."""
     if view not in {"register", "renewals", "bottlenecks", "location-ras"}:
         return jsonify(error="Invalid view"), 400
-    filters = _filters(renewals_view=view == "renewals")
+    filters = _filters()
     if view == "location-ras":
         location_id = _history_location()
         data, count = monitoring.export("location_ras", filters, location_id)
