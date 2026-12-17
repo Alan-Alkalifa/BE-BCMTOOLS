@@ -1,5 +1,5 @@
 """Find an address on the map, for a new building's pin ("Search the address", "Use the
-address" on the Building location tab). The answer comes from Geoapify's geocoding (the same
+address" on the Location and contacts tab). The answer comes from Geoapify's geocoding (the same
 service and key as the nearby emergency places), one credit a search, counted with every other
 Geoapify call of the day: no search once the day's credits (GEOAPIFY_DAILY_CREDITS) are used.
 Without the key the search is off. A failure is logged and the user places the pin by hand.

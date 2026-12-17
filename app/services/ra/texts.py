@@ -45,7 +45,7 @@ def how_ra_works(place: str, licom: str) -> str:
         (
             f"Details: pick the reason first, then the {place}, the assessment date and the"
             f" {licom}.",
-            f"Building location: check the pin and the emergency contacts near the {place}.",
+            f"Location and contacts: check the pin and the emergency contacts near the {place}.",
             f"Occupants: add the divisions that work in the {place} and how each continues work.",
             "Recovery: the recovery team and the call tree.",
             "Hazards: rate every hazard. Those with a historical of occurrence must be rated.",
