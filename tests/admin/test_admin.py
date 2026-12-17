@@ -539,6 +539,7 @@ def test_master_data_holds_only_its_own_masters(admin):
     assert [child["code"] for child in master_data["children"]] == [
         "masterdata.bcm_roles",
         "masterdata.building",
+        "masterdata.hazards",
         "masterdata.historical_data",
         "masterdata.mtd",
         "masterdata.business_function",

@@ -212,6 +212,16 @@ class WeatherSettingsIn(Schema):
     hazard_code: text(8, min_length=1) = "H06"
 
 
+class HazardLinksIn(Schema):
+    """Master hazard: what counts as one hazard, per source. All four are sent: each replaces
+    that source's values for the hazard."""
+
+    bnpb: list[str] = Field(max_length=100)
+    gdacs: list[str] = Field(max_length=10)
+    bmkg: list[Literal["weather", "quake"]] = Field(max_length=2)
+    firms: list[Literal["fires"]] = Field(max_length=1)
+
+
 class HazardTypeIn(Schema):
     """RA configuration > Hazards: one hazard's type, disaster or incident (live). The values
     are CRISIS_TYPES', spelled out so mypy reads them."""

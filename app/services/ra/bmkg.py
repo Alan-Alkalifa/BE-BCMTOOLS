@@ -273,8 +273,13 @@ def nearby(quake: RaEarthquake, places: list[RaLocation] | None = None):
 
 
 def earthquake_hazard_code() -> str:
-    """The RA hazard for an earthquake (Gempa Bumi, H03 in the workbook)."""
-    for code, hazard in crisis.hazards().items():
+    """The RA hazard for an earthquake: the one BCM set in Master hazard, else the hazard named
+    for earthquakes (Gempa Bumi, H03 in the workbook)."""
+    hazards = crisis.hazards()
+    stored = admin_config.settings().quake_hazard
+    if stored and stored in hazards:
+        return stored
+    for code, hazard in hazards.items():
         name = f"{hazard.short_name or ''} {hazard.name or ''}".lower()
         if "gempa" in name:
             return code

@@ -703,7 +703,7 @@ def set_settings(data, actor: User | None, known_codes: set[str]) -> dict:
     confidence kept and how often each building is read again. A new radius or confidence
     drops the history (read again); new sources or confidence drop the map's hotspots (read at
     the next run)."""
-    if data.hazard_code not in known_codes:
+    if "hazard_code" in data.model_fields_set and data.hazard_code not in known_codes:
         raise ValidationFailed({"hazard_code": f"{data.hazard_code} is not an RA hazard."})
     unknown = [source for source in data.sources if source not in SOURCES]
     if unknown or not data.sources:
@@ -718,7 +718,9 @@ def set_settings(data, actor: User | None, known_codes: set[str]) -> dict:
     map_changed = sources != sources_of(row) or data.confidence != row.firms_confidence
     row.firms_enabled = data.enabled
     row.firms_radius_km = radius
-    row.firms_hazard = data.hazard_code
+    # Master hazard keeps the link now: a client that sends none leaves it as it is.
+    if "hazard_code" in data.model_fields_set:
+        row.firms_hazard = data.hazard_code
     row.firms_sources = None if sources == DEFAULT_SOURCES else sources
     row.firms_confidence = data.confidence
     row.firms_every_days = data.every_days

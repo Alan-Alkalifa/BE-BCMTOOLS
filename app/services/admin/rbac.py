@@ -880,6 +880,16 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         30,
         "sites.master",
     ),
+    # Which records of each source count as each hazard (2026-12-17).
+    (
+        "masterdata.hazards",
+        "Master hazard",
+        "i-lucide-triangle-alert",
+        "/masterdata/hazards",
+        "admin.masterdata",
+        31,
+        "ra.config.view",
+    ),
     # Every disaster record BCM Tools keeps, one source per tab (2026-12-15).
     (
         "masterdata.historical_data",
@@ -887,7 +897,7 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "i-lucide-history",
         "/masterdata/historical-data",
         "admin.masterdata",
-        31,
+        32,
         "ra.config.view",
     ),
     (

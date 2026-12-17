@@ -5921,6 +5921,54 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/ra-config/hazard-links:
+    get:
+      tags: [Administration]
+      summary: "Master hazard: what counts as each hazard, per source"
+      description: "Every hazard of the active RA configuration with its group and type (disaster or incident), and the values of each source that count as it: `bnpb` (BNPB categories), `gdacs` (event types), `bmkg` (`weather`, `quake`), `firms` (`fires`). `options` lists each source's values with the name BCM staff see. Needs `ra.config.view`."
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: "`{hazards: [{code, name, group, type, bnpb, gdacs, bmkg, firms}], options: {bnpb, gdacs, bmkg, firms: [{value, label}]}}`."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/ra-config/hazard-links/{code}:
+    put:
+      tags: [Administration]
+      summary: "Change what counts as one hazard"
+      description: "Each list replaces that source's values for the hazard; a value of another hazard moves here. BMKG's two feeds and NASA FIRMS always count as one hazard, so they can't be removed without being moved. Logged as `ra.hazard_links_updated`. Needs `ra.config.manage`."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bnpb, gdacs, bmkg, firms]
+              properties:
+                bnpb: { type: array, items: { type: string } }
+                gdacs: { type: array, items: { type: string, enum: [EQ, TC, FL, VO, DR, WF] } }
+                bmkg: { type: array, items: { type: string, enum: [weather, quake] } }
+                firms: { type: array, items: { type: string, enum: [fires] } }
+      responses:
+        "200":
+          description: "The same as the GET, after the change."
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/ra-config/dibi:
     get:
       tags: [Administration]

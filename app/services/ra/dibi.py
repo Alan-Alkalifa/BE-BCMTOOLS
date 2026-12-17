@@ -814,7 +814,9 @@ def set_settings(data, actor: User | None, known_codes: set[str]) -> dict:
     row.dibi_enabled = data.enabled
     row.dibi_every_days = data.every_days
     row.dibi_years = data.years
-    row.dibi_hazards = {category_key(name): code for name, code in data.hazards.items()}
+    # Master hazard keeps the links now: a client that sends none leaves them as they are.
+    if "hazards" in data.model_fields_set:
+        row.dibi_hazards = {category_key(name): code for name, code in data.hazards.items()}
     row.updated_by = actor
     db.session.flush()
     after = status_view(row)

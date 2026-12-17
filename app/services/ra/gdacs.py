@@ -591,7 +591,9 @@ def set_settings(data, actor: User | None, known_codes: set[str]) -> dict:
     before = status_view(row)
     row.gdacs_enabled = data.enabled
     row.gdacs_radius_km = Decimal(str(round(data.radius_km, 1)))
-    row.gdacs_hazards = None if hazards == DEFAULT_HAZARDS else dict(sorted(hazards.items()))
+    # Master hazard keeps the links now: a client that sends none leaves them as they are.
+    if "hazards" in data.model_fields_set:
+        row.gdacs_hazards = None if hazards == DEFAULT_HAZARDS else dict(sorted(hazards.items()))
     row.gdacs_types = None if len(types) == len(EVENT_TYPES) else types
     row.updated_by = actor
     db.session.flush()

@@ -335,6 +335,8 @@ class RaSettings(db.Model):
     dibi_every_days: Mapped[int] = mapped_column(Integer, default=7, server_default="7")
     dibi_years: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
     dibi_hazards: Mapped[dict | None] = mapped_column(JSON)
+    # The hazard BMKG's earthquakes count as (Master hazard); null: the one named for them.
+    quake_hazard: Mapped[str | None] = mapped_column(String(8))
     dibi_synced_at: Mapped[datetime | None] = mapped_column(DateTime)
     dibi_tried_at: Mapped[datetime | None] = mapped_column(DateTime)
     dibi_error: Mapped[str | None] = mapped_column(Text)

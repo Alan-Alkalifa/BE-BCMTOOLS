@@ -27,6 +27,7 @@ from ...schemas.ra import (
     FirmsSettingsIn,
     GdacsSettingsIn,
     GdeltSettingsIn,
+    HazardLinksIn,
     MediacloudSettingsIn,
     NearbyEmergencySettingsIn,
     OutbreakSettingsIn,
@@ -44,6 +45,7 @@ from ...services.ra import (
     firms,
     gdacs,
     gdelt,
+    hazard_links,
     mediacloud,
     nearby,
     outbreaks,
@@ -96,6 +98,22 @@ def live_source(method: str, suffix: str, *, manage: bool = False, alias: bool =
         return view
 
     return decorator
+
+
+# --- Master data > Master hazard ---------------------------------------------------------------
+
+
+@live_source("get", "hazard-links", alias=False)
+def ra_live_hazard_links():
+    """Every hazard with its type, group and what counts as it per source, and each source's
+    values to pick from."""
+    return jsonify(hazard_links.view())
+
+
+@live_source("put", "hazard-links/<code>", manage=True, alias=False)
+def ra_live_set_hazard_links(code: str):
+    """What counts as one hazard; a value of another hazard moves here."""
+    return jsonify(hazard_links.save(code, body(HazardLinksIn).model_dump(), current_user()))
 
 
 # --- past disasters (BNPB's DIBI) -------------------------------------------------------------

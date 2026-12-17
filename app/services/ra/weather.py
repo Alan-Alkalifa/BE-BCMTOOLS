@@ -583,12 +583,15 @@ def read_now() -> dict:
 
 def set_settings(data, actor: User | None, known_codes: set[str]) -> dict:
     """Switch the read on or off, and the hazard its history counts for."""
-    if data.hazard_code not in known_codes:
+    sent = "hazard_code" in data.model_fields_set
+    if sent and data.hazard_code not in known_codes:
         raise ValidationFailed({"hazard_code": f"{data.hazard_code} is not an RA hazard."})
     row = admin_config.settings()
     before = status_view(row)
     row.weather_enabled = data.enabled
-    row.weather_hazard = data.hazard_code
+    # Master hazard keeps the link now: a client that sends none leaves it as it is.
+    if sent:
+        row.weather_hazard = data.hazard_code
     row.updated_by = actor
     db.session.flush()
     after = status_view(row)
