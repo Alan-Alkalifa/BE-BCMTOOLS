@@ -29,7 +29,20 @@ UNREACHABLE = (
 
 
 class Unavailable(Exception):
-    """No search now: the message says what the user can do instead."""
+    """No search now. Each kind has its own message (OFF, USED_UP, UNREACHABLE), which says what
+    the user can do instead: the route answers with that constant, never with the exception."""
+
+
+class Off(Unavailable):
+    """No Geoapify key."""
+
+
+class UsedUp(Unavailable):
+    """The day's credits are spent."""
+
+
+class Unreachable(Unavailable):
+    """Geoapify didn't answer."""
 
 
 def search(text: str) -> list[dict]:
@@ -38,15 +51,15 @@ def search(text: str) -> list[dict]:
     if not text:
         return []
     if not emergency_places.has_key():
-        raise Unavailable(OFF)
+        raise Off()
     config = current_app.config
     if emergency_places.credits_today() + 1 > config["GEOAPIFY_DAILY_CREDITS"]:
-        raise Unavailable(USED_UP)
+        raise UsedUp()
     try:
         found = geoapify.find_address(text, config["GEOAPIFY_TIMEOUT_SECONDS"])
     except fetch.Failed as error:
         log.warning("Address search failed: %s", error)
-        raise Unavailable(UNREACHABLE) from None
+        raise Unreachable() from None
     finally:
         emergency_places.spend(1)
     return found

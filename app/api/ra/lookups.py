@@ -116,8 +116,13 @@ def ra_address_search():
     503 with a message when the search is off, used up for today or not answering."""
     try:
         return jsonify(items=address_search.search(request.args.get("q", "")))
-    except address_search.Unavailable:
-        return jsonify(error="service_unavailable", message=address_search.UNREACHABLE), 503
+    except address_search.Off:
+        message = address_search.OFF
+    except address_search.UsedUp:
+        message = address_search.USED_UP
+    except address_search.Unreachable:
+        message = address_search.UNREACHABLE
+    return jsonify(error="service_unavailable", message=message), 503
 
 
 @api_bp.get("/ra/nearby-emergency")
