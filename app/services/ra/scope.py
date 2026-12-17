@@ -404,6 +404,20 @@ def involved_assessment_ids(user: User | None, kind: str) -> set[int]:
     return set(db.session.scalars(query))
 
 
+def visible_location_ids(user: User | None, permissions, kind: str) -> set[int] | None:
+    """The buildings of the side a user may see (Monitoring, Historical data): those of the RAs
+    they take part in and those their access scope opens. None means all (BCM)."""
+    if is_bcm(permissions, kind):
+        return None
+    involved = involved_assessment_ids(user, kind)
+    found = set(
+        db.session.scalars(
+            db.select(RaAssessment.location_id).where(RaAssessment.id.in_(involved or {0}))
+        )
+    )
+    return found | (scoped_location_ids(user, permissions, kind) or set())
+
+
 def check_user(user: User) -> dict:
     """RA configuration > Access scope > Check a user."""
     rules = active_rules()

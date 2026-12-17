@@ -186,23 +186,56 @@ def test_all_years_reads_every_year_of_the_window_again(ra, tmp_path):
 # --- the page ------------------------------------------------------------------------------------
 
 
-def test_the_page_needs_ra_config_view(ra):
+def test_it_is_open_to_ra_and_ra_branch_users_and_to_nobody_else(ra):
     assert ra.get(f"{BASE}/bnpb").status_code == 200
+    for role in ("bcm_user", "ra_hq_user", "ra_branch_user"):
+        sign_in(ra, RINA, roles=(role,))
+        for url in ("bnpb", "filters", "bnpb/export"):
+            assert ra.get(f"{BASE}/{url}").status_code == 200, (role, url)
+    # A side the user doesn't have, and no RA access at all.
+    assert ra.get(f"{BASE}/bnpb", query_string={"kind": "ho"}).status_code == 403
+    assert ra.get(f"{BASE}/bnpb", query_string={"kind": "other"}).status_code == 422
+    sign_in(ra, RINA, roles=("scca_user",))
+    for url in ("bnpb", "filters", "bnpb/export"):
+        assert ra.get(f"{BASE}/{url}").status_code == 403, url
+
+
+def test_the_buildings_are_of_the_module_and_of_those_the_user_may_see(ra):
+    add("a1", "2026-03-01")
+    create_location(ra, name="Griya", city="Jakarta Selatan", **PIN)
+    create_location(ra, name="KC Sudirman", city="Jakarta Selatan", kind="branch", **PIN)
+
+    def seen(kind):
+        options = ra.get(f"{BASE}/filters", query_string={"kind": kind}).json
+        names = [item["label"].split(" · ")[-1] for item in options["buildings"]]
+        record = listing(ra, "bnpb", kind=kind)["items"][0]
+        near = ra.get(f"{BASE}/bnpb/a1/buildings", query_string={"kind": kind}).json["items"]
+        rows = sheet(ra.get(f"{BASE}/bnpb/export", query_string={"kind": kind}))
+        assert rows[1][rows[0].index("Buildings nearby")] == len(near) == record["nearby"]
+        assert [item["name"] for item in near] == names
+        return names
+
+    # BCM sees every building of the module asking.
+    assert seen("ho") == ["Griya"]
+    assert seen("branch") == ["KC Sudirman"]
+    # A user with no RA of theirs and no access scope rule for them sees the records only.
     sign_in(ra, RINA, roles=("bcm_user",))
-    assert ra.get(f"{BASE}/bnpb").status_code == 403
-    assert ra.get(f"{BASE}/filters").status_code == 403
-    assert ra.get(f"{BASE}/bnpb/export").status_code == 403
+    assert seen("ho") == [] and seen("branch") == []
+    assert listing(ra, "bnpb", kind="ho")["total"] == 1
 
 
-def test_the_menu_item_is_under_master_data_after_master_building(ra):
+def test_the_menu_items_are_in_ra_ho_and_ra_branch_after_approval(ra):
     from app.services.admin import rbac
 
     rbac.sync()
-    item = db.session.scalars(db.select(Menu).filter_by(code="masterdata.historical_data")).one()
-    building = db.session.scalars(db.select(Menu).filter_by(code="masterdata.building")).one()
-    assert item.route == "/masterdata/historical-data"
-    assert item.parent_id == building.parent_id and item.sort_order > building.sort_order
-    assert item.permission.code == "ra.config.view"
+    for group, route, code in (
+        ("ra", "/ra/historical-data", "ra.access"),
+        ("ra_branch", "/ra-branch/historical-data", "ra_branch.access"),
+    ):
+        item = db.session.scalars(db.select(Menu).filter_by(code=f"{group}.historical_data")).one()
+        approval = db.session.scalars(db.select(Menu).filter_by(code=f"{group}.approval")).one()
+        assert item.route == route and item.permission.code == code
+        assert item.parent_id == approval.parent_id and item.sort_order > approval.sort_order
 
 
 def test_an_unknown_tab_is_refused(ra):

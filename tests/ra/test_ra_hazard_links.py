@@ -1,14 +1,14 @@
-"""Master data > Master hazard: what counts as each hazard per source, kept where each source
-reads it, one hazard per value."""
+"""Hazards and guides > Data sources: what counts as each hazard per source, kept where each
+source reads it, saved for every source at once."""
 
 from app.extensions import db
 from app.models import AuditEvent
 from app.services.ra import admin_config, bmkg, dibi, gdacs, historical
 from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import seed_ra_formula
+from tests.ra.test_ra_historical import add
 
 URL = "/api/admin/ra-config/hazard-links"
-NOTHING = {"bnpb": [], "gdacs": [], "bmkg": [], "firms": [], "who": [], "openaq": []}
 
 
 def bcm(client):
@@ -17,76 +17,104 @@ def bcm(client):
     return client
 
 
-def rows(answer):
-    return {row["code"]: row for row in answer.json["hazards"]}
+def linked(answer, source):
+    """value -> hazard of the rows of a source that count as one."""
+    return {
+        row["value"]: row["hazard_code"]
+        for row in answer.json["sources"][source]
+        if row["hazard_code"]
+    }
 
 
-def links(row, **changes):
-    return {**{key: row[key] for key in NOTHING}, **changes}
+def saved(answer, **changes):
+    """The request that changes `changes` and keeps everything else."""
+    body = {
+        source: [
+            {"value": value, "hazard_code": code} for value, code in linked(answer, source).items()
+        ]
+        for source in answer.json["sources"]
+    }
+    for source, links in changes.items():
+        body[source] = [{"value": value, "hazard_code": code} for value, code in links.items()]
+    return body
 
 
-def test_every_hazard_shows_its_links_and_the_values_to_pick_from(client):
+def test_each_source_lists_its_values_their_hazard_and_what_is_stored(client):
     admin = bcm(client)
+    add("a1", "2026-03-01")
+    add("a2", "2025-07-09")
     answer = admin.get(URL)
     assert answer.status_code == 200, answer.json
-    found = rows(answer)
-    assert found["H01"]["bnpb"] == ["banjir", "banjir bandang"]
-    assert found["H01"]["gdacs"] == ["FL"]
-    assert found["H03"]["bmkg"] == ["quake"]
-    assert found["H06"]["bmkg"] == ["weather"]
-    assert found["H09"]["firms"] == ["fires"]
-    assert found["H11"]["who"] == ["news"]
-    assert found["H10"]["openaq"] == ["air"]
-    assert found["H01"]["type"] == "disaster" and found["H01"]["group"]
-    options = answer.json["options"]
-    assert {"value": "TC", "label": "Tropical cyclones"} in options["gdacs"]
-    assert {"value": "banjir", "label": "Banjir"} in options["bnpb"]
+    assert set(answer.json["sources"]) == {"bnpb", "gdacs", "bmkg", "firms", "who", "openaq"}
+    banjir = next(row for row in answer.json["sources"]["bnpb"] if row["value"] == "banjir")
+    assert banjir == {
+        "value": "banjir",
+        "label": "Banjir",
+        "hazard_code": "H01",
+        "records": 2,
+        "last": "2026-03-01",
+    }
+    assert [row["label"] for row in answer.json["sources"]["gdacs"]][:2] == [
+        "Earthquakes",
+        "Tropical cyclones",
+    ]
+    assert linked(answer, "bmkg") == {"quake": "H03", "weather": "H06"}
+    assert linked(answer, "firms") == {"fires": "H09"}
+    assert linked(answer, "who") == {"news": "H11"}
+    assert linked(answer, "openaq") == {"air": "H10"}
+    hazard = answer.json["hazards"][0]
+    assert hazard["code"] == "H01" and hazard["name"] and hazard["type"] == "disaster"
 
 
-def test_a_value_picked_for_a_hazard_moves_from_the_one_that_had_it(client):
+def test_every_source_is_saved_at_once_and_audited(client):
     admin = bcm(client)
-    flash = rows(admin.get(URL))["H02"]
+    before = admin.get(URL)
+    bnpb = {**linked(before, "bnpb"), "banjir bandang": "H02"}
+    del bnpb["banjir"]
     changed = admin.put(
-        f"{URL}/H02",
-        json=links(flash, bnpb=[*flash["bnpb"], "banjir bandang"], bmkg=["weather", "quake"]),
+        URL,
+        json=saved(
+            before,
+            bnpb=bnpb,
+            bmkg={"quake": "H02", "weather": "H02"},
+            firms={"fires": "H02"},
+            who={"news": "H02"},
+            openaq={"air": "H02"},
+        ),
     )
     assert changed.status_code == 200, changed.json
-    found = rows(changed)
-    assert found["H01"]["bnpb"] == ["banjir"]
-    assert "banjir bandang" in found["H02"]["bnpb"]
-    assert found["H02"]["bmkg"] == ["weather", "quake"]
-    assert found["H03"]["bmkg"] == [] and found["H06"]["bmkg"] == []
+    assert "banjir" not in linked(changed, "bnpb")
     assert dibi.hazard_map()["banjir bandang"] == "H02"
-    assert admin_config.settings().weather_hazard == "H02"
+    row = admin_config.settings()
+    assert (row.weather_hazard, row.firms_hazard, row.who_hazard, row.openaq_hazard) == ("H02",) * 4
     assert bmkg.earthquake_hazard_code() == "H02"
     assert historical._mapped("earthquakes") == ["H02"]
     entry = db.session.scalars(
         db.select(AuditEvent).filter_by(event="ra.hazard_links_updated")
     ).one()
-    assert entry.detail["hazard"] == "H02"
-    assert "banjir bandang" in [name.lower() for name in entry.detail["changed"]["bnpb"]["added"]]
+    assert set(entry.detail["changed"]) == {"bnpb", "bmkg", "firms", "who", "openaq"}
+    assert len(entry.detail["changed"]["bnpb"]["removed"]) == 1
+    assert len(entry.detail["changed"]["bnpb"]["changed"]) == 1
 
 
-def test_bnpb_and_gdacs_values_may_count_for_nothing_and_defaults_stay_unstored(client):
+def test_saving_what_is_there_changes_and_stores_nothing(client):
     admin = bcm(client)
-    flood = rows(admin.get(URL))["H01"]
-    changed = admin.put(f"{URL}/H01", json=links(flood, bnpb=[], gdacs=[]))
-    assert changed.status_code == 200, changed.json
-    assert "banjir" not in dibi.hazard_map()
-    assert "FL" not in gdacs.hazards_of()
-    again = admin.put(f"{URL}/H01", json=links(rows(changed)["H01"], gdacs=["FL"]))
+    assert admin.put(URL, json=saved(admin.get(URL))).status_code == 200
+    row = admin_config.settings()
+    assert row.dibi_hazards is None and row.gdacs_hazards is None and row.quake_hazard is None
+    assert not db.session.scalars(
+        db.select(AuditEvent).filter_by(event="ra.hazard_links_updated")
+    ).all()
+
+
+def test_gdacs_types_may_count_for_nothing_and_the_defaults_stay_unstored(client):
+    admin = bcm(client)
+    before = admin.get(URL)
+    none = admin.put(URL, json=saved(before, gdacs={}))
+    assert none.status_code == 200 and gdacs.hazards_of() == {}
+    again = admin.put(URL, json=saved(none, gdacs=linked(before, "gdacs")))
     assert again.status_code == 200
     assert admin_config.settings().gdacs_hazards is None
-
-
-def test_bmkg_and_fires_cannot_be_left_without_a_hazard(client):
-    admin = bcm(client)
-    found = rows(admin.get(URL))
-    single = (("H03", "bmkg"), ("H06", "bmkg"), ("H09", "firms"), ("H11", "who"), ("H10", "openaq"))
-    for code, source in single:
-        refused = admin.put(f"{URL}/{code}", json=links(found[code], **{source: []}))
-        assert refused.status_code == 422, refused.json
-        assert source in refused.json["details"]
 
 
 def test_without_a_stored_earthquake_hazard_the_name_decides(client):
@@ -97,29 +125,47 @@ def test_without_a_stored_earthquake_hazard_the_name_decides(client):
     assert bmkg.earthquake_hazard_code() == "H03"
 
 
-def test_unknown_hazards_and_values_are_refused(client):
+def test_feeds_need_a_hazard_and_unknown_or_repeated_values_are_refused(client):
     admin = bcm(client)
-    assert admin.put(f"{URL}/H99", json=NOTHING).status_code == 422
-    assert admin.put(f"{URL}/H01", json={**NOTHING, "gdacs": ["XX"]}).status_code == 422
-    assert admin.put(f"{URL}/H01", json={**NOTHING, "bnpb": ["meteor"]}).status_code == 422
-    assert admin.put(f"{URL}/H01", json={"bnpb": []}).status_code == 422
+    before = admin.get(URL)
+    for source, links in (
+        ("bmkg", {"weather": "H06"}),
+        ("firms", {}),
+        ("who", {}),
+        ("openaq", {}),
+        ("bnpb", {"meteor": "H01"}),
+        ("gdacs", {"XX": "H01"}),
+        ("bnpb", {"banjir": "H99"}),
+    ):
+        refused = admin.put(URL, json=saved(before, **{source: links}))
+        assert refused.status_code == 422 and source in refused.json["details"], (source, links)
+    twice = saved(before)
+    twice["bnpb"].append(twice["bnpb"][0])
+    assert admin.put(URL, json=twice).status_code == 422
+    assert admin.put(URL, json={"bnpb": []}).status_code == 422
 
 
 def test_reading_and_changing_need_the_ra_configuration_permissions(client):
     admin = bcm(client)
+    body = saved(admin.get(URL))
     sign_in(admin, RINA, roles=("scca_user",))
     assert admin.get(URL).status_code == 403
-    assert admin.put(f"{URL}/H01", json=NOTHING).status_code == 403
+    assert admin.put(URL, json=body).status_code == 403
     sign_in(admin, ALAN, roles=("bcm_admin",))
     del admin.environ_base["HTTP_X_CSRF_TOKEN"]
-    assert admin.put(f"{URL}/H01", json=NOTHING).status_code == 403
+    assert admin.put(URL, json=body).status_code == 403
 
 
 def test_saving_a_source_setting_without_its_link_keeps_the_link(client):
     admin = bcm(client)
-    flash = rows(admin.get(URL))["H02"]
-    moved = links(flash, bmkg=["weather"], firms=["fires"], who=["news"], openaq=["air"])
-    assert admin.put(f"{URL}/H02", json=moved).status_code == 200
+    moved = saved(
+        admin.get(URL),
+        bmkg={"quake": "H03", "weather": "H02"},
+        firms={"fires": "H02"},
+        who={"news": "H02"},
+        openaq={"air": "H02"},
+    )
+    assert admin.put(URL, json=moved).status_code == 200
     base = "/api/admin/ra-config"
     for name, body in (
         ("weather", {"enabled": True}),
@@ -129,8 +175,8 @@ def test_saving_a_source_setting_without_its_link_keeps_the_link(client):
         ("outbreaks", {"enabled": True}),
         ("air-quality", {"enabled": True}),
     ):
-        saved = admin.put(f"{base}/{name}", json=body)
-        assert saved.status_code == 200, (name, saved.json)
+        answer = admin.put(f"{base}/{name}", json=body)
+        assert answer.status_code == 200, (name, answer.json)
     row = admin_config.settings()
     assert (row.weather_hazard, row.firms_hazard) == ("H02", "H02")
     assert (row.who_hazard, row.openaq_hazard) == ("H02", "H02")

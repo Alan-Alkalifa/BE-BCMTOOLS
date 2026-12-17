@@ -219,11 +219,13 @@ def test_menu_follows_permissions(app, client):
         "/ra/monitoring",
         "/ra/manage",
         "/ra/approval",
+        "/ra/historical-data",
     ]
     assert [child["route"] for child in tree[5]["children"]] == [
         "/ra-branch/monitoring",
         "/ra-branch/manage",
         "/ra-branch/approval",
+        "/ra-branch/historical-data",
     ]
     # Sites: the building map, then Disaster and Incident under it, each with its Guidebook.
     sites = tree[6]

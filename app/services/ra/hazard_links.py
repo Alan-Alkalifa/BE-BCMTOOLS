@@ -1,18 +1,32 @@
-"""Master data > Master hazard: which records of each outside source count as each RA hazard.
+"""RA configuration > Hazards and guides > Data sources: which records of each outside source
+count as which RA hazard.
 
-The links are kept where each source reads them (RaSettings): `dibi_hazards` (BNPB category),
-`gdacs_hazards` (GDACS event type), `weather_hazard` and `quake_hazard` (BMKG's two feeds),
-`firms_hazard` (NASA FIRMS), `who_hazard` (WHO's outbreak news) and `openaq_hazard` (OpenAQ's
-air quality). A value counts as one hazard at most, so picking one that another hazard has moves
-it. Every feed (all but BNPB's categories and GDACS's types) always counts as some hazard.
+The links are live (not part of a version) and kept where each source reads them (RaSettings):
+`dibi_hazards` (BNPB category), `gdacs_hazards` (GDACS event type), `weather_hazard` and
+`quake_hazard` (BMKG's two feeds), `firms_hazard` (NASA FIRMS), `who_hazard` (WHO's outbreak
+news) and `openaq_hazard` (OpenAQ's air quality). A BNPB category or a GDACS event type counts
+as one hazard or none; every feed always counts as one.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaPastDisaster, RaSettings, User
+from ...models import (
+    RaAirDaily,
+    RaEarthquake,
+    RaFirmsDaily,
+    RaGdacsEvent,
+    RaOutbreakNews,
+    RaPastDisaster,
+    RaSettings,
+    RaWeatherWarning,
+    User,
+)
 from ..admin import audit
+from ..scca.workdays import LOCAL_OFFSET
 from . import admin_config, bmkg, crisis, dibi, gdacs
 
 # GDACS's event types as BCM staff name them.
@@ -24,24 +38,19 @@ GDACS_NAMES = {
     "DR": "Droughts",
     "WF": "Wildfires",
 }
-BMKG_NAMES = {"weather": "Weather warnings", "quake": "Earthquakes"}
-FIRMS_NAMES = {"fires": "Fires"}
-WHO_NAMES = {"news": "Outbreak news"}
-OPENAQ_NAMES = {"air": "Air quality"}
-SOURCES = ("bnpb", "gdacs", "bmkg", "firms", "who", "openaq")
-# The feeds that always belong to exactly one hazard.
-SINGLE = {
-    "weather": "Weather warnings",
-    "quake": "Earthquakes from BMKG",
-    "fires": "Fires",
-    "news": "Outbreak news",
-    "air": "Air quality",
+# The feeds, which always count as exactly one hazard: source -> value -> name.
+FEEDS = {
+    "bmkg": {"quake": "Earthquakes", "weather": "Weather warnings"},
+    "firms": {"fires": "Fires"},
+    "who": {"news": "Outbreak news"},
+    "openaq": {"air": "Air quality"},
 }
+SOURCES = ("bnpb", "gdacs", *FEEDS)
 
 
 def _bnpb_names(settings: RaSettings) -> dict[str, str]:
-    """BNPB's categories by key, named as BNPB stores them: every category kept, and those the
-    links name before any record of them was read."""
+    """BNPB's categories by key, named as BNPB stores them: every category kept, the defaults'
+    and those already linked."""
     names: dict[str, str] = {}
     stored = db.session.scalars(db.select(RaPastDisaster.category).distinct()).all()
     for name in sorted(name for name in stored if name):
@@ -51,123 +60,158 @@ def _bnpb_names(settings: RaSettings) -> dict[str, str]:
     return dict(sorted(names.items(), key=lambda item: item[1].casefold()))
 
 
+def _names(settings: RaSettings) -> dict[str, dict[str, str]]:
+    """Per source, every value that can count as a hazard: value -> name."""
+    return {"bnpb": _bnpb_names(settings), "gdacs": GDACS_NAMES, **FEEDS}
+
+
 def _current(settings: RaSettings) -> dict[str, dict[str, str]]:
-    """Per source, value -> hazard code."""
+    """Per source, value -> the hazard it counts as now."""
     return {
         "bnpb": dibi.hazard_map(settings),
         "gdacs": {kind: code for kind, code in gdacs.hazards_of(settings).items() if code},
-        "bmkg": {"weather": settings.weather_hazard, "quake": bmkg.earthquake_hazard_code()},
+        "bmkg": {"quake": bmkg.earthquake_hazard_code(), "weather": settings.weather_hazard},
         "firms": {"fires": settings.firms_hazard},
         "who": {"news": settings.who_hazard},
         "openaq": {"air": settings.openaq_hazard},
     }
 
 
-def _options(settings: RaSettings) -> dict[str, dict[str, str]]:
+def _day(value) -> str | None:
+    """A stored date or UTC time as the WIB date people see."""
+    if isinstance(value, datetime):
+        value = (value + LOCAL_OFFSET).date()
+    return value.isoformat() if value else None
+
+
+def _count(model, column) -> tuple[int, str | None]:
+    total, last = db.session.execute(
+        db.select(db.func.count(), db.func.max(column)).select_from(model)
+    ).one()
+    return total, _day(last)
+
+
+def _kept() -> dict[str, dict[str, tuple[int, str | None]]]:
+    """Per source and value, how many records BCM Tools has stored and the newest one's date."""
+    bnpb: dict[str, tuple[int, datetime | None]] = {}
+    for name, total, last in db.session.execute(
+        db.select(
+            RaPastDisaster.category, db.func.count(), db.func.max(RaPastDisaster.occurred_at)
+        ).group_by(RaPastDisaster.category)
+    ):
+        if not name:
+            continue
+        key = dibi.category_key(name)
+        held, newest = bnpb.get(key, (0, None))
+        bnpb[key] = (held + total, max(filter(None, (newest, last)), default=None))
+    alerts = db.session.execute(
+        db.select(
+            RaGdacsEvent.event_type, db.func.count(), db.func.max(RaGdacsEvent.from_at)
+        ).group_by(RaGdacsEvent.event_type)
+    )
     return {
-        "bnpb": _bnpb_names(settings),
-        "gdacs": GDACS_NAMES,
-        "bmkg": BMKG_NAMES,
-        "firms": FIRMS_NAMES,
-        "who": WHO_NAMES,
-        "openaq": OPENAQ_NAMES,
+        # DIBI's times are already local.
+        "bnpb": {
+            key: (total, last.date().isoformat() if last else None)
+            for key, (total, last) in bnpb.items()
+        },
+        "gdacs": {kind: (total, _day(last)) for kind, total, last in alerts},
+        "bmkg": {
+            "quake": _count(RaEarthquake, RaEarthquake.occurred_at),
+            "weather": _count(RaWeatherWarning, RaWeatherWarning.effective_at),
+        },
+        # One per building and day.
+        "firms": {"fires": _count(RaFirmsDaily, RaFirmsDaily.day)},
+        "who": {"news": _count(RaOutbreakNews, RaOutbreakNews.occurred_on)},
+        "openaq": {"air": _count(RaAirDaily, RaAirDaily.day)},
     }
 
 
 def view() -> dict:
-    """Every hazard with its type, group and what counts as it per source, and each source's
-    values to pick from."""
+    """Every source with its values (the hazard each counts as, or none, and what is stored of
+    it), and the hazards to pick from."""
     settings = admin_config.settings()
     known = crisis.hazards()
     types = crisis.hazard_types(known)
-    current = _current(settings)
-    options = _options(settings)
+    current, kept, names = _current(settings), _kept(), _names(settings)
     return {
         "hazards": [
-            {
-                "code": code,
-                "name": hazard.short_name or hazard.name,
-                "group": hazard.category.name,
-                "type": types[code],
-                **{
-                    source: [
-                        value for value in options[source] if current[source].get(value) == code
-                    ]
-                    for source in SOURCES
-                },
-            }
+            {"code": code, "name": hazard.short_name or hazard.name, "type": types[code]}
             for code, hazard in known.items()
         ],
-        "options": {
-            source: [{"value": value, "label": label} for value, label in values.items()]
-            for source, values in options.items()
+        "sources": {
+            source: [
+                {
+                    "value": value,
+                    "label": label,
+                    # A hazard no longer in the configuration counts as not picked.
+                    "hazard_code": code if (code := current[source].get(value)) in known else None,
+                    "records": kept[source].get(value, (0, None))[0],
+                    "last": kept[source].get(value, (0, None))[1],
+                }
+                for value, label in names[source].items()
+            ]
+            for source in SOURCES
         },
     }
 
 
-def save(code: str, links: dict[str, list[str]], actor: User | None) -> dict:
-    """What counts as hazard `code` from now on, per source; a value picked from another hazard
-    moves here. One transaction, audited with what was added and removed."""
+def save(links: dict[str, list[dict]], actor: User | None) -> dict:
+    """The rows of every source at once: a BNPB category or GDACS event type left out counts as
+    no hazard. One transaction, audited with what changed per source."""
     known = crisis.hazards()
-    if code not in known:
-        raise ValidationFailed({"hazard": "This hazard isn't in the RA configuration."})
     settings = admin_config.settings()
-    current = _current(settings)
-    options = _options(settings)
+    current, names = _current(settings), _names(settings)
+    wanted: dict[str, dict[str, str]] = {}
+    for source in SOURCES:
+        rows = {row["value"]: row["hazard_code"] for row in links[source]}
+        if len(rows) != len(links[source]) or set(rows) - set(names[source]):
+            raise ValidationFailed({source: "Each one can be listed once, from the list."})
+        if set(rows.values()) - set(known):
+            raise ValidationFailed({source: "Pick a hazard from the list."})
+        if source in FEEDS and set(rows) != set(FEEDS[source]):
+            raise ValidationFailed({source: "Pick a hazard for every row."})
+        wanted[source] = rows
+
+    def hazard(code: str) -> str:
+        return known[code].short_name or known[code].name if code in known else code
+
     changed: dict[str, dict] = {}
     for source in SOURCES:
-        picked = set(links[source])
-        unknown = sorted(picked - set(options[source]))
-        if unknown:
-            raise ValidationFailed({source: "Choose from the list."})
-        held = {value for value, owner in current[source].items() if owner == code}
-        added, removed = picked - held, (held & set(options[source])) - picked
-        for value in sorted(removed & set(SINGLE)):
-            raise ValidationFailed(
-                {
-                    source: f"{SINGLE[value]} must count as one hazard. To move it, pick it on"
-                    " the other hazard."
-                }
-            )
-        if added or removed:
-            names = options[source]
-            changed[source] = {
-                "added": [names[value] for value in sorted(added)],
-                "removed": [names[value] for value in sorted(removed)],
-                "moved_from": {
-                    names[value]: current[source][value]
-                    for value in sorted(added)
-                    if current[source].get(value)
-                },
-            }
-        for value in removed:
-            del current[source][value]
-        for value in added:
-            current[source][value] = code
+        before, after = current[source], wanted[source]
+        if before == after:
+            continue
+        label = names[source]
+        changed[source] = {
+            "added": [f"{label[v]}: {hazard(after[v])}" for v in sorted(set(after) - set(before))],
+            "removed": [
+                f"{label.get(v, v)}: {hazard(before[v])}" for v in sorted(set(before) - set(after))
+            ],
+            "changed": [
+                f"{label[v]}: {hazard(before[v])} to {hazard(after[v])}"
+                for v in sorted(set(before) & set(after))
+                if before[v] != after[v]
+            ],
+        }
     if not changed:
         return view()
     if "bnpb" in changed:
-        settings.dibi_hazards = dict(sorted(current["bnpb"].items()))
+        settings.dibi_hazards = dict(sorted(wanted["bnpb"].items()))
     if "gdacs" in changed:
-        types = dict(sorted(current["gdacs"].items()))
+        types = dict(sorted(wanted["gdacs"].items()))
         settings.gdacs_hazards = None if types == gdacs.DEFAULT_HAZARDS else types
     if "bmkg" in changed:
-        added_names = changed["bmkg"]["added"]
-        if BMKG_NAMES["weather"] in added_names:
-            settings.weather_hazard = code
-        if BMKG_NAMES["quake"] in added_names:
-            settings.quake_hazard = code
+        settings.weather_hazard = wanted["bmkg"]["weather"]
+        # Kept empty, the hazard named for earthquakes counts.
+        if wanted["bmkg"]["quake"] != current["bmkg"]["quake"]:
+            settings.quake_hazard = wanted["bmkg"]["quake"]
     if "firms" in changed:
-        settings.firms_hazard = code
+        settings.firms_hazard = wanted["firms"]["fires"]
     if "who" in changed:
-        settings.who_hazard = code
+        settings.who_hazard = wanted["who"]["news"]
     if "openaq" in changed:
-        settings.openaq_hazard = code
+        settings.openaq_hazard = wanted["openaq"]["air"]
     settings.updated_by = actor
-    audit.record(
-        "ra.hazard_links_updated",
-        actor,
-        detail={"hazard": code, "name": known[code].short_name, "changed": changed},
-    )
+    audit.record("ra.hazard_links_updated", actor, detail={"changed": changed})
     db.session.commit()
     return view()

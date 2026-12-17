@@ -212,16 +212,23 @@ class WeatherSettingsIn(Schema):
     hazard_code: text(8, min_length=1) = "H06"
 
 
-class HazardLinksIn(Schema):
-    """Master hazard: what counts as one hazard, per source. All six are sent: each replaces
-    that source's values for the hazard."""
+class HazardLinkIn(Schema):
+    """Data sources: one row, a source's value and the hazard it counts as."""
 
-    bnpb: list[str] = Field(max_length=100)
-    gdacs: list[str] = Field(max_length=10)
-    bmkg: list[Literal["weather", "quake"]] = Field(max_length=2)
-    firms: list[Literal["fires"]] = Field(max_length=1)
-    who: list[Literal["news"]] = Field(max_length=1)
-    openaq: list[Literal["air"]] = Field(max_length=1)
+    value: str = Field(min_length=1, max_length=128)
+    hazard_code: str = Field(min_length=1, max_length=8)
+
+
+class HazardLinksIn(Schema):
+    """Data sources: the rows of every source at once. A BNPB category or GDACS event type left
+    out counts as no hazard; every feed is sent."""
+
+    bnpb: list[HazardLinkIn] = Field(max_length=200)
+    gdacs: list[HazardLinkIn] = Field(max_length=10)
+    bmkg: list[HazardLinkIn] = Field(max_length=2)
+    firms: list[HazardLinkIn] = Field(max_length=1)
+    who: list[HazardLinkIn] = Field(max_length=1)
+    openaq: list[HazardLinkIn] = Field(max_length=1)
 
 
 class HazardTypeIn(Schema):

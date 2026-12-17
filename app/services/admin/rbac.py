@@ -584,6 +584,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
     ),
     ("ra.manage", "Manage", "i-lucide-list-checks", "/ra/manage", "ra", 20, "ra.access"),
     ("ra.approval", "Approval", "i-lucide-badge-check", "/ra/approval", "ra", 30, "ra.access"),
+    (
+        "ra.historical_data",
+        "Historical data",
+        "i-lucide-history",
+        "/ra/historical-data",
+        "ra",
+        35,
+        "ra.access",
+    ),
     # The BCM board and the window exceptions are tabs of the BCM Control Center, as SCCA's;
     # RA HO > Window exceptions and RA Branch > Window exceptions are retired menus.
     (
@@ -621,6 +630,15 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "/ra-branch/approval",
         "ra_branch",
         30,
+        "ra_branch.access",
+    ),
+    (
+        "ra_branch.historical_data",
+        "Historical data",
+        "i-lucide-history",
+        "/ra-branch/historical-data",
+        "ra_branch",
+        35,
         "ra_branch.access",
     ),
     (
@@ -879,26 +897,6 @@ DEFAULT_MENUS: tuple[tuple[str, str, str, str | None, str | None, int, str | Non
         "admin.masterdata",
         30,
         "sites.master",
-    ),
-    # Which records of each source count as each hazard (2026-12-17).
-    (
-        "masterdata.hazards",
-        "Master hazard",
-        "i-lucide-triangle-alert",
-        "/masterdata/hazards",
-        "admin.masterdata",
-        31,
-        "ra.config.view",
-    ),
-    # Every disaster record BCM Tools keeps, one source per tab (2026-12-15).
-    (
-        "masterdata.historical_data",
-        "Historical data",
-        "i-lucide-history",
-        "/masterdata/historical-data",
-        "admin.masterdata",
-        32,
-        "ra.config.view",
     ),
     (
         "masterdata.mtd",

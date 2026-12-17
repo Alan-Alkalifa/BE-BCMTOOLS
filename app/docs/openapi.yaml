@@ -5924,28 +5924,25 @@ paths:
   /api/admin/ra-config/hazard-links:
     get:
       tags: [Administration]
-      summary: "Master hazard: what counts as each hazard, per source"
-      description: "Every hazard of the active RA configuration with its group and type (disaster or incident), and the values of each source that count as it: `bnpb` (BNPB categories), `gdacs` (event types), `bmkg` (`weather`, `quake`), `firms` (`fires`), `who` (`news`), `openaq` (`air`). `options` lists each source's values with the name BCM staff see. Needs `ra.config.view`."
+      summary: "Data sources: what counts as each hazard, per source"
+      description: "RA configuration > Hazards and guides > Data sources. Per source (`bnpb` BNPB categories, `gdacs` event types, `bmkg` `quake` and `weather`, `firms` `fires`, `who` `news`, `openaq` `air`) every value with its name, the hazard it counts as (null: none), how many records are stored and the newest one's date; and the hazards of the active version with their type. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
         "200":
-          description: "`{hazards: [{code, name, group, type, bnpb, gdacs, bmkg, firms, who, openaq}], options: {bnpb, gdacs, bmkg, firms, who, openaq: [{value, label}]}}`."
+          description: "`{hazards: [{code, name, type}], sources: {bnpb, gdacs, bmkg, firms, who, openaq: [{value, label, hazard_code, records, last}]}}`."
           content:
             application/json:
               schema: { type: object }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-
-  /api/admin/ra-config/hazard-links/{code}:
     put:
       tags: [Administration]
-      summary: "Change what counts as one hazard"
-      description: "Each list replaces that source's values for the hazard; a value of another hazard moves here. BMKG's two feeds, NASA FIRMS, WHO and OpenAQ always count as one hazard, so they can't be removed without being moved. Logged as `ra.hazard_links_updated`. Needs `ra.config.manage`."
+      summary: "Save what counts as each hazard, every source at once"
+      description: "A BNPB category or GDACS event type left out counts as no hazard; every feed (`bmkg`, `firms`, `who`, `openaq`) must be sent with a hazard. Live, not part of a version. Logged as `ra.hazard_links_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
-        - { name: code, in: path, required: true, schema: { type: string } }
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
         required: true
@@ -5955,12 +5952,12 @@ paths:
               type: object
               required: [bnpb, gdacs, bmkg, firms, who, openaq]
               properties:
-                bnpb: { type: array, items: { type: string } }
-                gdacs: { type: array, items: { type: string, enum: [EQ, TC, FL, VO, DR, WF] } }
-                bmkg: { type: array, items: { type: string, enum: [weather, quake] } }
-                firms: { type: array, items: { type: string, enum: [fires] } }
-                who: { type: array, items: { type: string, enum: [news] } }
-                openaq: { type: array, items: { type: string, enum: [air] } }
+                bnpb: &hazardLinks { type: array, items: { type: object, required: [value, hazard_code], properties: { value: { type: string }, hazard_code: { type: string } } } }
+                gdacs: *hazardLinks
+                bmkg: *hazardLinks
+                firms: *hazardLinks
+                who: *hazardLinks
+                openaq: *hazardLinks
       responses:
         "200":
           description: "The same as the GET, after the change."
@@ -12831,9 +12828,11 @@ paths:
     get:
       tags: [RA location map]
       summary: Historical data, what the filters offer
-      description: "Master data > Historical data: the tabs, provinces and regencies or cities (BNPB's names and the buildings'), the buildings, the years kept, the hazards of each tab (those mapped to it whose type of event is Disaster) and BNPB's hazard types. Needs `ra.config.view`."
+      description: "RA HO and RA Branch > Historical data: the tabs, provinces and regencies or cities (BNPB's names and the buildings'), the buildings, the years kept, the hazards of each tab (those mapped to it whose type of event is Disaster) and BNPB's hazard types. Needs `ra.access` or `ra_branch.access` (of the side in `kind`)."
       security:
         - sessionCookie: []
+      parameters:
+        - { name: kind, in: query, description: "The module that asks: its buildings, those the user may see (the first the user has when left out).", schema: { type: string, enum: [ho, branch] } }
       responses:
         "200":
           description: OK.
@@ -12847,10 +12846,11 @@ paths:
     get:
       tags: [RA location map]
       summary: Historical data, one page of a source's records
-      description: "Every record a source keeps (bnpb, earthquakes, weather, gdacs, fires, sites), newest first, with the tab's `columns` (key, label, kind, group, sortable). Each item has `year`, `month`, `month_name`, `values` by column key, `nearby` (buildings nearby; null for fires, whose row is one building) and `source_url`. A place filter on a point source keeps the records with a building of that place nearby. Needs `ra.config.view`."
+      description: "Every record a source keeps (bnpb, earthquakes, weather, gdacs, fires, sites), newest first, with the tab's `columns` (key, label, kind, group, sortable). Each item has `year`, `month`, `month_name`, `values` by column key, `nearby` (buildings nearby; null for fires, whose row is one building) and `source_url`. A place filter on a point source keeps the records with a building of that place nearby. Needs `ra.access` or `ra_branch.access` (of the side in `kind`)."
       security:
         - sessionCookie: []
       parameters:
+        - { name: kind, in: query, description: "The module that asks: its buildings, those the user may see (the first the user has when left out).", schema: { type: string, enum: [ho, branch] } }
         - { name: tab, in: path, required: true, schema: { type: string, enum: [bnpb, earthquakes, weather, gdacs, fires, sites] } }
         - { name: q, in: query, schema: { type: string } }
         - { name: hazard, in: query, description: An RA hazard, matched through the tab's mapping., schema: { type: string } }
@@ -12880,10 +12880,11 @@ paths:
     get:
       tags: [RA location map]
       summary: Historical data, the filtered records as Excel
-      description: "Every row the same filters match, every column ungrouped (BNPB also its record number and codes), as \"<Tab name> - <date>.xlsx\". 422 past 100,000 rows. Needs `ra.config.view`."
+      description: "Every row the same filters match, every column ungrouped (BNPB also its record number and codes), as \"<Tab name> - <date>.xlsx\". 422 past 100,000 rows. Needs `ra.access` or `ra_branch.access` (of the side in `kind`)."
       security:
         - sessionCookie: []
       parameters:
+        - { name: kind, in: query, description: "The module that asks: its buildings, those the user may see (the first the user has when left out).", schema: { type: string, enum: [ho, branch] } }
         - { name: tab, in: path, required: true, schema: { type: string } }
       responses:
         "200":
@@ -12898,10 +12899,11 @@ paths:
     get:
       tags: [RA location map]
       summary: Historical data, the buildings near one record
-      description: "Nearest first: id, code, name, city and distance_km (null for BNPB, whose buildings are those of its regency or city, and for weather warnings, whose buildings are inside the area). Needs `ra.config.view`."
+      description: "Nearest first: id, code, name, city and distance_km (null for BNPB, whose buildings are those of its regency or city, and for weather warnings, whose buildings are inside the area). Needs `ra.access` or `ra_branch.access` (of the side in `kind`)."
       security:
         - sessionCookie: []
       parameters:
+        - { name: kind, in: query, description: "The module that asks: its buildings, those the user may see (the first the user has when left out).", schema: { type: string, enum: [ho, branch] } }
         - { name: tab, in: path, required: true, schema: { type: string } }
         - { name: record_id, in: path, required: true, schema: { type: string } }
       responses:

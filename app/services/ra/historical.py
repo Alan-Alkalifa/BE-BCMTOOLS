@@ -281,6 +281,15 @@ def page_args(args: Mapping[str, str]) -> tuple[int, int]:
 # --- buildings -----------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Side:
+    """Which module's buildings a request shows: head offices or branches, and of those the ones
+    the user may see (None: all)."""
+
+    kind: str
+    ids: frozenset[int] | None = None
+
+
 @dataclass
 class Place:
     id: int
@@ -292,7 +301,9 @@ class Place:
     lng: float | None
 
 
-def _places() -> list[Place]:
+def _places(side: Side) -> list[Place]:
+    """The buildings in service of the side that the user may see."""
+    seen = [] if side.ids is None else [RaLocation.id.in_(side.ids or {0})]
     rows = db.session.execute(
         db.select(
             RaLocation.id,
@@ -303,7 +314,12 @@ def _places() -> list[Place]:
             RaLocation.latitude,
             RaLocation.longitude,
         )
-        .where(RaLocation.in_service, RaLocation.deleted_at.is_(None))
+        .where(
+            RaLocation.in_service,
+            RaLocation.deleted_at.is_(None),
+            RaLocation.kind == side.kind,
+            *seen,
+        )
         .order_by(RaLocation.name, RaLocation.id)
     )
     return [
@@ -478,7 +494,7 @@ def _date_parts(moment) -> dict:
 # BNPB ---------------------------------------------------------------------------------------------
 
 
-def _bnpb_conditions(filters: Filters, buildings: Mapping[str, list]) -> list:
+def _bnpb_conditions(filters: Filters, buildings: Mapping[str, list], places: list[Place]) -> list:
     found: list = []
     if filters.hazard:
         found.append(RaPastDisaster.category.in_(_bnpb_categories_for(filters.hazard)))
@@ -505,7 +521,7 @@ def _bnpb_conditions(filters: Filters, buildings: Mapping[str, list]) -> list:
     if filters.city:
         found.append(RaPastDisaster.regency_key.in_(dibi.city_keys(filters.city) or ("",)))
     if filters.building:
-        place = db.session.get(RaLocation, filters.building)
+        place = next((item for item in places if item.id == filters.building), None)
         held = set(buildings)
         key = dibi.regency_of(place.city, held) if place else None
         if key is None:
@@ -667,7 +683,8 @@ def strength(frp) -> str | None:
     return next(label for least, label in STRENGTHS if value >= least)
 
 
-def _fire_view(row, places: Mapping[int, Place]) -> dict:
+def _fire_view(row, places: Mapping[int, Place], cities: Mapping[int, str | None]) -> dict:
+    # A building the user may not see keeps its record, without the building.
     place = places.get(row.location_id)
     return {
         "id": f"{row.location_id}-{row.day.isoformat()}",
@@ -675,8 +692,8 @@ def _fire_view(row, places: Mapping[int, Place]) -> dict:
         "values": {
             "day": _iso(row.day),
             "building": place.name if place else None,
-            "building_id": row.location_id,
-            "city": place.city if place else None,
+            "building_id": row.location_id if place else None,
+            "city": cities.get(row.location_id),
             "count": row.count,
             "strength": strength(row.max_frp),
             "max_frp": float(row.max_frp) if row.max_frp is not None else None,
@@ -730,7 +747,7 @@ def _source(tab: str, filters: Filters, places: list[Place]) -> Source:
                     if column.kind == "number" and hasattr(RaPastDisaster, column.key)
                 },
             },
-            conditions=lambda f: _bnpb_conditions(f, buildings),
+            conditions=lambda f: _bnpb_conditions(f, buildings, places),
             view=lambda row: _bnpb_view(row, types),
             near=lambda row, _all: [
                 (place, None) for place in buildings.get(row.regency_key or "", [])
@@ -816,6 +833,7 @@ def _source(tab: str, filters: Filters, places: list[Place]) -> Source:
     if tab == "fires":
         by_id = {place.id: place for place in places}
         scope = _scope(places, filters)
+        cities = dict(db.session.execute(db.select(RaLocation.id, RaLocation.city)).all())
         return Source(
             model=RaFirmsDaily,
             date_column=RaFirmsDaily.day,
@@ -844,7 +862,7 @@ def _source(tab: str, filters: Filters, places: list[Place]) -> Source:
                     else []
                 ),
             ],
-            view=lambda row: _fire_view(row, by_id),
+            view=lambda row: _fire_view(row, by_id, cities),
             near=lambda row, _scope: [],
             extra_order=(RaFirmsDaily.location_id,),
         )
@@ -895,19 +913,19 @@ def _uses_places(tab: str) -> bool:
     return tab in ("earthquakes", "weather", "gdacs", "sites")
 
 
-def _matching(tab: str, filters: Filters):
+def _matching(tab: str, filters: Filters, side: Side):
     """The rows the filters match, in order, with each row's buildings nearby: a generator of
     (row, nearby), and how many there are when it is known without reading them all."""
-    places = _places()
+    places = _places(side)
     source = _source(tab, filters, places)
     statement = _query(source, filters)
     scope = _scope(places, filters) if _uses_places(tab) else None
     return places, source, statement, scope
 
 
-def page(tab: str, filters: Filters, number: int = 1, size: int = PAGE_SIZE) -> dict:
+def page(tab: str, filters: Filters, side: Side, number: int = 1, size: int = PAGE_SIZE) -> dict:
     """One page of a tab's records, with how many the filters match."""
-    places, source, statement, scope = _matching(tab, filters)
+    places, source, statement, scope = _matching(tab, filters, side)
     if scope is None:
         total = db.session.scalar(
             db.select(db.func.count()).select_from(statement.order_by(None).subquery())
@@ -961,9 +979,9 @@ def _one(tab: str, record_id: str):
     return row
 
 
-def buildings(tab: str, record_id: str) -> dict:
+def buildings(tab: str, record_id: str, side: Side) -> dict:
     """The buildings near one record, nearest first: the "Buildings near this …" modal."""
-    places = _places()
+    places = _places(side)
     source = _source(tab, Filters(), places)
     row = _one(tab, record_id)
     return {
@@ -980,10 +998,10 @@ def buildings(tab: str, record_id: str) -> dict:
     }
 
 
-def options() -> dict:
+def options(side: Side) -> dict:
     """What the filters offer: provinces and regencies or cities (BNPB's names and the
     buildings'), the buildings, the years kept, and per tab its hazards (and BNPB's types)."""
-    places = _places()
+    places = _places(side)
     provinces = {(p.province or "").strip() for p in places}
     cities = {(p.city or "").strip() for p in places}
     provinces |= set(db.session.scalars(db.select(RaPastDisaster.province).distinct()).all())
@@ -1062,10 +1080,10 @@ def _export_value(column: Column, values: Mapping[str, Any]):
     return value
 
 
-def export(tab: str, filters: Filters) -> IO[bytes]:
+def export(tab: str, filters: Filters, side: Side) -> IO[bytes]:
     """Every row the filters match (not only one page), in the table's order, with every column
     (ungrouped), as an Excel file written to a temporary file. 422 past EXPORT_LIMIT rows."""
-    places, source, statement, scope = _matching(tab, filters)
+    places, source, statement, scope = _matching(tab, filters, side)
     if scope is None:
         total = db.session.scalar(
             db.select(db.func.count()).select_from(statement.order_by(None).subquery())

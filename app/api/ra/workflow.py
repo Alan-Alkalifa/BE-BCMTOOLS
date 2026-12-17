@@ -12,7 +12,7 @@ from werkzeug.exceptions import HTTPException
 from ...auth import current_permissions, current_user, require_permission
 from ...errors import ValidationFailed
 from ...extensions import db
-from ...models import RaAssessment, RaLocation, User
+from ...models import RaLocation, User
 from ...models.ra import LEVELS, REASONS, RENEWAL_REASON
 from ...schemas.ra import BulkNudgeIn, GenerateIn
 from ...services.admin import audit
@@ -86,12 +86,7 @@ def _scope(kind: str):
     if scope.is_bcm(permissions, kind):
         return None, None
     assessments = scope.involved_assessment_ids(user, kind)
-    locations = set(
-        db.session.scalars(
-            db.select(RaAssessment.location_id).where(RaAssessment.id.in_(assessments or [0]))
-        )
-    )
-    locations |= scope.scoped_location_ids(user, permissions, kind) or set()
+    locations = scope.visible_location_ids(user, permissions, kind) or set()
     return frozenset(locations), frozenset(assessments)
 
 
