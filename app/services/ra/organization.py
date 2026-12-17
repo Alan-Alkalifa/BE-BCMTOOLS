@@ -1,9 +1,11 @@
 """A head office building's place in the organisation, from Master data > Organization
 structure (the same paths as GET /api/masterdata/organization and the BIA's options).
 
-Its Region is a Sub Directorate and its Group one of that Sub Directorate's Groups; the
-Directorate follows the Sub Directorate. A branch gets all three from the region directory
-instead (regions.py).
+It is picked in that order, each narrowing the next: its Directorate, then a Sub Directorate
+(its Region) under it, then one of that Sub Directorate's Groups. A caller that sends only the
+Sub Directorate (the workbook import, an older screen) still gets the Directorate filled from it
+when only one fits (`apply`). A branch gets all three from the region directory instead
+(regions.py).
 """
 
 from __future__ import annotations
@@ -19,30 +21,43 @@ def _values(column, *conditions) -> list[str]:
     return sorted(db.session.scalars(query), key=str.casefold)
 
 
-def options(sub_directorate: str | None = None) -> dict:
-    """The Sub Directorates, and for one of them the Directorates it belongs to and its
-    Groups."""
+def options(sub_directorate: str | None = None, directorate: str | None = None) -> dict:
+    """What a head office building picks from, each list narrowed by the one before:
+    - every Directorate (with only `sub_directorate`: the Directorates that Sub Directorate is
+      in, as before);
+    - the Sub Directorates, only those under `directorate` when it is given;
+    - with `sub_directorate`, its Groups (under `directorate` too when it is given)."""
     paths = organization_paths().c
+    in_directorate = (paths.directorate == directorate,) if directorate else ()
     out: dict = {
-        "sub_directorates": _values(paths.sub_directorate),
-        "directorates": [],
+        "directorates": _values(paths.directorate),
+        "sub_directorates": _values(paths.sub_directorate, *in_directorate),
         "groups": [],
     }
     if sub_directorate:
         under = paths.sub_directorate == sub_directorate
-        out["directorates"] = _values(paths.directorate, under)
-        out["groups"] = _values(paths.org_group, under)
+        if not directorate:
+            out["directorates"] = _values(paths.directorate, under)
+        out["groups"] = _values(paths.org_group, under, *in_directorate)
     return out
 
 
 def require(location: RaLocation) -> None:
-    """A head office building says its Sub Directorate (its Region) and its Group. Only a Sub
-    Directorate that the organization structure gives no Group needs none. A branch's come from
-    the region directory (regions.py)."""
+    """A head office building says its Directorate, its Sub Directorate (its Region) and its
+    Group. Only a Sub Directorate that the organization structure gives no Group needs none, and
+    the Directorate is asked when the structure has one for the Sub Directorate (a value kept
+    from before, no longer in the structure, is saved as it is). A branch's come from the region
+    directory (regions.py)."""
     if location.kind != "head_office":
         return
     errors = {}
     sub_directorate = (location.sub_directorate or "").strip()
+    if (
+        sub_directorate
+        and not (location.directorate or "").strip()
+        and options(sub_directorate)["directorates"]
+    ):
+        errors["directorate"] = "Choose the directorate."
     if not sub_directorate:
         errors["sub_directorate"] = "Choose the Sub Directorate."
     if not (location.org_group or "").strip():

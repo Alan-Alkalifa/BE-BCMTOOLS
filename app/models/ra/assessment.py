@@ -184,6 +184,9 @@ class RaSignoff(db.Model):
     signer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     name: Mapped[str | None] = mapped_column(String(255))
     designation: Mapped[str | None] = mapped_column(String(255))
+    # The signer's Sub Directorate (their department when HR has none), copied from their
+    # profile when they are picked, as SCCA's `sub_dir`: the report keeps it if the profile changes.
+    sub_directorate: Mapped[str | None] = mapped_column(String(255))
     signed_on: Mapped[date | None] = mapped_column(Date)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime)
     # Who pressed Approve: the signer, or ra.manage on their behalf.

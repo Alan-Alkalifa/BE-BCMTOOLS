@@ -81,10 +81,12 @@ def set_comments_all_tabs(kind: str, step_code: str, value: bool, actor: User | 
 
 
 def fill(row: RaSignoff, user: User | None) -> None:
-    """Put `user` on the step with their name and job title (kept for the reports)."""
+    """Put `user` on the step with their name, job title (the designation) and Sub Directorate
+    from their profile, as SCCA keeps them when a signer is picked (for the reports)."""
     row.signer = user
     row.name = user.display_name if user else None
     row.designation = user.job_title if user else None
+    row.sub_directorate = (user.sub_directorate or user.department) if user else None
 
 
 def _row(assessment, code: str) -> RaSignoff:

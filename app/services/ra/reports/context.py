@@ -69,6 +69,8 @@ class Signoff:
     comment: str | None
     is_current: bool
     has_evidence: bool = False
+    # The signer's Sub Directorate, from their profile when picked (as SCCA's).
+    sub_directorate: str | None = None
     # Its box on the Excel report (1-4), or None when it is not on the form.
     box: int | None = None
     # The signer's email (RA HO / RA Branch Details, C21-C24).
@@ -294,6 +296,7 @@ def build_report_data(assessment: RaAssessment, now: datetime | None = None) -> 
                 skipped=not step.mandatory and (signed is None or signed.signer_id is None),
                 name=signed.name if signed else None,
                 designation=(signed.designation if signed else None) or None,
+                sub_directorate=(signed.sub_directorate if signed else None) or None,
                 signed_on=signed.signed_on if signed else None,
                 approved_at=signed.approved_at if signed else None,
                 approved_by=signed.approved_by.name if signed and signed.approved_by else None,

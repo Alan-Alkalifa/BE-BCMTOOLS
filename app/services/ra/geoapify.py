@@ -223,6 +223,36 @@ def geocode(place: str, seconds: float) -> dict | None:
     return {"place_id": place_id, "bbox": bbox if usable else None}
 
 
+def find_address(text: str, seconds: float, limit: int = 5) -> list[dict]:
+    """Where an address is, for a building's map pin: up to `limit` matches in Indonesia, each
+    {"label", "lat", "lng"}. One credit."""
+    config = current_app.config
+    answer = _get(
+        config["GEOAPIFY_GEOCODE_URL"],
+        {
+            "text": f"{text}, Indonesia",
+            "filter": "countrycode:id",
+            "format": "json",
+            "lang": "id",
+            "limit": limit,
+        },
+        seconds,
+        config["GEOAPIFY_API_KEY"],
+    )
+    found = []
+    for item in _list(answer.get("results")):
+        if not isinstance(item, dict):
+            continue
+        lat, lng = item.get("lat"), item.get("lon")
+        if not (isinstance(lat, int | float) and isinstance(lng, int | float)):
+            continue
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            continue
+        label = str(item.get("formatted") or "").strip()[:ADDRESS_LIMIT]
+        found.append({"label": label or f"{lat:.6f}, {lng:.6f}", "lat": lat, "lng": lng})
+    return found
+
+
 def _list(value: object) -> list:
     return value if isinstance(value, list) else []
 

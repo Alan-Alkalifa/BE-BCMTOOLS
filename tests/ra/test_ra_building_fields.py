@@ -43,7 +43,7 @@ def building(client, name: str, **fields) -> dict:
     return response.json
 
 
-def test_the_options_cascade_from_the_sub_directorate(ra):  # noqa: F811
+def test_the_options_narrow_from_the_directorate_to_the_group(ra):  # noqa: F811
     structure(
         ("Operations", "Shared Services", "Cash"),
         ("Operations", "Shared Services", "Clearing"),
@@ -54,7 +54,15 @@ def test_the_options_cascade_from_the_sub_directorate(ra):  # noqa: F811
     make_user(RINA, directorate="Risk", sub_directorate="Credit Risk", org_group="Models")
     everything = ra.get(OPTIONS).json
     assert {"Shared Services", "Digital", "Credit Risk"} <= set(everything["sub_directorates"])
-    assert everything["directorates"] == everything["groups"] == []
+    assert {"Operations", "Technology", "Risk"} <= set(everything["directorates"])
+    assert everything["groups"] == []
+    # Picked in order: the Directorate narrows the Sub Directorates, then those its Groups.
+    tech = ra.get(OPTIONS, query_string={"directorate": "Technology"}).json
+    assert tech["sub_directorates"] == ["Digital", "Shared Services"]
+    assert tech["groups"] == []
+    picked = {"directorate": "Technology", "sub_directorate": "Shared Services"}
+    assert ra.get(OPTIONS, query_string=picked).json["groups"] == ["Platform"]
+    # Only a Sub Directorate (the import, an older screen): the Directorates it is in.
     one = ra.get(OPTIONS, query_string={"sub_directorate": "Digital"}).json
     assert (one["directorates"], one["groups"]) == (["Technology"], ["Apps"])
     shared = ra.get(OPTIONS, query_string={"sub_directorate": "Shared Services"}).json
@@ -88,7 +96,12 @@ def test_a_directorate_sent_is_kept_and_an_ambiguous_one_is_not_guessed(ra):  # 
     structure(("Operations", "Shared Services", "Cash"), ("Technology", "Shared Services", "Web"))
     picked = building(ra, "Picked", sub_directorate="Shared Services", directorate="Technology")
     assert picked["directorate"] == "Technology"
-    assert building(ra, "Unsure", sub_directorate="Shared Services")["directorate"] is None
+    # In two Directorates: not guessed, so the save asks which.
+    body = {key: value for key, value in ADDRESS.items() if key != "directorate"}
+    unsure = ra.post(
+        LOCATIONS, json={**body, "name": "Unsure", "sub_directorate": "Shared Services"}
+    )
+    assert unsure.json["details"] == {"directorate": "Choose the directorate."}
     # A value no longer in the structure is saved as it is.
     old = building(ra, "Old", sub_directorate="Closed Unit", org_group="Gone", directorate="OPS")
     assert (old["sub_directorate"], old["org_group"], old["directorate"]) == (

@@ -179,10 +179,10 @@ def test_a_contact_whose_address_changed_is_unlinked(ra):
 # --- occupants and divisions -----------------------------------------------------------------
 
 
-def _division(client, **fields) -> dict:
+def _division(client, kind="head_office", **fields) -> dict:
     admin = as_user(client, ALAN, BCM_ADMIN)
-    version = draft(admin)
-    rows = f"{VERSIONS}/{version['code']}/divisions?kind=head_office"
+    version = draft(admin, kind)
+    rows = f"{VERSIONS}/{version['code']}/divisions?kind={kind}"
     body = {"name": "BCM", "directorate": "Risk Management", "mtd": "0-4 hours",
             "critical_rating": "Critical", **fields}  # fmt: skip
     created = admin.post(rows, json=body)
@@ -290,3 +290,44 @@ def test_a_rejected_ra_is_need_revision_rejected_at_its_step(ra):
     assert listed("need_revision") == {}
     export = alan.get(f"{ASSESSMENTS}/export.xlsx", query_string={"mine": 1})
     assert export.status_code == 200
+
+
+# --- the same rules on RA Branch ----------------------------------------------------------------
+
+
+def test_a_branch_division_has_a_directorate_its_units_take(ra):
+    from tests.ra.test_ra_branch import create_branch
+
+    made = _division(ra, "branch")
+    admin = as_user(ra, ALAN, BCM_ADMIN)
+    assert made["division"]["directorate"] == "Risk Management"
+    publish(admin, made["version"])
+    listed = ra.get("/api/ra/divisions?kind=branch").json["items"]
+    assert [(row["name"], row["directorate"]) for row in listed] == [("BCM", "Risk Management")]
+    # RA's divisions are its own: the branch division is not offered to head offices.
+    assert ra.get("/api/ra/divisions").json["items"] == [] or all(
+        row["name"] != "BCM" for row in ra.get("/api/ra/divisions").json["items"]
+    )
+
+    branch = create_branch(ra)["id"]
+    url = f"/api/ra/locations/{branch}/occupants"
+    picked = {"division_id": made["division"]["id"], "directorate": "Typed by hand"}
+    unit = ra.put(url, json={"occupants": [picked]})
+    assert unit.status_code == 200, unit.json
+    assert unit.json["occupants"][0]["directorate"] == "Risk Management"
+
+
+def test_a_branch_division_without_a_directorate_needs_one_and_stops_publishing(ra):
+    made = _division(ra, "branch", directorate=None)
+    admin = as_user(ra, ALAN, BCM_ADMIN)
+    version, division = made["version"], made["division"]
+    url = f"{VERSIONS}/{version['code']}"
+    refused = admin.post(f"{url}/request-publish?kind=branch")
+    assert refused.status_code == 422
+    assert refused.json["details"]["version"] == "Choose the directorate of these divisions: BCM."
+    one = f"{url}/divisions/{division['id']}?kind=branch"
+    edited = admin.patch(one, json={"mtd": "4-12 hours"})
+    assert edited.json["details"] == {"directorate": "Choose the directorate."}
+    fixed = admin.patch(one, json={"mtd": "4-12 hours", "directorate": "Risk Management"})
+    assert fixed.status_code == 200 and fixed.json["directorate"] == "Risk Management"
+    publish(admin, version)

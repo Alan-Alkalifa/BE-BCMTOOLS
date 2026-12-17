@@ -853,8 +853,8 @@ def _missing(result: Workbook) -> list[dict]:
         },
         {
             "field": "organization",
-            "label": "Organization (directorate, group, level) and map pin",
-            "why": "Not in the workbook: add them on the building's Details and Map tabs.",
+            "label": "Organization (directorate, sub directorate, group) and map pin",
+            "why": "Not in the workbook: add them on the Details and Building location tabs.",
         },
     ]
     if result.assessment_date is None:

@@ -5379,7 +5379,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, additionalProperties: false, properties: { type_description: { type: string, nullable: true }, hazard_intro: { type: string, nullable: true }, instructions: { type: string, nullable: true }, signoff_statement: { type: string, nullable: true }, signoff_statement_en: { type: string, nullable: true }, risk_summary_note: { type: string, nullable: true }, risk_summary_note_en: { type: string, nullable: true }, building_pending_note_en: { type: string, nullable: true } } }
+            schema: { type: object, additionalProperties: false, properties: { type_description: { type: string, nullable: true }, hazard_intro: { type: string, nullable: true }, instructions: { type: string, nullable: true }, signoff_statement: { type: string, nullable: true }, signoff_statement_en: { type: string, nullable: true }, risk_summary_note: { type: string, nullable: true }, risk_summary_note_en: { type: string, nullable: true }, building_pending_note_en: { type: string, nullable: true }, mitigation_note_en: { type: string, nullable: true }, how_ra_works_en: { type: string, nullable: true } } }
       responses:
         "200":
           description: OK.
@@ -9524,11 +9524,12 @@ paths:
   /api/ra/org-options:
     get:
       tags: [RA locations]
-      summary: "A head office building's Region and Group options"
-      description: "Every Sub Directorate of the organization structure (as GET /api/masterdata/organization) and, with `sub_directorate`, the Directorates it belongs to and its Groups. Location read permissions."
+      summary: "A head office building's Directorate, Sub Directorate and Group options"
+      description: "From the organization structure (as GET /api/masterdata/organization), each narrowed by the one before: every Directorate; the Sub Directorates (under `directorate` when given); with `sub_directorate`, its Groups. With only `sub_directorate`, `directorates` are those that Sub Directorate is in. Location read permissions."
       security:
         - sessionCookie: []
       parameters:
+        - { name: directorate, in: query, schema: { type: string } }
         - { name: sub_directorate, in: query, schema: { type: string } }
       responses:
         "200":
@@ -9538,6 +9539,25 @@ paths:
               schema: { type: object, properties: { sub_directorates: { type: array, items: { type: string } }, directorates: { type: array, items: { type: string } }, groups: { type: array, items: { type: string } } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/ra/address-search:
+    get:
+      tags: [RA locations]
+      summary: "Find an address on the map"
+      description: "For a new building's map pin: up to five places in Indonesia for `q`, best first (Geoapify geocoding, one credit counted with the day's other Geoapify calls). 503 with a message for the user when the search is off (no Geoapify key), used up for today, or not answering. Location read permissions."
+      security:
+        - sessionCookie: []
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, maxLength: 300 } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { type: object, properties: { label: { type: string }, lat: { type: number }, lng: { type: number } } } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: "The search is off, used up for today or not answering (`message` says what to do)." }
 
   /api/wilayah/provinces:
     get:
@@ -17554,6 +17574,8 @@ components:
         risk_summary_note: { type: string, nullable: true }
         risk_summary_note_en: { type: string, nullable: true, description: The CIM note in English. }
         building_pending_note_en: { type: string, nullable: true, description: "The text of the card on an RA the building approver signs first (its building waits for approval). Edited on RA configuration > Statements and notes; empty uses the default." }
+        mitigation_note_en: { type: string, nullable: true, description: "The help line under Existing mitigation measures (Statements and notes)." }
+        how_ra_works_en: { type: string, nullable: true, description: "The Details tab's side card How RA works, one step per line, shown as a numbered list (Statements and notes)." }
         hazard_intro: { type: string, nullable: true, description: Shown above the hazards table. }
         type_description: { type: string, nullable: true, description: Describes the building type on Building Data Entry. }
         categories:
@@ -18038,7 +18060,8 @@ components:
         role: { $ref: "#/components/schemas/RaSignoffRole" }
         signer: { allOf: [{ $ref: "#/components/schemas/RaUserRef" }], nullable: true }
         name: { type: string, nullable: true, description: The signer's name as assigned. }
-        designation: { type: string, nullable: true }
+        designation: { type: string, nullable: true, description: "Their job title, from their profile when picked (never typed)." }
+        sub_directorate: { type: string, nullable: true, description: "Their Sub Directorate (department when HR has none), from their profile when picked, as SCCA's." }
         signed_on: { type: string, format: date, nullable: true }
         approved_at: { type: string, format: date-time, nullable: true }
         approved_by: { type: string, nullable: true, description: Who pressed Approve (the signer or a BCM.Admin). }

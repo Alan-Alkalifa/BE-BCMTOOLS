@@ -7,7 +7,7 @@ from flask import abort, jsonify, request
 
 from ...auth import require_permission
 from ...errors import ValidationFailed
-from ...services.ra import nearby, organization, wilayah
+from ...services.ra import address_search, nearby, organization, wilayah
 from ...services.ra.access import LOCATION_READ
 from .. import api_bp
 from .common import get_location
@@ -16,10 +16,11 @@ from .common import get_location
 @api_bp.get("/ra/org-options")
 @require_permission(*LOCATION_READ)
 def ra_org_options():
-    """A head office building's Region and Group: every Sub Directorate of the organization
-    structure and, with `sub_directorate`, the Directorates it belongs to and its Groups."""
+    """A head office building's Directorate, Sub Directorate (its Region) and Group from the
+    organization structure, each narrowed by the one before (`directorate`, `sub_directorate`)."""
     picked = request.args.get("sub_directorate", "").strip() or None
-    return jsonify(organization.options(picked))
+    directorate = request.args.get("directorate", "").strip() or None
+    return jsonify(organization.options(picked, directorate))
 
 
 # --- the region list (emsifa) ------------------------------------------------------------------
@@ -106,6 +107,22 @@ def _coordinate(name: str, limit: float) -> float:
     if value is None or not -limit <= value <= limit:
         raise ValidationFailed({name: f"Give a number from -{limit:g} to {limit:g}."})
     return value
+
+
+@api_bp.get("/ra/address-search")
+@require_permission(*LOCATION_READ)
+def ra_address_search():
+    """Where an address is (`q`), for a new building's map pin: up to five places, best first.
+    503 with a message when the search is off, used up for today or not answering."""
+    try:
+        return jsonify(items=address_search.search(request.args.get("q", "")))
+    except address_search.Off:
+        message = address_search.OFF
+    except address_search.UsedUp:
+        message = address_search.USED_UP
+    except address_search.Unreachable:
+        message = address_search.UNREACHABLE
+    return jsonify(error="service_unavailable", message=message), 503
 
 
 @api_bp.get("/ra/nearby-emergency")

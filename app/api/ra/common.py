@@ -78,7 +78,15 @@ HEADER_FIELDS = (
     "licom_phone",
 )
 CONTACT_FIELDS = ("kind", "seq", "name", "phone", "group_name", "floor", "address", "osm_ref")
-SIGNOFF_FIELDS = ("role", "name", "designation", "signed_on", "approved_at", "comment")
+SIGNOFF_FIELDS = (
+    "role",
+    "name",
+    "designation",
+    "sub_directorate",
+    "signed_on",
+    "approved_at",
+    "comment",
+)
 
 
 def json_value(value):

@@ -663,8 +663,7 @@ def move_version(
         elif row.signer is not None and step.signer_mode in ("chosen", "default"):
             if signers.step_problem(step, row.signer, version.kind) is not None:
                 cleared.append(f"Sign-off {step.title}")
-                row.signer = None
-                row.name = row.designation = None
+                signers.fill(row, None)
     signoff.prefill(assessment)
     signoff.follow_team(assessment)
     recompute(assessment)
