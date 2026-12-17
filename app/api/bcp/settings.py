@@ -38,13 +38,13 @@ def bcp_run_reminders_now():
 
 
 @api_bp.get("/bcp/email-templates")
-@require_permission("bcp.config.view")
+@require_permission("bcp.config.view", "bcp.reminders.manage", "bcp.approval.manage")
 def bcp_get_email_templates():
     return jsonify(email_templates.get())
 
 
 @api_bp.put("/bcp/email-templates")
-@require_permission("bcp.config.view")
+@require_permission("bcp.config.view", "bcp.reminders.manage", "bcp.approval.manage")
 def bcp_save_email_templates():
     _require_template_editor()
     body = request.get_json(silent=True) or {}
@@ -52,7 +52,7 @@ def bcp_save_email_templates():
 
 
 @api_bp.post("/bcp/email-templates/preview")
-@require_permission("bcp.config.view")
+@require_permission("bcp.config.view", "bcp.reminders.manage", "bcp.approval.manage")
 def bcp_preview_email_template():
     body = request.get_json(silent=True) or {}
     return jsonify(email_templates.preview(body))

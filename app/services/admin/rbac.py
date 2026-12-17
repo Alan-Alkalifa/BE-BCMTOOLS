@@ -1091,6 +1091,12 @@ SHARED_MENU_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
     "tasks": {"scca.access": ("ra.access", "ra_branch.access", "bianca.access")},
 }
 
+# Individual submenu items reachable by operational/reminder admins without granting the whole
+# configuration version section (e.g. bcm_admin editing BCP Email templates beside Reminders).
+SHARED_MENUS: dict[str, tuple[str, ...]] = {
+    "bcp_config.email-templates": ("bcp.reminders.manage", "bcp.approval.manage"),
+}
+
 
 def menu_tree(permissions: list[str] | None) -> list[MenuNode]:
     """Active menus visible with `permissions` (all menus when None), as a tree. A group with
@@ -1103,7 +1109,10 @@ def menu_tree(permissions: list[str] | None) -> list[MenuNode]:
         if permissions is None or menu.permission is None:
             return True
         code = menu.permission.code
-        also = SHARED_MENU_GROUPS.get(group or menu.code, {}).get(code, ())
+        also = (
+            *SHARED_MENU_GROUPS.get(group or menu.code, {}).get(code, ()),
+            *SHARED_MENUS.get(menu.code, ()),
+        )
         return any(c in permissions for c in (code, *also))
 
     def build(parent_id: int | None, group: str | None = None) -> list[MenuNode]:

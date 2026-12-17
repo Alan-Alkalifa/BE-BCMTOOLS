@@ -313,6 +313,15 @@ def test_menu_follows_permissions(app, client):
         child["code"] == "masterdata.building" and child["route"] == "/masterdata/masterbuilding"
         for child in master_data["children"]
     )
+    bia_cfg = next(child for child in admin["children"] if child["code"] == "admin.bianca-config")
+    assert [child["code"] for child in bia_cfg["children"]] == [
+        "bianca_config.reminders",
+    ]
+    bcp_cfg = next(child for child in admin["children"] if child["code"] == "admin.bcp-config")
+    assert [child["code"] for child in bcp_cfg["children"]] == [
+        "bcp_config.reminders",
+        "bcp_config.email-templates",
+    ]
 
 
 def test_photo_upload(app, client):

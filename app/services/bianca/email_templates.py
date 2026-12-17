@@ -18,10 +18,12 @@ from ..admin.email_templates_common import (
     VariableMeta,
     default_entry,
     get_config,
+    normalize_templates,
     render_parts,
     render_preview,
     save_templates,
     saved_map,
+    validate_templates,
 )
 from . import calculator as calc
 
@@ -523,9 +525,56 @@ STATUS_LABELS = {
 }
 
 
+def default_map() -> dict[str, dict[str, Any]]:
+    """Return baseline default templates for all BIA notifications."""
+    return normalize_templates(None, TEMPLATE_SPECS, VALID_FIELD_KEYS)
+
+
+def normalize(raw: Any) -> dict[str, dict[str, Any]]:
+    """Normalize a stored `email_templates` payload dict against the BIA template catalog."""
+    return normalize_templates(raw, TEMPLATE_SPECS, VALID_FIELD_KEYS)
+
+
+def legacy_saved_or_default() -> dict[str, dict[str, Any]]:
+    """Read legacy `audit_events` overrides if present, else baseline defaults."""
+    templates, _ = saved_map(EVENT_CODE, TEMPLATE_SPECS, VALID_FIELD_KEYS)
+    return templates
+
+
+def active_templates(cfg=None) -> dict[str, dict[str, Any]]:
+    """Return email templates from the published active BIA config version, with legacy fallback."""
+    from . import config as bia_config
+
+    active = bia_config.active_version()
+    if active is not None and isinstance(active.payload, dict):
+        if isinstance(active.payload.get("email_templates"), dict):
+            return normalize(active.payload["email_templates"])
+    if cfg is not None:
+        cfg_payload = getattr(cfg, "payload", None)
+        if isinstance(cfg_payload, dict) and isinstance(cfg_payload.get("email_templates"), dict):
+            return normalize(cfg_payload["email_templates"])
+    return legacy_saved_or_default()
+
+
+def validate_for_version(
+    data: dict, base_templates: dict[str, dict[str, Any]] | None = None
+) -> dict[str, dict[str, Any]]:
+    """Validate and clean submitted `templates` for saving into a draft `BiancaConfigVersion`."""
+    return validate_templates(
+        data,
+        EVENT_CODE,
+        TEMPLATE_SPECS,
+        VALID_FIELD_KEYS,
+        "Choose valid BIA summary fields.",
+        base_templates=base_templates,
+    )
+
+
 def get() -> dict[str, Any]:
     """Return active email templates, metadata catalog, and last-updated info."""
-    return get_config(EVENT_CODE, TEMPLATE_SPECS, FIELD_CATALOG, VAR_BY_KEY, VALID_FIELD_KEYS)
+    result = get_config(EVENT_CODE, TEMPLATE_SPECS, FIELD_CATALOG, VAR_BY_KEY, VALID_FIELD_KEYS)
+    result["templates"] = active_templates()
+    return result
 
 
 def save(data: dict, actor: User | None) -> dict[str, Any]:
@@ -600,7 +649,7 @@ def render_email(
 ) -> tuple[str, str]:
     """Render `(subject, html_layout_body)` for `key` using saved template & `bia` data."""
     spec = SPECS_BY_KEY[key]
-    templates, _ = saved_map(EVENT_CODE, TEMPLATE_SPECS, VALID_FIELD_KEYS)
+    templates = active_templates(cfg)
     entry = templates.get(key) or default_entry(spec)
     ctx = context or {}
     renewal_date_str = str(ctx["renewal_date"]) if ctx.get("renewal_date") else None

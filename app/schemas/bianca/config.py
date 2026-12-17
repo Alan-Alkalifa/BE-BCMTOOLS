@@ -115,6 +115,13 @@ class ImpactScore(Schema):
     customer: text(2000)
 
 
+class EmailTemplateEntryIn(Schema):
+    subject: text(200)
+    heading: text(200) | None = None
+    body: text(4000)
+    fields: list[str] = Field(default_factory=list)
+
+
 class ConfigPayload(Schema):
     @model_validator(mode="before")
     @classmethod
@@ -173,6 +180,7 @@ class ConfigPayload(Schema):
     signoff_steps: list[StepIn] = Field(min_length=2, max_length=20)
     shared_bia_approval: SharedBiaApprovalConfig = Field(default_factory=SharedBiaApprovalConfig)
     guides: dict[Code, text(20_000)] = Field(max_length=256)
+    email_templates: dict[Code, EmailTemplateEntryIn] | None = None
 
     @model_validator(mode="after")
     def valid_relationships(self):

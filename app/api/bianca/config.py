@@ -61,6 +61,13 @@ def bianca_config_set_windows(version_id):
     return jsonify(config.view(config.set_windows(version_id, data, current_user())))
 
 
+@api_bp.put("/admin/bianca-config/versions/<int:version_id>/email-templates")
+@require_permission("bianca.config.manage")
+def bianca_config_set_email_templates(version_id):
+    body = request.get_json(silent=True) or {}
+    return jsonify(config.view(config.set_email_templates(version_id, body, current_user())))
+
+
 @api_bp.post("/admin/bianca-config/versions/<int:version_id>/request-publish")
 @require_permission("bianca.config.manage")
 def bianca_config_request(version_id):

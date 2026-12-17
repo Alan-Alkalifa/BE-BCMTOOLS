@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.extensions import db
 from app.models import AuditEvent, Permission, Role
 from app.models.bianca import constants as c
+from app.services.bianca import config as bianca_config
 from tests.bianca import test_import as workbook
 from tests.bianca.test_approval import BH, GH, GROUP, HO
 from tests.conftest import ALAN, RINA, make_user, sign_in
@@ -27,15 +28,67 @@ def _grant_role(code: str, perm_codes: tuple[str, ...]) -> str:
     return code
 
 
+def _start_draft_and_save_email_templates(client_a, updater):
+    sign_in(client_a, RINA, roles=("administrator",))
+    draft = client_a.post("/api/admin/bianca-config/versions").json
+    assert draft["status"] == "draft"
+    assert draft["changes"] == []
+    templates = dict(draft["payload"]["email_templates"])
+    updater(templates)
+    saved = client_a.put(
+        f"/api/admin/bianca-config/versions/{draft['id']}/email-templates",
+        json={"revision": draft["revision"], "templates": templates},
+    )
+    assert saved.status_code == 200, saved.json
+    return saved.json
+
+
+def _publish_draft(client_a, draft):
+    sign_in(client_a, RINA, roles=("administrator",))
+    req = client_a.post(
+        f"/api/admin/bianca-config/versions/{draft['id']}/request-publish",
+        json={"revision": draft["revision"]},
+    )
+    assert req.status_code == 200, req.json
+    sign_in(client_a, ALAN, roles=("administrator",))
+    pub = client_a.post(
+        f"/api/admin/bianca-config/versions/{draft['id']}/publish",
+        json={"revision": req.json["revision"]},
+    )
+    assert pub.status_code == 200, pub.json
+    return pub.json
+
+
 def test_bianca_email_templates_permissions_and_validation(client_a):
+    bianca_config.seed()
+    db.session.commit()
+    versions = client_a.get("/api/admin/bianca-config/versions")
+    active_id = (
+        versions.json["items"][0]["id"]
+        if versions.status_code == 200 and versions.json["items"]
+        else None
+    )
+
     # Regular bcm_user without bianca.config.view cannot view or edit templates
     sign_in(client_a, ALAN)
     assert client_a.get("/api/bianca/email-templates").status_code == 403
-    assert client_a.put("/api/bianca/email-templates", json={"templates": {}}).status_code == 403
+    assert client_a.get("/api/admin/bianca-config/versions").status_code == 403
+    assert (
+        client_a.put(
+            f"/api/admin/bianca-config/versions/{active_id or 1}/email-templates",
+            json={"templates": {}},
+        ).status_code
+        == 403
+    )
 
     # Viewer (bianca.config.view only) can inspect & preview, cannot save
     viewer_role = _grant_role("config_viewer_only", ("bianca.config.view",))
     sign_in(client_a, RINA, roles=(viewer_role,))
+    versions = client_a.get("/api/admin/bianca-config/versions")
+    assert versions.status_code == 200
+    active_id = versions.json["items"][0]["id"]
+    assert "email_templates" in versions.json["items"][0]["payload"]
+
     res = client_a.get("/api/bianca/email-templates")
     assert res.status_code == 200
     body = res.json
@@ -75,26 +128,55 @@ def test_bianca_email_templates_permissions_and_validation(client_a):
     ):
         assert expected_html in preview.json["html"]
 
-    assert client_a.put("/api/bianca/email-templates", json={"templates": {}}).status_code == 403
+    assert (
+        client_a.put(
+            f"/api/admin/bianca-config/versions/{active_id}/email-templates",
+            json={"templates": {}},
+        ).status_code
+        == 403
+    )
 
-    # Editor validation checks
+    # Editor must start a draft before editing; active version rejects PUT with 409
     editor_role = _grant_role("config_editor_only", ("bianca.config.view", "bianca.config.manage"))
     sign_in(client_a, RINA, roles=(editor_role,))
+    conflict = client_a.put(
+        f"/api/admin/bianca-config/versions/{active_id}/email-templates",
+        json={"templates": body["templates"]},
+    )
+    assert conflict.status_code == 409
+
+    draft = client_a.post("/api/admin/bianca-config/versions")
+    assert draft.status_code == 201, draft.json
+    assert draft.json["changes"] == []
     bad = client_a.put(
-        "/api/bianca/email-templates",
+        f"/api/admin/bianca-config/versions/{draft.json['id']}/email-templates",
         json={
+            "revision": draft.json["revision"],
             "templates": {
                 "approval_turn": {
                     "subject": "",
                     "body": "Hello",
                     "fields": ["not_a_real_field"],
                 }
-            }
+            },
         },
     )
     assert bad.status_code == 422
     assert "approval_turn.subject" in bad.json["details"]
     assert "approval_turn.fields" in bad.json["details"]
+
+    # bcm_admin keeps BIA Reminders access (/api/bianca/settings) without accessing
+    # versioned BIA Configuration (/api/admin/bianca-config/versions, email-templates).
+    sign_in(client_a, RINA, roles=("bcm_admin",))
+    assert client_a.get("/api/bianca/settings").status_code == 200
+    assert client_a.get("/api/admin/bianca-config/versions").status_code == 403
+    assert client_a.get("/api/bianca/email-templates").status_code == 403
+    assert (
+        client_a.post(
+            "/api/bianca/email-templates/preview", json={"key": "approval_turn"}
+        ).status_code
+        == 403
+    )
 
 
 def test_bianca_custom_email_template_drives_sent_approval_email(client_a, outbox):
@@ -109,29 +191,39 @@ def test_bianca_custom_email_template_drives_sent_approval_email(client_a, outbo
     )
     workbook.attach_org_structure(client_a, bia["id"])
 
-    # Customize approval_turn template to show only Group, Sub Directorate, Directorate
-    sign_in(client_a, RINA, roles=("administrator",))
-    current = client_a.get("/api/bianca/email-templates").json["templates"]
-    current["approval_turn"] = {
-        "subject": "Action Required [[BIA Reference No.]] — [Group] ([Directorate])",
-        "heading": "[BIA Reference No.] — [Group]",
-        "body": "Please sign off [Group] under [Sub-Directorate] as [Approval Step].",
-        "fields": ["org_group", "sub_directorate", "directorate"],
-    }
-    saved = client_a.put("/api/bianca/email-templates", json={"templates": current})
-    assert saved.status_code == 200, saved.json
-    assert saved.json["templates"]["approval_turn"]["fields"] == [
+    # Customize approval_turn template on a new draft version and verify field-level diff tracking
+    def _customize(templates):
+        templates["approval_turn"] = {
+            "subject": "Action Required [[BIA Reference No.]] — [Group] ([Directorate])",
+            "heading": "[BIA Reference No.] — [Group]",
+            "body": "Please sign off [Group] under [Sub-Directorate] as [Approval Step].",
+            "fields": ["org_group", "sub_directorate", "directorate"],
+        }
+
+    saved = _start_draft_and_save_email_templates(client_a, _customize)
+    assert saved["payload"]["email_templates"]["approval_turn"]["fields"] == [
         "org_group",
         "sub_directorate",
         "directorate",
     ]
+    assert any(ch["path"][:2] == ["email_templates", "approval_turn"] for ch in saved["changes"]), (
+        saved["changes"]
+    )
     audit_row = db.session.scalar(
         db.select(AuditEvent)
-        .where(AuditEvent.event == "bianca.email_templates_updated")
+        .where(AuditEvent.event == "admin.bianca_config.updated")
         .order_by(AuditEvent.id.desc())
     )
     assert audit_row is not None
-    assert "approval_turn" in (audit_row.detail or {}).get("changed", [])
+
+    # Draft changes must NOT take effect in live emails before the version is published
+    live_before = client_a.get("/api/bianca/email-templates").json["templates"]
+    assert not live_before["approval_turn"]["subject"].startswith("Action Required")
+
+    # Request publish + second-admin publish activates the new version for runtime emails
+    _publish_draft(client_a, saved)
+    live_after = client_a.get("/api/bianca/email-templates").json["templates"]
+    assert live_after["approval_turn"]["subject"].startswith("Action Required")
 
     # Submit BIA and verify outgoing email uses customized subject, body, and chosen fields only
     outbox.clear()
@@ -219,17 +311,16 @@ def test_custom_returned_template_drives_rejection_email(client_a, outbox):
     )
     workbook.attach_org_structure(client_a, bia["id"])
 
-    sign_in(client_a, RINA, roles=("administrator",))
-    current = client_a.get("/api/bianca/email-templates").json["templates"]
-    current["returned"] = {
-        "subject": "Returned [[BIA Reference No.]] — [Group]",
-        "heading": "Amendment Needed: [BIA Reference No.]",
-        "body": "Returned by [Initiator]: [Remarks / Justification]",
-        "fields": ["org_group", "ref_no"],
-    }
-    assert (
-        client_a.put("/api/bianca/email-templates", json={"templates": current}).status_code == 200
-    )
+    def _customize_returned(templates):
+        templates["returned"] = {
+            "subject": "Returned [[BIA Reference No.]] — [Group]",
+            "heading": "Amendment Needed: [BIA Reference No.]",
+            "body": "Returned by [Initiator]: [Remarks / Justification]",
+            "fields": ["org_group", "ref_no"],
+        }
+
+    saved = _start_draft_and_save_email_templates(client_a, _customize_returned)
+    _publish_draft(client_a, saved)
 
     sign_in(client_a, ALAN)
     assert client_a.post(f"/api/bianca/assessments/{bia['id']}/submit").status_code == 200
