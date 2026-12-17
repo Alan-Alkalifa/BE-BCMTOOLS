@@ -153,7 +153,7 @@ def _newest_first(rows: list[dict]) -> list[dict]:
 
 def _dibi(ctx: Context) -> dict | None:
     """BNPB's records in the building's regency, per month of `occurred_at`, type of hazard and
-    name of hazard, as RA configuration > Past disasters groups them (one record is one
+    name of hazard, as RA configuration > API settings groups them (one record is one
     occurrence)."""
     settings = ctx.settings
     mapped = dibi.hazard_map(settings)

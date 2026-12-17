@@ -89,7 +89,7 @@ class PlaybookIn(Schema):
 
 
 class DibiSettingsIn(Schema):
-    """Sites configuration > Past disasters: BNPB's DIBI read on schedule or not, every how many
+    """RA configuration > API settings: BNPB's DIBI read on schedule or not, every how many
     days, the last how many years, and the RA hazard each DIBI category counts for (None: no
     hazard)."""
 
@@ -100,7 +100,7 @@ class DibiSettingsIn(Schema):
 
 
 class OutbreakSettingsIn(Schema):
-    """Sites configuration > Past disasters: WHO's outbreak news read daily or not, and the RA
+    """RA configuration > API settings: WHO's outbreak news read daily or not, and the RA
     hazard it counts for."""
 
     enabled: bool = True
@@ -108,7 +108,7 @@ class OutbreakSettingsIn(Schema):
 
 
 class AirQualitySettingsIn(Schema):
-    """Sites configuration > Past disasters: OpenAQ read or not, the RA hazard its unhealthy days
+    """RA configuration > API settings: OpenAQ read or not, the RA hazard its unhealthy days
     count for, the daily PM2.5 average above which a day counts, and every how many days a
     building is read again."""
 
@@ -119,7 +119,7 @@ class AirQualitySettingsIn(Schema):
 
 
 class WaqiSettingsIn(Schema):
-    """Sites configuration > Past disasters: the area around a WAQI station, in km, and the AQI
+    """RA configuration > API settings: the area around a WAQI station, in km, and the AQI
     from which a building inside it counts as affected."""
 
     radius_km: float = Field(5.0, ge=0.5, le=50)
@@ -127,7 +127,7 @@ class WaqiSettingsIn(Schema):
 
 
 class GdeltSettingsIn(Schema):
-    """Sites configuration > Past disasters: GDELT's news on or off, the radius around an
+    """RA configuration > API settings: GDELT's news on or off, the radius around an
     incident news place on the building map (km; the map has incident news only), how often each
     city's history is read again (days),
     GDELT's themes per hazard for the map and the keywords per hazard for the history (checked
@@ -146,7 +146,7 @@ class MediacloudCollectionIn(Schema):
 
 
 class MediacloudSettingsIn(Schema):
-    """Sites configuration > Past disasters: Media Cloud's news archive on or off, how often each
+    """RA configuration > API settings: Media Cloud's news archive on or off, how often each
     city and incident hazard is read again (days) and the collection ids searched (none: every
     source, Indonesian language)."""
 
@@ -156,7 +156,7 @@ class MediacloudSettingsIn(Schema):
 
 
 class FirmsSettingsIn(Schema):
-    """Sites configuration > Past disasters: NASA FIRMS's fire hotspots on or off, the radius
+    """RA configuration > API settings: NASA FIRMS's fire hotspots on or off, the radius
     around a building (km), the RA hazard the history counts for, the map's near-real-time
     sources, the lowest confidence kept (low, nominal, high) and how often each building's
     history is read again (days). Checked when saving."""
@@ -170,7 +170,7 @@ class FirmsSettingsIn(Schema):
 
 
 class GdacsSettingsIn(Schema):
-    """Sites configuration > Past disasters: GDACS's disaster alerts on or off, the radius
+    """RA configuration > API settings: GDACS's disaster alerts on or off, the radius
     around an alert (km), the event types shown on the map and the hazard page, and the RA
     hazard each GDACS event type counts for (null: none)."""
 
@@ -183,7 +183,7 @@ class GdacsSettingsIn(Schema):
 
 
 class SitesEventsSettingsIn(Schema):
-    """RA configuration > Past disasters > Disasters and incidents from Sites: read or not, and
+    """RA configuration > API settings > Disasters and incidents from Sites: read or not, and
     every how many minutes (the reminders run, every 30 minutes, reads when due)."""
 
     enabled: bool = True
@@ -205,7 +205,7 @@ class NearbyEmergencySettingsIn(Schema):
 
 
 class WeatherSettingsIn(Schema):
-    """Sites configuration > Past disasters: BMKG's weather warnings read or not, and the RA hazard
+    """RA configuration > API settings: BMKG's weather warnings read or not, and the RA hazard
     their history counts for."""
 
     enabled: bool = True
@@ -213,13 +213,15 @@ class WeatherSettingsIn(Schema):
 
 
 class HazardLinksIn(Schema):
-    """Master hazard: what counts as one hazard, per source. All four are sent: each replaces
+    """Master hazard: what counts as one hazard, per source. All six are sent: each replaces
     that source's values for the hazard."""
 
     bnpb: list[str] = Field(max_length=100)
     gdacs: list[str] = Field(max_length=10)
     bmkg: list[Literal["weather", "quake"]] = Field(max_length=2)
     firms: list[Literal["fires"]] = Field(max_length=1)
+    who: list[Literal["news"]] = Field(max_length=1)
+    openaq: list[Literal["air"]] = Field(max_length=1)
 
 
 class HazardTypeIn(Schema):

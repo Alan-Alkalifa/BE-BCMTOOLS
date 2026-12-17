@@ -5925,12 +5925,12 @@ paths:
     get:
       tags: [Administration]
       summary: "Master hazard: what counts as each hazard, per source"
-      description: "Every hazard of the active RA configuration with its group and type (disaster or incident), and the values of each source that count as it: `bnpb` (BNPB categories), `gdacs` (event types), `bmkg` (`weather`, `quake`), `firms` (`fires`). `options` lists each source's values with the name BCM staff see. Needs `ra.config.view`."
+      description: "Every hazard of the active RA configuration with its group and type (disaster or incident), and the values of each source that count as it: `bnpb` (BNPB categories), `gdacs` (event types), `bmkg` (`weather`, `quake`), `firms` (`fires`), `who` (`news`), `openaq` (`air`). `options` lists each source's values with the name BCM staff see. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
         "200":
-          description: "`{hazards: [{code, name, group, type, bnpb, gdacs, bmkg, firms}], options: {bnpb, gdacs, bmkg, firms: [{value, label}]}}`."
+          description: "`{hazards: [{code, name, group, type, bnpb, gdacs, bmkg, firms, who, openaq}], options: {bnpb, gdacs, bmkg, firms, who, openaq: [{value, label}]}}`."
           content:
             application/json:
               schema: { type: object }
@@ -5941,7 +5941,7 @@ paths:
     put:
       tags: [Administration]
       summary: "Change what counts as one hazard"
-      description: "Each list replaces that source's values for the hazard; a value of another hazard moves here. BMKG's two feeds and NASA FIRMS always count as one hazard, so they can't be removed without being moved. Logged as `ra.hazard_links_updated`. Needs `ra.config.manage`."
+      description: "Each list replaces that source's values for the hazard; a value of another hazard moves here. BMKG's two feeds, NASA FIRMS, WHO and OpenAQ always count as one hazard, so they can't be removed without being moved. Logged as `ra.hazard_links_updated`. Needs `ra.config.manage`."
       security:
         - sessionCookie: []
       parameters:
@@ -5953,12 +5953,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [bnpb, gdacs, bmkg, firms]
+              required: [bnpb, gdacs, bmkg, firms, who, openaq]
               properties:
                 bnpb: { type: array, items: { type: string } }
                 gdacs: { type: array, items: { type: string, enum: [EQ, TC, FL, VO, DR, WF] } }
                 bmkg: { type: array, items: { type: string, enum: [weather, quake] } }
                 firms: { type: array, items: { type: string, enum: [fires] } }
+                who: { type: array, items: { type: string, enum: [news] } }
+                openaq: { type: array, items: { type: string, enum: [air] } }
       responses:
         "200":
           description: "The same as the GET, after the change."
@@ -5974,7 +5976,7 @@ paths:
       tags: [Administration]
       summary: Past disasters from BNPB's DIBI
       description: |
-        RA configuration > Past disasters. The scheduled read (on or off, every `every_days`
+        RA configuration > API settings. The scheduled read (on or off, every `every_days`
         days, the last `years` years), the last read and error, the rows kept, and every DIBI
         category with the RA hazard it counts for. DIBI (dibi.bnpb.go.id) has no official API.
         It is read the way its dashboard reads it (`flask ra sync-dibi`, and `flask ra
@@ -6024,7 +6026,7 @@ paths:
       tags: [Administration]
       summary: The stored DIBI records by area
       description: |
-        RA configuration > Past disasters. One page of areas (a regency and province as stored
+        RA configuration > API settings. One page of areas (a regency and province as stored
         from BNPB, one row per `regency_key`, regency and province), counted, sorted and paged in
         the database. `times` is the area's records the search and filters match: one record is
         one occurrence in its regency. `affected_buildings` is the buildings and branches in
@@ -6244,7 +6246,7 @@ paths:
       tags: [Administration]
       summary: Disease outbreak news from WHO
       description: |
-        RA configuration > Past disasters. WHO's Disease Outbreak News about the country
+        RA configuration > API settings. WHO's Disease Outbreak News about the country
         (www.who.int/api/news/diseaseoutbreaknews, `WHO_DON_COUNTRY_ID` or the country's name in
         the title), read daily by `flask ra run-reminders` and counted for one RA hazard (H11 by
         default). Needs `ra.config.view`.
@@ -6309,7 +6311,7 @@ paths:
       tags: [Administration]
       summary: Air quality from OpenAQ
       description: |
-        RA configuration > Past disasters. PM2.5 at the OpenAQ station nearest to each building
+        RA configuration > API settings. PM2.5 at the OpenAQ station nearest to each building
         with coordinates (api.openaq.org v3, needs `OPENAQ_API_KEY`). The days whose average is
         above `threshold` count for one RA hazard (H10 by default). `flask ra run-reminders` reads
         up to `per_run` buildings a run, each again after `every_days` days. Needs
@@ -6376,7 +6378,7 @@ paths:
     get:
       tags: [Administration]
       summary: BMKG's weather early warnings
-      description: "RA configuration > Past disasters. On or off, the RA hazard the history counts for (H06 by default), the last poll and its error, and the warnings kept. Needs `ra.config.view`."
+      description: "RA configuration > API settings. On or off, the RA hazard the history counts for (H06 by default), the last poll and its error, and the warnings kept. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -6437,7 +6439,7 @@ paths:
     get:
       tags: [Administration]
       summary: GDELT's disaster news
-      description: "RA configuration > Past disasters. On or off, the radius around a news place on the building map (10 km by default), how often each city's history is read again (1 day), GDELT's themes per hazard (map) and keywords per hazard (history, Indonesian sources), the defaults, the last reads and what is kept. Needs `ra.config.view`."
+      description: "RA configuration > API settings. On or off, the radius around a news place on the building map (10 km by default), how often each city's history is read again (1 day), GDELT's themes per hazard (map) and keywords per hazard (history, Indonesian sources), the defaults, the last reads and what is kept. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -6532,7 +6534,7 @@ paths:
     get:
       tags: [Administration]
       summary: Media Cloud's news archive
-      description: "RA configuration > Past disasters. On or off (`switched_on`) and whether the server has a key (`configured`; `enabled` is both), how often each incident hazard is read again once its history is in (1 day), the collections searched (none: every source, Indonesian language), the incident hazards searched (each across all of Indonesia), an example of the strict query (the city is found in the headline afterwards, among the 514 regencies and cities and the buildings' cities) and the history's progress. Needs `ra.config.view`."
+      description: "RA configuration > API settings. On or off (`switched_on`) and whether the server has a key (`configured`; `enabled` is both), how often each incident hazard is read again once its history is in (1 day), the collections searched (none: every source, Indonesian language), the incident hazards searched (each across all of Indonesia), an example of the strict query (the city is found in the headline afterwards, among the 514 regencies and cities and the buildings' cities) and the history's progress. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -6634,7 +6636,7 @@ paths:
     get:
       tags: [Administration]
       summary: NASA FIRMS's fire hotspots
-      description: "RA configuration > Past disasters. On or off (`switched_on`) and whether the server has a MAP_KEY (`configured`; `enabled` is both), the radius around a building (5 km by default), the hazard the history counts for (H09), the map's near-real-time sources (the three VIIRS satellites), the lowest confidence kept (nominal), how often each building's history is read again (1 day), the last reads and what is kept. Needs `ra.config.view`."
+      description: "RA configuration > API settings. On or off (`switched_on`) and whether the server has a MAP_KEY (`configured`; `enabled` is both), the radius around a building (5 km by default), the hazard the history counts for (H09), the map's near-real-time sources (the three VIIRS satellites), the lowest confidence kept (nominal), how often each building's history is read again (1 day), the last reads and what is kept. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -6699,7 +6701,7 @@ paths:
     get:
       tags: [Administration]
       summary: GDACS's disaster alerts
-      description: "RA configuration > Past disasters. On or off, the radius around an alert (100 km by default), the RA hazard each GDACS event type counts for (earthquake H03, cyclone H05, flood H01, volcano H08, forest fire H09, drought none), the last reads, the alerts kept and how far back the past year has been read. Needs `ra.config.view`."
+      description: "RA configuration > API settings. On or off, the radius around an alert (100 km by default), the RA hazard each GDACS event type counts for (earthquake H03, cyclone H05, flood H01, volcano H08, forest fire H09, drought none), the last reads, the alerts kept and how far back the past year has been read. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -6823,7 +6825,7 @@ paths:
     get:
       tags: [Administration]
       summary: WAQI's air quality stations
-      description: "RA configuration > Past disasters. The area around a WAQI station in km (5.0 by default) and the AQI from which a building inside it is affected (101 by default), and whether the server has a WAQI token. Needs `ra.config.view`."
+      description: "RA configuration > API settings. The area around a WAQI station in km (5.0 by default) and the AQI from which a building inside it is affected (101 by default), and whether the server has a WAQI token. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:
@@ -6880,7 +6882,7 @@ paths:
     get:
       tags: [Administration]
       summary: Nearby emergency places
-      description: "RA configuration > Emergency places: the hospitals, police and fire stations around a building, on or off, the radius and the places per kind; read-only, the source in use, whether a Geoapify key is set (never the key) and today's calls against the daily limit. Needs `ra.config.view`."
+      description: "RA configuration > API settings (emergency places): the hospitals, police and fire stations around a building, on or off, the radius and the places per kind; read-only, the source in use, whether a Geoapify key is set (never the key) and today's calls against the daily limit. Needs `ra.config.view`."
       security:
         - sessionCookie: []
       responses:

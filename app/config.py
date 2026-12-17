@@ -126,7 +126,7 @@ def load_config() -> dict:
         # BNPB's DIBI, read for the RA's past disasters (flask ra sync-dibi).
         "DIBI_BASE_URL": os.getenv("DIBI_BASE_URL", "https://dibi.bnpb.go.id").rstrip("/"),
         "DIBI_TIMEOUT_SECONDS": int(os.getenv("DIBI_TIMEOUT_SECONDS", "180")),
-        # `flask ra run-reminders` reads it when due (Sites configuration > Past disasters).
+        # `flask ra run-reminders` reads it when due (RA configuration > API settings).
         "DIBI_SCHEDULED": os.getenv("DIBI_SCHEDULED", "true").lower() in ("1", "true", "yes"),
         # WHO's Disease Outbreak News, for the epidemic hazard (services/ra/outbreaks.py). The
         # country is WHO's id for it (Indonesia), items naming WHO_DON_COUNTRY count too.

@@ -8,7 +8,7 @@ from tests.conftest import ALAN, RINA, sign_in
 from tests.ra.ra_seed import seed_ra_formula
 
 URL = "/api/admin/ra-config/hazard-links"
-NOTHING = {"bnpb": [], "gdacs": [], "bmkg": [], "firms": []}
+NOTHING = {"bnpb": [], "gdacs": [], "bmkg": [], "firms": [], "who": [], "openaq": []}
 
 
 def bcm(client):
@@ -35,6 +35,8 @@ def test_every_hazard_shows_its_links_and_the_values_to_pick_from(client):
     assert found["H03"]["bmkg"] == ["quake"]
     assert found["H06"]["bmkg"] == ["weather"]
     assert found["H09"]["firms"] == ["fires"]
+    assert found["H11"]["who"] == ["news"]
+    assert found["H10"]["openaq"] == ["air"]
     assert found["H01"]["type"] == "disaster" and found["H01"]["group"]
     options = answer.json["options"]
     assert {"value": "TC", "label": "Tropical cyclones"} in options["gdacs"]
@@ -80,7 +82,8 @@ def test_bnpb_and_gdacs_values_may_count_for_nothing_and_defaults_stay_unstored(
 def test_bmkg_and_fires_cannot_be_left_without_a_hazard(client):
     admin = bcm(client)
     found = rows(admin.get(URL))
-    for code, source in (("H03", "bmkg"), ("H06", "bmkg"), ("H09", "firms")):
+    single = (("H03", "bmkg"), ("H06", "bmkg"), ("H09", "firms"), ("H11", "who"), ("H10", "openaq"))
+    for code, source in single:
         refused = admin.put(f"{URL}/{code}", json=links(found[code], **{source: []}))
         assert refused.status_code == 422, refused.json
         assert source in refused.json["details"]
@@ -115,16 +118,20 @@ def test_reading_and_changing_need_the_ra_configuration_permissions(client):
 def test_saving_a_source_setting_without_its_link_keeps_the_link(client):
     admin = bcm(client)
     flash = rows(admin.get(URL))["H02"]
-    admin.put(f"{URL}/H02", json=links(flash, bmkg=["weather"], firms=["fires"]))
+    moved = links(flash, bmkg=["weather"], firms=["fires"], who=["news"], openaq=["air"])
+    assert admin.put(f"{URL}/H02", json=moved).status_code == 200
     base = "/api/admin/ra-config"
     for name, body in (
         ("weather", {"enabled": True}),
         ("firms", {"enabled": True, "sources": ["VIIRS_SNPP_NRT"]}),
         ("gdacs", {"enabled": True}),
         ("dibi", {"enabled": True}),
+        ("outbreaks", {"enabled": True}),
+        ("air-quality", {"enabled": True}),
     ):
         saved = admin.put(f"{base}/{name}", json=body)
         assert saved.status_code == 200, (name, saved.json)
     row = admin_config.settings()
     assert (row.weather_hazard, row.firms_hazard) == ("H02", "H02")
+    assert (row.who_hazard, row.openaq_hazard) == ("H02", "H02")
     assert row.gdacs_hazards is None and row.dibi_hazards is None

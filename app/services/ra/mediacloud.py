@@ -17,7 +17,7 @@ headline naming none is not counted. Names that are also everyday words (Batu, B
 Metro, Palu, ...) count only after "Kota", "Kabupaten", "di", "ke" or "dari", capitalised.
 
 Disasters come from BNPB's DIBI, GDACS and NASA FIRMS. The keywords are the ones GDELT's map
-uses (Sites configuration > Past disasters), so one list per hazard serves both.
+uses (RA configuration > API settings), so one list per hazard serves both.
 
 Media Cloud's search refuses a request that names no collection (HTTP 422), so nothing is read,
 and no request is sent, until at least one collection is picked in RA configuration.

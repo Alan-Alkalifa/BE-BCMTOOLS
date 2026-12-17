@@ -4,7 +4,7 @@ the building map, next to OpenAQ (services/ra/air_quality.py).
 - The stations of one area (AREAS, Jakarta by default, up to the whole of Indonesia in
   WAQI_BOUNDS) are read live from WAQI's station list (`map/bounds`, every network), each with
   its AQI. A large area is read in parts, at the same time, so it doesn't come back cut short.
-  A station's area is a circle of waqi_radius_km (Sites configuration > Past disasters). A
+  A station's area is a circle of waqi_radius_km (RA configuration > API settings). A
   building inside it goes with its nearest station, and is affected when that station's AQI is
   waqi_threshold or more.
 - One station's details (pollutants, sources, the path its widget takes) are read from its feed.
@@ -154,7 +154,7 @@ def _measured_at(value) -> str | None:
         return None
 
 
-# --- settings (Sites configuration > Past disasters) -------------------------------------------
+# --- settings (RA configuration > API settings) -------------------------------------------
 
 
 def settings_view(row=None) -> dict:

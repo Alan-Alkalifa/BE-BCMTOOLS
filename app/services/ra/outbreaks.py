@@ -317,7 +317,7 @@ def report(limit: int = REPORT, from_year: int | None = None, to_year: int | Non
     }
 
 
-# --- Sites configuration > Past disasters --------------------------------------------------------
+# --- RA configuration > API settings --------------------------------------------------------
 
 
 def status_view(settings=None) -> dict:
@@ -346,12 +346,14 @@ def status_view(settings=None) -> dict:
 
 def set_settings(data, actor: User | None, known_codes: set[str]) -> dict:
     """Switch the daily read on or off, and the hazard the news counts for."""
-    if data.hazard_code not in known_codes:
+    if "hazard_code" in data.model_fields_set and data.hazard_code not in known_codes:
         raise ValidationFailed({"hazard_code": f"{data.hazard_code} is not an RA hazard."})
     row = admin_config.settings()
     before = status_view(row)
     row.who_enabled = data.enabled
-    row.who_hazard = data.hazard_code
+    # Master hazard keeps the link now: a client that sends none leaves it as it is.
+    if "hazard_code" in data.model_fields_set:
+        row.who_hazard = data.hazard_code
     row.updated_by = actor
     db.session.flush()
     after = status_view(row)

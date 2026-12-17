@@ -329,7 +329,7 @@ class RaSettings(db.Model):
     )
     bmkg_polled_at: Mapped[datetime | None] = mapped_column(DateTime)
     bmkg_poll_error: Mapped[str | None] = mapped_column(Text)
-    # Past disasters from BNPB's DIBI (services/ra/dibi.py, Sites configuration > Past disasters):
+    # Past disasters from BNPB's DIBI (services/ra/dibi.py, RA configuration > API settings):
     # read every N days, the last N years, and which DIBI category counts for which hazard.
     dibi_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     dibi_every_days: Mapped[int] = mapped_column(Integer, default=7, server_default="7")

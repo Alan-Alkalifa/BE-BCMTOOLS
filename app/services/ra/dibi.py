@@ -570,7 +570,7 @@ def read_file(name: str, content: bytes) -> list[dict]:
 def import_records(
     records: list[dict], actor: User | None = None, at: datetime | None = None
 ) -> dict:
-    """Keep a DIBI download's records (Sites configuration > Past disasters > Import), by id: a
+    """Keep a DIBI download's records (RA configuration > API settings > Import), by id: a
     record already kept is replaced, and nothing else is removed (a download can be partial)."""
     at = at or now()
     rows = {}
@@ -752,7 +752,7 @@ def history(
     return view
 
 
-# --- Sites configuration > Past disasters --------------------------------------------------------
+# --- RA configuration > API settings --------------------------------------------------------
 
 
 def _iso(moment: datetime | None) -> str | None:

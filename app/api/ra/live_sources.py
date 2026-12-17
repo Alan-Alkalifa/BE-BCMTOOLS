@@ -1,4 +1,4 @@
-"""Administration > RA configuration > Past disasters and Emergency places: the live settings of
+"""Administration > RA configuration > API settings: the live settings of
 the sources that help rate an RA's hazards (BNPB's DIBI, WHO's outbreak news, OpenAQ's air
 quality, BMKG's weather early warnings, WAQI's stations, GDELT's disaster news, Media Cloud's
 archive, NASA FIRMS's fire hotspots, GDACS's alerts) and of the nearby emergency places of a

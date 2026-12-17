@@ -382,7 +382,7 @@ def summary(result: SyncResult) -> str:
     )
 
 
-# --- RA configuration > Past disasters ----------------------------------------------------------
+# --- RA configuration > API settings ----------------------------------------------------------
 
 
 def status_view(settings=None) -> dict:

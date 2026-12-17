@@ -960,7 +960,7 @@ def ra_poll_weather(folder: str | None):
     "sync-dibi",
     help="Read BNPB's past disasters from DIBI (dibi.bnpb.go.id) now: the current and the "
     "previous year, and the years of the window not read yet. `flask ra run-reminders` also "
-    "reads them when due (Sites configuration > Past disasters).",
+    "reads them when due (RA configuration > API settings).",
 )
 @click.option(
     "--from",
@@ -1007,7 +1007,7 @@ def ra_sync_dibi(folder: str | None, years: tuple[int, ...], all_years: bool, fi
 @ra_group.command(
     "sync-outbreaks",
     help="Read WHO's Disease Outbreak News about the country (who.int) now. `flask ra "
-    "run-reminders` also reads it once a day (Sites configuration > Past disasters).",
+    "run-reminders` also reads it once a day (RA configuration > API settings).",
 )
 def ra_sync_outbreaks():
     from .services.ra import outbreaks
@@ -1023,7 +1023,7 @@ def ra_sync_outbreaks():
     "sync-air-quality",
     help="Read OpenAQ's PM2.5 near the buildings now: those due (never read or read more than "
     "the interval ago), or the one given. Needs OPENAQ_API_KEY. `flask ra run-reminders` also "
-    "reads up to 10 buildings a run (Sites configuration > Past disasters).",
+    "reads up to 10 buildings a run (RA configuration > API settings).",
 )
 @click.option("--location-id", type=int, default=None, help="Read only this building.")
 @click.option("--limit", type=int, default=None, help="Read at most this many buildings.")

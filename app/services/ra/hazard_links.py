@@ -1,9 +1,10 @@
 """Master data > Master hazard: which records of each outside source count as each RA hazard.
 
 The links are kept where each source reads them (RaSettings): `dibi_hazards` (BNPB category),
-`gdacs_hazards` (GDACS event type), `weather_hazard` and `quake_hazard` (BMKG's two feeds) and
-`firms_hazard` (NASA FIRMS). A value counts as one hazard at most, so picking one that another
-hazard has moves it. BMKG's feeds and FIRMS always count as some hazard.
+`gdacs_hazards` (GDACS event type), `weather_hazard` and `quake_hazard` (BMKG's two feeds),
+`firms_hazard` (NASA FIRMS), `who_hazard` (WHO's outbreak news) and `openaq_hazard` (OpenAQ's
+air quality). A value counts as one hazard at most, so picking one that another hazard has moves
+it. Every feed (all but BNPB's categories and GDACS's types) always counts as some hazard.
 """
 
 from __future__ import annotations
@@ -25,9 +26,17 @@ GDACS_NAMES = {
 }
 BMKG_NAMES = {"weather": "Weather warnings", "quake": "Earthquakes"}
 FIRMS_NAMES = {"fires": "Fires"}
-SOURCES = ("bnpb", "gdacs", "bmkg", "firms")
+WHO_NAMES = {"news": "Outbreak news"}
+OPENAQ_NAMES = {"air": "Air quality"}
+SOURCES = ("bnpb", "gdacs", "bmkg", "firms", "who", "openaq")
 # The feeds that always belong to exactly one hazard.
-SINGLE = {"weather": "Weather warnings", "quake": "Earthquakes from BMKG", "fires": "Fires"}
+SINGLE = {
+    "weather": "Weather warnings",
+    "quake": "Earthquakes from BMKG",
+    "fires": "Fires",
+    "news": "Outbreak news",
+    "air": "Air quality",
+}
 
 
 def _bnpb_names(settings: RaSettings) -> dict[str, str]:
@@ -49,6 +58,8 @@ def _current(settings: RaSettings) -> dict[str, dict[str, str]]:
         "gdacs": {kind: code for kind, code in gdacs.hazards_of(settings).items() if code},
         "bmkg": {"weather": settings.weather_hazard, "quake": bmkg.earthquake_hazard_code()},
         "firms": {"fires": settings.firms_hazard},
+        "who": {"news": settings.who_hazard},
+        "openaq": {"air": settings.openaq_hazard},
     }
 
 
@@ -58,6 +69,8 @@ def _options(settings: RaSettings) -> dict[str, dict[str, str]]:
         "gdacs": GDACS_NAMES,
         "bmkg": BMKG_NAMES,
         "firms": FIRMS_NAMES,
+        "who": WHO_NAMES,
+        "openaq": OPENAQ_NAMES,
     }
 
 
@@ -146,6 +159,10 @@ def save(code: str, links: dict[str, list[str]], actor: User | None) -> dict:
             settings.quake_hazard = code
     if "firms" in changed:
         settings.firms_hazard = code
+    if "who" in changed:
+        settings.who_hazard = code
+    if "openaq" in changed:
+        settings.openaq_hazard = code
     settings.updated_by = actor
     audit.record(
         "ra.hazard_links_updated",

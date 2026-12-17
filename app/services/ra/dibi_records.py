@@ -1,4 +1,4 @@
-"""RA configuration > Past disasters: the stored DIBI records (ra_past_disasters) by area,
+"""RA configuration > API settings: the stored DIBI records (ra_past_disasters) by area,
 searched, filtered, sorted, counted and paged in the database, each area opened to what happened
 there, and the whole result downloaded as Excel.
 

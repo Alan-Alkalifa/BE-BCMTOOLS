@@ -549,7 +549,7 @@ def report(places: list[RaLocation]) -> dict:
     }
 
 
-# --- Sites configuration > Past disasters --------------------------------------------------------
+# --- RA configuration > API settings --------------------------------------------------------
 
 
 def status_view(settings=None, at: datetime | None = None) -> dict:
@@ -600,7 +600,7 @@ def set_settings(data, actor: User | None, known_codes: set[str]) -> dict:
     """On or off, the hazard, the threshold and how often a building is read again. With a new
     threshold every building is read again (due_locations)."""
     errors = {}
-    if data.hazard_code not in known_codes:
+    if "hazard_code" in data.model_fields_set and data.hazard_code not in known_codes:
         errors["hazard_code"] = f"{data.hazard_code} is not an RA hazard."
     if not 1 <= data.threshold <= 500:
         errors["threshold"] = "Use 1 to 500 µg/m³."
@@ -611,7 +611,9 @@ def set_settings(data, actor: User | None, known_codes: set[str]) -> dict:
     row = admin_config.settings()
     before = status_view(row)
     row.openaq_enabled = data.enabled
-    row.openaq_hazard = data.hazard_code
+    # Master hazard keeps the link now: a client that sends none leaves it as it is.
+    if "hazard_code" in data.model_fields_set:
+        row.openaq_hazard = data.hazard_code
     row.openaq_threshold = Decimal(str(round(data.threshold, 1)))
     row.openaq_every_days = data.every_days
     row.updated_by = actor

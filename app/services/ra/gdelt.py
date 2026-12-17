@@ -26,7 +26,7 @@ its APIs are read, both without a key:
   and hazard pairs read longest ago (DOC_BATCH per run, 5 seconds apart as GDELT asks), each
   again after gdelt_every_days days.
 
-Themes and keywords per hazard are set in Sites configuration > Past disasters (null: the
+Themes and keywords per hazard are set in RA configuration > API settings (null: the
 defaults below). Changing a hazard's keywords drops its kept counts, which are read again.
 """
 
