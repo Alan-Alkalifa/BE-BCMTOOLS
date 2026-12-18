@@ -111,6 +111,9 @@ def supplementary_payload(payload: dict) -> dict:
     )
     if "guides" in result:
         result["guides"] = {**REFERENCE_GUIDES, **result["guides"]}
+    from .email_templates import normalize as normalize_email_templates
+
+    result["email_templates"] = normalize_email_templates(result.get("email_templates"))
     return result
 
 

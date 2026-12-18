@@ -71,20 +71,11 @@ def default_entry(spec: TemplateSpec) -> dict[str, Any]:
     }
 
 
-def saved_map(
-    event_code: str,
+def normalize_templates(
+    raw_templates: Any,
     specs: Sequence[TemplateSpec],
     valid_field_keys: set[str],
-) -> tuple[dict[str, dict[str, Any]], AuditEvent | None]:
-    latest = db.session.scalars(
-        db.select(AuditEvent)
-        .where(AuditEvent.event == event_code)
-        .order_by(AuditEvent.id.desc())
-        .limit(1)
-    ).first()
-    raw_templates = (
-        latest.detail.get("templates") if latest and isinstance(latest.detail, dict) else None
-    )
+) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for spec in specs:
         entry = default_entry(spec)
@@ -103,7 +94,24 @@ def saved_map(
                     if isinstance(k, str) and k in valid_field_keys
                 ]
         out[spec.key] = entry
-    return out, latest
+    return out
+
+
+def saved_map(
+    event_code: str,
+    specs: Sequence[TemplateSpec],
+    valid_field_keys: set[str],
+) -> tuple[dict[str, dict[str, Any]], AuditEvent | None]:
+    latest = db.session.scalars(
+        db.select(AuditEvent)
+        .where(AuditEvent.event == event_code)
+        .order_by(AuditEvent.id.desc())
+        .limit(1)
+    ).first()
+    raw_templates = (
+        latest.detail.get("templates") if latest and isinstance(latest.detail, dict) else None
+    )
+    return normalize_templates(raw_templates, specs, valid_field_keys), latest
 
 
 def get_config(
@@ -154,12 +162,17 @@ def validate_templates(
     specs: Sequence[TemplateSpec],
     valid_field_keys: set[str],
     field_error_msg: str,
+    *,
+    base_templates: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     raw_templates = data.get("templates")
     if not isinstance(raw_templates, dict):
         raise ValidationFailed({"templates": "Provide the email templates object."})
     errors: dict[str, str] = {}
-    current, _ = saved_map(event_code, specs, valid_field_keys)
+    if base_templates is not None:
+        current = normalize_templates(base_templates, specs, valid_field_keys)
+    else:
+        current, _ = saved_map(event_code, specs, valid_field_keys)
     cleaned: dict[str, dict[str, Any]] = {}
 
     for spec in specs:

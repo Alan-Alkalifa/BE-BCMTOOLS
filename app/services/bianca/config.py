@@ -16,7 +16,7 @@ from ...schemas.bianca.window import BiancaWindowsIn
 from .. import assessment_windows
 from ..admin import audit, rbac
 from ..scca.workdays import now_utc
-from . import mtd_master
+from . import email_templates, mtd_master
 from .config_diff import parameter_changes
 from .defaults import default_payload
 from .reference import (
@@ -277,8 +277,11 @@ def view(row: BiancaConfigVersion) -> dict:
     }
     if base:
         base_windows = [window_payload(w) for w in base.windows]
+        base_payload = supplementary_payload(base.payload)
+        if not isinstance((base.payload or {}).get("email_templates"), dict):
+            base_payload["email_templates"] = email_templates.legacy_saved_or_default()
         before = {
-            **supplementary_payload(base.payload),
+            **base_payload,
             **list_items(base.payload),
             "windows": [{k: v for k, v in w.items() if k != "key"} for w in base_windows],
         }
@@ -346,6 +349,9 @@ def start(actor: User) -> BiancaConfigVersion:
         is not None
     ):
         number += 1
+    draft_payload = mtd_master.apply(base.payload)
+    if not isinstance(draft_payload.get("email_templates"), dict):
+        draft_payload["email_templates"] = email_templates.legacy_saved_or_default()
     row = BiancaConfigVersion(
         code=f"V{number}",
         name=f"BIA configuration V{number}",
@@ -353,7 +359,7 @@ def start(actor: User) -> BiancaConfigVersion:
         slot="draft",
         revision=1,
         # The MTD choices come from Master data > Master MTD, not from the base version.
-        payload=mtd_master.apply(base.payload),
+        payload=draft_payload,
         based_on_id=base.id,
         created_by_id=actor.id,
     )
@@ -402,6 +408,16 @@ def update(version_id: int, data, actor: User) -> BiancaConfigVersion:
         if step["user_id"] and (problem := signer_problem(step["user_id"], step.get("bcm_role"))):
             raise ValidationFailed({"signoff_steps": problem})
     before = deepcopy(row.payload)
+    if payload.get("email_templates") is None:
+        if isinstance(before.get("email_templates"), dict):
+            payload["email_templates"] = deepcopy(before["email_templates"])
+        else:
+            payload.pop("email_templates", None)
+    else:
+        payload["email_templates"] = email_templates.validate_for_version(
+            {"templates": payload["email_templates"]},
+            before.get("email_templates"),
+        )
     row.payload, row.name, row.notes = payload, data.name, data.notes
     row.requested_by_id, row.requested_at = None, None
     row.revision += 1
@@ -472,6 +488,34 @@ def set_windows(version_id: int, data: BiancaWindowsIn, actor: User | None) -> B
                 "before": {**before_payload, "windows": before_windows},
                 "after": {**row.payload, "windows": after_windows},
             },
+        )
+    db.session.commit()
+    return row
+
+
+def set_email_templates(version_id: int, data: dict, actor: User | None) -> BiancaConfigVersion:
+    """Validate and save customizable BIA email templates onto a draft configuration version."""
+    row = get(version_id, lock=True)
+    if row.status != "draft":
+        raise Conflict("Only a draft configuration can be changed.")
+    if isinstance(data.get("revision"), int) and row.revision != data["revision"]:
+        raise Conflict("This configuration changed. Reload it before continuing.")
+    before = deepcopy(row.payload)
+    base_templates = (
+        before.get("email_templates")
+        if isinstance(before.get("email_templates"), dict)
+        else email_templates.legacy_saved_or_default()
+    )
+    cleaned = email_templates.validate_for_version(data, base_templates)
+    row.payload = {**row.payload, "email_templates": cleaned}
+    row.requested_by_id, row.requested_at = None, None
+    row.revision += 1
+    if before.get("email_templates") != cleaned:
+        audit.record(
+            "admin.bianca_config.updated",
+            actor,
+            target=row,
+            detail={"before": before, "after": row.payload},
         )
     db.session.commit()
     return row

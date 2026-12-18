@@ -15824,6 +15824,34 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /api/admin/bianca-config/versions/{version_id}/email-templates:
+    parameters:
+      - { name: version_id, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [BIANCA]
+      summary: Configure BIA email templates on a draft version
+      description: Requires `bianca.config.manage`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Updated configuration version
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /api/admin/bianca-config/window-transition:
     post:
       tags: [BIANCA]
@@ -16014,28 +16042,6 @@ paths:
               schema: { type: object, additionalProperties: true }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-    put:
-      tags: [BIANCA]
-      summary: Save BIA email template overrides
-      description: Requires `bianca.config.manage` or `bianca.settings.manage`.
-      security:
-        - sessionCookie: []
-      parameters:
-        - $ref: "#/components/parameters/CsrfToken"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, additionalProperties: true }
-      responses:
-        "200":
-          description: Updated templates
-          content:
-            application/json:
-              schema: { type: object, additionalProperties: true }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /api/bianca/email-templates/preview:
     post:

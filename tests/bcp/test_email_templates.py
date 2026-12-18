@@ -107,14 +107,29 @@ def test_bcp_email_templates_permissions_and_validation(client):
     assert "approval_turn.subject" in bad.json["details"]
     assert "approval_turn.fields" in bad.json["details"]
 
-    # Reminders or approval managers can also save valid templates
-    reminders_role = _grant_role(
-        "bcp_reminders_editor", ("bcp.config.view", "bcp.reminders.manage")
-    )
+    # Reminders or approval managers can also save valid templates without bcp.config.view
+    reminders_role = _grant_role("bcp_reminders_editor", ("bcp.reminders.manage",))
     sign_in(client, RINA, roles=(reminders_role,))
     current = client.get("/api/bcp/email-templates").json["templates"]
     ok = client.put("/api/bcp/email-templates", json={"templates": current})
     assert ok.status_code == 200
+
+    # bcm_admin (holds bcp.reminders.manage + bcp.approval.manage, not bcp.config.view)
+    sign_in(client, RINA, roles=("bcm_admin",))
+    assert client.get("/api/admin/bcp-config/versions").status_code == 403
+    assert client.get("/api/bcp/settings").status_code == 200
+    bcm_tpl = client.get("/api/bcp/email-templates")
+    assert bcm_tpl.status_code == 200
+    assert (
+        client.post("/api/bcp/email-templates/preview", json={"key": "approval_turn"}).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            "/api/bcp/email-templates", json={"templates": bcm_tpl.json["templates"]}
+        ).status_code
+        == 200
+    )
 
 
 def test_bcp_all_catalog_templates_preview_and_escaping(client):
